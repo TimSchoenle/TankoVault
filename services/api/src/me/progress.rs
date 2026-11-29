@@ -371,10 +371,13 @@ async fn push_series(state: &AppState, user_id: UserId, series_id: SeriesId) {
     if !push_enabled(state) {
         return;
     }
-    let body = serde_json::json!({ "user_id": user_id, "series_id": series_id });
+    let body = tankovault_contracts::internal::SyncPushSeriesRequest { user_id, series_id };
     let request = state
         .sync
-        .request(reqwest::Method::POST, "/v1/sync/push-series")
+        .request(
+            reqwest::Method::POST,
+            tankovault_contracts::routes::sync::PUSH_SERIES,
+        )
         .json(&body);
     match request.send().await {
         Ok(resp) if resp.status().is_success() => {}

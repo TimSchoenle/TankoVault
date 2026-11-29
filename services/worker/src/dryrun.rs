@@ -9,7 +9,10 @@ use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::post};
-use serde::Deserialize;
+use tankovault_contracts::internal::{
+    AdapterDryRun, AdapterTestRequest, ChapterItem, ChapterListing, LatestItem, LatestSample,
+    Probe, SeriesMeta, SeriesSample,
+};
 use tankovault_domain::ProviderId;
 use tankovault_service::InternalRoute;
 use tankovault_service::problem::{IntoProblem, Problem};
@@ -21,13 +24,6 @@ use crate::engine::Engine;
 /// Shorter than the API's own upstream request timeout, so a hung provider surfaces here as a
 /// timeout with a useful message instead of there as an opaque gateway error.
 const DRY_RUN_TIMEOUT: Duration = Duration::from_secs(25);
-
-/// The dry run's optional input: a relative series path to fetch metadata and chapters for.
-#[derive(Debug, Deserialize, Default)]
-pub(crate) struct TestAdapterRequest {
-    #[serde(default)]
-    pub(crate) path: Option<String>,
-}
 
 /// Everything that can go wrong before a sample exists.
 ///
@@ -66,8 +62,8 @@ impl IntoResponse for DryRunError {
     }
 }
 
-/// The route that runs one provider's adapter against the live site and reports what it parsed.
-pub(crate) const TEST_ADAPTER: &str = "/internal/providers/{id}/test";
+// Shared with `services/api`, so the router, the table below and the caller name one path.
+use tankovault_contracts::routes::worker::TEST_ADAPTER;
 
 /// The dry-run route, merged into the worker's internally-authenticated router, not
 /// into `ops_router`, which stays reachable without a credential.
@@ -90,14 +86,11 @@ pub(crate) static INTERNAL_ROUTES: &[InternalRoute] = &[InternalRoute {
 }];
 
 /// Runs the provider's adapter against the live site and returns whatever it parsed.
-///
-/// The body is deliberately free-form: it is a diagnostic dump whose shape follows what the
-/// adapter managed to read, and the console renders it verbatim.
 async fn test_adapter(
     State(engine): State<Arc<Engine>>,
     Path(id): Path<ProviderId>,
-    body: Option<Json<TestAdapterRequest>>,
-) -> Result<Json<serde_json::Value>, DryRunError> {
+    body: Option<Json<AdapterTestRequest>>,
+) -> Result<Json<AdapterDryRun>, DryRunError> {
     let req = body.map_or_default(|b| b.0);
     let provider = tankovault_db::repo::providers::get(&engine.pool, id)
         .await
@@ -112,43 +105,58 @@ async fn test_adapter(
 
     let sample = tokio::time::timeout(DRY_RUN_TIMEOUT, async {
         let latest = match adapter.list_latest(&ctx).await {
-            Ok(items) => serde_json::json!({
-                "ok": true,
-                "items": items.iter().take(10).map(|u| serde_json::json!({
-                    "path": u.path, "title": u.title, "latest_chapter": u.latest_chapter,
-                })).collect::<Vec<_>>(),
+            Ok(items) => Probe::Ok(LatestSample {
+                items: items
+                    .into_iter()
+                    .take(10)
+                    .map(|u| LatestItem {
+                        path: u.path,
+                        title: u.title,
+                        latest_chapter: u.latest_chapter,
+                    })
+                    .collect(),
             }),
-            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
+            Err(e) => Probe::Failed(e.to_string()),
         };
         let series = match req.path.as_deref() {
             Some(path) => {
                 let meta = match adapter.fetch_series(&ctx, path).await {
-                    Ok(m) => serde_json::json!({
-                        "ok": true, "title": m.title, "alt_titles": m.alt_titles,
-                        "description": m.description, "cover_url": m.cover_url, "tags": m.tags,
-                        "status": m.status.as_str(), "content_type": m.content_type.as_str(),
+                    Ok(m) => Probe::Ok(SeriesMeta {
+                        title: m.title,
+                        alt_titles: m.alt_titles,
+                        description: m.description,
+                        cover_url: m.cover_url,
+                        tags: m.tags,
+                        status: m.status,
+                        content_type: m.content_type,
                     }),
-                    Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
+                    Err(e) => Probe::Failed(e.to_string()),
                 };
                 let chapters = match adapter.fetch_chapters(&ctx, path).await {
-                    Ok(list) => serde_json::json!({
-                        "ok": true, "count": list.len(),
-                        "sample": list.iter().take(10).map(|c| serde_json::json!({
-                            "number": c.number, "title": c.title, "path": c.path,
-                        })).collect::<Vec<_>>(),
+                    Ok(list) => Probe::Ok(ChapterListing {
+                        count: list.len(),
+                        sample: list
+                            .into_iter()
+                            .take(10)
+                            .map(|c| ChapterItem {
+                                number: c.number,
+                                title: c.title,
+                                path: c.path,
+                            })
+                            .collect(),
                     }),
-                    Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
+                    Err(e) => Probe::Failed(e.to_string()),
                 };
-                Some(serde_json::json!({ "meta": meta, "chapters": chapters }))
+                Some(SeriesSample { meta, chapters })
             }
             None => None,
         };
-        serde_json::json!({
-            "provider": provider.slug,
-            "base_url": provider.base_url,
-            "latest": latest,
-            "series": series,
-        })
+        AdapterDryRun {
+            provider: provider.slug.clone(),
+            base_url: provider.base_url.clone(),
+            latest,
+            series,
+        }
     })
     .await
     .map_err(|_| DryRunError::TimedOut)?;

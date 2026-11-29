@@ -4,26 +4,18 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use serde::Deserialize;
 use tankovault_contracts::admin::{
     MergeFullSweepView, MergePolicyView, RecsysBuildMode, RecsysBuildView, ScanTriggeredView,
 };
+use tankovault_contracts::internal::{
+    MergePolicyRequest, MergeSweepRequest, RecsysBuildRequest, ScanTriggerRequest,
+};
 use tankovault_control_plane::recsys;
-use tankovault_domain::{Feature, ProviderId, ScanMode, Tunable, UserId};
+use tankovault_domain::{Feature, ScanMode, Tunable};
 use tankovault_service::problem::Problem;
 
 use super::{AppState, internal, planning::plan_run};
 use crate::{dedupe, policy};
-
-#[derive(Debug, Deserialize)]
-pub(super) struct TriggerRequest {
-    /// If omitted, plan for all active providers.
-    provider_id: Option<ProviderId>,
-    mode: ScanMode,
-}
-
-// Uses `tankovault_contracts::admin::ScanTriggeredView`, not a private struct:
-// `services/api` republishes this body verbatim.
 
 /// Plans a run for one provider, or for every active provider when the request names none.
 ///
@@ -32,7 +24,7 @@ pub(super) struct TriggerRequest {
 /// a repeated "Scan now" points the caller at the run in progress instead of clogging the queue.
 pub(super) async fn trigger_scan(
     State(state): State<AppState>,
-    Json(req): Json<TriggerRequest>,
+    Json(req): Json<ScanTriggerRequest>,
 ) -> Result<Json<ScanTriggeredView>, Problem> {
     // Repeats the API's check: this endpoint is reachable by anything on the internal
     // network, so the switch must hold here too, not only at the component in front of it.
@@ -253,29 +245,4 @@ pub(super) async fn trigger_recsys_build(
         "recommendation model build (on demand) started"
     );
     Ok(Json(view))
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RecsysBuildRequest {
-    mode: RecsysBuildMode,
-}
-
-/// One knob of the automatic-merge policy, as the API forwards an operator's decision.
-#[derive(Debug, Deserialize)]
-pub(super) struct MergePolicyRequest {
-    /// The `matching.*` key. Anything else is refused, whatever the caller's permission.
-    key: String,
-    /// `None` withdraws the override, returning the knob to this deployment's configuration.
-    value: Option<f64>,
-    note: Option<String>,
-    /// The operator who decided it, recorded on the row so the page can say who last did.
-    actor: UserId,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct MergeSweepRequest {
-    /// The operator who asked, recorded against every candidate the sweep resolves so an
-    /// automatic merge is attributable to a person, not only to the schedule.
-    #[serde(default)]
-    actor: Option<tankovault_domain::UserId>,
 }

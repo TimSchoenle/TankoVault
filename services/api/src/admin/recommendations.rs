@@ -14,6 +14,8 @@ use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tankovault_contracts::admin::{RecsysBuildMode, RecsysBuildView};
+use tankovault_contracts::internal::RecsysBuildRequest;
+use tankovault_contracts::routes::control_plane;
 use tankovault_domain::{Applies, Permission, Tunable, TunableGroup, TunableKind};
 use utoipa::ToSchema;
 
@@ -355,18 +357,17 @@ pub async fn rebuild_model(
 ) -> ApiResult<Json<RecsysBuildView>> {
     user.require(Permission::RecsysWrite).await?;
 
-    let Json(view): Json<RecsysBuildView> = state
-        .control_plane
-        .post(
-            "/internal/recsys-build",
-            &serde_json::json!({ "mode": body.mode }),
-        )
-        .await?;
-
     let mode = match body.mode {
         RecsysBuildMode::Incremental => "incremental",
         RecsysBuildMode::Full => "full",
     };
+    let Json(view): Json<RecsysBuildView> = state
+        .control_plane
+        .post(
+            control_plane::RECSYS_BUILD,
+            &RecsysBuildRequest { mode: body.mode },
+        )
+        .await?;
     audit(
         &state,
         &user,

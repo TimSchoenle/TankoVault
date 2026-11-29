@@ -37,16 +37,10 @@ use handlers::{
 };
 use scheduler::run_scheduler;
 
-/// Trigger a scan run for one provider, or for every enabled provider.
-const SCANS: &str = "/internal/scans";
-/// Sweep the catalogue for duplicate series and merge what passes the threshold.
-const MERGE_SWEEP: &str = "/internal/merge-sweep";
-/// Starts an exhaustive sweep: rounds of [`MERGE_SWEEP`] until every shortlist is walked out.
-const MERGE_SWEEP_ALL: &str = "/internal/merge-sweep-all";
-/// Reads the automatic-merge policy the sweep applies.
-const MERGE_POLICY: &str = "/internal/merge-policy";
-/// Rebuild the recommendation model.
-const RECSYS_BUILD: &str = "/internal/recsys-build";
+// Shared with `services/api`, so the router, the table below and the caller name one path.
+use tankovault_contracts::routes::control_plane::{
+    MERGE_POLICY, MERGE_SWEEP, MERGE_SWEEP_ALL, RECSYS_BUILD, SCANS,
+};
 
 /// Who may reach each of this service's privileged routes.
 ///

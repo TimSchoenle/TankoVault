@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
 use std::time::Duration;
 use tankovault_contracts::admin::ScanTriggeredView;
+use tankovault_contracts::internal::ScanTriggerRequest;
+use tankovault_contracts::routes::control_plane;
 use tankovault_db::repo::scans::ErrorSelector;
 use tankovault_domain::{Feature, Permission, ProviderId, RunState, ScanMode, ScanRunId};
 use time::OffsetDateTime;
@@ -55,7 +57,16 @@ pub async fn trigger_scan(
         return Err(ApiError::FeatureDisabled(Feature::ScanningFull));
     }
 
-    let Json(body) = state.control_plane.post("/internal/scans", &req).await?;
+    let Json(body) = state
+        .control_plane
+        .post(
+            control_plane::SCANS,
+            &ScanTriggerRequest {
+                provider_id: req.provider_id,
+                mode: req.mode,
+            },
+        )
+        .await?;
 
     audit(
         &state,

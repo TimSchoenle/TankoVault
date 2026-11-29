@@ -19,6 +19,7 @@ mod verify;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use secrecy::SecretString;
 use tracing::Instrument as _;
 
 use tankovault_auth::Sealer;
@@ -143,7 +144,12 @@ impl SyncEngine {
     }
 
     /// Exchanges an OAuth `code` and persists the (encrypted) tokens for `user_id`.
-    pub(crate) async fn link(&self, slug: &str, user_id: UserId, code: &str) -> anyhow::Result<()> {
+    pub(crate) async fn link(
+        &self,
+        slug: &str,
+        user_id: UserId,
+        code: &SecretString,
+    ) -> anyhow::Result<()> {
         self.accounts.link(slug, user_id, code).await
     }
 

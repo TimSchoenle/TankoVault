@@ -104,7 +104,7 @@ pub(crate) trait ExternalProvider: Send + Sync {
     /// The OAuth consent URL to redirect a user to.
     fn authorize_url(&self) -> String;
     /// Exchanges an OAuth `code` for tokens.
-    async fn exchange_code(&self, code: &str) -> anyhow::Result<OAuthTokens>;
+    async fn exchange_code(&self, code: &SecretString) -> anyhow::Result<OAuthTokens>;
     /// Refreshes an expired access token.
     async fn refresh(&self, refresh_token: &SecretString) -> anyhow::Result<OAuthTokens>;
     /// The authenticated viewer behind `access_token`.

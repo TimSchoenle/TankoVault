@@ -10,6 +10,10 @@ use axum::extract::{Path, Query, State};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 use std::fmt::Write as _;
+use tankovault_contracts::internal::{
+    SyncLinkRequest, SyncResolveRequest, SyncRunRequest, SyncSettingsRequest, SyncUserRequest,
+};
+use tankovault_contracts::routes::sync as route;
 use tankovault_contracts::sync::{
     AccountSettings, AccountStatus, Ack, AuthorizeUrl, ConflictPolicy, ConflictView, HistoryView,
     ProviderInfo, PullReport, PushReport, Removed, Resolved,
@@ -42,7 +46,7 @@ pub async fn sync_providers(
     State(state): State<AppState>,
     _user: AuthUser,
 ) -> ApiResult<Json<Vec<ProviderInfo>>> {
-    state.sync.get("/v1/sync/providers").await
+    state.sync.get(route::PROVIDERS).await
 }
 
 /// Get a provider's OAuth consent URL
@@ -75,7 +79,7 @@ pub async fn sync_authorize_url(
 ) -> ApiResult<Json<AuthorizeUrl>> {
     let Json(AuthorizeUrl { url }) = state
         .sync
-        .get::<AuthorizeUrl>(&format!("/v1/sync/{provider}/authorize-url"))
+        .get::<AuthorizeUrl>(&route::authorize_url(provider.as_str()))
         .await?;
     let mut url = url::Url::parse(&url).map_err(|_| ApiError::BadGateway)?;
     let handle = tankovault_auth::generate_handle();
@@ -117,10 +121,7 @@ pub async fn sync_status(
 ) -> ApiResult<Json<AccountStatus>> {
     state
         .sync
-        .get(&format!(
-            "/v1/sync/{provider}/status/{}",
-            user.user_id.as_uuid()
-        ))
+        .get(&route::status(provider.as_str(), user.user_id))
         .await
 }
 
@@ -147,8 +148,10 @@ pub async fn sync_disconnect(
     state
         .sync
         .delete(
-            &format!("/v1/sync/{provider}/link"),
-            &serde_json::json!({ "user_id": user.user_id }),
+            &route::link(provider.as_str()),
+            &SyncUserRequest {
+                user_id: user.user_id,
+            },
         )
         .await
 }
@@ -156,7 +159,10 @@ pub async fn sync_disconnect(
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct AniListCallback {
-    pub code: String,
+    // A bearer credential until it is exchanged, so wrapped like `state`. `value_type` keeps the
+    // published schema a plain string.
+    #[param(value_type = String)]
+    pub code: SecretString,
     /// The `state` the consent URL from `GET /v1/me/sync/{provider}/authorize` carried.
     // Single-use, but a bearer value until spent, so wrapped like every other handle.
     #[param(value_type = String)]
@@ -215,8 +221,11 @@ pub async fn sync_callback(
     }
     sync_proxy(
         &state,
-        &format!("/v1/sync/{provider}/link"),
-        serde_json::json!({ "user_id": user.user_id, "code": q.code }),
+        &route::link(provider.as_str()),
+        &SyncLinkRequest {
+            user_id: user.user_id,
+            code: q.code,
+        },
     )
     .await
 }
@@ -260,8 +269,11 @@ pub async fn sync_push(
     let opts = body.map_or_default(|b| b.0);
     sync_proxy(
         &state,
-        &format!("/v1/sync/{provider}/push"),
-        serde_json::json!({ "user_id": user.user_id, "policy": opts.policy }),
+        &route::push(provider.as_str()),
+        &SyncRunRequest {
+            user_id: user.user_id,
+            policy: opts.policy,
+        },
     )
     .await
 }
@@ -291,8 +303,11 @@ pub async fn sync_pull(
     let opts = body.map_or_default(|b| b.0);
     sync_proxy(
         &state,
-        &format!("/v1/sync/{provider}/pull"),
-        serde_json::json!({ "user_id": user.user_id, "policy": opts.policy }),
+        &route::pull(provider.as_str()),
+        &SyncRunRequest {
+            user_id: user.user_id,
+            policy: opts.policy,
+        },
     )
     .await
 }
@@ -318,11 +333,7 @@ pub async fn sync_settings(
     user: AuthUser,
     Path(provider): Path<ProviderSlug>,
 ) -> ApiResult<Json<AccountSettings>> {
-    sync_get(
-        &state,
-        &format!("/v1/sync/{provider}/settings/{}", user.user_id.as_uuid()),
-    )
-    .await
+    sync_get(&state, &route::settings(provider.as_str(), user.user_id)).await
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -357,19 +368,16 @@ pub async fn sync_settings_patch(
     Path(provider): Path<ProviderSlug>,
     Json(body): Json<SyncSettingsPatch>,
 ) -> ApiResult<Json<Ack>> {
-    let payload = serde_json::json!({
-        "user_id": user.user_id,
-        "auto_sync_enabled": body.auto_sync_enabled,
-        "conflict_policy": body.conflict_policy,
-    });
+    let payload = SyncSettingsRequest {
+        user_id: user.user_id,
+        auto_sync_enabled: body.auto_sync_enabled,
+        conflict_policy: body.conflict_policy,
+    };
     // The sync service answers `204`; forwarding what `Upstream::decode` synthesises keeps one
     // source for this body instead of re-stating it as a literal here.
     state
         .sync
-        .patch(
-            &format!("/v1/sync/{provider}/settings/{}", user.user_id.as_uuid()),
-            &payload,
-        )
+        .patch(&route::settings(provider.as_str(), user.user_id), &payload)
         .await
 }
 
@@ -391,11 +399,7 @@ pub async fn sync_conflicts(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> ApiResult<Json<Vec<ConflictView>>> {
-    sync_get(
-        &state,
-        &format!("/v1/sync/conflicts/{}", user.user_id.as_uuid()),
-    )
-    .await
+    sync_get(&state, &route::conflicts(user.user_id)).await
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -427,8 +431,11 @@ pub async fn sync_resolve_conflict(
 ) -> ApiResult<Json<Resolved>> {
     sync_proxy(
         &state,
-        &format!("/v1/sync/conflicts/{id}/resolve"),
-        serde_json::json!({ "user_id": user.user_id, "resolution": body.resolution }),
+        &route::resolve_conflict(id),
+        &SyncResolveRequest {
+            user_id: user.user_id,
+            resolution: body.resolution,
+        },
     )
     .await
 }
@@ -468,7 +475,8 @@ pub async fn sync_history(
     user: AuthUser,
     Query(q): Query<HistoryParams>,
 ) -> ApiResult<Json<Vec<HistoryView>>> {
-    let mut path = format!("/v1/sync/history/{}?", user.user_id.as_uuid());
+    let mut path = route::history(user.user_id);
+    path.push('?');
     if let Some(s) = q.series_id {
         let _ = write!(path, "series_id={s}&");
     }
@@ -496,10 +504,10 @@ pub(crate) async fn sync_get<T: serde::de::DeserializeOwned>(
 /// Generic in the response so each caller names the body it publishes; that name is what makes
 /// the endpoint's `#[utoipa::path]` declaration true, since `Upstream::decode` fails the request
 /// when the peer answers with something else.
-pub(crate) async fn sync_proxy<T: serde::de::DeserializeOwned>(
+pub(crate) async fn sync_proxy<B: serde::Serialize, T: serde::de::DeserializeOwned>(
     state: &AppState,
     path: &str,
-    body: serde_json::Value,
+    body: &B,
 ) -> ApiResult<Json<T>> {
-    state.sync.post(path, &body).await
+    state.sync.post(path, body).await
 }

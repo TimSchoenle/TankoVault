@@ -9,27 +9,9 @@ mod provider;
 mod providers;
 mod views;
 
-/// The route patterns this service serves, named once so the router and the authorisation
-/// table below cannot spell the same endpoint differently.
-mod path {
-    pub(crate) const PROVIDERS: &str = "/v1/sync/providers";
-    pub(crate) const PUSH_SERIES: &str = "/v1/sync/push-series";
-    pub(crate) const ENRICH: &str = "/v1/sync/enrich";
-    pub(crate) const AUTHORIZE_URL: &str = "/v1/sync/{provider}/authorize-url";
-    pub(crate) const STATUS: &str = "/v1/sync/{provider}/status/{user_id}";
-    pub(crate) const LINK: &str = "/v1/sync/{provider}/link";
-    pub(crate) const PULL: &str = "/v1/sync/{provider}/pull";
-    pub(crate) const PUSH: &str = "/v1/sync/{provider}/push";
-    pub(crate) const SETTINGS: &str = "/v1/sync/{provider}/settings/{user_id}";
-    pub(crate) const CONFLICTS: &str = "/v1/sync/conflicts/{user_id}";
-    pub(crate) const RESOLVE_CONFLICT: &str = "/v1/sync/conflicts/{id}/resolve";
-    pub(crate) const HISTORY: &str = "/v1/sync/history/{user_id}";
-    pub(crate) const DECISIONS: &str = "/v1/sync/decisions";
-    pub(crate) const REVERT_DECISION: &str = "/v1/sync/decisions/{id}/revert";
-    pub(crate) const FLAG_DECISION: &str = "/v1/sync/decisions/{id}/flag";
-    pub(crate) const MATCH_BLOCKS: &str = "/v1/sync/match-blocks";
-    pub(crate) const REVERIFY_MAPPINGS: &str = "/v1/sync/mappings/reverify";
-}
+// The route patterns this service serves, shared with `services/api` so the router, the
+// authorisation table below and the caller cannot spell the same endpoint differently.
+use tankovault_contracts::routes::sync as path;
 
 /// Who may reach each of this service's routes.
 ///
@@ -103,10 +85,13 @@ use tankovault_service::{
 };
 
 use engine::SyncEngine;
-use mapping::ConflictPolicy;
 use provider::ExternalProvider;
 use providers::anilist::AniListClient;
 use tankovault_auth::Sealer;
+use tankovault_contracts::internal::{
+    SyncFlagRequest, SyncLinkRequest, SyncPushSeriesRequest, SyncResolveRequest, SyncRevertRequest,
+    SyncRunRequest, SyncSettingsRequest, SyncUserRequest,
+};
 use tankovault_contracts::sync::{
     AccountSettings, AccountStatus, AuthorizeUrl, ConflictView, Flagged, HistoryView,
     MappingReverifyRequest, MappingReverifyStarted, ProviderInfo, Removed, Resolved,
@@ -381,10 +366,10 @@ async fn serve_once(
         .build();
 
     let classifier = RouteClassifier::new()
-        .expensive("/v1/sync/{provider}/pull")
-        .expensive("/v1/sync/{provider}/push")
-        .expensive("/v1/sync/push-series")
-        .expensive("/v1/sync/enrich");
+        .expensive(path::PULL)
+        .expensive(path::PUSH)
+        .expensive(path::PUSH_SERIES)
+        .expensive(path::ENRICH);
     let limiter = RateLimiter::from_config(&cfg.rate_limit, classifier, None);
 
     let app = HttpStack::new(&cfg.security, metrics.clone())
@@ -422,18 +407,12 @@ async fn enrich(State(state): State<AppState>) -> Result<Json<engine::EnrichRepo
     Ok(Json(report))
 }
 
-#[derive(Debug, Deserialize)]
-struct PushSeriesRequest {
-    user_id: UserId,
-    series_id: SeriesId,
-}
-
 /// Always `200`, even when every provider push failed; failures are reported per-provider in
 /// the body (and recorded to `external_accounts.last_error`), never surfaced as an HTTP error,
 /// since this is called fire-and-forget from the API.
 async fn push_series(
     State(state): State<AppState>,
-    Json(req): Json<PushSeriesRequest>,
+    Json(req): Json<SyncPushSeriesRequest>,
 ) -> Json<Vec<engine::ProviderPushOutcome>> {
     Json(state.engine.push_series(req.user_id, req.series_id).await)
 }
@@ -447,24 +426,13 @@ async fn authorize_url(
     }))
 }
 
-#[derive(Debug, Deserialize)]
-struct LinkRequest {
-    user_id: UserId,
-    code: String,
-}
-
 async fn link(
     State(state): State<AppState>,
     Path(provider): Path<String>,
-    Json(req): Json<LinkRequest>,
+    Json(req): Json<SyncLinkRequest>,
 ) -> Result<StatusCode, AppError> {
     state.engine.link(&provider, req.user_id, &req.code).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Debug, Deserialize)]
-struct UserRequest {
-    user_id: UserId,
 }
 
 /// `GET /v1/sync/{provider}/status/{user_id}`: always `200`; `linked: false` when unlinked.
@@ -478,23 +446,16 @@ async fn status(
 async fn unlink(
     State(state): State<AppState>,
     Path(provider): Path<String>,
-    Json(req): Json<UserRequest>,
+    Json(req): Json<SyncUserRequest>,
 ) -> Result<Json<Removed>, AppError> {
     let removed = state.engine.unlink(&provider, req.user_id).await?;
     Ok(Json(Removed { removed }))
 }
 
-#[derive(Debug, Deserialize)]
-struct SyncRequest {
-    user_id: UserId,
-    #[serde(default)]
-    policy: Option<ConflictPolicy>,
-}
-
 async fn pull(
     State(state): State<AppState>,
     Path(provider): Path<String>,
-    Json(req): Json<SyncRequest>,
+    Json(req): Json<SyncRunRequest>,
 ) -> Result<Json<engine::PullReport>, AppError> {
     let report = state
         .engine
@@ -506,7 +467,7 @@ async fn pull(
 async fn push(
     State(state): State<AppState>,
     Path(provider): Path<String>,
-    Json(req): Json<SyncRequest>,
+    Json(req): Json<SyncRunRequest>,
 ) -> Result<Json<engine::PushReport>, AppError> {
     let report = state
         .engine
@@ -523,20 +484,11 @@ async fn get_settings(
     Ok(Json(state.engine.settings(&provider, user_id).await?))
 }
 
-#[derive(Debug, Deserialize)]
-struct SettingsPatch {
-    user_id: UserId,
-    #[serde(default)]
-    auto_sync_enabled: Option<bool>,
-    #[serde(default)]
-    conflict_policy: Option<ConflictPolicy>,
-}
-
 /// `PATCH /v1/sync/{provider}/settings/{user_id}`: updates automatic-sync settings.
 async fn patch_settings(
     State(state): State<AppState>,
     Path((provider, _user_id)): Path<(String, UserId)>,
-    Json(req): Json<SettingsPatch>,
+    Json(req): Json<SyncSettingsRequest>,
 ) -> Result<StatusCode, AppError> {
     state
         .engine
@@ -559,17 +511,11 @@ async fn list_conflicts(
     Ok(Json(rows.into_iter().map(views::conflict_view).collect()))
 }
 
-#[derive(Debug, Deserialize)]
-struct ResolveRequest {
-    user_id: UserId,
-    resolution: String,
-}
-
 /// `POST /v1/sync/conflicts/{id}/resolve`: applies a user's chosen resolution.
 async fn resolve_conflict(
     State(state): State<AppState>,
     Path(id): Path<uuid::Uuid>,
-    Json(req): Json<ResolveRequest>,
+    Json(req): Json<SyncResolveRequest>,
 ) -> Result<Json<Resolved>, AppError> {
     let resolved = state
         .engine
@@ -653,19 +599,11 @@ async fn list_decisions(
     Ok(Json(rows.into_iter().map(views::decision_view).collect()))
 }
 
-#[derive(Debug, Deserialize)]
-struct RevertRequest {
-    /// The operator asking, for attribution. `None` for an automated caller.
-    #[serde(default)]
-    actor: Option<UserId>,
-    reason: String,
-}
-
 /// `POST /v1/sync/decisions/{id}/revert`: undoes one journalled decision.
 async fn revert_decision(
     State(state): State<AppState>,
     Path(id): Path<uuid::Uuid>,
-    Json(req): Json<RevertRequest>,
+    Json(req): Json<SyncRevertRequest>,
 ) -> Result<Json<engine::RevertReport>, AppError> {
     let report = state
         .engine
@@ -674,21 +612,11 @@ async fn revert_decision(
     Ok(Json(report))
 }
 
-#[derive(Debug, Deserialize)]
-struct FlagRequest {
-    #[serde(default)]
-    actor: Option<UserId>,
-    reason: String,
-    /// Also refuse the (external id, series) match this decision made, permanently.
-    #[serde(default)]
-    block_match: bool,
-}
-
 /// `POST /v1/sync/decisions/{id}/flag`: marks one decision wrong without undoing it.
 async fn flag_decision(
     State(state): State<AppState>,
     Path(id): Path<uuid::Uuid>,
-    Json(req): Json<FlagRequest>,
+    Json(req): Json<SyncFlagRequest>,
 ) -> Result<Json<Flagged>, AppError> {
     let flagged = state
         .engine

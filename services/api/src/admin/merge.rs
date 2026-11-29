@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use tankovault_contracts::admin::{
     KeyRebuildView, MergeCandidateView, MergeFullSweepView, MergePolicyView, MergeSweepView,
 };
+use tankovault_contracts::internal::{MergePolicyRequest, MergeSweepRequest};
+use tankovault_contracts::routes::control_plane::{MERGE_POLICY, MERGE_SWEEP, MERGE_SWEEP_ALL};
 use tankovault_domain::{Permission, SeriesId, Tunable};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -19,9 +21,6 @@ use uuid::Uuid;
 /// Page size cap for the review queue; safe because results are score-ordered, so a cap only
 /// trims the low-confidence end.
 const MAX_CANDIDATES: i64 = 200;
-
-/// The control plane's automatic-merge policy route, which both reads and writes go through.
-const MERGE_POLICY: &str = "/internal/merge-policy";
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 pub struct CandidateFilter {
@@ -192,8 +191,10 @@ pub async fn sweep_merge_candidates(
     let Json(report): Json<MergeSweepView> = state
         .control_plane
         .post(
-            "/internal/merge-sweep",
-            &serde_json::json!({ "actor": user.user_id }),
+            MERGE_SWEEP,
+            &MergeSweepRequest {
+                actor: Some(user.user_id),
+            },
         )
         .await?;
     audit(
@@ -245,8 +246,10 @@ pub async fn sweep_all_merge_candidates(
     let Json(view): Json<MergeFullSweepView> = state
         .control_plane
         .post(
-            "/internal/merge-sweep-all",
-            &serde_json::json!({ "actor": user.user_id }),
+            MERGE_SWEEP_ALL,
+            &MergeSweepRequest {
+                actor: Some(user.user_id),
+            },
         )
         .await?;
     audit(
@@ -464,12 +467,12 @@ async fn write_merge_policy(
         .control_plane
         .post(
             MERGE_POLICY,
-            &serde_json::json!({
-                "key": tunable.key(),
-                "value": value,
-                "note": note,
-                "actor": user.user_id,
-            }),
+            &MergePolicyRequest {
+                key: tunable.key().to_owned(),
+                value,
+                note: note.clone(),
+                actor: user.user_id,
+            },
         )
         .await?;
 

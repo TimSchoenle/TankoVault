@@ -18,6 +18,8 @@ use tankovault_contracts::admin::{
     MergeDecisionView, MergeRevertBatchItemView, MergeRevertBatchOutcomeView, MergeRevertBatchView,
     MergeRevertedView, SyncDecisionView, SyncRevertedView,
 };
+use tankovault_contracts::internal;
+use tankovault_contracts::routes::sync as route;
 use tankovault_contracts::sync::Flagged;
 use tankovault_db::repo::matching::RevertReadiness;
 use tankovault_domain::{Permission, SeriesId};
@@ -541,8 +543,11 @@ pub async fn revert_sync_decision(
     let Json(view): Json<SyncRevertedView> = state
         .sync
         .post(
-            &format!("/v1/sync/decisions/{id}/revert"),
-            &serde_json::json!({ "actor": user.user_id, "reason": req.reason.trim() }),
+            &route::revert_decision(id),
+            &internal::SyncRevertRequest {
+                actor: Some(user.user_id),
+                reason: req.reason.trim().to_owned(),
+            },
         )
         .await?;
     audit(
@@ -600,12 +605,12 @@ pub async fn flag_sync_decision(
     let Json(body): Json<Flagged> = state
         .sync
         .post(
-            &format!("/v1/sync/decisions/{id}/flag"),
-            &serde_json::json!({
-                "actor": user.user_id,
-                "reason": req.reason.trim(),
-                "block_match": req.block_match,
-            }),
+            &route::flag_decision(id),
+            &internal::SyncFlagRequest {
+                actor: Some(user.user_id),
+                reason: req.reason.trim().to_owned(),
+                block_match: req.block_match,
+            },
         )
         .await?;
     audit(

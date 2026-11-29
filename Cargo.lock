@@ -6237,6 +6237,7 @@ name = "tankovault-contracts"
 version = "11.3.0"
 dependencies = [
  "proptest",
+ "secrecy",
  "serde",
  "serde_json",
  "tankovault-domain",

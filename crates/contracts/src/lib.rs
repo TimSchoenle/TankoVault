@@ -10,8 +10,11 @@
 
 pub mod admin;
 pub mod catalogue;
+pub mod internal;
 pub mod me;
 pub mod messages;
+pub mod routes;
+mod secret;
 pub mod subjects;
 pub mod sync;
 pub mod watchlist_transfer;

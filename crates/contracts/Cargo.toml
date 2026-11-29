@@ -13,6 +13,7 @@ publish = false
 tankovault-domain = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+secrecy = { workspace = true }
 uuid = { workspace = true }
 time = { workspace = true }
 # The HTTP contracts in `sync` are schema'd so `services/api` can annotate the routes it

@@ -3,8 +3,9 @@
 //! # The hole this closes (`CodeQL` `rust/request-forgery`)
 //!
 //! A sync proxy handler interpolates the provider into the upstream path
-//! (`format!("/v1/sync/{provider}/push")`), which [`crate::upstream::Upstream::url`] then
-//! appends to the peer's base URL. `axum`'s `Path` extractor percent-decodes before the handler
+//! (`tankovault_contracts::routes::sync::push(provider)`), which
+//! [`crate::upstream::Upstream::url`] then appends to the peer's base URL. `axum`'s `Path`
+//! extractor percent-decodes before the handler
 //! sees the value, so a `String` there is an *arbitrary string chosen by the client*, and three
 //! characters in it change which endpoint the API calls:
 //!

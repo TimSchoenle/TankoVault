@@ -75,7 +75,7 @@ impl ExternalProvider for FakeProvider {
     fn authorize_url(&self) -> String {
         "https://fake.invalid/authorize".to_owned()
     }
-    async fn exchange_code(&self, _code: &str) -> anyhow::Result<OAuthTokens> {
+    async fn exchange_code(&self, _code: &SecretString) -> anyhow::Result<OAuthTokens> {
         unreachable!("linking goes through the fixture, not an OAuth exchange")
     }
     async fn refresh(&self, _refresh_token: &SecretString) -> anyhow::Result<OAuthTokens> {

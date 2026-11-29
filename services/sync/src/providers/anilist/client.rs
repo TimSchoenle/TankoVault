@@ -77,13 +77,13 @@ impl AniListClient {
     }
 
     /// Exchanges an authorization `code` for tokens.
-    pub(crate) async fn exchange_code(&self, code: &str) -> anyhow::Result<OAuthTokens> {
+    pub(crate) async fn exchange_code(&self, code: &SecretString) -> anyhow::Result<OAuthTokens> {
         let body = serde_json::json!({
             "grant_type": "authorization_code",
             "client_id": self.client_id,
             "client_secret": self.client_secret.expose_secret(),
             "redirect_uri": self.redirect_uri,
-            "code": code,
+            "code": code.expose_secret(),
         });
         self.token_request(&body).await
     }
@@ -405,7 +405,7 @@ mod tests {
 
         let before = OffsetDateTime::now_utc();
         let tokens = client_for(&server, Duration::from_millis(1))
-            .exchange_code("the-code")
+            .exchange_code(&SecretString::from("the-code"))
             .await
             .expect("the exchange succeeds");
         let after = OffsetDateTime::now_utc();
@@ -488,7 +488,7 @@ mod tests {
             .await;
 
         let err = client_for(&server, Duration::from_millis(1))
-            .exchange_code("stale")
+            .exchange_code(&SecretString::from("stale"))
             .await
             .expect_err("a 400 is an error");
         let message = err.to_string();
@@ -508,7 +508,7 @@ mod tests {
             .await;
 
         let err = client_for(&server, Duration::from_millis(1))
-            .exchange_code("stale")
+            .exchange_code(&SecretString::from("stale"))
             .await
             .expect_err("a 400 is an error");
         let message = err.to_string();

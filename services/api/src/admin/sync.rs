@@ -10,6 +10,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
+use tankovault_contracts::internal::{SyncRunRequest, SyncUserRequest};
+use tankovault_contracts::routes::sync as route;
 use tankovault_contracts::sync::{Ack, PullReport, PushReport, Removed};
 use tankovault_domain::{Permission, SeriesId, UserId, WatchStatus};
 use utoipa::{IntoParams, ToSchema};
@@ -95,8 +97,11 @@ pub async fn admin_sync_pull(
     user.require(Permission::SyncAdminWrite).await?;
     let body = crate::me::sync_proxy(
         &state,
-        &format!("/v1/sync/{}/pull", req.provider),
-        serde_json::json!({ "user_id": req.user_id }),
+        &route::pull(req.provider.as_str()),
+        &SyncRunRequest {
+            user_id: req.user_id,
+            policy: None,
+        },
     )
     .await?;
     audit(
@@ -134,8 +139,11 @@ pub async fn admin_sync_push(
     user.require(Permission::SyncAdminWrite).await?;
     let body = crate::me::sync_proxy(
         &state,
-        &format!("/v1/sync/{}/push", req.provider),
-        serde_json::json!({ "user_id": req.user_id }),
+        &route::push(req.provider.as_str()),
+        &SyncRunRequest {
+            user_id: req.user_id,
+            policy: None,
+        },
     )
     .await?;
     audit(
@@ -173,8 +181,10 @@ pub async fn admin_sync_unlink(
     let Json(removed): Json<Removed> = state
         .sync
         .delete(
-            &format!("/v1/sync/{}/link", req.provider),
-            &serde_json::json!({ "user_id": req.user_id }),
+            &route::link(req.provider.as_str()),
+            &SyncUserRequest {
+                user_id: req.user_id,
+            },
         )
         .await?;
     audit(
@@ -776,7 +786,7 @@ pub async fn start_mapping_reverify(
     let Json(started): Json<tankovault_contracts::sync::MappingReverifyStarted> = state
         .sync
         .post(
-            "/v1/sync/mappings/reverify",
+            route::REVERIFY_MAPPINGS,
             &tankovault_contracts::sync::MappingReverifyRequest {
                 dry_run: req.dry_run,
                 actor: Some(user.user_id),

@@ -1,6 +1,5 @@
 //! Owns provider CRUD, re-solve, per-provider stats, and the dry-run adapter test.
 
-use super::scans::TriggerScan;
 use crate::audit::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::openapi::ADMIN_PROVIDERS_TAG;
@@ -10,6 +9,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
 use serde::Serialize;
+use tankovault_contracts::internal::{AdapterDryRun, AdapterTestRequest, ScanTriggerRequest};
+use tankovault_contracts::routes::{control_plane, worker};
 use tankovault_db::repo::providers::NewProvider;
 use tankovault_domain::{
     AdapterKind, Permission, Politeness, PolitenessInput, PresetDefinition, Provider, ProviderId,
@@ -462,11 +463,11 @@ pub async fn resolve_provider(
     // Confirm the provider exists (and surface a clean 404 otherwise) before queuing work.
     let provider = tankovault_db::repo::providers::get(&state.pool, id).await?;
 
-    let req = TriggerScan {
+    let req = ScanTriggerRequest {
         provider_id: Some(id),
         mode: ScanMode::Fast,
     };
-    let Json(body) = state.control_plane.post("/internal/scans", &req).await?;
+    let Json(body) = state.control_plane.post(control_plane::SCANS, &req).await?;
 
     audit(
         &state,
@@ -570,7 +571,7 @@ pub async fn test_adapter(
     user: AuthUser,
     Path(id): Path<ProviderId>,
     body: Option<Json<TestAdapterRequest>>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<AdapterDryRun>> {
     user.require(Permission::ProvidersTest).await?;
     let req = body.map_or_default(|b| b.0);
     if let Some(path) = &req.path {
@@ -581,9 +582,14 @@ pub async fn test_adapter(
     // would double the TLS stack in the API image. Authorization and the audit record stay
     // here: the worker trusts only the internal token, so this tier still answers "may this
     // operator dry-run this provider?".
-    let Json(sample): Json<serde_json::Value> = state
+    let Json(sample): Json<AdapterDryRun> = state
         .worker
-        .post(&format!("/internal/providers/{id}/test"), &req)
+        .post(
+            &worker::test_adapter(id),
+            &AdapterTestRequest {
+                path: req.path.clone(),
+            },
+        )
         .await?;
 
     audit(

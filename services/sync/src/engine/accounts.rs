@@ -2,6 +2,8 @@
 //! automatic-sync settings including the effective conflict policy.
 
 use std::sync::Arc;
+
+use secrecy::SecretString;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -44,7 +46,12 @@ impl AccountService {
     }
 
     /// Exchanges an OAuth `code` and persists the (encrypted) tokens for `user_id`.
-    pub(crate) async fn link(&self, slug: &str, user_id: UserId, code: &str) -> anyhow::Result<()> {
+    pub(crate) async fn link(
+        &self,
+        slug: &str,
+        user_id: UserId,
+        code: &SecretString,
+    ) -> anyhow::Result<()> {
         let provider = self.registry.get(slug)?;
         let tokens = provider.exchange_code(code).await?;
         self.tokens.store(slug, user_id, &tokens).await?;

@@ -34,7 +34,7 @@ impl ExternalProvider for AniListClient {
         self.authorize_url()
     }
 
-    async fn exchange_code(&self, code: &str) -> anyhow::Result<OAuthTokens> {
+    async fn exchange_code(&self, code: &SecretString) -> anyhow::Result<OAuthTokens> {
         self.exchange_code(code).await
     }
 

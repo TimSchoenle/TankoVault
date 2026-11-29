@@ -6598,8 +6598,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-config"
-version = "0.18.2"
-source = "git+https://github.com/TimSchoenle/terrace-config?tag=v0.18.2#f5055b02d8aae20b82eceb9551b277059c808e39"
+version = "0.19.0"
+source = "git+https://github.com/TimSchoenle/terrace-config?tag=v0.19.0#6d02211e39dcf51be4afce33e8977785e60803ab"
 dependencies = [
  "figment",
  "notify",
@@ -6607,7 +6607,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "terrace-config-macros",
+ "terrace-describe",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -6615,9 +6615,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "terrace-config-macros"
-version = "0.18.2"
-source = "git+https://github.com/TimSchoenle/terrace-config?tag=v0.18.2#f5055b02d8aae20b82eceb9551b277059c808e39"
+name = "terrace-describe"
+version = "1.0.1"
+source = "git+https://github.com/TimSchoenle/terrace-config?tag=terrace-describe-v1.0.1#45a6ab0382d2193649cc9c127af7ffc0e7f410b0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "terrace-describe-macros",
+]
+
+[[package]]
+name = "terrace-describe-macros"
+version = "1.0.1"
+source = "git+https://github.com/TimSchoenle/terrace-config?tag=terrace-describe-v1.0.1#45a6ab0382d2193649cc9c127af7ffc0e7f410b0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6626,13 +6636,13 @@ dependencies = [
 
 [[package]]
 name = "terrace-legal"
-version = "0.3.8"
-source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.3.8#4a9471e1688cb96e5255ec22ed1245ec3be48b2e"
+version = "0.4.0"
+source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.4.0#64dd6962a4368d6335585803a8911f48c294526a"
 dependencies = [
  "base64 0.23.1",
  "serde",
  "sha2 0.11.2",
- "terrace-config",
+ "terrace-describe",
  "terrace-legal-model",
  "thiserror 2.0.21",
  "url",
@@ -6640,8 +6650,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-legal-axum"
-version = "0.3.8"
-source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.3.8#4a9471e1688cb96e5255ec22ed1245ec3be48b2e"
+version = "0.4.0"
+source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.4.0#64dd6962a4368d6335585803a8911f48c294526a"
 dependencies = [
  "axum",
  "http",
@@ -6653,8 +6663,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-legal-model"
-version = "0.3.8"
-source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.3.8#4a9471e1688cb96e5255ec22ed1245ec3be48b2e"
+version = "0.4.0"
+source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.4.0#64dd6962a4368d6335585803a8911f48c294526a"
 dependencies = [
  "serde",
  "thiserror 2.0.21",

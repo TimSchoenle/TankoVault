@@ -512,7 +512,7 @@ by the block naming that crate.
   - sha1 0.10.7
   - sha1 0.11.0
   - sha2 0.10.9
-  - sha2 0.11.1
+  - sha2 0.11.2
   - shlex 1.3.0
   - shlex 2.0.1
   - signal-hook-registry 1.4.8
@@ -7690,7 +7690,7 @@ by the block naming that crate.
   - sha1 0.10.7
   - sha1 0.11.0
   - sha2 0.10.9
-  - sha2 0.11.1
+  - sha2 0.11.2
   - shlex 2.0.1
   - signal-hook 0.3.18
   - signal-hook-registry 1.4.8

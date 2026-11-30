@@ -35,6 +35,9 @@ tankovault-domain = { workspace = true }
 tankovault-auth = { workspace = true }
 secrecy = { workspace = true }
 tankovault-adapters = { workspace = true }
+# `migrate!` embeds the export engine's migrations from `crates/dsr/store-pg`, without linking
+# that crate: see `migrate_dsr`.
+sqlx = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 # The preset reconcile compares `providers.config` against the shipped definition.

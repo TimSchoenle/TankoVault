@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_array(w.added_at, w.series_id) AS \"key!\", pg_column_size(w.*)::int8 AS \"size!\" FROM watchlist_entries w WHERE w.user_id = $1 ORDER BY w.added_at, w.series_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "9341ce2b50f4e9e13de1a6a5fd477fa71e096aaa998ceb449295a6e97956203b"
+}

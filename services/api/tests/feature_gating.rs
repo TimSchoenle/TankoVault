@@ -100,6 +100,99 @@ async fn the_same_route_is_reachable_with_the_feature_on() {
     );
 }
 
+/// Background export jobs ship off, and off closes exactly their routes: the request queue under
+/// the same `/v1/me/privacy` prefix stays open.
+#[tokio::test]
+async fn export_jobs_are_off_by_default_and_leave_the_request_queue_alone() {
+    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let user = app.seed_user("reader", &[], AccountStatus::Active).await;
+    let token = app.bearer(user);
+
+    let (status, body) = app
+        .call("GET", "/v1/me/privacy/exports", Some(&token), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["feature"], "privacy.async_export");
+
+    let (status, _) = app
+        .call("GET", "/v1/me/privacy/requests", Some(&token), None)
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the request queue shares the prefix but not the flag"
+    );
+}
+
+/// With the flag on, a user starts one export job, a second is refused while it is active, and
+/// another account cannot read it: its id answers `404`, the same as an unknown one.
+#[tokio::test]
+async fn an_export_job_is_one_at_a_time_and_owner_scoped() {
+    let app = TestApp::spawn_with(
+        TestConfig::new()
+            .without_rate_limiting()
+            .with_features_enabled(&[Feature::PrivacyAsyncExport]),
+    )
+    .await;
+    let owner = app.seed_user("owner", &[], AccountStatus::Active).await;
+    let token = app.bearer(owner);
+    let grant = app.enrolled_and_elevated(owner).await;
+
+    let (status, job) = app
+        .call_elevated(
+            "POST",
+            "/v1/me/privacy/exports",
+            Some(&token),
+            Some(&grant),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    assert_eq!(job["status"], "queued");
+    let id = job["id"].as_str().expect("job id").to_owned();
+
+    let (status, _) = app
+        .call_elevated(
+            "POST",
+            "/v1/me/privacy/exports",
+            Some(&token),
+            Some(&grant),
+            None,
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "one active export job per account"
+    );
+
+    let (status, list) = app
+        .call("GET", "/v1/me/privacy/exports", Some(&token), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list.as_array().map(Vec::len), Some(1));
+
+    let path = format!("/v1/me/privacy/exports/{id}");
+    let (status, _) = app.call("GET", &path, Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let other = app.seed_user("other", &[], AccountStatus::Active).await;
+    let (status, _) = app.call("GET", &path, Some(&app.bearer(other)), None).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "another account's job is not disclosed"
+    );
+
+    assert!(
+        app.audit
+            .events()
+            .iter()
+            .any(|e| e.action == "account.export.requested"),
+        "starting an export job is audited"
+    );
+}
+
 /// Every prefix the API's route table gates still matches a published route: the anti-rot check
 /// a `crates/service` unit test can't write, since `RouteFeatures` is a table of path strings a
 /// rename can leave stale. Read out of the committed `openapi.json`.

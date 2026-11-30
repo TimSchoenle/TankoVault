@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_array(ip.queued_at, ip.id) AS \"key!\", pg_column_size(ip.*)::int8 AS \"size!\" FROM watchlist_import_pending ip WHERE ip.user_id = $1 ORDER BY ip.queued_at, ip.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "4890113a2a880e1ad0acdb2527ce374d7b8cbb93aaedbcf877bc5e906e14f853"
+}

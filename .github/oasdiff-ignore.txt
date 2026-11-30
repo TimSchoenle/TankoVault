@@ -101,3 +101,14 @@ in api get /v1/me/sync/{provider}/callback added the new required `query` reques
 # route, updated in the same commit to link to sign-in; an old bundle mid-skew reads the empty
 # body as an error and the user signs in anyway.
 in api post /v1/auth/verify-email removed the success response with the status `200`
+
+# The `privacy.async_export` feature flag. All four responses publish the feature registry's closed
+# enum, so a flag cannot be added without this. The only consumer is `web/frontend`, through the
+# generated client, which gained the value in the same commit. Mid-skew, an old bundle or an
+# installed desktop client cannot decode the console's flag list until it is updated. The
+# capabilities response lists enabled features only and the flag ships off, so every older client
+# keeps working there until an operator turns it on.
+in api get /v1/admin/feature-flags added the new `privacy.async_export` enum value to the `items/key` response property for the response status `200`
+in api delete /v1/admin/feature-flags/{key} added the new `privacy.async_export` enum value to the `items/key` response property for the response status `200`
+in api put /v1/admin/feature-flags/{key} added the new `privacy.async_export` enum value to the `items/key` response property for the response status `200`
+in api get /v1/me/capabilities added the new `privacy.async_export` enum value to the `features/items` response property for the response status `200`

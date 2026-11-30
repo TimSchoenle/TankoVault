@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_array(f.series_id) AS \"key!\", pg_column_size(f.*)::int8 AS \"size!\" FROM recommendation_feedback f WHERE f.user_id = $1 ORDER BY f.series_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "a376598ae861d68db38660a6d15ce7521b1f880182be3e1192b5456eb9b0b483"
+}

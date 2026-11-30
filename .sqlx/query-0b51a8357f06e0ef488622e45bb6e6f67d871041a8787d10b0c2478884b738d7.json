@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_array(n.created_at, n.id) AS \"key!\", pg_column_size(n.*)::int8 AS \"size!\" FROM notifications n WHERE n.user_id = $1 ORDER BY n.created_at, n.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "0b51a8357f06e0ef488622e45bb6e6f67d871041a8787d10b0c2478884b738d7"
+}

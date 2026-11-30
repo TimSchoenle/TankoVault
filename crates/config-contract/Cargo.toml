@@ -37,6 +37,7 @@ tankovault-challenge-solver = { workspace = true }
 tankovault-control-plane = { workspace = true }
 tankovault-frontend = { workspace = true }
 tankovault-notifier = { workspace = true }
+tankovault-privacy = { workspace = true }
 tankovault-render = { workspace = true }
 tankovault-sync = { workspace = true }
 tankovault-worker = { workspace = true }

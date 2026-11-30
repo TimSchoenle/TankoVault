@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_object( 'created_at', a.created_at, 'action', a.action, 'outcome', a.outcome, 'target', CASE WHEN a.target = $1::uuid::text THEN a.target ELSE NULL END ) AS \"row!\" FROM audit_log a WHERE a.actor_id = $1::uuid AND ($2::jsonb IS NULL OR (a.created_at, a.id) > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) AND (a.created_at, a.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) ORDER BY a.created_at, a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3a10d5b3288ba62e4c25e3d82c83b3f60fc53d96140bfb1997d0fcdcdf3724fd"
+}

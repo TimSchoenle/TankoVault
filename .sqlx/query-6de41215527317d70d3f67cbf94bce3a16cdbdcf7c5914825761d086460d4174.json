@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_array(a.series_id) AS \"key!\", pg_column_size(a.*)::int8 AS \"size!\" FROM user_series_affinity a WHERE a.user_id = $1 ORDER BY a.series_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "6de41215527317d70d3f67cbf94bce3a16cdbdcf7c5914825761d086460d4174"
+}

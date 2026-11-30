@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(w) AS \"row!\" FROM watchlist_entries w WHERE w.user_id = $1 AND ($2::jsonb IS NULL OR (w.added_at, w.series_id) > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) AND (w.added_at, w.series_id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) ORDER BY w.added_at, w.series_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "95bd6e52740310e296fc79ebf40fce12d57ea87b72691b3a64fc9050e46f34ba"
+}

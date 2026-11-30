@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(rc) - 'code_hash' - 'user_id' AS \"row!\" FROM user_recovery_codes rc WHERE rc.user_id = $1 ORDER BY rc.created_at, rc.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bdd683515b67b3a3b39ec49bc865ec242079a6f3e98f382e29c1739cdfced4eb"
+}

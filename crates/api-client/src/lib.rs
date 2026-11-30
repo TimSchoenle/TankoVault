@@ -1144,6 +1144,109 @@ pub mod types {
             Default::default()
         }
     }
+    #[doc = "A background export job."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct ExportJob {
+        #[doc = "The planning cutoff: the job's partitions are bounded at this moment. Rows are read as\nthey stand when their part is written, so a row changed later can differ from this time."]
+        pub as_of: ::std::string::String,
+        #[doc = "When it was started."]
+        pub created_at: ::std::string::String,
+        #[doc = "Why it failed, `null` unless `status` is `failed`."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub error: ::std::option::Option<::std::string::String>,
+        #[doc = "When it ended, `null` while it runs."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub finished_at: ::std::option::Option<::std::string::String>,
+        #[doc = "The job."]
+        pub id: ::uuid::Uuid,
+        pub progress: ExportJobProgress,
+        pub status: ExportJobStatus,
+    }
+    impl ExportJob {
+        pub fn builder() -> builder::ExportJob {
+            Default::default()
+        }
+    }
+    #[doc = "How far an export job has got."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct ExportJobProgress {
+        #[doc = "Steps finished."]
+        pub done: i64,
+        #[doc = "Steps known so far; grows once the job has planned its work."]
+        pub total: i64,
+    }
+    impl ExportJobProgress {
+        pub fn builder() -> builder::ExportJobProgress {
+            Default::default()
+        }
+    }
+    #[doc = "Where a background export job is."]
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum ExportJobStatus {
+        #[serde(rename = "queued")]
+        Queued,
+        #[serde(rename = "running")]
+        Running,
+        #[serde(rename = "parts_ready")]
+        PartsReady,
+        #[serde(rename = "completed")]
+        Completed,
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "cancelled")]
+        Cancelled,
+    }
+    impl ::std::fmt::Display for ExportJobStatus {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Queued => f.write_str("queued"),
+                Self::Running => f.write_str("running"),
+                Self::PartsReady => f.write_str("parts_ready"),
+                Self::Completed => f.write_str("completed"),
+                Self::Failed => f.write_str("failed"),
+                Self::Cancelled => f.write_str("cancelled"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for ExportJobStatus {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "queued" => Ok(Self::Queued),
+                "running" => Ok(Self::Running),
+                "parts_ready" => Ok(Self::PartsReady),
+                "completed" => Ok(Self::Completed),
+                "failed" => Ok(Self::Failed),
+                "cancelled" => Ok(Self::Cancelled),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for ExportJobStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for ExportJobStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
     #[doc = "`ExtendRequest`"]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct ExtendRequest {
@@ -1268,6 +1371,8 @@ pub mod types {
         PrivacySelfErasure,
         #[serde(rename = "privacy.requests")]
         PrivacyRequests,
+        #[serde(rename = "privacy.async_export")]
+        PrivacyAsyncExport,
         #[serde(rename = "tracking.watchlist")]
         TrackingWatchlist,
         #[serde(rename = "tracking.progress")]
@@ -1346,6 +1451,7 @@ pub mod types {
                 Self::PrivacySelfExport => f.write_str("privacy.self_export"),
                 Self::PrivacySelfErasure => f.write_str("privacy.self_erasure"),
                 Self::PrivacyRequests => f.write_str("privacy.requests"),
+                Self::PrivacyAsyncExport => f.write_str("privacy.async_export"),
                 Self::TrackingWatchlist => f.write_str("tracking.watchlist"),
                 Self::TrackingProgress => f.write_str("tracking.progress"),
                 Self::TrackingFeed => f.write_str("tracking.feed"),
@@ -1398,6 +1504,7 @@ pub mod types {
                 "privacy.self_export" => Ok(Self::PrivacySelfExport),
                 "privacy.self_erasure" => Ok(Self::PrivacySelfErasure),
                 "privacy.requests" => Ok(Self::PrivacyRequests),
+                "privacy.async_export" => Ok(Self::PrivacyAsyncExport),
                 "tracking.watchlist" => Ok(Self::TrackingWatchlist),
                 "tracking.progress" => Ok(Self::TrackingProgress),
                 "tracking.feed" => Ok(Self::TrackingFeed),
@@ -10449,6 +10556,190 @@ pub mod types {
                     series_total: Ok(value.series_total),
                     started_at: Ok(value.started_at),
                     unresolved: Ok(value.unresolved),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
+        pub struct ExportJob {
+            as_of: ::std::result::Result<::std::string::String, ::std::string::String>,
+            created_at: ::std::result::Result<::std::string::String, ::std::string::String>,
+            error: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            finished_at: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            id: ::std::result::Result<::uuid::Uuid, ::std::string::String>,
+            progress: ::std::result::Result<super::ExportJobProgress, ::std::string::String>,
+            status: ::std::result::Result<super::ExportJobStatus, ::std::string::String>,
+        }
+        impl ::std::default::Default for ExportJob {
+            fn default() -> Self {
+                Self {
+                    as_of: Err("no value supplied for as_of".to_string()),
+                    created_at: Err("no value supplied for created_at".to_string()),
+                    error: Ok(Default::default()),
+                    finished_at: Ok(Default::default()),
+                    id: Err("no value supplied for id".to_string()),
+                    progress: Err("no value supplied for progress".to_string()),
+                    status: Err("no value supplied for status".to_string()),
+                }
+            }
+        }
+        impl ExportJob {
+            pub fn as_of<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.as_of = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for as_of: {e}"));
+                self
+            }
+            pub fn created_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.created_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for created_at: {e}"));
+                self
+            }
+            pub fn error<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.error = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for error: {e}"));
+                self
+            }
+            pub fn finished_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.finished_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for finished_at: {e}"));
+                self
+            }
+            pub fn id<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::uuid::Uuid>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.id = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for id: {e}"));
+                self
+            }
+            pub fn progress<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::ExportJobProgress>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.progress = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for progress: {e}"));
+                self
+            }
+            pub fn status<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::ExportJobStatus>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.status = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for status: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<ExportJob> for super::ExportJob {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: ExportJob,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    as_of: value.as_of?,
+                    created_at: value.created_at?,
+                    error: value.error?,
+                    finished_at: value.finished_at?,
+                    id: value.id?,
+                    progress: value.progress?,
+                    status: value.status?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::ExportJob> for ExportJob {
+            fn from(value: super::ExportJob) -> Self {
+                Self {
+                    as_of: Ok(value.as_of),
+                    created_at: Ok(value.created_at),
+                    error: Ok(value.error),
+                    finished_at: Ok(value.finished_at),
+                    id: Ok(value.id),
+                    progress: Ok(value.progress),
+                    status: Ok(value.status),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
+        pub struct ExportJobProgress {
+            done: ::std::result::Result<i64, ::std::string::String>,
+            total: ::std::result::Result<i64, ::std::string::String>,
+        }
+        impl ::std::default::Default for ExportJobProgress {
+            fn default() -> Self {
+                Self {
+                    done: Err("no value supplied for done".to_string()),
+                    total: Err("no value supplied for total".to_string()),
+                }
+            }
+        }
+        impl ExportJobProgress {
+            pub fn done<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<i64>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.done = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for done: {e}"));
+                self
+            }
+            pub fn total<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<i64>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.total = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for total: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<ExportJobProgress> for super::ExportJobProgress {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: ExportJobProgress,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    done: value.done?,
+                    total: value.total?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::ExportJobProgress> for ExportJobProgress {
+            fn from(value: super::ExportJobProgress) -> Self {
+                Self {
+                    done: Ok(value.done),
+                    total: Ok(value.total),
                 }
             }
         }
@@ -27863,6 +28154,10 @@ impl Client {
     pub fn export_subject_data(&self) -> builder::ExportSubjectData<'_> {
         builder::ExportSubjectData::new(self)
     }
+    #[doc = "Start an export job for a request\n\nStarts a background export of the request's subject, for an access (Art. 15) or portability\n(Art. 20) request. The operator receives the job only, never the subject's data: delivery to\nthe subject is not built yet. Same permission and the same refusals as\n[`export_subject_data`]; the job's deadline is the request's Art. 12(3) deadline.\n\nSends a `POST` request to `/v1/admin/privacy/requests/{id}/export-job`\n\nArguments:\n- `id`: Request id\n```ignore\nlet response = client.start_subject_export_job()\n    .id(id)\n    .send()\n    .await;\n```"]
+    pub fn start_subject_export_job(&self) -> builder::StartSubjectExportJob<'_> {
+        builder::StartSubjectExportJob::new(self)
+    }
     #[doc = "Extend a request's deadline\n\nArt. 12(3) allows up to two further months for complex requests. Only moves a deadline\nlater: the subject has been told a date, and a controller shortening its own window after\nthe fact is not an extension.\n\nSends a `POST` request to `/v1/admin/privacy/requests/{id}/extend`\n\nArguments:\n- `id`: Request id\n- `body`\n```ignore\nlet response = client.extend_privacy_request()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
     pub fn extend_privacy_request(&self) -> builder::ExtendPrivacyRequest<'_> {
         builder::ExtendPrivacyRequest::new(self)
@@ -28266,6 +28561,18 @@ impl Client {
     #[doc = "Change the password\n\nChanges the caller's password, behind a step-up.\n\nThis is the authenticated path to a new password: without it the only route is the emailed\nreset link, so a signed-in user who wants to rotate their password needs an out-of-band\nchannel, and a user whose email has been taken over cannot lock the attacker out.\n\nThe proof is a step-up, not the old password. Against the attacker this exists to stop\n(someone holding a stolen session, usually because they phished the password to open it),\nre-typing the password proves nothing. `crate::step_up` carries the argument in full.\n\nEvery session is revoked on success, including the caller's: a password change is exactly\nwhen you want the other device signed out, and leaving the caller's own session alive would\nmean special-casing the one session an attacker is most likely to be holding. Every step-up\ngrant goes with them, for the same reason: an elevation earned before the credential\nchanged must not outlive it.\n\nSends a `POST` request to `/v1/me/password`\n\n```ignore\nlet response = client.change_password()\n    .body(body)\n    .send()\n    .await;\n```"]
     pub fn change_password(&self) -> builder::ChangePassword<'_> {
         builder::ChangePassword::new(self)
+    }
+    #[doc = "List my export jobs\n\nThe authenticated account's export jobs, newest first, with their progress.\n\nSends a `GET` request to `/v1/me/privacy/exports`\n\n```ignore\nlet response = client.list_export_jobs()\n    .send()\n    .await;\n```"]
+    pub fn list_export_jobs(&self) -> builder::ListExportJobs<'_> {
+        builder::ListExportJobs::new(self)
+    }
+    #[doc = "Start an export job\n\nStarts a background export of everything the system holds about the authenticated user. One\nexport job per account runs at a time. This release stops once every part is written and\nverified (`parts_ready`); packaging and download come later.\n\nBehind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.\n\nSends a `POST` request to `/v1/me/privacy/exports`\n\n```ignore\nlet response = client.start_export_job()\n    .send()\n    .await;\n```"]
+    pub fn start_export_job(&self) -> builder::StartExportJob<'_> {
+        builder::StartExportJob::new(self)
+    }
+    #[doc = "Read one of my export jobs\n\nScoped to the caller: another account's job answers `404`, exactly like an unknown id, so the\nid alone discloses nothing.\n\nSends a `GET` request to `/v1/me/privacy/exports/{id}`\n\nArguments:\n- `id`: Export job id\n```ignore\nlet response = client.get_export_job()\n    .id(id)\n    .send()\n    .await;\n```"]
+    pub fn get_export_job(&self) -> builder::GetExportJob<'_> {
+        builder::GetExportJob::new(self)
     }
     #[doc = "List my data-subject requests\n\nThe authenticated account's own requests, newest first, including resolved ones: the\nsubject is entitled to see how their requests were handled, not only which are outstanding.\n\nSends a `GET` request to `/v1/me/privacy/requests`\n\n```ignore\nlet response = client.list_privacy_requests()\n    .send()\n    .await;\n```"]
     pub fn list_privacy_requests(&self) -> builder::ListPrivacyRequests<'_> {
@@ -30745,6 +31052,82 @@ pub mod builder {
             let response = result?;
             match response.status().as_u16() {
                 200u16 => ResponseValue::from_response(response).await,
+                400u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                409u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::start_subject_export_job`]\n\n[`Client::start_subject_export_job`]: super::Client::start_subject_export_job"]
+    #[derive(Debug, Clone)]
+    pub struct StartSubjectExportJob<'a> {
+        client: &'a super::Client,
+        id: Result<::uuid::Uuid, String>,
+    }
+    impl<'a> StartSubjectExportJob<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                id: Err("id was not initialized".to_string()),
+            }
+        }
+        pub fn id<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::uuid::Uuid>,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|_| "conversion to `:: uuid :: Uuid` for id failed".to_string());
+            self
+        }
+        #[doc = "Sends a `POST` request to `/v1/admin/privacy/requests/{id}/export-job`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<types::ExportJob>, Error<types::ProblemDetails>> {
+            let Self { client, id } = self;
+            let id = id.map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/admin/privacy/requests/{}/export-job",
+                client.baseurl,
+                encode_path(&id.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .post(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "start_subject_export_job",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                202u16 => ResponseValue::from_response(response).await,
                 400u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),
@@ -38328,6 +38711,178 @@ pub mod builder {
                     ResponseValue::from_response(response).await?,
                 )),
                 403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::list_export_jobs`]\n\n[`Client::list_export_jobs`]: super::Client::list_export_jobs"]
+    #[derive(Debug, Clone)]
+    pub struct ListExportJobs<'a> {
+        client: &'a super::Client,
+    }
+    impl<'a> ListExportJobs<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self { client: client }
+        }
+        #[doc = "Sends a `GET` request to `/v1/me/privacy/exports`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<::std::vec::Vec<types::ExportJob>>, Error<types::ProblemDetails>>
+        {
+            let Self { client } = self;
+            let url = format!("{}/v1/me/privacy/exports", client.baseurl,);
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .get(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "list_export_jobs",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::start_export_job`]\n\n[`Client::start_export_job`]: super::Client::start_export_job"]
+    #[derive(Debug, Clone)]
+    pub struct StartExportJob<'a> {
+        client: &'a super::Client,
+    }
+    impl<'a> StartExportJob<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self { client: client }
+        }
+        #[doc = "Sends a `POST` request to `/v1/me/privacy/exports`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<types::ExportJob>, Error<types::ProblemDetails>> {
+            let Self { client } = self;
+            let url = format!("{}/v1/me/privacy/exports", client.baseurl,);
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .post(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "start_export_job",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                202u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                409u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::get_export_job`]\n\n[`Client::get_export_job`]: super::Client::get_export_job"]
+    #[derive(Debug, Clone)]
+    pub struct GetExportJob<'a> {
+        client: &'a super::Client,
+        id: Result<::uuid::Uuid, String>,
+    }
+    impl<'a> GetExportJob<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                id: Err("id was not initialized".to_string()),
+            }
+        }
+        pub fn id<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::uuid::Uuid>,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|_| "conversion to `:: uuid :: Uuid` for id failed".to_string());
+            self
+        }
+        #[doc = "Sends a `GET` request to `/v1/me/privacy/exports/{id}`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<types::ExportJob>, Error<types::ProblemDetails>> {
+            let Self { client, id } = self;
+            let id = id.map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/me/privacy/exports/{}",
+                client.baseurl,
+                encode_path(&id.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .get(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "get_export_job",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),
                 _ => Err(Error::UnexpectedResponse(response)),

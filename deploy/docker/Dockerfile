@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Every TankoVault image is built from this one file. Select the target service with `--target`
 # (`runtime` default, `runtime-browser` for render, `frontend` for the SPA server) and
-# `--build-arg BIN=<api|worker|control-plane|notifier|sync|challenge-solver|render|bootstrap>`.
+# `--build-arg BIN=<api|worker|control-plane|notifier|privacy|sync|challenge-solver|render|bootstrap>`.
 
 # `SOURCE_DATE_EPOCH` is deliberately **not** declared here, and it must be a **constant**
 # wherever it is set. The Dockerfile frontend consumes it as a built-in build arg, so its value is
@@ -98,14 +98,14 @@ COPY . .
 # fails here, not in a broken image. Built is not the same as published: `xtask` is here because
 # the compose stack builds an image of it for `migrate`/`seed`, but the deploy blacklist
 # (`[workspace.metadata.deploy.exclude]`, root `Cargo.toml`) keeps it out of every registry.
-ARG SERVICE_BINS="api bootstrap challenge-solver config-contract control-plane frontend notifier render sync worker xtask"
+ARG SERVICE_BINS="api bootstrap challenge-solver config-contract control-plane frontend notifier privacy render sync worker xtask"
 # `from=cook,source=/app/target` seeds the mount so a cold cache (CI's is always cold) starts from
 # `cook`'s output instead of rebuilding every dependency. `sharing=locked` lets concurrent builds
 # queue on cargo's target-dir lock instead of racing it.
 # `${flags}` is unquoted so word splitting turns it into separate --bin args.
 #
 # With the seed this stage compiles only the workspace crates and no dependency. Its remaining
-# time is thin-LTO codegen and the link of eleven binaries, which `[profile.release]` in the root
+# time is thin-LTO codegen and the link of twelve binaries, which `[profile.release]` in the root
 # `Cargo.toml` decides, not this file.
 RUN --mount=type=cache,id=tankovault-backend-cargo,target=/cargo,sharing=shared \
     --mount=type=cache,id=tankovault-backend-target,target=/app/target,sharing=locked,from=cook,source=/app/target \
@@ -198,6 +198,8 @@ RUN set -eu; \
     cp /usr/lib/libgcc_s.so.1 /sysroot-nocxx/usr/lib/libgcc_s.so.1; \
     cp /usr/lib/libgcc_s.so.1 /sysroot-browser/usr/lib/musl/libgcc_s.so.1; \
     echo /usr/lib/musl > "/sysroot-browser/etc/ld-musl-${arch}.path"
+# An empty directory, copied below as `privacy`'s blob root: `scratch` has no `mkdir`.
+RUN mkdir -p /empty-dir
 
 # The configuration contract each published image carries: every `TANKOVAULT_*` key the binary
 # inside it actually reads, and the JSON Schema a chart validates its rendered `config.toml`
@@ -521,6 +523,9 @@ COPY --from=contract-builder /contract/${BIN}.json /config/contract.json
 # See the `runtime-browser` stage: the licence terms ship with the image, not just the repo.
 COPY --from=builder /app/LICENSE /LICENSE
 COPY --from=builder /app/THIRD-PARTY-NOTICES /THIRD-PARTY-NOTICES
+# `privacy`'s default blob root, owned by the runtime user: a named volume mounted here is seeded
+# with this ownership, where an absent path would leave it root-owned and unwritable.
+COPY --from=builder --chown=1001:1001 /empty-dir /var/lib/tankovault/privacy
 # Numeric nonroot UID (scratch has no /etc/passwd).
 # The contract labels; see the `runtime-browser` stage for what holds them honest.
 # terrace-config:labels:begin

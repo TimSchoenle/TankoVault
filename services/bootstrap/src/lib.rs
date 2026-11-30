@@ -11,13 +11,32 @@ use secrecy::{SecretSlice, SecretString};
 use tankovault_db::PgPool;
 use tankovault_domain::{AdapterKind, PresetLink, ProviderId};
 
-/// Applies every pending migration.
+/// Applies every pending migration: the application's, then the export engine's `dsr` schema.
 ///
 /// # Errors
-/// Returns an error when the migration itself fails, including a checksum mismatch against an
+/// Returns an error when either migration fails, including a checksum mismatch against an
 /// already-applied one.
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     tankovault_db::migrate(pool).await?;
+    migrate_dsr(pool).await?;
+    Ok(())
+}
+
+/// Schema the export engine's tables and migration history live in.
+const DSR_SCHEMA: &str = "dsr";
+/// The engine's own history table, apart from the application's `public._sqlx_migrations`.
+const DSR_HISTORY: &str = "dsr._sqlx_migrations";
+
+/// Applies `dsr-store-pg`'s migrations, embedded from its directory.
+///
+/// Not `dsr_store_pg::migrate`: `xtask` links this crate, and must not compile that crate's
+/// checked queries (see `migrate_dsr_schema` there). The schema and history table must stay equal
+/// to `dsr_store_pg::migrate`'s, or the two would apply the same migrations twice.
+async fn migrate_dsr(pool: &PgPool) -> anyhow::Result<()> {
+    let mut migrator = sqlx::migrate!("../../crates/dsr/store-pg/migrations");
+    migrator.create_schema(DSR_SCHEMA);
+    migrator.dangerous_set_table_name(DSR_HISTORY);
+    migrator.run(pool).await?;
     Ok(())
 }
 

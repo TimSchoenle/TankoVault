@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_array(p.series_id) AS \"key!\", pg_column_size(p.*)::int8 AS \"size!\" FROM read_progress p WHERE p.user_id = $1 ORDER BY p.series_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "5b60ddeee4665dcb298f5adcaffd314a3324f95b8dcb2b4dd0855ae3dc57c7da"
+}

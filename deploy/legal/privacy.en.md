@@ -1,18 +1,102 @@
 > **This is a sample, not legal text.** It exists so a fresh instance boots with a working
 > `[legal]` section and a rendering `/legal/privacy` page. Replace every word of it with a policy
-> written for your deployment, by you or by counsel, before anyone else uses this instance.
+> written for your deployment, by you or by counsel, before anyone else uses this instance. The
+> legal bases below are a starting point for that review, not a conclusion.
 
 # Data Policy
 
 ## What this instance stores about you
 
-- **Account** — the email address and display name you registered with, and a hash of your
-  password. The password itself is never stored.
-- **Library** — the series you track, their status, and how far you have read.
-- **Sessions** — the devices currently signed in, so you can revoke them.
-- **Audit trail** — privileged and privacy-relevant actions. Whether your IP address and browser
-  are recorded here is an operator setting; _state what this instance does._
-- **Taste profile** — see below.
+Each area below says why it is kept, on what legal basis (GDPR Art. 6(1)), how long, and who else
+receives it. Every area marked _exported_ is included in your data export under the name in
+brackets.
+
+### Account
+
+- **What:** the email address and display name you registered with, and a hash of your password.
+  The password itself is never stored. _Exported (`profile`), without the password hash._
+- **Why:** to let you sign in and to contact you about your account.
+- **Legal basis:** performance of a contract, Art. 6(1)(b).
+- **Kept:** until you delete your account.
+- **Recipients:** none.
+
+### Sign-in security
+
+- **What:** your signed-in sessions, so you can revoke them; passkeys you registered; whether
+  two-factor sign-in is on; and your recovery codes. Their secret parts (session tokens, passkey
+  keys, the two-factor seed, the codes themselves) are never exported; the export shows only
+  when each was created and used. _Exported (`sessions`, `webauthn_credentials`, `two_factor`,
+  `recovery_codes`)._
+- **Why:** to keep your account secure and let you manage how you sign in.
+- **Legal basis:** performance of a contract, Art. 6(1)(b), and the security of processing,
+  Art. 32.
+- **Kept:** until you revoke the session or credential, or delete your account.
+- **Recipients:** none.
+
+Short-lived sign-in state (password-reset and email-verification links, sign-in challenges,
+step-up confirmations, rate-limit counters) expires within minutes to hours. It is credential
+material while it is live, so it is not exported.
+
+### Library
+
+- **What:** the series you track, their status, how far you have read, imports still waiting to
+  be matched, your preferred sources, and the early-access sources you opted into. _Exported
+  (`watchlist`, `read_progress`, `watchlist_import_pending`, `source_preferences`,
+  `early_access_sources`)._
+- **Why:** this is the service: tracking what you read.
+- **Legal basis:** performance of a contract, Art. 6(1)(b).
+- **Kept:** until you remove an entry or delete your account. A pending import is removed once it
+  is matched.
+- **Recipients:** none, unless you link an external tracker (below).
+
+### Notifications
+
+- **What:** the notices this instance has sent you, such as new chapters. _Exported
+  (`notifications`)._
+- **Why:** to tell you about changes to series you track.
+- **Legal basis:** performance of a contract, Art. 6(1)(b).
+- **Kept:** until you delete your account.
+- **Recipients:** none.
+
+### Linked trackers
+
+- **What:** the external accounts you linked (such as AniList), the entries read from them, your
+  per-series sync settings, conflicts between the two sides and how they were resolved, and the
+  history of what was synced. Access tokens are never exported. _Exported (`linked_accounts`,
+  `sync_remote_entries`, `sync_overrides`, `sync_conflicts`, `sync_history`, `sync_decisions`)._
+- **Why:** to keep your reading progress in step with the trackers you chose to link.
+- **Legal basis:** performance of a contract at your request, Art. 6(1)(b).
+- **Kept:** until you unlink the account or delete your account.
+- **Recipients:** the linked tracker receives your reading progress.
+
+### Permissions
+
+- **What:** any extra permissions an operator granted your account. _Exported (`permissions`)._
+- **Why:** to decide what your account may do.
+- **Legal basis:** legitimate interest in running the instance securely, Art. 6(1)(f).
+- **Kept:** until revoked or until you delete your account.
+- **Recipients:** none.
+
+### Audit trail
+
+- **What:** privileged and privacy-relevant actions you took: when, what, and whether it
+  succeeded. Whether your IP address and browser are recorded here is an operator setting;
+  _state what this instance does._ Entries that name another person are exported without that
+  name. _Exported (`audit_entries`)._
+- **Why:** to detect misuse and to account for privileged actions.
+- **Legal basis:** legitimate interest in security and accountability, Art. 6(1)(f).
+- **Kept:** for the operator's configured retention window; _state it here._ Deleting your
+  account does not delete these entries early; they stop naming you.
+- **Recipients:** none.
+
+### Privacy requests
+
+- **What:** the export and erasure requests you or an operator filed for you, and their outcome.
+  _Exported (`privacy_requests`)._
+- **Why:** to answer your request and to show that it was answered.
+- **Legal basis:** legal obligation, Art. 6(1)(c), with Art. 12 and Art. 5(2).
+- **Kept:** after you delete your account, with the reference to you removed.
+- **Recipients:** none.
 
 ## Recommendations, and the profile behind them
 
@@ -22,14 +106,20 @@ strongly. It is derived from what you track, how far you have read, when you las
 anything you have dismissed — nothing else. It is not shared, not sold, and not used to make any
 decision about you other than which series to put on a shelf.
 
+- **Legal basis:** performance of a contract, Art. 6(1)(b): recommendations are part of the
+  service.
+- **Kept:** until you delete your account.
+- **Recipients:** none.
+
 The profile is automated and it is a profile in the sense of the GDPR, so:
 
 - **You can see it.** `Account → Taste profile` shows exactly what the system believes about you,
   in the same terms it uses internally.
 - **You can correct it** by changing your library, or by dismissing a recommendation. Both take
   effect on your next visit.
-- **You can export it.** It is included in your data export, alongside the per-series scores it
-  was computed from.
+- **You can export it.** It is included in your data export (`recommendation_profile`,
+  `recommendation_affinity`, `recommendation_feedback`, `recommendation_shelf`), alongside the
+  per-series scores it was computed from.
 - **It disappears with your account**, and it can be rebuilt from your library at any time — it
   holds nothing your library does not already say.
 
@@ -58,5 +148,6 @@ from Account → Privacy & data. _Name the contact address for requests here._
 
 ## Retention
 
-Deleting your account removes it and your library. Audit records are kept for the operator's
-configured retention window; _state it here._
+Deleting your account removes it and everything listed above, except the audit trail and the
+record of your privacy requests, which are kept without naming you. Audit records are kept for
+the operator's configured retention window; _state it here._

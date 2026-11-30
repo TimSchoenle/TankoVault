@@ -95,3 +95,59 @@ pub struct PrivacyRequestView {
     /// reasons for a refusal, so a rejected request without this is incomplete.
     pub resolution_note: Option<String>,
 }
+
+/// Where a background export job is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = ExportJobStatus)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportJobStatus {
+    /// Waiting for a worker.
+    Queued,
+    /// Reading data.
+    Running,
+    /// Every part is written and verified; packaging them into a download is not available yet.
+    PartsReady,
+    /// Packaged and ready.
+    Completed,
+    /// Stopped by an error; `error` says why.
+    Failed,
+    /// Stopped before it finished.
+    Cancelled,
+}
+
+/// How far an export job has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = ExportJobProgress)]
+pub struct ExportJobProgress {
+    /// Steps finished.
+    pub done: u64,
+    /// Steps known so far; grows once the job has planned its work.
+    pub total: u64,
+}
+
+/// A background export job.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = ExportJob)]
+pub struct ExportJobView {
+    /// The job.
+    pub id: Uuid,
+    /// Where it is.
+    pub status: ExportJobStatus,
+    /// How far it has got.
+    pub progress: ExportJobProgress,
+    /// The planning cutoff: the job's partitions are bounded at this moment. Rows are read as
+    /// they stand when their part is written, so a row changed later can differ from this time.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String)]
+    pub as_of: OffsetDateTime,
+    /// When it was started.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String)]
+    pub created_at: OffsetDateTime,
+    /// When it ended, `null` while it runs.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>)]
+    pub finished_at: Option<OffsetDateTime>,
+    /// Why it failed, `null` unless `status` is `failed`.
+    pub error: Option<String>,
+}

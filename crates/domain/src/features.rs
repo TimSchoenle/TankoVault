@@ -91,6 +91,12 @@ pub enum Feature {
     /// The data-subject request workflow: users file requests, operators fulfil them.
     #[serde(rename = "privacy.requests")]
     PrivacyRequests,
+    /// Background export jobs that users and operators start, run by the `privacy` service.
+    ///
+    /// Ships off: the jobs need the `privacy` service deployed, and in this release they stop
+    /// at verified parts, with packaging and delivery still to come.
+    #[serde(rename = "privacy.async_export")]
+    PrivacyAsyncExport,
 
     /// The watchlist.
     #[serde(rename = "tracking.watchlist")]
@@ -212,6 +218,7 @@ impl Feature {
             Self::PrivacySelfExport,
             Self::PrivacySelfErasure,
             Self::PrivacyRequests,
+            Self::PrivacyAsyncExport,
             Self::TrackingWatchlist,
             Self::TrackingProgress,
             Self::TrackingFeed,
@@ -265,6 +272,7 @@ impl Feature {
             Self::PrivacySelfExport => "privacy.self_export",
             Self::PrivacySelfErasure => "privacy.self_erasure",
             Self::PrivacyRequests => "privacy.requests",
+            Self::PrivacyAsyncExport => "privacy.async_export",
             Self::TrackingWatchlist => "tracking.watchlist",
             Self::TrackingProgress => "tracking.progress",
             Self::TrackingFeed => "tracking.feed",
@@ -324,6 +332,9 @@ impl Feature {
                 // visitor, the installer who has not registered yet, with a sign-in wall over an
                 // empty user table. Whether an instance is public is the operator's decision.
                 | Self::AccountsRequired
+                // Ships off until a deployment runs the `privacy` service: on without it,
+                // export jobs would queue and never start.
+                | Self::PrivacyAsyncExport
         )
     }
 
@@ -355,9 +366,10 @@ impl Feature {
             | Self::AccountsPasskeys
             | Self::AccountsMfa
             | Self::AccountsMfaRequired => FeatureGroup::Accounts,
-            Self::PrivacySelfExport | Self::PrivacySelfErasure | Self::PrivacyRequests => {
-                FeatureGroup::Privacy
-            }
+            Self::PrivacySelfExport
+            | Self::PrivacySelfErasure
+            | Self::PrivacyRequests
+            | Self::PrivacyAsyncExport => FeatureGroup::Privacy,
             Self::TrackingWatchlist
             | Self::TrackingProgress
             | Self::TrackingFeed
@@ -410,6 +422,7 @@ impl Feature {
             Self::PrivacySelfExport => "Self-service data export",
             Self::PrivacySelfErasure => "Self-service account deletion",
             Self::PrivacyRequests => "Data-subject requests",
+            Self::PrivacyAsyncExport => "Background export jobs",
             Self::TrackingWatchlist => "Watchlist",
             Self::TrackingProgress => "Reading progress",
             Self::TrackingFeed => "Reading feed",
@@ -516,6 +529,11 @@ impl Feature {
             Self::PrivacyRequests => {
                 "Off: the data-subject request queue closes. Only turn this off if requests \
                  are handled entirely outside this system."
+            }
+            Self::PrivacyAsyncExport => {
+                "Off (the default): no export job can be started, by a user or an operator. \
+                 Jobs already queued still run if the privacy service is deployed. The \
+                 immediate download and the operator export are unaffected."
             }
             Self::TrackingWatchlist => "Off: watchlist reads and writes are rejected.",
             Self::TrackingProgress => {
@@ -686,7 +704,7 @@ mod tests {
 
     #[test]
     fn all_lists_every_variant() {
-        assert_eq!(Feature::all().len(), 45);
+        assert_eq!(Feature::all().len(), 46);
     }
 
     #[test]
@@ -708,7 +726,7 @@ mod tests {
     /// The exact set that ships off, so adding a feature cannot quietly join it.
     ///
     /// A fresh install is supposed to arrive working; every entry here is a deliberate
-    /// exception with a reason in [`Feature::default_enabled`], and a sixth one appearing
+    /// exception with a reason in [`Feature::default_enabled`], and a seventh one appearing
     /// without that reason being written down is the failure this pins.
     #[test]
     fn only_third_party_egress_the_adult_gate_and_the_two_requirements_ship_off() {
@@ -720,6 +738,7 @@ mod tests {
                     | Feature::CatalogueAdultContent
                     | Feature::AccountsMfaRequired
                     | Feature::AccountsRequired
+                    | Feature::PrivacyAsyncExport
             );
             assert_eq!(!f.default_enabled(), expected_off, "{f} default");
         }

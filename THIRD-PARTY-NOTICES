@@ -32,7 +32,7 @@ Two sections follow, one per dependency graph — see `about.toml` and
 Part 1 of 2 — backend services
 ================================================================================
 
-Ships as: the eight service binaries (api, bootstrap, worker, control-plane, notifier, sync, challenge-solver, render) and the frontend image's static file server.
+Ships as: the nine service binaries (api, bootstrap, worker, control-plane, notifier, privacy, sync, challenge-solver, render) and the frontend image's static file server.
 
 Licences in this section, by number of crates:
 

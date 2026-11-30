@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(s) AS \"row!\" FROM sync_remote_entries s WHERE s.user_id = $1 AND ($2::jsonb IS NULL OR (s.provider, s.external_id) > ($2::jsonb->>0, $2::jsonb->>1)) AND (s.provider, s.external_id) <= ($3::jsonb->>0, $3::jsonb->>1) ORDER BY s.provider, s.external_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "28f741578b4d9dcc5ebb9ed17d78e12c9d23e7af02f71a479f3b0528aeed9710"
+}

@@ -215,6 +215,10 @@ impl TestApp {
 
         let state = AppState {
             pool: db.pool.clone(),
+            export_jobs: tankovault_api::ExportJobs::new(
+                db.pool.clone(),
+                &tankovault_config::PrivacyJobsConfig::default(),
+            ),
             jwt_secret: Arc::new(test_jwt_secret()),
             // Empty: the harness hashes un-peppered, matching a deployment that configured
             // no pepper. `SecretSlice::default()` is an empty slice, not a missing one.

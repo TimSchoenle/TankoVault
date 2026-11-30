@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(k) - 'credential' - 'credential_id' - 'user_id' AS \"row!\" FROM user_webauthn_credentials k WHERE k.user_id = $1 ORDER BY k.created_at, k.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cfe65afdd832003c5dc68d8c63d7ba5822ccec0cbe109f899f2462176edef77f"
+}

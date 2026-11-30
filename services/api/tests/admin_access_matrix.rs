@@ -10,7 +10,15 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use tankovault_api_test_support::{TestApp, TestConfig};
-use tankovault_domain::{AccountStatus, Permission};
+use tankovault_domain::{AccountStatus, Feature, Permission};
+
+/// The harness defaults, with the features that ship off but publish admin routes switched on: a
+/// switched-off route answers `404` before authentication, which would mask every leg here.
+fn matrix_config() -> TestConfig {
+    TestConfig::new()
+        .without_rate_limiting()
+        .with_features_enabled(&[Feature::PrivacyAsyncExport])
+}
 
 /// A syntactically valid UUID that names nothing, so the leg-3 outcome is a clean `404`, not a
 /// mutation of seeded state.
@@ -348,6 +356,14 @@ fn admin_gates() -> Vec<Gate> {
             template: "/v1/admin/privacy/requests/{id}/export",
             path: "/v1/admin/privacy/requests/00000000-0000-7000-8000-00000000000a/export",
             // Deliberately a separate capability from `privacy.write`; leg 2 fails if it collapses.
+            required: &[Permission::PrivacyExport],
+            body: empty,
+        },
+        Gate {
+            method: "POST",
+            template: "/v1/admin/privacy/requests/{id}/export-job",
+            path: "/v1/admin/privacy/requests/00000000-0000-7000-8000-00000000000a/export-job",
+            // The same disclosure authority as the synchronous export above.
             required: &[Permission::PrivacyExport],
             body: empty,
         },
@@ -866,7 +882,7 @@ async fn response_of(
 
 #[tokio::test]
 async fn no_admin_endpoint_answers_without_a_session() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
 
     for gate in admin_gates() {
         let status = status_of(&app, gate.method, gate.path, None, (gate.body)()).await;
@@ -882,7 +898,7 @@ async fn no_admin_endpoint_answers_without_a_session() {
 
 #[tokio::test]
 async fn every_admin_endpoint_refuses_a_caller_missing_exactly_its_own_capability() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let mut callers = Callers::new(&app);
 
     for gate in admin_gates() {
@@ -928,7 +944,7 @@ async fn every_admin_endpoint_refuses_a_caller_missing_exactly_its_own_capabilit
 
 #[tokio::test]
 async fn every_admin_endpoint_admits_a_caller_holding_exactly_its_capability() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let mut callers = Callers::new(&app);
 
     for gate in admin_gates() {
@@ -962,7 +978,7 @@ async fn every_admin_endpoint_admits_a_caller_holding_exactly_its_capability() {
 /// not prompting at all.
 #[tokio::test]
 async fn every_administrative_write_demands_a_confirmed_identity() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let mut callers = Callers::new(&app);
 
     for gate in admin_gates() {
@@ -1034,7 +1050,7 @@ fn covered_elsewhere() -> Vec<(&'static str, &'static str)> {
 /// authorization then refused: a redeemed ticket proves a session existed, never authority.
 #[tokio::test]
 async fn the_console_stream_refuses_a_session_that_holds_none_of_its_permissions() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let user = app
         .seed_user(
             "streamdenied",
@@ -1079,7 +1095,7 @@ async fn the_console_stream_refuses_a_session_that_holds_none_of_its_permissions
 /// A ticket minted for an operator who may read scan runs opens the stream.
 #[tokio::test]
 async fn the_console_stream_opens_for_a_permitted_operator() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let user = app
         .seed_user("streamok", &[Permission::ScansRead], AccountStatus::Active)
         .await;
@@ -1102,7 +1118,7 @@ async fn the_console_stream_opens_for_a_permitted_operator() {
 /// other admin route refuses them.
 #[tokio::test]
 async fn the_console_stream_refuses_an_operator_without_a_second_factor() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let user = app
         .seed_user(
             "streamnomfa",

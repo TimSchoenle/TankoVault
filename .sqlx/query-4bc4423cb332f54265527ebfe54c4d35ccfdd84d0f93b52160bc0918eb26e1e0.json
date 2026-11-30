@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(d) - 'user_id' - 'reverted_by' - 'flagged_by' AS \"row!\" FROM sync_decisions d WHERE d.user_id = $1 AND ($2::jsonb IS NULL OR (d.decided_at, d.id) > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) AND (d.decided_at, d.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) ORDER BY d.decided_at, d.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4bc4423cb332f54265527ebfe54c4d35ccfdd84d0f93b52160bc0918eb26e1e0"
+}

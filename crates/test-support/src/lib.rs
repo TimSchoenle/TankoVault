@@ -472,6 +472,9 @@ impl TestDb {
         tankovault_db::migrate(&pool)
             .await
             .expect("run migrations against the test database");
+        dsr_store_pg::migrate(&pool)
+            .await
+            .expect("run the dsr migrations against the test database");
 
         Self { pool }
     }

@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(h) AS \"row!\" FROM sync_history h WHERE h.user_id = $1 AND ($2::jsonb IS NULL OR (h.created_at, h.id) > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) AND (h.created_at, h.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) ORDER BY h.created_at, h.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "177e2fe4ac0202cf05e639188c31ea33af5df9094be816f5def46855fb4e114e"
+}

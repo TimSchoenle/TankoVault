@@ -2971,6 +2971,35 @@
         "required": false,
         "secret": false,
         "reserved": false
+      },
+      {
+        "path": "privacy.max_attempts",
+        "env": "TANKOVAULT_PRIVACY__MAX_ATTEMPTS",
+        "env_file": "TANKOVAULT_PRIVACY__MAX_ATTEMPTS_FILE",
+        "secrets_file": "privacy__max_attempts",
+        "docs": "Attempts each task of a job gets before the job fails.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "5",
+        "default_value": 5,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
       }
     ]
   },
@@ -3467,6 +3496,19 @@
             "description": "The connection URL, such as `nats://nats:4222` or `nats://user:pass@host`.",
             "type": "string",
             "writeOnly": true
+          }
+        },
+        "type": "object"
+      },
+      "privacy": {
+        "additionalProperties": false,
+        "properties": {
+          "max_attempts": {
+            "default": 5,
+            "description": "Attempts each task of a job gets before the job fails.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "type": "object"

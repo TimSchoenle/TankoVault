@@ -20,6 +20,8 @@ use tankovault_service::{AuditEvent, AuditSink, FeatureGate, TunableSet};
 pub struct AppState {
     /// The catalogue. Cloning it clones a handle, not the pool.
     pub pool: PgPool,
+    /// Where background export jobs are created and read.
+    pub export_jobs: crate::export_jobs::ExportJobs,
     /// HS256 signing key for access tokens.
     ///
     /// `Arc<SecretSlice<u8>>`: axum clones state per request, and `SecretSlice`'s `Clone`

@@ -91,7 +91,7 @@ than one that surfaces during a deploy.
 
 | Key | Services | Failure mode if unset |
 |---|---|---|
-| `TANKOVAULT_DATABASE__URL` | api, control-plane, worker, notifier, sync, bootstrap | Boot fails: figment reports a missing field. Note the error names `database.url`, not the environment spelling. |
+| `TANKOVAULT_DATABASE__URL` | api, control-plane, worker, notifier, sync, privacy, bootstrap | Boot fails: figment reports a missing field. Note the error names `database.url`, not the environment spelling. |
 | `TANKOVAULT_TELEMETRY__SERVICE_NAME` | all | Boot fails. The compose file sets it per service. |
 | `TANKOVAULT_NATS__URL` | control-plane, worker, notifier | Boot fails. **Optional for `api`**, where its absence only degrades `/v1/me/stream`. |
 | `TANKOVAULT_AUTH__JWT_SECRET` | api | Boot fails. Minimum 32 characters; a known placeholder is refused **in every profile**, not just production, because the previous default is published in this repository and every session signed with it is forgeable. |
@@ -133,7 +133,7 @@ a service only if that service names it: the *Services* column is the authoritat
 
 | Key | Default | Services | Notes |
 |---|---|---|---|
-| `TANKOVAULT_DATABASE__URL` | *(required)* | api, control-plane, worker, notifier, sync | `postgres://user:pass@host:5432/tankovault` |
+| `TANKOVAULT_DATABASE__URL` | *(required)* | api, control-plane, worker, notifier, sync, privacy | `postgres://user:pass@host:5432/tankovault` |
 | `TANKOVAULT_DATABASE__MAX_CONNECTIONS` | `16` | as above | Per **replica**. Two workers at 16 is 32 connections against Postgres's default 100. |
 | `TANKOVAULT_DATABASE__ACQUIRE_TIMEOUT_SECS` | `10` | as above | How long a request waits for a pooled connection before failing. |
 
@@ -194,7 +194,7 @@ party, and a trace id is not something to hand one.
 | `TANKOVAULT_TELEMETRY__SENTRY__ENABLED` | `false` | all but `bootstrap` | A real off switch: no client, no panic hook, no layer, no egress. |
 | `TANKOVAULT_TELEMETRY__SENTRY__DSN` | *(required when enabled)* | as above | `https://<key>@<host>/<project>`. A **credential**: mount it as a secret, not a `ConfigMap` value. Malformed fails the boot without echoing the value. |
 | `TANKOVAULT_TELEMETRY__SENTRY__ENVIRONMENT` | `production` under `TANKOVAULT_PROFILE=production`, else `development` | as above | |
-| `TANKOVAULT_TELEMETRY__SENTRY__RELEASE` | `tankovault@<workspace version>` | as above | One release for the whole tier, because the nine images are cut from one version and deployed together. |
+| `TANKOVAULT_TELEMETRY__SENTRY__RELEASE` | `tankovault@<workspace version>` | as above | One release for the whole tier, because the ten images are cut from one version and deployed together. |
 | `TANKOVAULT_TELEMETRY__SENTRY__SERVER_NAME` | *(unset)* | as above | Unset reports no hostname. |
 | `TANKOVAULT_TELEMETRY__SENTRY__SAMPLE_RATE` | `1.0` | as above | Fraction of **issues** sent. A blunt cap: it drops whole issues, not repetitions of one. Outside `0.0`-`1.0` fails the boot. |
 | `TANKOVAULT_TELEMETRY__SENTRY__TRACES_SAMPLE_RATE` | `0.0` | as above | Fraction of the traces this service **starts** that are recorded. `0.0` starts none of its own but still **continues** a trace it is handed, so a service left at `0.0` does not cut the tier-wide trace in half. Set it uniformly across services (`0.05`-`0.2` is a normal production figure): the service that starts a trace is the one whose rate decides whether it exists. |
@@ -666,6 +666,7 @@ that can disagree.
 | `TANKOVAULT_STATEMENT_TIMEOUTS__ADMIN_SECS` | `15` | The same ceiling for `/v1/admin` routes and the API's background sweeps (audit retention, credential cleanup), which run on a pool of their own because the ceiling is fixed per connection. `0` removes it. |
 | `TANKOVAULT_STATEMENT_TIMEOUTS__ADMIN_MAX_CONNECTIONS` | `4` | Size of that admin pool, **on top of** `DATABASE__MAX_CONNECTIONS`. Count it when sizing Postgres's `max_connections`: an API replica holds up to both. A slow console aggregate queues behind other console requests here, never behind a reader's. |
 | `TANKOVAULT_WORKER_URL` | `http://worker:8085` | The worker's ops listener, which also serves the internally-authenticated adapter dry-run behind `POST /v1/admin/providers/{id}/test`. The API does not reach the challenge solver: running the dry-run in-process would make the API binary link the whole `wreq`/BoringSSL crawl stack. Only the **worker** talks to the challenge solver. |
+| `TANKOVAULT_PRIVACY__MAX_ATTEMPTS` | `5` | Attempts each task of a background export job gets before the job fails. Read when the job is created, so a change applies to new jobs only. |
 | `TANKOVAULT_AUTH__JWT_SECRET` | *(required, ≥32 chars)* | |
 | `TANKOVAULT_AUTH__PASSWORD_PEPPER` | `""` | Optional server-side secret mixed into every argon2id hash, so a database leak alone cannot be brute-forced offline. **Once set it must never change** or every existing password stops verifying, and it must be given to both `api` and the `seed` step with the same value. |
 | `TANKOVAULT_AUTH__ACCESS_TTL_MINUTES` | `15` | |
@@ -727,6 +728,24 @@ that can disagree.
 | `TANKOVAULT_CHANNELS__DISCORD_WEBHOOK_URL` | *(unset)* | Also gated by the `notifications.discord` feature flag, which ships **off**. |
 | `TANKOVAULT_CHANNELS__WEBHOOK_URL` | *(unset)* | Also gated by `notifications.webhook`, which ships **off**. |
 | `TANKOVAULT_CHANNELS__TIMEOUT_SECS` | `10` | |
+
+### `privacy`
+
+Runs the background personal-data export jobs the API creates behind `privacy.async_export`.
+Connects to Postgres only, with the shared database URL; it runs no migrations.
+
+| Key | Default | Notes |
+|---|---|---|
+| `TANKOVAULT_BIND_ADDR` | `0.0.0.0:8086` | Ops listener only. |
+| `TANKOVAULT_PRIVACY__CLASSES` | `["privacy.control", "privacy.light", "privacy.heavy"]` | JSON array of the task classes this replica claims. Split them to run large partitions on separate replicas; every class must be claimed by some replica or its tasks never run. |
+| `TANKOVAULT_PRIVACY__CONCURRENCY` | `4` | Tasks run at once. Each holds a database connection while it reads. |
+| `TANKOVAULT_PRIVACY__MAX_TASK_COST` | `1000000` | Largest partition, in estimated rows, this replica claims. |
+| `TANKOVAULT_PRIVACY__LEASE_SECS` | `60` | How long a claimed task is leased before another replica may take it over. |
+| `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Directory holding part files. **They are personal data**: mount a volume only this service can read. Parts are deleted shortly after their job ends. |
+| `TANKOVAULT_PRIVACY__PART_ROWS` | `10000` | Most rows in one part file. |
+| `TANKOVAULT_PRIVACY__PART_BYTES` | `16777216` (16 MiB) | Approximate most bytes in one part file, counted as stored row size. |
+| `TANKOVAULT_PRIVACY__HEAVY_COST` | `50000` | Partitions estimated above this many rows go to `privacy.heavy`, the rest to `privacy.light`. |
+| `TANKOVAULT_PRIVACY__MAX_IN_FLIGHT_PER_JOB` | `4` | Most tasks of one job leased at once, so one large export cannot take every slot. |
 
 ### `sync`
 

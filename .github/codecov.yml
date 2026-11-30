@@ -132,6 +132,9 @@ component_management:
     - component_id: notifier
       name: tankovault-notifier
       paths: ['services/notifier/**']
+    - component_id: privacy
+      name: tankovault-privacy
+      paths: ['services/privacy/**']
     - component_id: sync
       name: tankovault-sync
       paths: ['services/sync/**']

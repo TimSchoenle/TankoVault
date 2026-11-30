@@ -26,6 +26,7 @@ mod matching;
 mod messaging;
 mod metadata;
 mod metrics;
+mod privacy;
 mod ratelimit;
 mod security;
 mod sentry;
@@ -54,6 +55,7 @@ pub use metadata::{
     TermBlocklistConfig,
 };
 pub use metrics::MetricsConfig;
+pub use privacy::{PrivacyJobsConfig, PrivacyWorkerConfig};
 pub use ratelimit::{RateLimitBackend, RateLimitConfig, RateLimitPolicy};
 pub use security::SecurityConfig;
 pub use sentry::{SentryConfig, SentryLevel};

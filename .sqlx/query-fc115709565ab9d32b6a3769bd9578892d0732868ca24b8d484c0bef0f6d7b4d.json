@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(p) AS \"row!\" FROM read_progress p WHERE p.user_id = $1 AND ($2::jsonb IS NULL OR p.series_id > ($2::jsonb->>0)::uuid) AND p.series_id <= ($3::jsonb->>0)::uuid ORDER BY p.series_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fc115709565ab9d32b6a3769bd9578892d0732868ca24b8d484c0bef0f6d7b4d"
+}

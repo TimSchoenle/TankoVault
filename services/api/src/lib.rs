@@ -20,6 +20,7 @@ mod cache;
 mod client;
 mod content_gate;
 mod error;
+mod export_jobs;
 mod legal;
 mod mailer;
 mod me;
@@ -39,6 +40,7 @@ use axum::extract::DefaultBodyLimit;
 pub use branding::Branding;
 pub use cache::{ADMIN_STATS_TTL, Cached};
 pub use client::ClientChannel;
+pub use export_jobs::ExportJobs;
 pub use legal::legal_documents;
 pub use passkey::{RelyingParty, SharedRelyingParty};
 pub use state::AppState;
@@ -92,6 +94,9 @@ pub fn route_classifier() -> RouteClassifier {
         .auth("/v1/me/mfa")
         // Cheap to ask for, expensive to serve, however they are called.
         .expensive("/v1/me/export")
+        // Starting an export job queues a read of the whole record; the reads that poll it are
+        // cheap and stay on the global budget.
+        .expensive_write("/v1/me/privacy/exports")
         // A backup is the whole watchlist in one response, and an import resolves and rewrites
         // up to ten thousand entries in one transaction.
         .expensive("/v1/me/watchlist/export")
@@ -122,6 +127,8 @@ pub fn route_classifier() -> RouteClassifier {
         // Disclosing another person's whole record, and the erasure that follows an erasure
         // request, are as heavy as the self-service versions already classified above.
         .expensive("/v1/admin/privacy/requests/{id}/export")
+        // Written out: the rule above covers it only because one path spells the other.
+        .expensive("/v1/admin/privacy/requests/{id}/export-job")
         .expensive("/v1/admin/privacy/requests/{id}/fulfil-erasure")
         .expensive("/v1/admin/users/{id}")
 }
@@ -173,6 +180,12 @@ pub fn route_features() -> RouteFeatures {
         .gate_path("/v1/me", Feature::PrivacySelfErasure)
         .gate("/v1/me/privacy", Feature::PrivacyRequests)
         .gate("/v1/admin/privacy", Feature::PrivacyRequests)
+        // Longer prefixes, so they win over the two rules above.
+        .gate("/v1/me/privacy/exports", Feature::PrivacyAsyncExport)
+        .gate(
+            "/v1/admin/privacy/requests/{id}/export-job",
+            Feature::PrivacyAsyncExport,
+        )
         // --- tracking ---
         .gate("/v1/me/watchlist", Feature::TrackingWatchlist)
         // One rule covers the whole progress family, including the bulk mark-read-to write.
@@ -258,12 +271,14 @@ pub fn build_router(
     let (readers, mut api) = reader_routes().split_for_parts();
     let (admin, admin_api) = admin_routes().split_for_parts();
     api.merge(admin_api);
+    let admin_state = AppState {
+        export_jobs: state.export_jobs.on_pool(admin_pool.clone()),
+        pool: admin_pool,
+        ..state.clone()
+    };
     let router = readers
         .with_state(state.clone())
-        .merge(admin.with_state(AppState {
-            pool: admin_pool,
-            ..state.clone()
-        }));
+        .merge(admin.with_state(admin_state));
 
     let limiter = RateLimiter::from_config(rate_limit, route_classifier(), redis);
     let features = FeatureLayer::new(state.features.clone(), route_features());
@@ -524,6 +539,8 @@ fn reader_routes() -> OpenApiRouter<AppState> {
             me::create_privacy_request
         ))
         .routes(routes!(me::cancel_privacy_request))
+        .routes(routes!(me::list_export_jobs, me::start_export_job))
+        .routes(routes!(me::get_export_job))
         // live SSE stream and the mint for its query credential (a single-use ticket, not the
         // access token). Both gated by the one `/v1/me/stream` prefix rule below.
         .routes(routes!(me::stream, me::stream_ticket))
@@ -604,6 +621,7 @@ fn admin_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::resolve_privacy_request))
         .routes(routes!(admin::extend_privacy_request))
         .routes(routes!(admin::export_subject_data))
+        .routes(routes!(admin::start_subject_export_job))
         .routes(routes!(admin::fulfil_erasure))
         .routes(routes!(admin::audit_actions))
         .routes(routes!(admin::list_scans, admin::trigger_scan))

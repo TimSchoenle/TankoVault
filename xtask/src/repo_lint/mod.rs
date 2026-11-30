@@ -7,6 +7,7 @@
 //! One module per artefact family; [`text`] holds the scanning primitives they share. A rule's
 //! reason lives on the rule, so read it there before changing it.
 
+mod boundary;
 mod components;
 mod deploy;
 mod floors;
@@ -40,44 +41,53 @@ struct Finding {
 /// so one invocation reports the whole set.
 pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     let mut findings = Vec::new();
+    let mut rules = 0usize;
+    macro_rules! rule {
+        ($found:expr) => {{
+            rules += 1;
+            findings.extend($found);
+        }};
+    }
     // Every rule below the first three reads one specific, required artefact; a missing one is a
     // broken checkout, not a clean bill of health, so those return `Result` and stop the run.
-    findings.extend(frontend::no_unsafe_eval(root));
-    findings.extend(frontend::no_dangerous_inner_html(root));
-    findings.extend(frontend::tables_go_through_the_kit(root));
-    findings.extend(frontend::shell_loads_nothing_off_origin(root)?);
-    findings.extend(frontend::autostart_entry_agrees(root)?);
-    findings.extend(frontend::the_window_ceiling_matches_the_layout(root)?);
-    findings.extend(frontend::resize_probes_are_siblings(root)?);
-    findings.extend(frontend::elevated_calls_carry_the_elevation(root)?);
-    findings.extend(secrets::published_secrets_are_refused(root)?);
-    findings.extend(deploy::dockerfile_ships_every_workspace_binary(root)?);
-    findings.extend(deploy::deploy_blacklist_is_honoured(root)?);
-    findings.extend(deploy::build_inputs_are_classified(root)?);
-    findings.extend(notices::notices_accept_every_allowed_licence(root)?);
-    findings.extend(notices::the_notices_url_is_the_one_the_server_publishes(
+    rule!(frontend::no_unsafe_eval(root));
+    rule!(frontend::no_dangerous_inner_html(root));
+    rule!(frontend::tables_go_through_the_kit(root));
+    rule!(frontend::shell_loads_nothing_off_origin(root)?);
+    rule!(frontend::autostart_entry_agrees(root)?);
+    rule!(frontend::the_window_ceiling_matches_the_layout(root)?);
+    rule!(frontend::resize_probes_are_siblings(root)?);
+    rule!(frontend::elevated_calls_carry_the_elevation(root)?);
+    rule!(secrets::published_secrets_are_refused(root)?);
+    rule!(deploy::dockerfile_ships_every_workspace_binary(root)?);
+    rule!(deploy::deploy_blacklist_is_honoured(root)?);
+    rule!(deploy::build_inputs_are_classified(root)?);
+    rule!(notices::notices_accept_every_allowed_licence(root)?);
+    rule!(notices::the_notices_url_is_the_one_the_server_publishes(
         root,
     )?);
-    findings.extend(workflows::tests_run_the_production_postgres_major(root)?);
-    findings.extend(workflows::advisory_ignores_agree(root)?);
-    findings.extend(metrics::every_metric_is_described(root)?);
-    findings.extend(metrics::every_service_serves_metrics(root)?);
-    findings.extend(workflows::concurrency_groups_hold_one_workflow(root)?);
-    findings.extend(workflows::the_oidc_token_carries_no_newline(root)?);
-    findings.extend(workflows::the_build_epoch_is_one_constant(root)?);
-    findings.extend(workflows::registry_calls_in_publish_retry(root)?);
-    findings.extend(workflows::image_references_name_their_registry(root)?);
-    findings.extend(workflows::release_please_tags_before_it_proposes(root)?);
-    findings.extend(workflows::sentry_release_name_agrees(root)?);
-    findings.extend(floors::coverage_floors_parse(root)?);
-    findings.extend(gitattributes::generated_artefacts_check_out_as_lf(root)?);
-    findings.extend(tls::every_service_installs_a_crypto_provider(root)?);
-    findings.extend(prose::doc_comments_open_with_the_fact(root));
-    findings.extend(prose::documents_keep_the_em_dash_budget(root)?);
-    findings.extend(components::components_fit_the_line_threshold(root)?);
+    rule!(workflows::tests_run_the_production_postgres_major(root)?);
+    rule!(workflows::advisory_ignores_agree(root)?);
+    rule!(metrics::every_metric_is_described(root)?);
+    rule!(metrics::every_service_serves_metrics(root)?);
+    rule!(metrics::engine_metrics_are_described(root)?);
+    rule!(workflows::concurrency_groups_hold_one_workflow(root)?);
+    rule!(workflows::the_oidc_token_carries_no_newline(root)?);
+    rule!(workflows::the_build_epoch_is_one_constant(root)?);
+    rule!(workflows::registry_calls_in_publish_retry(root)?);
+    rule!(workflows::image_references_name_their_registry(root)?);
+    rule!(workflows::release_please_tags_before_it_proposes(root)?);
+    rule!(workflows::sentry_release_name_agrees(root)?);
+    rule!(floors::coverage_floors_parse(root)?);
+    rule!(gitattributes::generated_artefacts_check_out_as_lf(root)?);
+    rule!(tls::every_service_installs_a_crypto_provider(root)?);
+    rule!(prose::doc_comments_open_with_the_fact(root));
+    rule!(prose::documents_keep_the_em_dash_budget(root)?);
+    rule!(components::components_fit_the_line_threshold(root)?);
+    rule!(boundary::engine_depends_on_no_host_crate(root)?);
 
     if findings.is_empty() {
-        println!("repo-lint: 30 rules, no violations");
+        println!("repo-lint: {rules} rules, no violations");
         return Ok(());
     }
 

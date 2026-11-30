@@ -26,6 +26,10 @@ const CATALOGUE_SRC: &str = "crates/service/src/metrics.rs";
 ///
 /// `crates/fetch` and `crates/solver` sit below `tankovault-service` and cannot import the
 /// name constants, so their names are literals; this is what holds them to the list.
+///
+/// `crates/dsr` is skipped: the engine must not name host types (see `boundary.rs`), so it
+/// describes its own series in `dsr_runtime::metrics::describe`, which the host calls when it
+/// wires the engine in. A host row for them would be the engine's names living in the host.
 pub(super) fn every_metric_is_described(root: &Path) -> anyhow::Result<Vec<Finding>> {
     let source = std::fs::read_to_string(root.join(CATALOGUE_SRC))?;
     let constants = metric_constants(&source);
@@ -33,8 +37,12 @@ pub(super) fn every_metric_is_described(root: &Path) -> anyhow::Result<Vec<Findi
 
     let mut findings = Vec::new();
     let mut emitted: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let engine = root.join("crates").join("dsr");
 
     for file in rust_sources(root, &["crates", "services"]) {
+        if file.starts_with(&engine) {
+            continue;
+        }
         let Ok(src) = std::fs::read_to_string(&file) else {
             continue;
         };
@@ -81,6 +89,85 @@ pub(super) fn every_metric_is_described(root: &Path) -> anyhow::Result<Vec<Findi
     }
     findings.sort_by(|a, b| (&a.file, a.line, &a.detail).cmp(&(&b.file, b.line, &b.detail)));
     Ok(findings)
+}
+
+/// The engine's own metric names and their descriptions.
+const ENGINE_METRICS_SRC: &str = "crates/dsr/runtime/src/metrics.rs";
+
+/// The catalogue rule, applied inside `crates/dsr` against the engine's own reference set: every
+/// series the engine records must be described in `dsr_runtime::metrics::describe`, and every
+/// description must be recorded.
+///
+/// The engine is skipped by [`every_metric_is_described`] because it cannot name the host's
+/// catalogue; without this rule its series would have no check at all.
+pub(super) fn engine_metrics_are_described(root: &Path) -> anyhow::Result<Vec<Finding>> {
+    let source = std::fs::read_to_string(root.join(ENGINE_METRICS_SRC))?;
+    let constants = metric_constants(&source);
+    let described = described_names(&source, &constants);
+    anyhow::ensure!(
+        !described.is_empty(),
+        "{ENGINE_METRICS_SRC} describes no metric; the rule would pass vacuously"
+    );
+
+    let mut findings = Vec::new();
+    let mut emitted = std::collections::HashSet::new();
+    for file in rust_sources(root, &["crates/dsr"]) {
+        let Ok(src) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        for (line, name) in recorded_metrics(&src, &constants) {
+            match name {
+                Some(name) if described.contains(&name) => {
+                    emitted.insert(name);
+                }
+                other => findings.push(Finding {
+                    rule: "dsr-metrics-described",
+                    file: file.clone(),
+                    line,
+                    detail: format!(
+                        "{} is recorded here but `dsr_runtime::metrics::describe` does not \
+                         describe it; name it with a constant from {ENGINE_METRICS_SRC} and \
+                         describe it there",
+                        other.map_or_else(|| "a metric".to_owned(), |n| format!("`{n}`"))
+                    ),
+                }),
+            }
+        }
+    }
+    for name in described.difference(&emitted) {
+        findings.push(Finding {
+            rule: "dsr-metrics-described",
+            file: root.join(ENGINE_METRICS_SRC),
+            line: 0,
+            detail: format!("`{name}` is described but the engine never records it"),
+        });
+    }
+    findings.sort_by(|a, b| (&a.file, a.line, &a.detail).cmp(&(&b.file, b.line, &b.detail)));
+    Ok(findings)
+}
+
+/// Names passed to `describe_counter!`, `describe_gauge!` or `describe_histogram!`.
+fn described_names(
+    source: &str,
+    constants: &std::collections::HashMap<String, String>,
+) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for macro_call in [
+        "describe_counter!(",
+        "describe_gauge!(",
+        "describe_histogram!(",
+    ] {
+        for (at, _) in source.match_indices(macro_call) {
+            let arg: String = source[at + macro_call.len()..]
+                .chars()
+                .take_while(|c| *c != ',' && *c != ')')
+                .collect();
+            if let Some(value) = constants.get(arg.trim()) {
+                out.insert(value.clone());
+            }
+        }
+    }
+    out
 }
 
 /// `pub const IDENT: &str = "value";` from the `names` module, as IDENT → value.

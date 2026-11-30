@@ -132,7 +132,7 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
     // before the pool below is opened.
     if cmd == "sqlx-prepare" {
         let check = std::env::args().nth(2).as_deref() == Some("--check");
-        return sqlx_prepare(check);
+        return sqlx_prepare(check).await;
     }
 
     // Offline: reads an exported file, never the database.
@@ -189,27 +189,87 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Regenerates (or, with `check = true`, verify) the committed sqlx offline query cache in
-/// `.sqlx/` via `cargo sqlx prepare`. Needs `DATABASE_URL` pointing at a migrated database and
-/// `sqlx-cli` installed.
+/// Crate that owns its own offline query cache in `<crate>/.sqlx/`, so it can leave this
+/// repository with its queries; the workspace pass excludes it.
 #[cfg(feature = "full")]
-fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
-    if std::env::var_os("DATABASE_URL").is_none() {
+const DSR_STORE_CRATE: &str = "dsr-store-pg";
+
+/// Regenerates (or, with `check = true`, verify) the committed sqlx offline query caches via
+/// `cargo sqlx prepare`: the workspace's in `.sqlx/`, and `dsr-store-pg`'s in
+/// `crates/dsr/store-pg/.sqlx/`. Needs `DATABASE_URL` pointing at a migrated database and
+/// `sqlx-cli` installed. The `dsr` schema is migrated here even under `check`, because the
+/// engine's queries cannot be described without it: point it at a disposable database.
+#[cfg(feature = "full")]
+async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
+    let Some(url) = std::env::var_os("DATABASE_URL") else {
         anyhow::bail!("DATABASE_URL must be set (point it at a migrated database)");
-    }
+    };
 
     let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or_else(|| anyhow::anyhow!("xtask/ has a parent directory"))?;
+    let dsr_store = workspace_root.join("crates/dsr/store-pg");
 
+    // Wrapped at once: the DSN carries its password.
+    let url = SecretString::from(
+        url.into_string()
+            .map_err(|_| anyhow::anyhow!("DATABASE_URL is not valid UTF-8"))?,
+    );
+    migrate_dsr_schema(&url, &dsr_store.join("migrations")).await?;
+
+    run_sqlx_prepare(
+        workspace_root,
+        check,
+        &[
+            "--workspace",
+            "--",
+            "--workspace",
+            "--exclude",
+            DSR_STORE_CRATE,
+        ],
+    )?;
+    // Its integration tests use checked queries too.
+    run_sqlx_prepare(
+        &dsr_store,
+        check,
+        &["--", "--all-targets", "--features", "integration"],
+    )?;
+    println!(
+        "sqlx offline query caches {}",
+        if check {
+            "are up to date"
+        } else {
+            "written to .sqlx/ and crates/dsr/store-pg/.sqlx/"
+        }
+    );
+    Ok(())
+}
+
+/// Applies `dsr-store-pg`'s migrations, which its checked queries are described against.
+///
+/// Read from the directory at run time rather than through `dsr_store_pg::migrate`: depending on
+/// that crate would make building this command compile its queries against a database that does
+/// not have the `dsr` schema yet. The schema and history table must match `dsr_store_pg::migrate`.
+#[cfg(feature = "full")]
+async fn migrate_dsr_schema(url: &SecretString, dir: &std::path::Path) -> anyhow::Result<()> {
+    let pool = tankovault_db::connect(url, tankovault_db::PoolSettings::new(1, 10)).await?;
+    let mut migrator = sqlx::migrate::Migrator::new(dir).await?;
+    migrator.create_schema("dsr");
+    migrator.dangerous_set_table_name("dsr._sqlx_migrations");
+    migrator.run(&pool).await?;
+    pool.close().await;
+    Ok(())
+}
+
+/// Runs one `cargo sqlx prepare` in `dir`.
+#[cfg(feature = "full")]
+fn run_sqlx_prepare(dir: &std::path::Path, check: bool, args: &[&str]) -> anyhow::Result<()> {
     let mut cmd = std::process::Command::new("cargo");
-    cmd.current_dir(workspace_root)
-        .arg("sqlx")
-        .arg("prepare")
-        .arg("--workspace");
+    cmd.current_dir(dir).arg("sqlx").arg("prepare");
     if check {
         cmd.arg("--check");
     }
+    cmd.args(args);
 
     let status = cmd.status().map_err(|e| {
         anyhow::anyhow!(
@@ -224,14 +284,6 @@ fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
             if check { " --check" } else { "" }
         );
     }
-    println!(
-        "sqlx offline query cache {}",
-        if check {
-            "is up to date"
-        } else {
-            "written to .sqlx/"
-        }
-    );
     Ok(())
 }
 

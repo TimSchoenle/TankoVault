@@ -60,16 +60,31 @@ async fn serve_once(
     let ops = HttpStack::new(&cfg.security, metrics.clone())
         .apply(axum::Router::new())
         .merge(tankovault_service::ops_router(health, metrics));
-    let ops_bind = cfg.bind_addr.clone();
-    let ops_shutdown = shutdown.clone();
-    tokio::spawn(async move {
-        if let Err(e) = tankovault_service::serve(&ops_bind, ops, ops_shutdown).await {
-            tracing::error!(error = %e, "ops listener stopped");
-        }
-    });
 
     let worker = tankovault_privacy::engine::worker(&cfg.privacy, pool)?;
     tracing::info!(worker = %worker.id(), classes = ?cfg.privacy.classes, "privacy worker starting");
-    worker.run(shutdown).await?;
+
+    // A listener failure stops the worker, and the worker's drain runs before the error returns.
+    let stop = shutdown.child_token();
+    let ops_bind = cfg.bind_addr.clone();
+    let ops_stop = stop.clone();
+    let listener = async move {
+        let result = tankovault_service::serve(&ops_bind, ops, ops_stop.clone()).await;
+        if result.is_err() {
+            ops_stop.cancel();
+        }
+        result
+    };
+    let work = async move {
+        let result = worker.run(stop.clone()).await;
+        stop.cancel();
+        result
+    };
+    let (listener_result, work_result) = tokio::join!(listener, work);
+    if let Err(e) = &listener_result {
+        tracing::error!(error = %e, "ops listener stopped");
+    }
+    work_result?;
+    listener_result?;
     Ok(())
 }

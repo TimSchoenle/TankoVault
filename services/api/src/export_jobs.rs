@@ -36,8 +36,8 @@ impl ExportJobs {
     /// Starts an export of `subject`'s data, unless one is already queued or running.
     ///
     /// # Errors
-    /// [`ApiError::Conflict`] when the subject has an active export job; [`ApiError::Internal`]
-    /// when the store fails.
+    /// `ApiError::Conflict` when the subject has an active export job; `ApiError::Internal` when
+    /// the store fails.
     pub async fn start(
         &self,
         subject: UserId,
@@ -80,7 +80,7 @@ impl ExportJobs {
     /// `subject`'s export jobs, newest first.
     ///
     /// # Errors
-    /// [`ApiError::Internal`] when the store fails.
+    /// `ApiError::Internal` when the store fails.
     pub async fn list(&self, subject: UserId) -> Result<Vec<ExportJobView>, ApiError> {
         let jobs = self
             .store
@@ -93,7 +93,7 @@ impl ExportJobs {
     /// One export job and the user it is about, or `None` when no export job has that id.
     ///
     /// # Errors
-    /// [`ApiError::Internal`] when the store fails.
+    /// `ApiError::Internal` when the store fails.
     pub async fn get(&self, id: Uuid) -> Result<Option<(Option<Uuid>, ExportJobView)>, ApiError> {
         let job = self
             .store

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.tasks\n         SET status = 'failed', lease_owner = NULL, lease_id = NULL, lease_expires_at = NULL,\n             last_error = $2, updated_at = $3\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d7def9be4163d60a8472cad7786fe5b0681e84a27d2d89e46b0b346437edbd23"
+}

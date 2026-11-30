@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.tasks\n         SET status = 'cancelled', lease_owner = NULL, lease_id = NULL, lease_expires_at = NULL,\n             updated_at = $2\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4860c2851f5ffd7d156e77bfbed55a78931f947e3dbcf7fb8b595ddad25c4199"
+}

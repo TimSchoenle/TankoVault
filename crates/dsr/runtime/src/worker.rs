@@ -1,0 +1,581 @@
+//! The worker loop: claim within the profile, run each task under a heartbeat, settle, shut down.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use dsr_core::{
+    BlobStore, ClaimedTask, Clock, Completion, ErasePolicy, ExportPolicy, FailureKind, Heartbeat,
+    JobKind, JobStore, LeaseId, NewTask, PartRecord, ProfileError, Section, SectionError,
+    SectionErrorKind, SectionRegistry, Settle, StoreError, SubjectRef, TaskClass, TaskId,
+    TaskPhase, WorkerId, WorkerProfile,
+};
+use time::OffsetDateTime;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use crate::extract::{extract_part, part_key};
+use crate::metrics::{LEASE_LOST, TASK_DURATION, TASK_FAILURES, TASKS_CLAIMED};
+
+/// Reads the wall clock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+}
+
+/// Host hooks for the single-task phases whose output format is the host's business.
+#[async_trait]
+pub trait Finisher: Send + Sync {
+    /// Builds the deliverable from the job's extracted parts.
+    async fn assemble(
+        &self,
+        task: &ClaimedTask,
+        parts: &[PartRecord],
+        blobs: &dyn BlobStore,
+    ) -> Result<(), SectionError>;
+
+    /// Hands the deliverable to the subject.
+    async fn deliver(&self, task: &ClaimedTask) -> Result<(), SectionError>;
+}
+
+/// A [`Finisher`] that does nothing; assembling and delivering are later phases.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoopFinisher;
+
+#[async_trait]
+impl Finisher for NoopFinisher {
+    async fn assemble(
+        &self,
+        _task: &ClaimedTask,
+        _parts: &[PartRecord],
+        _blobs: &dyn BlobStore,
+    ) -> Result<(), SectionError> {
+        Ok(())
+    }
+
+    async fn deliver(&self, _task: &ClaimedTask) -> Result<(), SectionError> {
+        Ok(())
+    }
+}
+
+/// Runtime settings that are not part of a worker's profile.
+#[derive(Clone, Debug)]
+pub struct RuntimeConfig {
+    /// Class given to partitions costing at most `heavy_cost`.
+    pub light_class: TaskClass,
+    /// Class given to partitions costing more than `heavy_cost`.
+    pub heavy_class: TaskClass,
+    /// The light/heavy threshold, in estimated rows.
+    pub heavy_cost: u64,
+    /// First idle wait between empty claims; doubles up to `poll_max`.
+    pub poll_min: Duration,
+    /// Longest idle wait between empty claims.
+    pub poll_max: Duration,
+    /// How long in-flight tasks may run on after shutdown before their leases are released.
+    pub shutdown_grace: Duration,
+    /// Longest wait for one store call that settles a task, so a hung store cannot hang
+    /// shutdown.
+    pub settle_timeout: Duration,
+    /// How often this worker repairs expired leases (see [`JobStore::reap`]).
+    pub reap_interval: Duration,
+}
+
+impl RuntimeConfig {
+    /// Settings with the given classes and threshold, and default timings.
+    #[must_use]
+    pub fn new(light_class: TaskClass, heavy_class: TaskClass, heavy_cost: u64) -> Self {
+        Self {
+            light_class,
+            heavy_class,
+            heavy_cost,
+            poll_min: Duration::from_millis(100),
+            poll_max: Duration::from_secs(5),
+            shutdown_grace: Duration::from_secs(30),
+            settle_timeout: Duration::from_secs(10),
+            reap_interval: Duration::from_secs(15),
+        }
+    }
+
+    fn class_for(&self, cost: u64) -> TaskClass {
+        if cost > self.heavy_cost {
+            self.heavy_class.clone()
+        } else {
+            self.light_class.clone()
+        }
+    }
+}
+
+/// Error returned when a worker cannot start.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum WorkerError {
+    /// The profile is invalid for the heartbeat the runtime derives from it.
+    #[error(transparent)]
+    Profile(#[from] ProfileError),
+    /// The lease is too short to derive a non-zero heartbeat interval from.
+    #[error("lease {0:?} is too short to heartbeat")]
+    LeaseTooShort(Duration),
+}
+
+/// One worker process's share of the queue.
+pub struct Worker {
+    inner: Inner,
+}
+
+struct Inner {
+    id: WorkerId,
+    store: Arc<dyn JobStore>,
+    blobs: Arc<dyn BlobStore>,
+    registry: SectionRegistry,
+    profile: WorkerProfile,
+    clock: Arc<dyn Clock>,
+    config: RuntimeConfig,
+    finisher: Arc<dyn Finisher>,
+}
+
+/// How a task ended, before it is settled with the store.
+#[derive(Debug)]
+enum Outcome {
+    Done(Completion),
+    Failed(FailureKind, String),
+    /// The lease is gone; another claim owns the task now.
+    Lost,
+    /// The job ended; the store cancelled the task at the heartbeat.
+    Cancelled,
+    /// Shutdown outlasted the grace period: hand the lease back.
+    Released,
+}
+
+/// Why the heartbeat stopped.
+#[derive(Debug)]
+enum Stop {
+    Lost,
+    Cancelled,
+}
+
+impl Worker {
+    /// Builds a worker with a fresh id.
+    #[must_use]
+    pub fn new(
+        store: Arc<dyn JobStore>,
+        blobs: Arc<dyn BlobStore>,
+        registry: SectionRegistry,
+        profile: WorkerProfile,
+        clock: Arc<dyn Clock>,
+        config: RuntimeConfig,
+    ) -> Self {
+        let id = WorkerId::new(format!("dsr-worker-{}", uuid::Uuid::now_v7()))
+            .unwrap_or_else(|_| unreachable!("a generated worker id is short and non-blank"));
+        Self {
+            inner: Inner {
+                id,
+                store,
+                blobs,
+                registry,
+                profile,
+                clock,
+                config,
+                finisher: Arc::new(NoopFinisher),
+            },
+        }
+    }
+
+    /// Replaces the assemble/deliver hooks.
+    #[must_use]
+    pub fn with_finisher(mut self, finisher: Arc<dyn Finisher>) -> Self {
+        self.inner.finisher = finisher;
+        self
+    }
+
+    /// The id this worker leases tasks under.
+    #[must_use]
+    pub fn id(&self) -> &WorkerId {
+        &self.inner.id
+    }
+
+    /// Claims and runs tasks until `shutdown` fires, then drains in-flight tasks.
+    ///
+    /// # Errors
+    /// Returns [`WorkerError`] when the profile is invalid; nothing is claimed then.
+    pub async fn run(self, shutdown: CancellationToken) -> Result<(), WorkerError> {
+        let inner = Arc::new(self.inner);
+        let heartbeat = inner.profile.lease / 3;
+        if heartbeat.is_zero() {
+            return Err(WorkerError::LeaseTooShort(inner.profile.lease));
+        }
+        inner.profile.validate(heartbeat)?;
+        let permits = Arc::new(Semaphore::new(
+            usize::try_from(inner.profile.concurrency.get()).unwrap_or(usize::MAX),
+        ));
+        let release_all = CancellationToken::new();
+        let mut tasks = JoinSet::new();
+        let mut idle = inner.config.poll_min;
+        let mut next_reap = Instant::now();
+
+        loop {
+            while let Some(joined) = tasks.try_join_next() {
+                log_join(joined);
+            }
+            if Instant::now() >= next_reap {
+                inner.reap().await;
+                next_reap = Instant::now() + inner.config.reap_interval;
+            }
+            let permit = tokio::select! {
+                () = shutdown.cancelled() => break,
+                permit = Arc::clone(&permits).acquire_owned() => match permit {
+                    Ok(permit) => permit,
+                    Err(_) => break,
+                },
+            };
+            let now = inner.clock.now();
+            let claimed = inner.store.claim(&inner.id, &inner.profile, now).await;
+            match claimed {
+                Ok(Some(task)) => {
+                    idle = inner.config.poll_min;
+                    let inner = Arc::clone(&inner);
+                    let release = release_all.clone();
+                    tasks.spawn(async move {
+                        inner.run_task(task, heartbeat, release).await;
+                        drop(permit);
+                    });
+                    continue;
+                }
+                Ok(None) => {}
+                Err(err) => tracing::warn!(worker = %inner.id, error = %err, "dsr claim failed"),
+            }
+            drop(permit);
+            tokio::select! {
+                () = shutdown.cancelled() => break,
+                () = inner.store.wait_for_work(idle) => {}
+            }
+            idle = (idle * 2).min(inner.config.poll_max);
+        }
+
+        let drained = tokio::time::timeout(inner.config.shutdown_grace, async {
+            while let Some(joined) = tasks.join_next().await {
+                log_join(joined);
+            }
+        })
+        .await;
+        if drained.is_err() {
+            release_all.cancel();
+            // Each settle is bounded by `settle_timeout`; this bounds the whole drain too.
+            let released = tokio::time::timeout(inner.config.settle_timeout * 2, async {
+                while let Some(joined) = tasks.join_next().await {
+                    log_join(joined);
+                }
+            })
+            .await;
+            if released.is_err() {
+                tracing::warn!(worker = %inner.id, "dsr tasks did not release in time; their leases will expire");
+                tasks.abort_all();
+            }
+        }
+        Ok(())
+    }
+}
+
+fn log_join(joined: Result<(), tokio::task::JoinError>) {
+    if let Err(err) = joined
+        && err.is_panic()
+    {
+        tracing::error!(error = %err, "dsr task runner panicked");
+    }
+}
+
+impl Inner {
+    async fn reap(&self) {
+        match self.store.reap(self.clock.now()).await {
+            Ok(report) if report != dsr_core::ReapReport::default() => {
+                tracing::info!(
+                    requeued = report.requeued,
+                    failed = report.failed,
+                    cancelled = report.cancelled,
+                    "dsr reaped expired leases"
+                );
+            }
+            Ok(_) => {}
+            Err(err) => tracing::warn!(error = %err, "dsr reap failed"),
+        }
+    }
+
+    /// Metric label for a task's section: the registered name, so a bad stored value cannot add
+    /// a label value.
+    fn section_label(&self, task: &ClaimedTask) -> String {
+        match task.section.as_deref() {
+            None => "none".to_owned(),
+            Some(name) => self
+                .registry
+                .get(name)
+                .map_or_else(|| "unknown".to_owned(), |s| s.name().to_owned()),
+        }
+    }
+
+    async fn run_task(
+        self: Arc<Self>,
+        task: ClaimedTask,
+        heartbeat: Duration,
+        release: CancellationToken,
+    ) {
+        let started = Instant::now();
+        let class = task.class.to_string();
+        let section = self.section_label(&task);
+        ::metrics::counter!(TASKS_CLAIMED, "class" => class.clone()).increment(1);
+
+        // Work and heartbeat run as separate tasks: a section that blocks its thread cannot
+        // starve the heartbeat, and a panic surfaces as a `JoinError` instead of a silent slot.
+        let mut work = tokio::spawn({
+            let inner = Arc::clone(&self);
+            let task = task.clone();
+            async move { inner.execute(&task).await }
+        });
+        let mut beat = tokio::spawn({
+            let inner = Arc::clone(&self);
+            let (id, lease) = (task.id, task.lease);
+            async move { inner.keep_lease(id, lease, heartbeat).await }
+        });
+
+        let outcome = tokio::select! {
+            joined = &mut work => match joined {
+                Ok(Ok(done)) => Outcome::Done(done),
+                Ok(Err(err)) => Outcome::Failed(failure_kind(&err), err.message),
+                Err(err) => {
+                    tracing::error!(task = %task.id, error = %err, "dsr task panicked");
+                    Outcome::Failed(FailureKind::Transient, "task panicked".to_owned())
+                }
+            },
+            stop = &mut beat => {
+                work.abort();
+                match stop {
+                    Ok(Stop::Cancelled) => Outcome::Cancelled,
+                    Ok(Stop::Lost) | Err(_) => Outcome::Lost,
+                }
+            }
+            () = release.cancelled() => {
+                work.abort();
+                Outcome::Released
+            }
+        };
+        beat.abort();
+
+        let now = self.clock.now();
+        let store = self.store.as_ref();
+        let settled = match outcome {
+            Outcome::Lost => Some(Settle::LeaseLost),
+            Outcome::Cancelled => None,
+            Outcome::Done(done) => {
+                self.settle(task.id, store.complete(task.id, task.lease, done, now))
+                    .await
+            }
+            Outcome::Failed(kind, message) => {
+                ::metrics::counter!(TASK_FAILURES, "class" => class.clone()).increment(1);
+                tracing::warn!(
+                    task = %task.id,
+                    phase = task.phase.as_str(),
+                    ?kind,
+                    error = %message,
+                    "dsr task failed"
+                );
+                self.settle(
+                    task.id,
+                    store.fail(task.id, task.lease, kind, &message, now),
+                )
+                .await
+            }
+            Outcome::Released => {
+                self.settle(task.id, store.release(task.id, task.lease, now))
+                    .await
+            }
+        };
+        let lost = settled == Some(Settle::LeaseLost);
+        if lost {
+            ::metrics::counter!(LEASE_LOST).increment(1);
+        }
+        ::metrics::histogram!(TASK_DURATION, "class" => class, "section" => section)
+            .record(started.elapsed().as_secs_f64());
+    }
+
+    /// Runs one settle call under `settle_timeout`, logging failures. `None` if it did not land.
+    async fn settle(
+        &self,
+        task: TaskId,
+        call: impl std::future::Future<Output = Result<Settle, StoreError>>,
+    ) -> Option<Settle> {
+        match tokio::time::timeout(self.config.settle_timeout, call).await {
+            Ok(Ok(settled)) => Some(settled),
+            Ok(Err(err)) => {
+                tracing::warn!(%task, error = %err, "dsr could not settle task; its lease will expire");
+                None
+            }
+            Err(_) => {
+                tracing::warn!(%task, "dsr settle timed out; the task's lease will expire");
+                None
+            }
+        }
+    }
+
+    /// Extends the lease every `interval`. Returns once the lease is lost, the job stopped, or
+    /// the store has been unreachable for a whole lease, after which another worker may already
+    /// hold the task.
+    async fn keep_lease(&self, task: TaskId, lease_id: LeaseId, interval: Duration) -> Stop {
+        let mut last_ok = Instant::now();
+        loop {
+            tokio::time::sleep(interval).await;
+            let now = self.clock.now();
+            match self
+                .store
+                .heartbeat(task, lease_id, self.profile.lease, now)
+                .await
+            {
+                Ok(Heartbeat::Extended) => last_ok = Instant::now(),
+                Ok(Heartbeat::Cancelled) => return Stop::Cancelled,
+                Ok(Heartbeat::Lost) => return Stop::Lost,
+                Err(err) => {
+                    tracing::warn!(%task, error = %err, "dsr heartbeat failed");
+                    if last_ok.elapsed() >= self.profile.lease {
+                        return Stop::Lost;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn execute(&self, task: &ClaimedTask) -> Result<Completion, SectionError> {
+        match task.phase {
+            TaskPhase::Plan => self.plan(task).await,
+            TaskPhase::Extract => {
+                let (section, subject, partition) = self.scoped(task)?;
+                let key = part_key(task.job_id, section.name(), task.seq)?;
+                let part = extract_part(
+                    section.as_ref(),
+                    subject,
+                    partition,
+                    self.blobs.as_ref(),
+                    key,
+                )
+                .await?;
+                Ok(Completion {
+                    part: Some(part),
+                    next: Vec::new(),
+                })
+            }
+            TaskPhase::Erase => {
+                let (section, subject, partition) = self.scoped(task)?;
+                section.erase(subject, partition).await?;
+                Ok(Completion::default())
+            }
+            TaskPhase::Verify => {
+                let subject = subject_of(task)?;
+                for section in self.registry.iter().filter(|s| verifies(s.as_ref())) {
+                    if !section.verify_erased(subject).await? {
+                        return Err(SectionError::transient(format!(
+                            "section {} still holds the subject's data",
+                            section.name()
+                        )));
+                    }
+                }
+                Ok(Completion::default())
+            }
+            TaskPhase::Assemble => {
+                let parts = self
+                    .store
+                    .parts(task.job_id)
+                    .await
+                    .map_err(|e| SectionError::transient(e.to_string()))?;
+                self.finisher
+                    .assemble(task, &parts, self.blobs.as_ref())
+                    .await?;
+                Ok(Completion::default())
+            }
+            TaskPhase::Deliver => {
+                self.finisher.deliver(task).await?;
+                Ok(Completion::default())
+            }
+        }
+    }
+
+    /// Asks every relevant section for partitions and returns one task per partition.
+    ///
+    /// A retried plan re-enqueues the same `(section, seq)` slots, which the store ignores, so
+    /// it never duplicates work as long as [`Section::plan`] is deterministic.
+    async fn plan(&self, task: &ClaimedTask) -> Result<Completion, SectionError> {
+        let subject = subject_of(task)?;
+        let phase = match task.kind {
+            JobKind::Export => TaskPhase::Extract,
+            JobKind::Erase => TaskPhase::Erase,
+        };
+        let mut next = Vec::new();
+        for section in self.registry.iter() {
+            let wanted = match task.kind {
+                JobKind::Export => section.export_policy() == ExportPolicy::Exported,
+                JobKind::Erase => matches!(
+                    section.erase_policy(),
+                    ErasePolicy::Explicit | ErasePolicy::RetainedPseudonymised { .. }
+                ),
+            };
+            if !wanted {
+                continue;
+            }
+            let partitions = section.plan(subject, task.as_of).await?;
+            for (seq, partition) in partitions.into_iter().enumerate() {
+                next.push(NewTask {
+                    id: TaskId::new(),
+                    phase,
+                    class: self.config.class_for(partition.cost),
+                    section: Some(section.name().to_owned()),
+                    seq: u32::try_from(seq).map_err(|_| {
+                        SectionError::permanent("too many partitions in one section")
+                    })?,
+                    partition: Some(partition),
+                });
+            }
+        }
+        Ok(Completion { part: None, next })
+    }
+
+    fn scoped<'t>(
+        &self,
+        task: &'t ClaimedTask,
+    ) -> Result<(Arc<dyn Section>, &'t SubjectRef, &'t dsr_core::Partition), SectionError> {
+        let name = task
+            .section
+            .as_deref()
+            .ok_or_else(|| SectionError::permanent("task names no section"))?;
+        let section =
+            self.registry.get(name).cloned().ok_or_else(|| {
+                SectionError::permanent(format!("section {name} is not registered"))
+            })?;
+        let partition = task
+            .partition
+            .as_ref()
+            .ok_or_else(|| SectionError::permanent("task carries no partition"))?;
+        Ok((section, subject_of(task)?, partition))
+    }
+}
+
+fn failure_kind(err: &SectionError) -> FailureKind {
+    match err.kind {
+        SectionErrorKind::Permanent => FailureKind::Permanent,
+        SectionErrorKind::Transient => FailureKind::Transient,
+    }
+}
+
+fn subject_of(task: &ClaimedTask) -> Result<&SubjectRef, SectionError> {
+    task.subject
+        .as_ref()
+        .ok_or_else(|| SectionError::permanent("job has no data subject"))
+}
+
+/// Sections whose data must be gone after erasure. Retained and external data is not checked.
+fn verifies(section: &dyn Section) -> bool {
+    matches!(
+        section.erase_policy(),
+        ErasePolicy::Explicit | ErasePolicy::Cascade
+    )
+}

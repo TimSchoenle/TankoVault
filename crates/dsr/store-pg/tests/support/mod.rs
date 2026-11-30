@@ -1,0 +1,120 @@
+//! Test harness: one reused Postgres container, one fresh migrated database per test.
+//!
+//! Also compiled into `dsr-runtime`'s integration tests by path, so keep it free of anything
+//! specific to this crate's tests.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{Connection as _, PgConnection, PgPool};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, ImageExt as _, ReuseDirective};
+use testcontainers_modules::postgres::Postgres;
+use tokio::sync::OnceCell;
+use uuid::Uuid;
+
+const IMAGE: &str = "pgvector/pgvector";
+const TAG: &str = "pg18";
+// Not the host harness's container: the two suites must not sweep each other's databases.
+const CONTAINER: &str = "dsr-test-postgres-pg18";
+const DB_PREFIX: &str = "dsr_test_";
+// Reused containers keep every database ever created; older ones are left by exited binaries.
+const STALE_AFTER: Duration = Duration::from_secs(3600);
+
+struct Shared {
+    _container: ContainerAsync<Postgres>,
+    base_url: String,
+}
+
+static PG: OnceCell<Shared> = OnceCell::const_new();
+
+fn unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+async fn shared() -> &'static Shared {
+    PG.get_or_init(|| async {
+        // A stopped container of the same name blocks both reuse and creation, so start it
+        // first; the command fails harmlessly when no such container exists.
+        let _ = std::process::Command::new("docker")
+            .args(["start", CONTAINER])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        let container = Postgres::default()
+            .with_name(IMAGE)
+            .with_tag(TAG)
+            .with_container_name(CONTAINER)
+            .with_reuse(ReuseDirective::Always)
+            .start()
+            .await
+            .expect("start postgres container (is Docker running?)");
+        let host = container.get_host().await.expect("host").to_string();
+        // `localhost` tries `::1` first on Windows and stalls on the IPv4-only mapping.
+        let host = if host == "localhost" {
+            "127.0.0.1".to_owned()
+        } else {
+            host
+        };
+        let port = container.get_host_port_ipv4(5432).await.expect("port");
+        let base_url = format!("postgres://postgres:postgres@{host}:{port}");
+        sweep(&base_url).await;
+        Shared {
+            _container: container,
+            base_url,
+        }
+    })
+    .await
+}
+
+async fn sweep(base_url: &str) {
+    let Ok(mut admin) = PgConnection::connect(&format!("{base_url}/postgres")).await else {
+        return;
+    };
+    let rows: Vec<(String,)> =
+        sqlx::query_as("SELECT datname FROM pg_database WHERE datname LIKE 'dsr_test_%'")
+            .fetch_all(&mut admin)
+            .await
+            .unwrap_or_default();
+    let now = unix_secs();
+    for (name,) in rows {
+        let created = name
+            .strip_prefix(DB_PREFIX)
+            .and_then(|rest| rest.split('_').next())
+            .and_then(|secs| secs.parse::<u64>().ok());
+        if created.is_some_and(|c| now.saturating_sub(c) < STALE_AFTER.as_secs()) {
+            continue;
+        }
+        // The name came from `pg_database` and matched our prefix; DROP cannot bind parameters.
+        let sql = format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
+        let _ = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut admin)
+            .await;
+    }
+    admin.close().await.ok();
+}
+
+/// Creates a fresh database with the `dsr` schema migrated, and returns a pool on it.
+pub(crate) async fn fresh_pool() -> PgPool {
+    let shared = shared().await;
+    let name = format!("{DB_PREFIX}{}_{}", unix_secs(), Uuid::new_v4().simple());
+    let mut admin = PgConnection::connect(&format!("{}/postgres", shared.base_url))
+        .await
+        .expect("connect admin");
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
+        .execute(&mut admin)
+        .await
+        .expect("create database");
+    admin.close().await.ok();
+    let pool = PgPoolOptions::new()
+        .max_connections(16)
+        .connect(&format!("{}/{name}", shared.base_url))
+        .await
+        .expect("connect test database");
+    dsr_store_pg::migrate(&pool)
+        .await
+        .expect("migrate dsr schema");
+    pool
+}

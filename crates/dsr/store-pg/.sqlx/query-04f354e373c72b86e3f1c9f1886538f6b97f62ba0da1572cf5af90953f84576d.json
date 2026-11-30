@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.tasks SET status = 'cancelled', updated_at = $2\n         WHERE id IN (\n             SELECT id FROM dsr.tasks WHERE job_id = $1 AND status = 'queued'\n             FOR UPDATE SKIP LOCKED\n         )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "04f354e373c72b86e3f1c9f1886538f6b97f62ba0da1572cf5af90953f84576d"
+}

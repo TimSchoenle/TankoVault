@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.tasks SET attempts = GREATEST(attempts - 1, 0) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7c330f379a2cb143515c35fcfc32fdfa570f8c1746d98fc067336048c7d9f87f"
+}

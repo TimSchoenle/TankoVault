@@ -6120,6 +6120,8 @@ dependencies = [
  "axum-extra",
  "base64 0.23.1",
  "data-encoding",
+ "dsr-core",
+ "dsr-store-pg",
  "fred",
  "futures",
  "metrics",
@@ -6223,6 +6225,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "sqlx",
  "tankovault-adapters",
  "tankovault-auth",
  "tankovault-config",
@@ -6292,6 +6295,7 @@ dependencies = [
  "tankovault-control-plane",
  "tankovault-frontend",
  "tankovault-notifier",
+ "tankovault-privacy",
  "tankovault-render",
  "tankovault-sync",
  "tankovault-worker",
@@ -6344,6 +6348,11 @@ dependencies = [
 name = "tankovault-db"
 version = "11.3.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "dsr-blob",
+ "dsr-core",
+ "futures",
  "secrecy",
  "serde",
  "serde_json",
@@ -6471,6 +6480,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "tankovault-privacy"
+version = "11.3.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "dsr-blob",
+ "dsr-core",
+ "dsr-runtime",
+ "dsr-store-pg",
+ "serde",
+ "serde_json",
+ "tankovault-config",
+ "tankovault-db",
+ "tankovault-service",
+ "terrace-config",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "tankovault-recsys"
 version = "11.3.0"
 dependencies = [
@@ -6595,6 +6626,7 @@ name = "tankovault-test-support"
 version = "11.3.0"
 dependencies = [
  "async-trait",
+ "dsr-store-pg",
  "secrecy",
  "serde_json",
  "sqlx",

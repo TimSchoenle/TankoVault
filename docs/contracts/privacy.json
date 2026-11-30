@@ -1,0 +1,1647 @@
+{
+  "terrace_contract": 1,
+  "producer": {
+    "name": "terrace-config",
+    "version": "0.19.0",
+    "loader": "figment"
+  },
+  "app": {
+    "name": "tankovault-privacy",
+    "version": "v11.3.0",
+    "source": "https://github.com/TimSchoenle/TankoVault"
+  },
+  "schema": {
+    "schema_version": 2,
+    "dialect": {
+      "prefix": "TANKOVAULT_",
+      "nesting_separator": "__",
+      "indirection_suffix": "_FILE"
+    },
+    "loader": [
+      {
+        "env": "TANKOVAULT_CONFIG",
+        "role": "config",
+        "docs": "Names the TOML layer: a file, or a directory whose `*.toml` files are all merged in name order.",
+        "default": "config.toml"
+      },
+      {
+        "env": "TANKOVAULT_SECRETS_DIR",
+        "role": "secrets_dir",
+        "docs": "Names a directory of key-named files — a mounted Kubernetes `Secret` volume. Each file supplies the key its name spells.",
+        "default": null
+      },
+      {
+        "env": "TANKOVAULT_PROFILE",
+        "role": "reserved",
+        "docs": "Read directly from the environment before the layered config exists, so no file may supply it.",
+        "default": null
+      },
+      {
+        "env": "TANKOVAULT_CONFIRM_RESET",
+        "role": "reserved",
+        "docs": "Read directly from the environment before the layered config exists, so no file may supply it.",
+        "default": null
+      }
+    ],
+    "keys": [
+      {
+        "path": "database.url",
+        "env": "TANKOVAULT_DATABASE__URL",
+        "env_file": "TANKOVAULT_DATABASE__URL_FILE",
+        "secrets_file": "database__url",
+        "docs": "The connection URL, such as `postgres://user:pass@host:5432/tankovault`.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": true,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "database.max_connections",
+        "env": "TANKOVAULT_DATABASE__MAX_CONNECTIONS",
+        "env_file": "TANKOVAULT_DATABASE__MAX_CONNECTIONS_FILE",
+        "secrets_file": "database__max_connections",
+        "docs": "Upper bound on the connection pool.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "16",
+        "default_value": 16,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "database.acquire_timeout_secs",
+        "env": "TANKOVAULT_DATABASE__ACQUIRE_TIMEOUT_SECS",
+        "env_file": "TANKOVAULT_DATABASE__ACQUIRE_TIMEOUT_SECS_FILE",
+        "secrets_file": "database__acquire_timeout_secs",
+        "docs": "How long a caller waits for a pooled connection before failing, in seconds.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "10",
+        "default_value": 10,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.service_name",
+        "env": "TANKOVAULT_TELEMETRY__SERVICE_NAME",
+        "env_file": "TANKOVAULT_TELEMETRY__SERVICE_NAME_FILE",
+        "secrets_file": "telemetry__service_name",
+        "docs": "Service name reported in traces and metrics.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": true,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.log_filter",
+        "env": "TANKOVAULT_TELEMETRY__LOG_FILTER",
+        "env_file": "TANKOVAULT_TELEMETRY__LOG_FILTER_FILE",
+        "secrets_file": "telemetry__log_filter",
+        "docs": "`tracing` filter directives, such as `info,tankovault=debug`. `RUST_LOG` wins when set.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "info",
+        "default_value": "info",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.json_logs",
+        "env": "TANKOVAULT_TELEMETRY__JSON_LOGS",
+        "env_file": "TANKOVAULT_TELEMETRY__JSON_LOGS_FILE",
+        "secrets_file": "telemetry__json_logs",
+        "docs": "Emit structured JSON logs, for production, in place of the human-readable format.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.enabled",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__ENABLED",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__ENABLED_FILE",
+        "secrets_file": "telemetry__sentry__enabled",
+        "docs": "Initialise the Sentry client. `false` installs no client, no panic hook and no layer,\nso every other key here is inert and nothing is sent anywhere.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.dsn",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__DSN",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__DSN_FILE",
+        "secrets_file": "telemetry__sentry__dsn",
+        "docs": "Ingest URL, `https://<key>@<host>/<project>`.\n\nRequired while [`Self::enabled`] is set.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.environment",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__ENVIRONMENT",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__ENVIRONMENT_FILE",
+        "secrets_file": "telemetry__sentry__environment",
+        "docs": "Environment tag on every event. Defaults to `production` under\n`TANKOVAULT_PROFILE=production` and `development` otherwise.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.release",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__RELEASE",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__RELEASE_FILE",
+        "secrets_file": "telemetry__sentry__release",
+        "docs": "Release tag on every event. Unset, it is the workspace version the binary was built\nfrom, which ties an issue to a deploy.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.server_name",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__SERVER_NAME",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__SERVER_NAME_FILE",
+        "secrets_file": "telemetry__sentry__server_name",
+        "docs": "Host tag on every event. Unset, Sentry reports none.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.sample_rate",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__SAMPLE_RATE",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__SAMPLE_RATE_FILE",
+        "secrets_file": "telemetry__sentry__sample_rate",
+        "docs": "Fraction of captured events sent, `0.0`-`1.0`, decided at random per event. A lower rate\nundercounts every issue and can miss a rare one entirely, so leave it at `1.0` unless\nquota forces it lower.",
+        "ty": "f32",
+        "values": [],
+        "constraint": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1",
+        "default_value": 1.0,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.traces_sample_rate",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__TRACES_SAMPLE_RATE",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__TRACES_SAMPLE_RATE_FILE",
+        "secrets_file": "telemetry__sentry__traces_sample_rate",
+        "docs": "Fraction of traces this service **starts** that are recorded, `0.0`-`1.0`.\n\n`0.0`, the default, starts none. The service still continues a trace that arrives already\nsampled on a request or a broker message. Set the same rate on every service, since the\nservice that starts a trace decides whether it exists; `0.05`-`0.2` is an ordinary\nproduction figure.",
+        "ty": "f32",
+        "values": [],
+        "constraint": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "0",
+        "default_value": 0.0,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.capture_level",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__CAPTURE_LEVEL",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__CAPTURE_LEVEL_FILE",
+        "secrets_file": "telemetry__sentry__capture_level",
+        "docs": "Least severe `tracing` level reported as a Sentry **issue**.",
+        "ty": "SentryLevel",
+        "values": [
+          "off",
+          "error",
+          "warn",
+          "info",
+          "debug",
+          "trace"
+        ],
+        "constraint": {
+          "enum": [
+            "off",
+            "error",
+            "warn",
+            "info",
+            "debug",
+            "trace"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(off|error|warn|info|debug|trace)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "error",
+        "default_value": "error",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.breadcrumb_level",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__BREADCRUMB_LEVEL",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__BREADCRUMB_LEVEL_FILE",
+        "secrets_file": "telemetry__sentry__breadcrumb_level",
+        "docs": "Least severe `tracing` level kept as a **breadcrumb**, the trail attached to the next\nissue. Records at or above [`Self::capture_level`] become issues instead.",
+        "ty": "SentryLevel",
+        "values": [
+          "off",
+          "error",
+          "warn",
+          "info",
+          "debug",
+          "trace"
+        ],
+        "constraint": {
+          "enum": [
+            "off",
+            "error",
+            "warn",
+            "info",
+            "debug",
+            "trace"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(off|error|warn|info|debug|trace)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "info",
+        "default_value": "info",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.max_breadcrumbs",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__MAX_BREADCRUMBS",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__MAX_BREADCRUMBS_FILE",
+        "secrets_file": "telemetry__sentry__max_breadcrumbs",
+        "docs": "How many breadcrumbs one event carries.",
+        "ty": "usize",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "100",
+        "default_value": 100,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.attach_stacktraces",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__ATTACH_STACKTRACES",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__ATTACH_STACKTRACES_FILE",
+        "secrets_file": "telemetry__sentry__attach_stacktraces",
+        "docs": "Attach a stack trace to events that carry none of their own.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "true",
+        "default_value": true,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.send_default_pii",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__SEND_DEFAULT_PII",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__SEND_DEFAULT_PII_FILE",
+        "secrets_file": "telemetry__sentry__send_default_pii",
+        "docs": "Send personally identifying data with every event: the client IP, the full request\nheader set (`Authorization` and `Cookie` included) and the resolved user.\n\n**Off, and worth leaving off.** A crash report does not need a reader's IP address or\nsession cookie, and Sentry is a third party under the deployment's data policy. On, it\nalso stops `sentry-tower` redacting sensitive headers in the HTTP middleware.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.http_transactions",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__HTTP_TRANSACTIONS",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__HTTP_TRANSACTIONS_FILE",
+        "secrets_file": "telemetry__sentry__http_transactions",
+        "docs": "Record one Sentry transaction per request through the shared HTTP stack, named by the\nmatched route, so an id in the path does not become a transaction name.\n\n[`Self::traces_sample_rate`] decides whether a transaction is kept. Off, the HTTP layer\nstarts no transactions; a broker delivery still starts one through the `tracing` layer.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "true",
+        "default_value": true,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.span_attributes",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__SPAN_ATTRIBUTES",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__SPAN_ATTRIBUTES_FILE",
+        "secrets_file": "telemetry__sentry__span_attributes",
+        "docs": "Copy `tracing` span fields onto the Sentry span as attributes. Off by default, because span\nfields carry ids and user-supplied titles and a transaction is kept longer than a log line.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.shutdown_timeout_secs",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__SHUTDOWN_TIMEOUT_SECS",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__SHUTDOWN_TIMEOUT_SECS_FILE",
+        "secrets_file": "telemetry__sentry__shutdown_timeout_secs",
+        "docs": "How long process exit waits for queued events to drain.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "2",
+        "default_value": 2,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "telemetry.sentry.debug",
+        "env": "TANKOVAULT_TELEMETRY__SENTRY__DEBUG",
+        "env_file": "TANKOVAULT_TELEMETRY__SENTRY__DEBUG_FILE",
+        "secrets_file": "telemetry__sentry__debug",
+        "docs": "Print the SDK's own diagnostics to stderr, to prove a DSN works.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.classes",
+        "env": "TANKOVAULT_PRIVACY__CLASSES",
+        "env_file": "TANKOVAULT_PRIVACY__CLASSES_FILE",
+        "secrets_file": "privacy__classes",
+        "docs": "Task classes this worker claims: `privacy.control`, `privacy.light`, `privacy.heavy`.",
+        "ty": "Vec<String>",
+        "values": [],
+        "constraint": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[\\[\\{][\\s\\S]*[\\]\\}]\\s*$",
+          "type": "string"
+        },
+        "text_form": "structured",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "[privacy.control, privacy.light, privacy.heavy]",
+        "default_value": [
+          "privacy.control",
+          "privacy.light",
+          "privacy.heavy"
+        ],
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.concurrency",
+        "env": "TANKOVAULT_PRIVACY__CONCURRENCY",
+        "env_file": "TANKOVAULT_PRIVACY__CONCURRENCY_FILE",
+        "secrets_file": "privacy__concurrency",
+        "docs": "Tasks run at once.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "4",
+        "default_value": 4,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.max_task_cost",
+        "env": "TANKOVAULT_PRIVACY__MAX_TASK_COST",
+        "env_file": "TANKOVAULT_PRIVACY__MAX_TASK_COST_FILE",
+        "secrets_file": "privacy__max_task_cost",
+        "docs": "Largest partition, in estimated rows, this worker claims.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1000000",
+        "default_value": 1000000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.lease_secs",
+        "env": "TANKOVAULT_PRIVACY__LEASE_SECS",
+        "env_file": "TANKOVAULT_PRIVACY__LEASE_SECS_FILE",
+        "secrets_file": "privacy__lease_secs",
+        "docs": "Seconds a claimed task is leased for before another worker may take it over.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "60",
+        "default_value": 60,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob_root",
+        "env": "TANKOVAULT_PRIVACY__BLOB_ROOT",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB_ROOT_FILE",
+        "secrets_file": "privacy__blob_root",
+        "docs": "Directory that holds part files. Owned by this service alone: it holds subject data.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "/var/lib/tankovault/privacy",
+        "default_value": "/var/lib/tankovault/privacy",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.part_rows",
+        "env": "TANKOVAULT_PRIVACY__PART_ROWS",
+        "env_file": "TANKOVAULT_PRIVACY__PART_ROWS_FILE",
+        "secrets_file": "privacy__part_rows",
+        "docs": "Most rows in one part file.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "10000",
+        "default_value": 10000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.part_bytes",
+        "env": "TANKOVAULT_PRIVACY__PART_BYTES",
+        "env_file": "TANKOVAULT_PRIVACY__PART_BYTES_FILE",
+        "secrets_file": "privacy__part_bytes",
+        "docs": "Approximate most bytes in one part file, counted as stored row size.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "16777216",
+        "default_value": 16777216,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.heavy_cost",
+        "env": "TANKOVAULT_PRIVACY__HEAVY_COST",
+        "env_file": "TANKOVAULT_PRIVACY__HEAVY_COST_FILE",
+        "secrets_file": "privacy__heavy_cost",
+        "docs": "Partitions estimated above this many rows go to the heavy class.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "50000",
+        "default_value": 50000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.max_in_flight_per_job",
+        "env": "TANKOVAULT_PRIVACY__MAX_IN_FLIGHT_PER_JOB",
+        "env_file": "TANKOVAULT_PRIVACY__MAX_IN_FLIGHT_PER_JOB_FILE",
+        "secrets_file": "privacy__max_in_flight_per_job",
+        "docs": "Most tasks of one job leased at once, so one job cannot take every worker.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "4",
+        "default_value": 4,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "bind_addr",
+        "env": "TANKOVAULT_BIND_ADDR",
+        "env_file": "TANKOVAULT_BIND_ADDR_FILE",
+        "secrets_file": "bind_addr",
+        "docs": "Ops listener binding: probes and the metrics scrape, no delivery contract.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "0.0.0.0:8086",
+        "default_value": "0.0.0.0:8086",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.cors.allowed_origins",
+        "env": "TANKOVAULT_SECURITY__CORS__ALLOWED_ORIGINS",
+        "env_file": "TANKOVAULT_SECURITY__CORS__ALLOWED_ORIGINS_FILE",
+        "secrets_file": "security__cors__allowed_origins",
+        "docs": "Exact origins allowed, such as `https://app.example.com`. Empty disables CORS.",
+        "ty": "Vec<String>",
+        "values": [],
+        "constraint": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[\\[\\{][\\s\\S]*[\\]\\}]\\s*$",
+          "type": "string"
+        },
+        "text_form": "structured",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "[]",
+        "default_value": [],
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.cors.allow_credentials",
+        "env": "TANKOVAULT_SECURITY__CORS__ALLOW_CREDENTIALS",
+        "env_file": "TANKOVAULT_SECURITY__CORS__ALLOW_CREDENTIALS_FILE",
+        "secrets_file": "security__cors__allow_credentials",
+        "docs": "Allow credentialed cross-origin requests, carrying cookies or `Authorization`. Cannot be\ncombined with a wildcard origin.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.cors.max_age_secs",
+        "env": "TANKOVAULT_SECURITY__CORS__MAX_AGE_SECS",
+        "env_file": "TANKOVAULT_SECURITY__CORS__MAX_AGE_SECS_FILE",
+        "secrets_file": "security__cors__max_age_secs",
+        "docs": "`Access-Control-Max-Age`, in seconds.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "0",
+        "default_value": 0,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.max_body_bytes",
+        "env": "TANKOVAULT_SECURITY__MAX_BODY_BYTES",
+        "env_file": "TANKOVAULT_SECURITY__MAX_BODY_BYTES_FILE",
+        "secrets_file": "security__max_body_bytes",
+        "docs": "Reject request bodies larger than this, in bytes, before they are buffered.",
+        "ty": "usize",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1048576",
+        "default_value": 1048576,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.request_timeout_secs",
+        "env": "TANKOVAULT_SECURITY__REQUEST_TIMEOUT_SECS",
+        "env_file": "TANKOVAULT_SECURITY__REQUEST_TIMEOUT_SECS_FILE",
+        "secrets_file": "security__request_timeout_secs",
+        "docs": "Abort a request that has not produced a response within this many seconds.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "30",
+        "default_value": 30,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.hsts",
+        "env": "TANKOVAULT_SECURITY__HSTS",
+        "env_file": "TANKOVAULT_SECURITY__HSTS_FILE",
+        "secrets_file": "security__hsts",
+        "docs": "Emit `Strict-Transport-Security`. Browsers ignore it over plain HTTP.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.hsts_max_age_secs",
+        "env": "TANKOVAULT_SECURITY__HSTS_MAX_AGE_SECS",
+        "env_file": "TANKOVAULT_SECURITY__HSTS_MAX_AGE_SECS_FILE",
+        "secrets_file": "security__hsts_max_age_secs",
+        "docs": "`max-age` for the HSTS header, in seconds. The default is two years, the preload minimum.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "63072000",
+        "default_value": 63072000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.security_headers",
+        "env": "TANKOVAULT_SECURITY__SECURITY_HEADERS",
+        "env_file": "TANKOVAULT_SECURITY__SECURITY_HEADERS_FILE",
+        "secrets_file": "security__security_headers",
+        "docs": "Send the baseline set of hardening headers (`X-Content-Type-Options`,\n`X-Frame-Options`, `Referrer-Policy`, `Cross-Origin-Resource-Policy`).",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "true",
+        "default_value": true,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.trust_request_id",
+        "env": "TANKOVAULT_SECURITY__TRUST_REQUEST_ID",
+        "env_file": "TANKOVAULT_SECURITY__TRUST_REQUEST_ID_FILE",
+        "secrets_file": "security__trust_request_id",
+        "docs": "Accept an inbound `X-Request-Id` instead of minting one. Enable it only behind a trusted\nproxy, since a client-supplied id can poison log correlation.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "security.expose_api_docs",
+        "env": "TANKOVAULT_SECURITY__EXPOSE_API_DOCS",
+        "env_file": "TANKOVAULT_SECURITY__EXPOSE_API_DOCS_FILE",
+        "secrets_file": "security__expose_api_docs",
+        "docs": "Serve the browsable API docs (`/scalar`) and the `OpenAPI` document.\n\nOff by default in production and on elsewhere. Left on in production, it gives an\nattacker every `/v1/admin/*` path, the permission vocabulary and the exact request bodies\nwithout a failed probe.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "true",
+        "default_value": true,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "metrics.enabled",
+        "env": "TANKOVAULT_METRICS__ENABLED",
+        "env_file": "TANKOVAULT_METRICS__ENABLED_FILE",
+        "secrets_file": "metrics__enabled",
+        "docs": "Install the Prometheus recorder and serve the scrape endpoint. When `false` the\nscrape route answers `404` and no measurements are retained.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "true",
+        "default_value": true,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "metrics.route",
+        "env": "TANKOVAULT_METRICS__ROUTE",
+        "env_file": "TANKOVAULT_METRICS__ROUTE_FILE",
+        "secrets_file": "metrics__route",
+        "docs": "Path the scrape endpoint is mounted at.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "/metrics",
+        "default_value": "/metrics",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "metrics.listen",
+        "env": "TANKOVAULT_METRICS__LISTEN",
+        "env_file": "TANKOVAULT_METRICS__LISTEN_FILE",
+        "secrets_file": "metrics__listen",
+        "docs": "Address the scrape endpoint binds on its **own** listener, apart from the service's\npublic port (default `0.0.0.0:9090`). `null` serves it on the primary port.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "0.0.0.0:9090",
+        "default_value": "0.0.0.0:9090",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "metrics.http_requests",
+        "env": "TANKOVAULT_METRICS__HTTP_REQUESTS",
+        "env_file": "TANKOVAULT_METRICS__HTTP_REQUESTS_FILE",
+        "secrets_file": "metrics__http_requests",
+        "docs": "Also record per-request HTTP metrics. The request histogram is the expensive,\nhigh-cardinality part, so it has its own switch.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "true",
+        "default_value": true,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      }
+    ]
+  },
+  "json_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "properties": {
+      "bind_addr": {
+        "default": "0.0.0.0:8086",
+        "description": "Ops listener binding: probes and the metrics scrape, no delivery contract.",
+        "type": "string"
+      },
+      "database": {
+        "additionalProperties": false,
+        "properties": {
+          "acquire_timeout_secs": {
+            "default": 10,
+            "description": "How long a caller waits for a pooled connection before failing, in seconds.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_connections": {
+            "default": 16,
+            "description": "Upper bound on the connection pool.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "description": "The connection URL, such as `postgres://user:pass@host:5432/tankovault`.",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "type": "object"
+      },
+      "metrics": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "description": "Install the Prometheus recorder and serve the scrape endpoint. When `false` the\nscrape route answers `404` and no measurements are retained.",
+            "type": "boolean"
+          },
+          "http_requests": {
+            "default": true,
+            "description": "Also record per-request HTTP metrics. The request histogram is the expensive,\nhigh-cardinality part, so it has its own switch.",
+            "type": "boolean"
+          },
+          "listen": {
+            "default": "0.0.0.0:9090",
+            "description": "Address the scrape endpoint binds on its **own** listener, apart from the service's\npublic port (default `0.0.0.0:9090`). `null` serves it on the primary port.",
+            "type": "string"
+          },
+          "route": {
+            "default": "/metrics",
+            "description": "Path the scrape endpoint is mounted at.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "privacy": {
+        "additionalProperties": false,
+        "properties": {
+          "blob_root": {
+            "default": "/var/lib/tankovault/privacy",
+            "description": "Directory that holds part files. Owned by this service alone: it holds subject data.",
+            "type": "string"
+          },
+          "classes": {
+            "default": [
+              "privacy.control",
+              "privacy.light",
+              "privacy.heavy"
+            ],
+            "description": "Task classes this worker claims: `privacy.control`, `privacy.light`, `privacy.heavy`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "concurrency": {
+            "default": 4,
+            "description": "Tasks run at once.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "heavy_cost": {
+            "default": 50000,
+            "description": "Partitions estimated above this many rows go to the heavy class.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lease_secs": {
+            "default": 60,
+            "description": "Seconds a claimed task is leased for before another worker may take it over.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_in_flight_per_job": {
+            "default": 4,
+            "description": "Most tasks of one job leased at once, so one job cannot take every worker.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_task_cost": {
+            "default": 1000000,
+            "description": "Largest partition, in estimated rows, this worker claims.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part_bytes": {
+            "default": 16777216,
+            "description": "Approximate most bytes in one part file, counted as stored row size.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part_rows": {
+            "default": 10000,
+            "description": "Most rows in one part file.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "security": {
+        "additionalProperties": false,
+        "properties": {
+          "cors": {
+            "additionalProperties": false,
+            "properties": {
+              "allow_credentials": {
+                "default": false,
+                "description": "Allow credentialed cross-origin requests, carrying cookies or `Authorization`. Cannot be\ncombined with a wildcard origin.",
+                "type": "boolean"
+              },
+              "allowed_origins": {
+                "default": [],
+                "description": "Exact origins allowed, such as `https://app.example.com`. Empty disables CORS.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "max_age_secs": {
+                "default": 0,
+                "description": "`Access-Control-Max-Age`, in seconds.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "expose_api_docs": {
+            "default": true,
+            "description": "Serve the browsable API docs (`/scalar`) and the `OpenAPI` document.\n\nOff by default in production and on elsewhere. Left on in production, it gives an\nattacker every `/v1/admin/*` path, the permission vocabulary and the exact request bodies\nwithout a failed probe.",
+            "type": "boolean"
+          },
+          "hsts": {
+            "default": false,
+            "description": "Emit `Strict-Transport-Security`. Browsers ignore it over plain HTTP.",
+            "type": "boolean"
+          },
+          "hsts_max_age_secs": {
+            "default": 63072000,
+            "description": "`max-age` for the HSTS header, in seconds. The default is two years, the preload minimum.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_body_bytes": {
+            "default": 1048576,
+            "description": "Reject request bodies larger than this, in bytes, before they are buffered.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "request_timeout_secs": {
+            "default": 30,
+            "description": "Abort a request that has not produced a response within this many seconds.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "security_headers": {
+            "default": true,
+            "description": "Send the baseline set of hardening headers (`X-Content-Type-Options`,\n`X-Frame-Options`, `Referrer-Policy`, `Cross-Origin-Resource-Policy`).",
+            "type": "boolean"
+          },
+          "trust_request_id": {
+            "default": false,
+            "description": "Accept an inbound `X-Request-Id` instead of minting one. Enable it only behind a trusted\nproxy, since a client-supplied id can poison log correlation.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "telemetry": {
+        "additionalProperties": false,
+        "properties": {
+          "json_logs": {
+            "default": false,
+            "description": "Emit structured JSON logs, for production, in place of the human-readable format.",
+            "type": "boolean"
+          },
+          "log_filter": {
+            "default": "info",
+            "description": "`tracing` filter directives, such as `info,tankovault=debug`. `RUST_LOG` wins when set.",
+            "type": "string"
+          },
+          "sentry": {
+            "additionalProperties": false,
+            "properties": {
+              "attach_stacktraces": {
+                "default": true,
+                "description": "Attach a stack trace to events that carry none of their own.",
+                "type": "boolean"
+              },
+              "breadcrumb_level": {
+                "default": "info",
+                "description": "Least severe `tracing` level kept as a **breadcrumb**, the trail attached to the next\nissue. Records at or above [`Self::capture_level`] become issues instead.",
+                "enum": [
+                  "off",
+                  "error",
+                  "warn",
+                  "info",
+                  "debug",
+                  "trace"
+                ],
+                "type": "string"
+              },
+              "capture_level": {
+                "default": "error",
+                "description": "Least severe `tracing` level reported as a Sentry **issue**.",
+                "enum": [
+                  "off",
+                  "error",
+                  "warn",
+                  "info",
+                  "debug",
+                  "trace"
+                ],
+                "type": "string"
+              },
+              "debug": {
+                "default": false,
+                "description": "Print the SDK's own diagnostics to stderr, to prove a DSN works.",
+                "type": "boolean"
+              },
+              "dsn": {
+                "description": "Ingest URL, `https://<key>@<host>/<project>`.\n\nRequired while [`Self::enabled`] is set.",
+                "type": "string",
+                "writeOnly": true
+              },
+              "enabled": {
+                "default": false,
+                "description": "Initialise the Sentry client. `false` installs no client, no panic hook and no layer,\nso every other key here is inert and nothing is sent anywhere.",
+                "type": "boolean"
+              },
+              "environment": {
+                "description": "Environment tag on every event. Defaults to `production` under\n`TANKOVAULT_PROFILE=production` and `development` otherwise.",
+                "type": "string"
+              },
+              "http_transactions": {
+                "default": true,
+                "description": "Record one Sentry transaction per request through the shared HTTP stack, named by the\nmatched route, so an id in the path does not become a transaction name.\n\n[`Self::traces_sample_rate`] decides whether a transaction is kept. Off, the HTTP layer\nstarts no transactions; a broker delivery still starts one through the `tracing` layer.",
+                "type": "boolean"
+              },
+              "max_breadcrumbs": {
+                "default": 100,
+                "description": "How many breadcrumbs one event carries.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "release": {
+                "description": "Release tag on every event. Unset, it is the workspace version the binary was built\nfrom, which ties an issue to a deploy.",
+                "type": "string"
+              },
+              "sample_rate": {
+                "default": 1.0,
+                "description": "Fraction of captured events sent, `0.0`-`1.0`, decided at random per event. A lower rate\nundercounts every issue and can miss a rare one entirely, so leave it at `1.0` unless\nquota forces it lower.",
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "send_default_pii": {
+                "default": false,
+                "description": "Send personally identifying data with every event: the client IP, the full request\nheader set (`Authorization` and `Cookie` included) and the resolved user.\n\n**Off, and worth leaving off.** A crash report does not need a reader's IP address or\nsession cookie, and Sentry is a third party under the deployment's data policy. On, it\nalso stops `sentry-tower` redacting sensitive headers in the HTTP middleware.",
+                "type": "boolean"
+              },
+              "server_name": {
+                "description": "Host tag on every event. Unset, Sentry reports none.",
+                "type": "string"
+              },
+              "shutdown_timeout_secs": {
+                "default": 2,
+                "description": "How long process exit waits for queued events to drain.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "span_attributes": {
+                "default": false,
+                "description": "Copy `tracing` span fields onto the Sentry span as attributes. Off by default, because span\nfields carry ids and user-supplied titles and a transaction is kept longer than a log line.",
+                "type": "boolean"
+              },
+              "traces_sample_rate": {
+                "default": 0.0,
+                "description": "Fraction of traces this service **starts** that are recorded, `0.0`-`1.0`.\n\n`0.0`, the default, starts none. The service still continues a trace that arrives already\nsampled on a request or a broker message. Set the same rate on every service, since the\nservice that starts a trace decides whether it exists; `0.05`-`0.2` is an ordinary\nproduction figure.",
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "service_name": {
+            "description": "Service name reported in traces and metrics.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "title": "tankovault-privacy configuration",
+    "type": "object"
+  },
+  "external": {
+    "env": [
+      {
+        "name": "RUST_LOG",
+        "owner": "tracing",
+        "docs": "Verbosity, as `tracing` directives such as `info` or `tankovault_api=debug,info`. Read by `EnvFilter::try_from_default_env`, which is consulted *before* `telemetry.log_filter` and wins over it when set.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "required": false,
+        "secret": false
+      }
+    ],
+    "ignore": [
+      "KUBERNETES_*",
+      "HOSTNAME"
+    ],
+    "unknown": "reject"
+  }
+}

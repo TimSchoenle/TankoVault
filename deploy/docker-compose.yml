@@ -376,7 +376,7 @@ services:
       TANKOVAULT_LEGAL__DOCUMENTS__TERMS__UPDATED: "2026-08-04"
       TANKOVAULT_LEGAL__DOCUMENTS__TERMS__BODY__EN_FILE: /etc/tankovault/legal/terms.en.md
       TANKOVAULT_LEGAL__DOCUMENTS__TERMS__BODY__DE_FILE: /etc/tankovault/legal/terms.de.md
-      TANKOVAULT_LEGAL__DOCUMENTS__PRIVACY__UPDATED: "2026-08-04"
+      TANKOVAULT_LEGAL__DOCUMENTS__PRIVACY__UPDATED: "2026-11-30"
       TANKOVAULT_LEGAL__DOCUMENTS__PRIVACY__BODY__EN_FILE: /etc/tankovault/legal/privacy.en.md
       TANKOVAULT_LEGAL__DOCUMENTS__PRIVACY__BODY__DE_FILE: /etc/tankovault/legal/privacy.de.md
     volumes:
@@ -465,6 +465,25 @@ services:
       migrate: { condition: service_completed_successfully }
       nats: { condition: service_healthy }
 
+  # Personal-data exports. Talks to Postgres only; part files go to its own volume, which no
+  # other service mounts because they hold subject data.
+  privacy:
+    deploy: { resources: { limits: { memory: 512m } } }
+    healthcheck: *healthcheck
+    <<: *hardening
+    build:
+      <<: *build
+      args: { BIN: privacy }
+    environment:
+      <<: *telemetry
+      TANKOVAULT_TELEMETRY__SERVICE_NAME: privacy
+      TANKOVAULT_DATABASE__URL: *db-url
+      TANKOVAULT_PRIVACY__BLOB_ROOT: /var/lib/tankovault/privacy
+    volumes:
+      - privacy-blobs:/var/lib/tankovault/privacy
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
   sync:
     deploy: { resources: { limits: { memory: 512m } } }
     healthcheck: *healthcheck
@@ -552,6 +571,8 @@ services:
 
 volumes:
   pgdata:
+  # Seeded from the image's empty, uid-1001 directory at that path, so the non-root worker can write.
+  privacy-blobs:
 
 networks:
   # The implicit default network, configured, not replaced. A service that names no network

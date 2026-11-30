@@ -1,0 +1,42 @@
+[package]
+name = "tankovault-privacy"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Personal-data export worker: runs the data-subject-request engine's tasks against TankoVault's sections."
+# Not published: this is a workspace-internal crate. Also what lets `cargo deny`
+# skip license-checking our own code.
+publish = false
+
+[[bin]]
+name = "privacy"
+path = "src/main.rs"
+
+[lib]
+name = "tankovault_privacy"
+path = "src/lib.rs"
+
+[dependencies]
+tankovault-config = { workspace = true }
+# The `Describe` derive on this service's own config root; see the note in `services/notifier`.
+terrace-config = { workspace = true, features = ["schema"] }
+tankovault-service = { workspace = true, features = ["db"] }
+tankovault-db = { workspace = true }
+dsr-core = { path = "../../crates/dsr/core" }
+dsr-runtime = { path = "../../crates/dsr/runtime" }
+dsr-store-pg = { path = "../../crates/dsr/store-pg" }
+dsr-blob = { path = "../../crates/dsr/blob" }
+axum = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+async-trait = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+time = { workspace = true }
+
+[lints]
+workspace = true

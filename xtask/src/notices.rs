@@ -55,8 +55,9 @@ const SECTIONS: &[Section] = &[
         title: "Part 1 of 2 — backend services",
         dir: "",
         slug: "backend",
-        ships_as: "the eight service binaries (api, bootstrap, worker, control-plane, notifier, \
-                   sync, challenge-solver, render) and the frontend image's static file server",
+        ships_as: "the nine service binaries (api, bootstrap, worker, control-plane, notifier, \
+                   privacy, sync, challenge-solver, render) and the frontend image's static file \
+                   server",
         args: &["--workspace"],
     },
     Section {

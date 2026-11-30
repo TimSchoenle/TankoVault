@@ -46,6 +46,11 @@ const SERVICES: &[Service] = &[
         root: "Config",
     },
     Service {
+        name: "privacy",
+        src: "services/privacy/src",
+        root: "Config",
+    },
+    Service {
         name: "sync",
         src: "services/sync/src",
         root: "Config",

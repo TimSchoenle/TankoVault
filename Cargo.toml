@@ -26,6 +26,7 @@ members = [
     "services/control-plane",
     "services/worker",
     "services/notifier",
+    "services/privacy",
     "services/sync",
     "services/challenge-solver",
     "services/render",
@@ -148,6 +149,7 @@ tankovault-challenge-solver = { path = "services/challenge-solver" }
 tankovault-control-plane = { path = "services/control-plane" }
 tankovault-frontend = { path = "services/frontend" }
 tankovault-notifier = { path = "services/notifier" }
+tankovault-privacy = { path = "services/privacy" }
 tankovault-render = { path = "services/render" }
 tankovault-sync = { path = "services/sync" }
 tankovault-worker = { path = "services/worker" }

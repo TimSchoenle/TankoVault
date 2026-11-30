@@ -152,7 +152,7 @@ jobs:
             echo 'images=["api","render"]' >> "$GITHUB_OUTPUT"
             echo "narrow=true" >> "$GITHUB_OUTPUT"
           else
-            echo 'images=["api","bootstrap","worker","control-plane","notifier","sync","challenge-solver","render"]' >> "$GITHUB_OUTPUT"
+            echo 'images=["api","bootstrap","worker","control-plane","notifier","privacy","sync","challenge-solver","render"]' >> "$GITHUB_OUTPUT"
             echo "narrow=false" >> "$GITHUB_OUTPUT"
           fi
 

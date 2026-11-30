@@ -90,6 +90,7 @@ services! {
     "control-plane" => tankovault_control_plane::config::Config,
     "frontend" => tankovault_frontend::config::Config,
     "notifier" => tankovault_notifier::config::Config,
+    "privacy" => tankovault_privacy::config::Config,
     "render" => tankovault_render::config::Config,
     "sync" => tankovault_sync::config::Config,
     "worker" => tankovault_worker::config::Config,

@@ -87,7 +87,7 @@ when it publishes a port, so exposing one of those would put it on every interfa
 
 ### Container images
 
-Nine images per release, each a `linux/amd64` and `linux/arm64` manifest list, on two registries:
+Ten images per release, each a `linux/amd64` and `linux/arm64` manifest list, on two registries:
 
 ```bash
 docker pull ghcr.io/timschoenle/tankovault/api:{{ release.tag }}
@@ -95,10 +95,10 @@ docker pull docker.io/timschoenle/tankovault-api:{{ release.tag }}
 ```
 
 Substitute `api` for `bootstrap`, `challenge-solver`, `control-plane`, `frontend`, `notifier`,
-`render`, `sync` or `worker`. Each digest carries a cosign keyless signature, an attested SBOM
-and its own configuration contract as an OCI artifact. Pin by digest in production.
+`privacy`, `render`, `sync` or `worker`. Each digest carries a cosign keyless signature, an
+attested SBOM and its own configuration contract as an OCI artifact. Pin by digest in production.
 
-All of them come out of one `deploy/docker/Dockerfile`. Eight run on `scratch` as `1001:1001`,
+All of them come out of one `deploy/docker/Dockerfile`. Nine run on `scratch` as `1001:1001`,
 with no shell and no package manager; `render` drives a real Chromium and runs on `debian-slim`
 instead.
 

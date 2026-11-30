@@ -1,0 +1,75 @@
+//! Owns running the data-subject-request engine's export tasks: planning each job into
+//! per-section partitions, extracting each partition to a part file, and the finishing phases.
+//!
+//! Packaging the parts into an archive is not built yet, so every export ends `failed` with
+//! `ARCHIVE_PENDING`; see [`tankovault_privacy::finisher::PendingArchive`].
+
+use std::sync::Arc;
+
+use tankovault_privacy::config::Config;
+use tankovault_service::health::PostgresCheck;
+use tankovault_service::{CancellationToken, Health, HttpStack, MetricsRegistry};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    // First, before anything can build a rustls configuration; see `tankovault_service::crypto`.
+    tankovault_service::install_crypto_provider();
+
+    // Runs before config/telemetry: `scratch` images have no shell, so the binary probes itself.
+    if tankovault_service::healthcheck::requested() {
+        let cfg: Config = tankovault_config::load()?;
+        tankovault_service::run_healthcheck_and_exit(&cfg.bind_addr);
+    }
+
+    let boot = tankovault_config::load_watched::<Config>()?;
+    // Process-global and installed once, so `telemetry.*` and `metrics.*` do not reload.
+    let _telemetry = tankovault_service::init_tracing(&boot.value.telemetry)?;
+    let metrics =
+        MetricsRegistry::install(&boot.value.metrics, &boot.value.telemetry.service_name)?;
+    dsr_runtime::metrics::describe();
+    let shutdown = tankovault_service::install_shutdown();
+    tankovault_service::spawn_metrics_server(metrics.clone(), shutdown.clone());
+
+    tankovault_service::run_reloading(boot, &shutdown, |cfg, generation| {
+        serve_once(cfg, metrics.clone(), generation)
+    })
+    .await
+}
+
+/// Builds and runs everything a configuration change rebuilds: the pool, the ops listener and
+/// the engine worker.
+///
+/// Returns when `shutdown` is cancelled; the worker then drains its in-flight tasks within its
+/// grace period and hands back the leases of any that outlast it.
+async fn serve_once(
+    cfg: Arc<Config>,
+    metrics: MetricsRegistry,
+    shutdown: CancellationToken,
+) -> anyhow::Result<()> {
+    let db = &cfg.database;
+    let pool = tankovault_db::connect(
+        &db.url,
+        tankovault_db::PoolSettings::new(db.max_connections, db.acquire_timeout_secs),
+    )
+    .await?;
+    tankovault_service::metrics::spawn_pool_sampler(pool.clone(), shutdown.clone());
+
+    let health = Health::builder()
+        .check(PostgresCheck::new(pool.clone()))
+        .build();
+    let ops = HttpStack::new(&cfg.security, metrics.clone())
+        .apply(axum::Router::new())
+        .merge(tankovault_service::ops_router(health, metrics));
+    let ops_bind = cfg.bind_addr.clone();
+    let ops_shutdown = shutdown.clone();
+    tokio::spawn(async move {
+        if let Err(e) = tankovault_service::serve(&ops_bind, ops, ops_shutdown).await {
+            tracing::error!(error = %e, "ops listener stopped");
+        }
+    });
+
+    let worker = tankovault_privacy::engine::worker(&cfg.privacy, pool)?;
+    tracing::info!(worker = %worker.id(), classes = ?cfg.privacy.classes, "privacy worker starting");
+    worker.run(shutdown).await?;
+    Ok(())
+}

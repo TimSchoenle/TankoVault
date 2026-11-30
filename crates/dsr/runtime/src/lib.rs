@@ -4,4 +4,4 @@ mod extract;
 pub mod metrics;
 mod worker;
 
-pub use worker::{Finisher, NoopFinisher, RuntimeConfig, SystemClock, Worker, WorkerError};
+pub use worker::{Finisher, RuntimeConfig, SystemClock, Worker, WorkerError};

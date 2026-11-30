@@ -952,3 +952,57 @@ async fn an_ended_job_is_due_for_two_blob_sweeps() {
         "a job is swept {BLOB_SWEEPS} times, then never listed again"
     );
 }
+
+/// Pins the starved sweep: the oldest due jobs were listed first on every pass, so jobs whose
+/// delete kept failing filled each batch and later jobs were never swept.
+#[tokio::test]
+async fn a_deferred_blob_sweep_lets_later_jobs_through() {
+    let pool = support::fresh_pool().await;
+    let store = store(pool.clone(), 8);
+    let stuck = new_job(JobKind::Export, 3);
+    let stuck_id = stuck.id;
+    store.create_job(stuck, t0()).await.expect("create job");
+    store.cancel_job(stuck_id, t0()).await.expect("cancel");
+    let later = new_job(JobKind::Export, 3);
+    let later_id = later.id;
+    store.create_job(later, t0()).await.expect("create job");
+    store
+        .cancel_job(later_id, t0() + Duration::from_secs(1))
+        .await
+        .expect("cancel");
+
+    let delay = Duration::from_secs(60);
+    let at = t0() + Duration::from_secs(120);
+    let due = |now| store.blob_sweeps_due(delay, now, 1);
+    let first = BlobSweep {
+        job: stuck_id,
+        done: 0,
+    };
+    assert_eq!(due(at).await.expect("due"), vec![first]);
+
+    store
+        .defer_blob_sweep(first, delay, at)
+        .await
+        .expect("defer");
+    assert_eq!(
+        due(at).await.expect("due"),
+        vec![BlobSweep {
+            job: later_id,
+            done: 0
+        }],
+        "the deferred job must not hold the batch"
+    );
+    // Still retryable once its retry time has come.
+    let retry = at + delay;
+    store
+        .record_blob_sweep(
+            BlobSweep {
+                job: later_id,
+                done: 0,
+            },
+            at,
+        )
+        .await
+        .expect("record");
+    assert_eq!(due(retry).await.expect("due"), vec![first]);
+}

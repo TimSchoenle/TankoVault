@@ -29,6 +29,8 @@ pub(crate) fn sections_prefix(job: JobId) -> Result<BlobKey, SectionError> {
 /// The lease is part of the key: a worker that lost its lease but has not noticed yet may still
 /// finish its write, and under a shared key it would replace the blob the new owner recorded.
 /// The store records the winning claim's key; the others are removed by the job's blob sweeps.
+/// The section's directory carries a fixed `section-` prefix, so no section name can form a
+/// segment the blob store reserves.
 pub(crate) fn part_key(
     job: JobId,
     section: &str,
@@ -36,7 +38,7 @@ pub(crate) fn part_key(
     lease: LeaseId,
 ) -> Result<BlobKey, SectionError> {
     BlobKey::new(format!(
-        "jobs/{job}/sections/{section}/part-{seq:05}.{lease}.ndjson"
+        "jobs/{job}/sections/section-{section}/part-{seq:05}.{lease}.ndjson"
     ))
     .map_err(|e| SectionError::permanent(e.to_string()))
 }

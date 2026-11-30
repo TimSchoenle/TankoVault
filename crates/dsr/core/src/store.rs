@@ -239,8 +239,9 @@ pub trait JobStore: Send + Sync {
         now: OffsetDateTime,
     ) -> Result<Settle, StoreError>;
 
-    /// Records a failed attempt. The task is retried with backoff until its attempts run out,
-    /// then the task and its job fail. On a job that already ended the task is cancelled instead.
+    /// Records a failed attempt. A [`FailureKind::Transient`] failure is retried with backoff
+    /// until the attempts run out; a [`FailureKind::Permanent`] one, or the last attempt, fails
+    /// the task and its job at once. On a job that already ended the task is cancelled instead.
     /// A stale lease token yields [`Settle::LeaseLost`] and writes nothing.
     async fn fail(
         &self,
@@ -279,7 +280,8 @@ pub trait JobStore: Send + Sync {
     async fn parts(&self, job: JobId) -> Result<Vec<PartRecord>, StoreError>;
 
     /// Lists up to `limit` ended jobs due for a blob sweep: sweep `n` (from 1 to
-    /// [`BLOB_SWEEPS`]) is due `n * delay` after the job finished.
+    /// [`BLOB_SWEEPS`]) is due `n * delay` after the job finished. A job deferred by
+    /// [`JobStore::defer_blob_sweep`] is skipped until its retry time.
     async fn blob_sweeps_due(
         &self,
         delay: Duration,
@@ -291,6 +293,15 @@ pub trait JobStore: Send + Sync {
     async fn record_blob_sweep(
         &self,
         sweep: BlobSweep,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError>;
+
+    /// Skips `sweep` for `delay` after `now`, following a failed delete, so the other due jobs
+    /// are not held behind it. A sweep another worker already recorded changes nothing.
+    async fn defer_blob_sweep(
+        &self,
+        sweep: BlobSweep,
+        delay: Duration,
         now: OffsetDateTime,
     ) -> Result<(), StoreError>;
 

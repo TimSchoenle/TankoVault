@@ -13,11 +13,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use dsr_blob::FsBlobStore;
 use dsr_core::{
-    BlobKey, BlobStore, ErasePolicy, ExportPolicy, JobId, JobKind, JobStatus, JobStore, NewJob,
-    Partition, RowSink, Section, SectionError, SectionInfo, SectionRegistry, SubjectRef, TaskClass,
-    WorkerProfile,
+    BlobKey, BlobStore, ClaimedTask, ErasePolicy, ExportPolicy, JobId, JobKind, JobStatus,
+    JobStore, NewJob, PartRecord, Partition, RowSink, Section, SectionError, SectionInfo,
+    SectionRegistry, SubjectRef, TaskClass, WorkerProfile,
 };
-use dsr_runtime::{NoopFinisher, RuntimeConfig, SystemClock, Worker};
+use dsr_runtime::{Finisher, RuntimeConfig, SystemClock, Worker};
 use dsr_store_pg::{PgJobStore, PgStoreConfig};
 use futures::StreamExt as _;
 use sha2::{Digest as _, Sha256};
@@ -96,6 +96,25 @@ impl Section for MemSection {
 
     async fn verify_erased(&self, _subject: &SubjectRef) -> Result<bool, SectionError> {
         Ok(true)
+    }
+}
+
+/// Accepts assemble and deliver without output: this test checks the extracted parts only.
+struct AcceptingFinisher;
+
+#[async_trait]
+impl Finisher for AcceptingFinisher {
+    async fn assemble(
+        &self,
+        _task: &ClaimedTask,
+        _parts: &[PartRecord],
+        _blobs: &dyn BlobStore,
+    ) -> Result<(), SectionError> {
+        Ok(())
+    }
+
+    async fn deliver(&self, _task: &ClaimedTask) -> Result<(), SectionError> {
+        Ok(())
     }
 }
 
@@ -215,7 +234,7 @@ async fn two_differently_sized_workers_complete_an_export() {
             Arc::new(SystemClock),
             config.clone(),
         )
-        .with_finisher(Arc::new(NoopFinisher));
+        .with_finisher(Arc::new(AcceptingFinisher));
         runners.push(tokio::spawn(worker.run(shutdown.clone())));
     }
 
@@ -244,7 +263,7 @@ async fn two_differently_sized_workers_complete_an_export() {
     let mut expected = BTreeMap::new();
     for section in sections() {
         for (p, rows) in section.partitions.iter().enumerate() {
-            let key = format!("jobs/{job}/sections/{}/part-{p:05}", section.name);
+            let key = format!("jobs/{job}/sections/section-{}/part-{p:05}", section.name);
             let p = u64::try_from(p).expect("small");
             expected.insert(key, (ndjson(section.name, p, *rows), *rows));
         }

@@ -48,6 +48,8 @@ struct FakeStore {
     due: Mutex<Vec<BlobSweep>>,
     /// Blob sweeps the worker recorded.
     swept: Mutex<Vec<BlobSweep>>,
+    /// Blob sweeps the worker deferred after a failed delete.
+    deferred: Mutex<Vec<BlobSweep>>,
 }
 
 impl FakeStore {
@@ -61,6 +63,7 @@ impl FakeStore {
             claim_delay: Duration::ZERO,
             due: Mutex::new(Vec::new()),
             swept: Mutex::new(Vec::new()),
+            deferred: Mutex::new(Vec::new()),
         })
     }
 
@@ -189,6 +192,16 @@ impl JobStore for FakeStore {
         _now: OffsetDateTime,
     ) -> Result<(), StoreError> {
         self.swept.lock().expect("lock").push(sweep);
+        Ok(())
+    }
+
+    async fn defer_blob_sweep(
+        &self,
+        sweep: BlobSweep,
+        _delay: Duration,
+        _now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        self.deferred.lock().expect("lock").push(sweep);
         Ok(())
     }
 
@@ -501,15 +514,19 @@ async fn a_lost_lease_aborts_the_task_without_settling() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cancelled_job_aborts_the_task_without_settling() {
+    let section = TestSection::new(Behaviour::Pending);
     let h = start(
         FakeStore::new(vec![extract_task(0)], Beat::Cancelled),
-        TestSection::new(Behaviour::Pending),
+        Arc::clone(&section),
         1,
         Duration::from_millis(100),
     );
     h.until("heartbeat", |s| s.beats.load(Ordering::SeqCst) >= 1)
         .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    h.until("the section to stop", |_| {
+        section.active.load(Ordering::SeqCst) == 0
+    })
+    .await;
     let store = h.stop().await;
     assert!(store.calls().is_empty(), "calls: {:?}", store.calls());
 }
@@ -540,6 +557,10 @@ async fn an_unreachable_store_abandons_the_task_after_one_lease() {
         abandoned >= LEASE && abandoned < LEASE + LEASE / 3,
         "abandoned after {abandoned:?}, lease {LEASE:?}"
     );
+    // One beat per interval up to the deadline; a retry that reused the expired deadline called
+    // the store back to back instead.
+    let beats = h.store.beats.load(Ordering::SeqCst);
+    assert!(beats <= 4, "{beats} heartbeats within one lease");
     tokio::time::sleep(Duration::from_millis(200)).await;
     let beats = h.store.beats.load(Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -590,6 +611,34 @@ async fn a_blocking_section_does_not_stop_the_heartbeat() {
         "the lease was not kept alive"
     );
     assert_eq!(store.calls(), vec![Call::Complete(id)]);
+}
+
+/// Pins the silent success: with no finisher configured, assemble used to report success, so an
+/// export finished with nothing built or delivered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn assemble_without_a_finisher_fails_permanently() {
+    let task = ClaimedTask {
+        phase: TaskPhase::Assemble,
+        section: None,
+        partition: None,
+        ..extract_task(0)
+    };
+    let h = start(
+        FakeStore::new(vec![task], Beat::Extend),
+        TestSection::new(Behaviour::Rows(1)),
+        1,
+        Duration::from_secs(1),
+    );
+    h.until("fail", |s| !s.calls().is_empty()).await;
+    let store = h.stop().await;
+    assert!(
+        matches!(
+            store.calls().as_slice(),
+            [Call::Fail(_, FailureKind::Permanent, _)]
+        ),
+        "calls: {:?}",
+        store.calls()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -655,11 +704,11 @@ async fn a_due_sweep_deletes_the_ended_jobs_parts_only() {
     let root = scratch();
     let seed = FsBlobStore::new(&root.0).expect("blob root");
     let stale = format!(
-        "jobs/{ended}/sections/orders/part-00000.{}.ndjson",
+        "jobs/{ended}/sections/section-orders/part-00000.{}.ndjson",
         LeaseId::new()
     );
     let kept = format!(
-        "jobs/{other}/sections/orders/part-00000.{}.ndjson",
+        "jobs/{other}/sections/section-orders/part-00000.{}.ndjson",
         LeaseId::new()
     );
     put(&seed, &stale).await;

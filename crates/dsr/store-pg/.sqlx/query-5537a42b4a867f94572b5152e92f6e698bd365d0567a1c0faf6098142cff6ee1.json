@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, blob_sweeps FROM dsr.jobs\n             WHERE finished_at IS NOT NULL AND blob_sweeps < $1\n               AND finished_at <= $2::timestamptz - make_interval(secs => $3::float8 * (blob_sweeps + 1))\n             ORDER BY finished_at\n             LIMIT $4",
+  "query": "SELECT id, blob_sweeps FROM dsr.jobs\n             WHERE finished_at IS NOT NULL AND blob_sweeps < $1\n               AND finished_at <= $2::timestamptz - make_interval(secs => $3::float8 * (blob_sweeps + 1))\n               AND (blob_sweep_retry_at IS NULL OR blob_sweep_retry_at <= $2::timestamptz)\n             ORDER BY finished_at\n             LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -39,5 +39,5 @@
       false
     ]
   },
-  "hash": "af5538ed188b092a90848793842013515e3605a77f3e08e7abf2709a35fd979d"
+  "hash": "5537a42b4a867f94572b5152e92f6e698bd365d0567a1c0faf6098142cff6ee1"
 }

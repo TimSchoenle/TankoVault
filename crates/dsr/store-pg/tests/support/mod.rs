@@ -85,6 +85,17 @@ async fn shared() -> &'static Shared {
     .await
 }
 
+/// The creation time of a database this harness named (`<prefix><secs>_<uuid simple>`), and
+/// `None` for any other name, so the sweep never drops a database it did not create.
+fn harness_created_at(name: &str) -> Option<u64> {
+    let (secs, id) = name.strip_prefix(DB_PREFIX)?.split_once('_')?;
+    let generated = !secs.is_empty()
+        && secs.bytes().all(|b| b.is_ascii_digit())
+        && id.len() == 32
+        && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if generated { secs.parse().ok() } else { None }
+}
+
 async fn sweep(base_url: &str) {
     let Ok(mut admin) = PgConnection::connect(&format!("{base_url}/postgres")).await else {
         return;
@@ -95,12 +106,7 @@ async fn sweep(base_url: &str) {
         .unwrap_or_default();
     let now = unix_secs();
     for (name,) in rows {
-        // Only names this harness created, with a parseable timestamp older than the cutoff.
-        let created = name
-            .strip_prefix(DB_PREFIX)
-            .and_then(|rest| rest.split('_').next())
-            .and_then(|secs| secs.parse::<u64>().ok());
-        let Some(created) = created else {
+        let Some(created) = harness_created_at(&name) else {
             continue;
         };
         if now.saturating_sub(created) < STALE_AFTER.as_secs() {

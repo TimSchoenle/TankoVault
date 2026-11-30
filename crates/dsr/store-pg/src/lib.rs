@@ -1101,6 +1101,7 @@ RETURNING t.id AS "id!", t.lease_id AS "lease_id!", t.job_id AS "job_id!", bump.
             "SELECT id, blob_sweeps FROM dsr.jobs
              WHERE finished_at IS NOT NULL AND blob_sweeps < $1
                AND finished_at <= $2::timestamptz - make_interval(secs => $3::float8 * (blob_sweeps + 1))
+               AND (blob_sweep_retry_at IS NULL OR blob_sweep_retry_at <= $2::timestamptz)
              ORDER BY finished_at
              LIMIT $4",
             i32::try_from(BLOB_SWEEPS).unwrap_or(i32::MAX),
@@ -1128,11 +1129,32 @@ RETURNING t.id AS "id!", t.lease_id AS "lease_id!", t.job_id AS "job_id!", bump.
     ) -> Result<(), StoreError> {
         // Compared, not incremented blindly: two workers that ran the same sweep record it once.
         sqlx::query!(
-            "UPDATE dsr.jobs SET blob_sweeps = blob_sweeps + 1, updated_at = $3
+            "UPDATE dsr.jobs
+             SET blob_sweeps = blob_sweeps + 1, blob_sweep_retry_at = NULL, updated_at = $3
              WHERE id = $1 AND blob_sweeps = $2",
             sweep.job.as_uuid(),
             i32::try_from(sweep.done).unwrap_or(i32::MAX),
             now,
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(())
+    }
+
+    async fn defer_blob_sweep(
+        &self,
+        sweep: BlobSweep,
+        delay: Duration,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let retry_at = expires(now, delay)?;
+        sqlx::query!(
+            "UPDATE dsr.jobs SET blob_sweep_retry_at = $3
+             WHERE id = $1 AND blob_sweeps = $2",
+            sweep.job.as_uuid(),
+            i32::try_from(sweep.done).unwrap_or(i32::MAX),
+            retry_at,
         )
         .execute(&self.pool)
         .await

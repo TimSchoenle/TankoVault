@@ -135,8 +135,9 @@ pub struct ExportJobView {
     pub status: ExportJobStatus,
     /// How far it has got.
     pub progress: ExportJobProgress,
-    /// The planning cutoff: the job's partitions are bounded at this moment. Rows are read as
-    /// they stand when their part is written, so a row changed later can differ from this time.
+    /// When the job was requested. Not a data cutoff: key ranges are fixed when the job is
+    /// planned, and rows are read as they stand when their part is written, so a row added or
+    /// changed later can be included, and one added after planning can be left out.
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String)]
     pub as_of: OffsetDateTime,

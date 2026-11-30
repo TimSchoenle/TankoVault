@@ -38,7 +38,7 @@ pub struct NewJob {
     pub priority: i32,
     /// Latest acceptable completion time, if any.
     pub deadline: Option<OffsetDateTime>,
-    /// The point in time the data is read as of.
+    /// When the job was requested, passed to `Section::plan`. Not a snapshot time.
     pub as_of: OffsetDateTime,
     /// Host-defined options, opaque to the engine.
     pub options: serde_json::Value,

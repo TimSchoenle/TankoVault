@@ -88,7 +88,14 @@ impl FsBlobStore {
                 .map_or(true, |at| {
                     now.duration_since(at).unwrap_or_default() >= max_age
                 });
-            let is_file = entry.file_type().is_ok_and(|t| t.is_file());
+            // Symlinks stay excluded: `DirEntry::file_type` does not follow them.
+            let is_file = match entry.file_type() {
+                Ok(kind) => kind.is_file(),
+                Err(err) => {
+                    first_error.get_or_insert(err);
+                    continue;
+                }
+            };
             if stale && is_file {
                 match fs::remove_file(entry.path()) {
                     Ok(()) => removed += 1,
@@ -188,8 +195,12 @@ impl BlobStore for FsBlobStore {
             Ok(bytes) => bytes,
             Err(err) => {
                 // The file handle is closed by now, so the removal can finish before returning.
-                let _ = tokio::fs::remove_file(&temp).await;
-                guard.0 = None;
+                // Any other failure leaves the guard armed to retry, and the write error wins.
+                match tokio::fs::remove_file(&temp).await {
+                    Ok(()) => guard.0 = None,
+                    Err(rm) if rm.kind() == io::ErrorKind::NotFound => guard.0 = None,
+                    Err(_) => {}
+                }
                 return Err(err);
             }
         };

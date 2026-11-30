@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dsr_core::{
-    ClaimedTask, Completion, FailureKind, Heartbeat, JobId, JobKind, JobStatus, JobStore, NewJob,
-    NewTask, Partition, ReapReport, Settle, StoreError, SubjectRef, TaskClass, TaskId, TaskPhase,
-    WorkerId, WorkerProfile,
+    BLOB_SWEEPS, BlobSweep, ClaimedTask, Completion, FailureKind, Heartbeat, JobId, JobKind,
+    JobStatus, JobStore, NewJob, NewTask, Partition, ReapReport, Settle, StoreError, SubjectRef,
+    TaskClass, TaskId, TaskPhase, WorkerId, WorkerProfile,
 };
 use dsr_store_pg::{PgJobStore, PgStoreConfig};
 use sqlx::PgPool;
@@ -845,4 +845,110 @@ async fn migrations_keep_their_history_out_of_the_host_table() {
     dsr_store_pg::migrate(&pool)
         .await
         .expect("re-run migrations");
+}
+
+async fn lease_state(pool: &PgPool, job: JobId) -> (String, i32, Option<OffsetDateTime>) {
+    let row = sqlx::query!(
+        "SELECT status, attempts, lease_expires_at FROM dsr.tasks WHERE job_id = $1",
+        job.as_uuid(),
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the job's only task");
+    (row.status, row.attempts, row.lease_expires_at)
+}
+
+/// Pins the overflow: an oversized lease or retry backoff overflowed the date arithmetic and
+/// panicked the store; it must be rejected as `Corrupt`, with the lease and task left unchanged.
+#[tokio::test]
+async fn an_unrepresentable_lease_or_backoff_is_rejected_without_a_write() {
+    let pool = support::fresh_pool().await;
+    let store = store(pool.clone(), 8);
+    let job = new_job(JobKind::Export, 3);
+    let id = job.id;
+    store.create_job(job, t0()).await.expect("create job");
+
+    let huge = WorkerProfile {
+        lease: Duration::MAX,
+        ..control()
+    };
+    let claimed = store.claim(&worker("w"), &huge, t0()).await;
+    assert!(
+        matches!(claimed, Err(StoreError::Corrupt(_))),
+        "{claimed:?}"
+    );
+    assert_eq!(lease_state(&pool, id).await, ("queued".to_owned(), 0, None));
+
+    // Control: a representable lease expires exactly one lease after `now`.
+    let task = store
+        .claim(&worker("w"), &control(), t0())
+        .await
+        .expect("claim")
+        .expect("task");
+    let leased = ("leased".to_owned(), 1, Some(t0() + LEASE));
+    assert_eq!(lease_state(&pool, id).await, leased);
+
+    let beat = store
+        .heartbeat(task.id, task.lease, Duration::MAX, t0())
+        .await;
+    assert!(matches!(beat, Err(StoreError::Corrupt(_))), "{beat:?}");
+    assert_eq!(lease_state(&pool, id).await, leased);
+
+    let slow_retries = PgJobStore::new(
+        pool.clone(),
+        PgStoreConfig {
+            retry_base: Duration::MAX,
+            retry_max: Duration::MAX,
+            ..PgStoreConfig::default()
+        },
+    );
+    let failed = slow_retries
+        .fail(task.id, task.lease, FailureKind::Transient, "boom", t0())
+        .await;
+    assert!(matches!(failed, Err(StoreError::Corrupt(_))), "{failed:?}");
+    assert_eq!(lease_state(&pool, id).await, leased);
+    assert_counters(&pool, id).await;
+}
+
+/// Pins the leaked working files: an ended job is listed for two blob sweeps, one `delay` apart,
+/// so a part a late writer created after the first sweep is still removed by the second.
+#[tokio::test]
+async fn an_ended_job_is_due_for_two_blob_sweeps() {
+    let pool = support::fresh_pool().await;
+    let store = store(pool.clone(), 8);
+    let running = new_job(JobKind::Export, 3);
+    store.create_job(running, t0()).await.expect("create job");
+    let ended = new_job(JobKind::Export, 3);
+    let id = ended.id;
+    store.create_job(ended, t0()).await.expect("create job");
+    store.cancel_job(id, t0()).await.expect("cancel");
+
+    let delay = Duration::from_secs(60);
+    let due = |at: Duration| store.blob_sweeps_due(delay, t0() + at, 10);
+    assert_eq!(due(Duration::from_secs(59)).await.expect("due"), vec![]);
+    let first = BlobSweep { job: id, done: 0 };
+    assert_eq!(due(delay).await.expect("due"), vec![first]);
+
+    store
+        .record_blob_sweep(first, t0() + delay)
+        .await
+        .expect("record");
+    // A second worker that ran the same sweep records nothing more.
+    store
+        .record_blob_sweep(first, t0() + delay)
+        .await
+        .expect("record again");
+    assert_eq!(due(delay).await.expect("due"), vec![]);
+    let second = BlobSweep { job: id, done: 1 };
+    assert_eq!(due(delay * 2).await.expect("due"), vec![second]);
+
+    store
+        .record_blob_sweep(second, t0() + delay * 2)
+        .await
+        .expect("record");
+    assert_eq!(
+        due(Duration::from_hours(24)).await.expect("due"),
+        vec![],
+        "a job is swept {BLOB_SWEEPS} times, then never listed again"
+    );
 }

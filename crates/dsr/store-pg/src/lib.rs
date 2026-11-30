@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dsr_core::{
-    ClaimedTask, Completion, FailureKind, Heartbeat, JobId, JobKind, JobRecord, JobStatus,
-    JobStore, LeaseId, NewJob, NewTask, PartRecord, Partition, ReapReport, Settle, StoreError,
-    SubjectRef, TaskClass, TaskId, TaskPhase, WorkerId, WorkerProfile, next_phase,
+    BLOB_SWEEPS, BlobSweep, ClaimedTask, Completion, FailureKind, Heartbeat, JobId, JobKind,
+    JobRecord, JobStatus, JobStore, LeaseId, NewJob, NewTask, PartRecord, Partition, ReapReport,
+    Settle, StoreError, SubjectRef, TaskClass, TaskId, TaskPhase, WorkerId, WorkerProfile,
+    next_phase,
 };
 use sqlx::postgres::{PgListener, PgPool};
 use sqlx::{Postgres, Transaction};
@@ -1088,6 +1089,55 @@ RETURNING t.id AS "id!", t.lease_id AS "lease_id!", t.job_id AS "job_id!", bump.
                 bytes: to_u64(r.bytes),
             })
             .collect())
+    }
+
+    async fn blob_sweeps_due(
+        &self,
+        delay: Duration,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<BlobSweep>, StoreError> {
+        let rows = sqlx::query!(
+            "SELECT id, blob_sweeps FROM dsr.jobs
+             WHERE finished_at IS NOT NULL AND blob_sweeps < $1
+               AND finished_at <= $2::timestamptz - make_interval(secs => $3::float8 * (blob_sweeps + 1))
+             ORDER BY finished_at
+             LIMIT $4",
+            i32::try_from(BLOB_SWEEPS).unwrap_or(i32::MAX),
+            now,
+            delay.as_secs_f64(),
+            i64::from(limit),
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(BlobSweep {
+                    job: JobId::from_uuid(r.id),
+                    done: u32::try_from(r.blob_sweeps).map_err(|_| corrupt(r.blob_sweeps))?,
+                })
+            })
+            .collect()
+    }
+
+    async fn record_blob_sweep(
+        &self,
+        sweep: BlobSweep,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        // Compared, not incremented blindly: two workers that ran the same sweep record it once.
+        sqlx::query!(
+            "UPDATE dsr.jobs SET blob_sweeps = blob_sweeps + 1, updated_at = $3
+             WHERE id = $1 AND blob_sweeps = $2",
+            sweep.job.as_uuid(),
+            i32::try_from(sweep.done).unwrap_or(i32::MAX),
+            now,
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(())
     }
 
     async fn wait_for_work(&self, timeout: Duration) {

@@ -16,8 +16,11 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::extract::{extract_part, part_key};
+use crate::extract::{extract_part, part_key, sections_prefix};
 use crate::metrics::{LEASE_LOST, TASK_DURATION, TASK_FAILURES, TASKS_CLAIMED};
+
+/// Most ended jobs one pass sweeps; the rest wait for the next pass.
+const SWEEP_BATCH: u32 = 32;
 
 /// Reads the wall clock.
 #[derive(Clone, Copy, Debug, Default)]
@@ -32,7 +35,8 @@ impl Clock for SystemClock {
 /// Host hooks for the single-task phases whose output format is the host's business.
 #[async_trait]
 pub trait Finisher: Send + Sync {
-    /// Builds the deliverable from the job's extracted parts.
+    /// Builds the deliverable from the job's extracted parts. The parts are working files under
+    /// `jobs/<job>/sections/`, swept after the job ends, so the deliverable must live elsewhere.
     async fn assemble(
         &self,
         task: &ClaimedTask,
@@ -108,8 +112,12 @@ pub struct RuntimeConfig {
     /// Longest wait for one store call that settles a task, so a hung store cannot hang
     /// shutdown.
     pub settle_timeout: Duration,
-    /// How often this worker repairs expired leases (see [`JobStore::reap`]).
+    /// How often this worker repairs expired leases (see [`JobStore::reap`]) and sweeps the
+    /// blobs of ended jobs.
     pub reap_interval: Duration,
+    /// Wait after a job ends before each of its blob sweeps (see [`JobStore::blob_sweeps_due`]).
+    /// Must exceed the lease plus `settle_timeout`, so a writer that lost its lease has stopped.
+    pub blob_sweep_delay: Duration,
 }
 
 impl RuntimeConfig {
@@ -125,6 +133,7 @@ impl RuntimeConfig {
             shutdown_grace: Duration::from_secs(30),
             settle_timeout: Duration::from_secs(10),
             reap_interval: Duration::from_secs(15),
+            blob_sweep_delay: Duration::from_mins(15),
         }
     }
 
@@ -253,7 +262,7 @@ impl Worker {
                     loop {
                         tokio::select! {
                             () = shutdown.cancelled() => break,
-                            () = inner.reap() => {}
+                            () = async { inner.reap().await; inner.sweep_blobs().await } => {}
                         }
                         tokio::select! {
                             () = shutdown.cancelled() => break,
@@ -277,6 +286,8 @@ impl Worker {
                 },
             };
             let now = inner.clock.now();
+            // The store dates the lease from `now`, so the budget counts from before the call.
+            let claim_sent = Instant::now();
             let claimed = tokio::select! {
                 () = shutdown.cancelled() => break,
                 claimed = inner.store.claim(&inner.id, &inner.profile, now) => claimed,
@@ -287,7 +298,7 @@ impl Worker {
                     let inner = Arc::clone(&inner);
                     let release = release_all.clone();
                     tasks.spawn(async move {
-                        inner.run_task(task, heartbeat, release).await;
+                        inner.run_task(task, claim_sent, heartbeat, release).await;
                         drop(permit);
                     });
                     continue;
@@ -373,6 +384,41 @@ impl Inner {
         }
     }
 
+    /// Deletes the working blobs of ended jobs whose sweep is due, then records each sweep. A
+    /// sweep that fails is not recorded, so the next pass retries it.
+    async fn sweep_blobs(&self) {
+        let due = match self
+            .store
+            .blob_sweeps_due(self.config.blob_sweep_delay, self.clock.now(), SWEEP_BATCH)
+            .await
+        {
+            Ok(due) => due,
+            Err(err) => {
+                tracing::warn!(error = %err, "dsr could not list blob sweeps");
+                return;
+            }
+        };
+        for sweep in due {
+            let deleted = match sections_prefix(sweep.job) {
+                Ok(prefix) => self.blobs.delete_prefix(&prefix).await,
+                Err(err) => {
+                    tracing::error!(job = %sweep.job, error = %err, "dsr job has no blob prefix");
+                    continue;
+                }
+            };
+            match deleted {
+                Ok(_) => {
+                    if let Err(err) = self.store.record_blob_sweep(sweep, self.clock.now()).await {
+                        tracing::warn!(job = %sweep.job, error = %err, "dsr could not record a blob sweep");
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(job = %sweep.job, error = %err, "dsr blob sweep failed");
+                }
+            }
+        }
+    }
+
     /// Metric label for a task's section: the registered name, so a bad stored value cannot add
     /// a label value.
     fn section_label(&self, task: &ClaimedTask) -> String {
@@ -388,6 +434,7 @@ impl Inner {
     async fn run_task(
         self: Arc<Self>,
         task: ClaimedTask,
+        claim_sent: Instant,
         heartbeat: Duration,
         release: CancellationToken,
     ) {
@@ -395,6 +442,17 @@ impl Inner {
         let class = task.class.to_string();
         let section = self.section_label(&task);
         ::metrics::counter!(TASKS_CLAIMED, "class" => class.clone()).increment(1);
+        if claim_sent.elapsed() >= self.profile.lease {
+            // The claim answered after its own lease ran out: another worker may already hold
+            // the task, so no work starts. The release is fenced by the lease, so it only hands
+            // the task back if nobody has reclaimed it.
+            tracing::warn!(task = %task.id, "dsr claim arrived after its lease expired");
+            ::metrics::counter!(LEASE_LOST).increment(1);
+            let now = self.clock.now();
+            self.settle(task.id, self.store.release(task.id, task.lease, now))
+                .await;
+            return;
+        }
 
         // Work and heartbeat run as separate tasks: a section that blocks its thread cannot
         // starve the heartbeat, and a panic surfaces as a `JoinError` instead of a silent slot.
@@ -406,7 +464,7 @@ impl Inner {
         let mut beat = tokio::spawn({
             let inner = Arc::clone(&self);
             let (id, lease) = (task.id, task.lease);
-            async move { inner.keep_lease(id, lease, heartbeat).await }
+            async move { inner.keep_lease(id, lease, claim_sent, heartbeat).await }
         });
 
         let _children = AbortOnDrop(vec![work.abort_handle(), beat.abort_handle()]);
@@ -486,7 +544,7 @@ impl Inner {
             .record(started.elapsed().as_secs_f64());
     }
 
-    /// Deletes the blob this claim wrote, best effort; job cleanup removes anything left.
+    /// Deletes the blob this claim wrote, best effort; the job's blob sweeps remove anything left.
     async fn discard_part(&self, task: &ClaimedTask) {
         let Some(section) = task.section.as_deref() else {
             return;
@@ -522,13 +580,19 @@ impl Inner {
         }
     }
 
-    /// Extends the lease every `interval`. Returns once the lease is lost, the job stopped, or
-    /// the store has been unreachable for a whole lease, after which another worker may already
-    /// hold the task.
-    async fn keep_lease(&self, task: TaskId, lease_id: LeaseId, interval: Duration) -> Stop {
-        let mut last_ok = Instant::now();
+    /// Extends the lease `interval` after each extension, counting the first from `claimed`, when
+    /// the claim was sent. Returns once the lease is lost, the job stopped, or the store has been
+    /// unreachable for a whole lease, after which another worker may already hold the task.
+    async fn keep_lease(
+        &self,
+        task: TaskId,
+        lease_id: LeaseId,
+        claimed: Instant,
+        interval: Duration,
+    ) -> Stop {
+        let mut last_ok = claimed;
         loop {
-            tokio::time::sleep(interval).await;
+            tokio::time::sleep_until(last_ok + interval).await;
             // The store sets the new expiry from the time it receives the call, so the lease
             // counts from before the call, and a call that hangs past the lease counts as lost.
             let sent = Instant::now();

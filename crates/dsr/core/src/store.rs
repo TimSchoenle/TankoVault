@@ -149,6 +149,19 @@ pub struct ReapReport {
     pub cancelled: u64,
 }
 
+/// Sweeps of a job's working blobs after it ends. The second removes what a writer that lost its
+/// lease created after the first; a stopped writer cannot outlast both.
+pub const BLOB_SWEEPS: u32 = 2;
+
+/// An ended job whose working blobs are due for a sweep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlobSweep {
+    /// The job.
+    pub job: JobId,
+    /// Sweeps already recorded for it, below [`BLOB_SWEEPS`].
+    pub done: u32,
+}
+
 /// Result of settling a task (completing, failing, or releasing it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Settle {
@@ -264,6 +277,22 @@ pub trait JobStore: Send + Sync {
 
     /// Lists the parts a job's extract tasks recorded, ordered by blob key.
     async fn parts(&self, job: JobId) -> Result<Vec<PartRecord>, StoreError>;
+
+    /// Lists up to `limit` ended jobs due for a blob sweep: sweep `n` (from 1 to
+    /// [`BLOB_SWEEPS`]) is due `n * delay` after the job finished.
+    async fn blob_sweeps_due(
+        &self,
+        delay: Duration,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<BlobSweep>, StoreError>;
+
+    /// Records that `sweep` ran. A sweep another worker already recorded changes nothing.
+    async fn record_blob_sweep(
+        &self,
+        sweep: BlobSweep,
+        now: OffsetDateTime,
+    ) -> Result<(), StoreError>;
 
     /// Waits until new work may be available, or until `timeout`. A hint only: callers still
     /// poll.

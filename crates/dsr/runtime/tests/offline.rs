@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use dsr_blob::FsBlobStore;
 use dsr_core::{
-    BlobStore, ClaimedTask, Completion, ErasePolicy, ExportPolicy, FailureKind, Heartbeat, JobId,
-    JobKind, JobRecord, JobStore, LeaseId, NewJob, PartRecord, Partition, ReapReport, RowSink,
-    Section, SectionError, SectionInfo, SectionRegistry, Settle, StoreError, SubjectRef, TaskClass,
-    TaskId, TaskPhase, WorkerId, WorkerProfile,
+    BlobKey, BlobStore, BlobSweep, ClaimedTask, Completion, ErasePolicy, ExportPolicy, FailureKind,
+    Heartbeat, JobId, JobKind, JobRecord, JobStore, LeaseId, NewJob, PartRecord, Partition,
+    ReapReport, RowSink, Section, SectionError, SectionInfo, SectionRegistry, Settle, StoreError,
+    SubjectRef, TaskClass, TaskId, TaskPhase, WorkerId, WorkerProfile,
 };
 use dsr_runtime::{RuntimeConfig, SystemClock, Worker};
 use time::OffsetDateTime;
@@ -42,6 +42,12 @@ struct FakeStore {
     beats: AtomicUsize,
     /// When the current lease runs out, as the store sees it.
     expires: Mutex<Option<Instant>>,
+    /// How long a claim takes to answer.
+    claim_delay: Duration,
+    /// Blob sweeps the next listing returns.
+    due: Mutex<Vec<BlobSweep>>,
+    /// Blob sweeps the worker recorded.
+    swept: Mutex<Vec<BlobSweep>>,
 }
 
 impl FakeStore {
@@ -52,7 +58,20 @@ impl FakeStore {
             beat,
             beats: AtomicUsize::new(0),
             expires: Mutex::new(None),
+            claim_delay: Duration::ZERO,
+            due: Mutex::new(Vec::new()),
+            swept: Mutex::new(Vec::new()),
         })
+    }
+
+    fn slow_claims(tasks: Vec<ClaimedTask>, claim_delay: Duration) -> Arc<Self> {
+        let mut store = Arc::into_inner(Self::new(tasks, Beat::Extend)).expect("sole owner");
+        store.claim_delay = claim_delay;
+        Arc::new(store)
+    }
+
+    fn swept(&self) -> Vec<BlobSweep> {
+        self.swept.lock().expect("lock").clone()
     }
 
     fn calls(&self) -> Vec<Call> {
@@ -79,6 +98,7 @@ impl JobStore for FakeStore {
     ) -> Result<Option<ClaimedTask>, StoreError> {
         let task = self.queue.lock().expect("lock").pop_front();
         if task.is_some() {
+            tokio::time::sleep(self.claim_delay).await;
             *self.expires.lock().expect("lock") = Some(Instant::now() + LEASE);
         }
         Ok(task)
@@ -152,6 +172,24 @@ impl JobStore for FakeStore {
 
     async fn parts(&self, _job: JobId) -> Result<Vec<PartRecord>, StoreError> {
         Ok(Vec::new())
+    }
+
+    async fn blob_sweeps_due(
+        &self,
+        _delay: Duration,
+        _now: OffsetDateTime,
+        _limit: u32,
+    ) -> Result<Vec<BlobSweep>, StoreError> {
+        Ok(std::mem::take(&mut *self.due.lock().expect("lock")))
+    }
+
+    async fn record_blob_sweep(
+        &self,
+        sweep: BlobSweep,
+        _now: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        self.swept.lock().expect("lock").push(sweep);
+        Ok(())
     }
 
     async fn wait_for_work(&self, timeout: Duration) {
@@ -304,13 +342,26 @@ impl Drop for Scratch {
     }
 }
 
+fn scratch() -> Scratch {
+    Scratch(std::env::temp_dir().join(format!("dsr-offline-{}", uuid::Uuid::new_v4())))
+}
+
 fn start(
     store: Arc<FakeStore>,
     section: Arc<TestSection>,
     concurrency: u32,
     grace: Duration,
 ) -> Harness {
-    let root = Scratch(std::env::temp_dir().join(format!("dsr-offline-{}", uuid::Uuid::new_v4())));
+    start_in(scratch(), store, section, concurrency, grace)
+}
+
+fn start_in(
+    root: Scratch,
+    store: Arc<FakeStore>,
+    section: Arc<TestSection>,
+    concurrency: u32,
+    grace: Duration,
+) -> Harness {
     let blobs: Arc<dyn BlobStore> = Arc::new(FsBlobStore::new(&root.0).expect("blob root"));
     let registry = SectionRegistry::new(vec![section as Arc<dyn Section>]).expect("one section");
     let profile = WorkerProfile {
@@ -555,4 +606,85 @@ async fn concurrency_never_exceeds_the_profile() {
     h.stop().await;
     let peak = section.peak.load(Ordering::SeqCst);
     assert!((1..=2).contains(&peak), "peak concurrency {peak}");
+}
+
+/// Pins the unbudgeted claim: the lease used to be counted from when the claim answered, so a
+/// claim slower than its lease started work another worker could already have claimed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_claim_that_answers_after_its_lease_does_not_run() {
+    let task = extract_task(0);
+    let id = task.id;
+    let section = TestSection::new(Behaviour::Rows(1));
+    let h = start(
+        FakeStore::slow_claims(vec![task], LEASE + LEASE / 3),
+        Arc::clone(&section),
+        1,
+        Duration::from_secs(1),
+    );
+    h.until("release", |s| !s.calls().is_empty()).await;
+    let store = h.stop().await;
+    assert_eq!(store.calls(), vec![Call::Release(id)]);
+    assert_eq!(section.peak.load(Ordering::SeqCst), 0, "the section ran");
+    assert_eq!(store.beats.load(Ordering::SeqCst), 0);
+}
+
+async fn put(blobs: &FsBlobStore, key: &str) {
+    let body: dsr_core::ByteStream = Box::pin(futures::stream::iter([Ok(
+        bytes::Bytes::from_static(b"{}\n"),
+    )]));
+    blobs
+        .put_stream(&BlobKey::new(key).expect("key"), body)
+        .await
+        .expect("put");
+}
+
+async fn exists(blobs: &FsBlobStore, key: &str) -> bool {
+    blobs
+        .head(&BlobKey::new(key).expect("key"))
+        .await
+        .expect("head")
+        .is_some()
+}
+
+/// Pins the leaked working files: parts no record names (a failed `complete`, a lost lease's
+/// late write) used to stay under the job's prefix after it ended, because nothing swept it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_due_sweep_deletes_the_ended_jobs_parts_only() {
+    let ended = JobId::new();
+    let other = JobId::new();
+    let root = scratch();
+    let seed = FsBlobStore::new(&root.0).expect("blob root");
+    let stale = format!(
+        "jobs/{ended}/sections/orders/part-00000.{}.ndjson",
+        LeaseId::new()
+    );
+    let kept = format!(
+        "jobs/{other}/sections/orders/part-00000.{}.ndjson",
+        LeaseId::new()
+    );
+    put(&seed, &stale).await;
+    put(&seed, &kept).await;
+
+    let store = FakeStore::new(Vec::new(), Beat::Extend);
+    let sweep = BlobSweep {
+        job: ended,
+        done: 0,
+    };
+    store.due.lock().expect("lock").push(sweep);
+    let h = start_in(
+        root,
+        store,
+        TestSection::new(Behaviour::Rows(1)),
+        1,
+        Duration::from_secs(1),
+    );
+    h.until("the sweep to be recorded", |s| !s.swept().is_empty())
+        .await;
+    assert!(
+        !exists(&seed, &stale).await,
+        "the ended job's part survived"
+    );
+    assert!(exists(&seed, &kept).await, "another job's part was swept");
+    let store = h.stop().await;
+    assert_eq!(store.swept(), vec![sweep]);
 }

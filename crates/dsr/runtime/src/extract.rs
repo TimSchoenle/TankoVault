@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use dsr_core::{
     BlobKey, BlobStore, ByteStream, JobId, LeaseId, PartRecord, Partition, RowSink, Section,
-    SectionError, SubjectRef,
+    SectionError, SectionErrorKind, SubjectRef,
 };
 use futures::stream;
 use sha2::{Digest as _, Sha256};
@@ -19,11 +19,16 @@ const CHANNEL_DEPTH: usize = 4;
 /// Rows are batched into chunks of about this many bytes before they are sent.
 const CHUNK_BYTES: usize = 64 * 1024;
 
+/// The prefix holding every part of `job`: working files, swept once the job has ended.
+pub(crate) fn sections_prefix(job: JobId) -> Result<BlobKey, SectionError> {
+    BlobKey::new(format!("jobs/{job}/sections")).map_err(|e| SectionError::permanent(e.to_string()))
+}
+
 /// The key of one extract part, written by one claim.
 ///
 /// The lease is part of the key: a worker that lost its lease but has not noticed yet may still
 /// finish its write, and under a shared key it would replace the blob the new owner recorded.
-/// The store records the winning claim's key; the others are left for job cleanup.
+/// The store records the winning claim's key; the others are removed by the job's blob sweeps.
 pub(crate) fn part_key(
     job: JobId,
     section: &str,
@@ -150,8 +155,9 @@ pub(crate) async fn extract_part(
     };
     let (result, writer_gone) = produced;
     let (hasher, rows, bytes) = match (result, &written) {
-        // The writer stopping is a symptom; its own error is the cause.
-        (Err(_), Err(cause)) if writer_gone => {
+        // The writer stopping is a symptom; its own error is the cause. A permanent section error
+        // is the section's own verdict, not the sink's, so it is kept and not retried.
+        (Err(err), Err(cause)) if writer_gone && err.kind == SectionErrorKind::Transient => {
             return Err(SectionError::transient(format!("blob write: {cause}")));
         }
         (result, _) => result?,
@@ -177,4 +183,108 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{byte:02x}");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use dsr_core::{BlobError, BlobMeta, ErasePolicy, ExportPolicy, SectionInfo};
+    use time::OffsetDateTime;
+
+    use super::*;
+
+    /// Stops reading at once, then fails the write after the section has finished.
+    struct LateFailingBlobs;
+
+    #[async_trait]
+    impl BlobStore for LateFailingBlobs {
+        async fn put_stream(&self, _: &BlobKey, body: ByteStream) -> Result<BlobMeta, BlobError> {
+            drop(body);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Err(BlobError::Io(io::Error::other("disk full")))
+        }
+        async fn get_stream(&self, key: &BlobKey) -> Result<ByteStream, BlobError> {
+            Err(BlobError::NotFound(key.as_str().to_owned()))
+        }
+        async fn head(&self, _: &BlobKey) -> Result<Option<BlobMeta>, BlobError> {
+            Ok(None)
+        }
+        async fn delete(&self, _: &BlobKey) -> Result<(), BlobError> {
+            Ok(())
+        }
+        async fn delete_prefix(&self, _: &BlobKey) -> Result<u64, BlobError> {
+            Ok(0)
+        }
+    }
+
+    /// Handles the sink's failure itself and reports a permanent error of its own.
+    struct PermanentOnSinkError;
+
+    #[async_trait]
+    impl Section for PermanentOnSinkError {
+        #[expect(
+            clippy::unnecessary_literal_bound,
+            reason = "the signature is the trait's"
+        )]
+        fn name(&self) -> &str {
+            "orders"
+        }
+        fn describe(&self) -> SectionInfo {
+            SectionInfo::new("p", "b", "r", "x")
+        }
+        fn export_policy(&self) -> ExportPolicy {
+            ExportPolicy::Exported
+        }
+        fn erase_policy(&self) -> ErasePolicy {
+            ErasePolicy::Explicit
+        }
+        async fn plan(
+            &self,
+            _: &SubjectRef,
+            _: OffsetDateTime,
+        ) -> Result<Vec<Partition>, SectionError> {
+            Ok(Vec::new())
+        }
+        async fn extract(
+            &self,
+            _: &SubjectRef,
+            _: &Partition,
+            sink: &mut dyn RowSink,
+        ) -> Result<(), SectionError> {
+            match sink.push(serde_json::json!({ "id": 1 })).await {
+                Ok(()) => Ok(()),
+                Err(_) => Err(SectionError::permanent("partition bounds are invalid")),
+            }
+        }
+        async fn erase(&self, _: &SubjectRef, _: &Partition) -> Result<u64, SectionError> {
+            Ok(0)
+        }
+        async fn verify_erased(&self, _: &SubjectRef) -> Result<bool, SectionError> {
+            Ok(true)
+        }
+    }
+
+    /// Pins a misclassification: when the blob writer had stopped, a permanent error the section
+    /// returned after its failed `push` was replaced by the writer's transient error, so the task
+    /// was retried until it ran out of attempts.
+    #[tokio::test]
+    async fn a_permanent_section_error_survives_a_stopped_writer() {
+        let partition = Partition {
+            bounds: serde_json::json!({}),
+            cost: 1,
+        };
+        let key = BlobKey::new("jobs/j/sections/orders/part-00000.ndjson").expect("key");
+        let err = extract_part(
+            &PermanentOnSinkError,
+            &SubjectRef::new("subject-1").expect("subject"),
+            &partition,
+            &LateFailingBlobs,
+            key,
+        )
+        .await
+        .expect_err("the extract fails");
+        assert_eq!(err.kind, SectionErrorKind::Permanent, "{err:?}");
+        assert_eq!(err.message, "partition bounds are invalid");
+    }
 }

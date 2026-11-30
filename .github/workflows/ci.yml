@@ -656,8 +656,11 @@ jobs:
       - name: apply migrations
         run: sqlx migrate run --source migrations
 
+      # Also migrates the `dsr` schema the engine's queries are described against, then checks
+      # both caches: the workspace's and `dsr-store-pg`'s own. A bare `cargo sqlx prepare
+      # --workspace --check` skips that schema and fails with `relation "dsr.tasks" does not exist`.
       - name: offline query cache is up to date
-        run: cargo sqlx prepare --workspace --check
+        run: cargo run -p xtask -- sqlx-prepare --check
 
   # Stands up an ephemeral Postgres via testcontainers and drives the real Axum router in-process,
   # so authorization regressions fail here. Gated behind each crate's `integration` feature, which

@@ -1,0 +1,667 @@
+//! The personal-data export as DSR engine sections, one per top-level key of
+//! [`super::export_user_data`], plus policy-only sections for the user-owned tables it leaves out.
+//!
+//! Paged sections cut partitions at plan time from a key scan, so each partition's upper bound is
+//! a concrete key fixed when the job is planned. Sections whose old sort key can change after a
+//! row is written (`read_progress.updated_at`, `sync_remote_entries.fetched_at`, an affinity
+//! score, a feedback timestamp) are paged by primary key instead: a moving sort key would let a
+//! row cross a fixed boundary and be read twice or not at all.
+
+mod queries;
+
+use std::num::NonZeroU64;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use dsr_core::{
+    ErasePolicy, ExportPolicy, Partition, RegistryError, RowSink, Section, SectionError,
+    SectionInfo, SectionRegistry, SubjectRef,
+};
+use serde_json::{Value as Json, json};
+use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use queries::{Paged, Whole};
+
+/// Error message an export job ends with once its parts are verified and only the archive, which
+/// is not built yet, remains. The API reports a job failed with exactly this message as
+/// "parts ready".
+pub const ARCHIVE_PENDING: &str = "archive pending: parts are ready, packaging is not built yet";
+
+/// Task class of partitions at or below the heavy-cost threshold.
+pub const LIGHT_CLASS: &str = "privacy.light";
+/// Task class of partitions above the heavy-cost threshold.
+pub const HEAVY_CLASS: &str = "privacy.heavy";
+/// Task class of the single-task phases (plan, assemble).
+pub const SINGLETON_CLASS: &str = "privacy.control";
+
+/// Target size of one part file; a partition is cut at whichever limit it reaches first.
+#[derive(Clone, Copy, Debug)]
+pub struct SectionSettings {
+    /// Most rows in one part.
+    pub part_rows: NonZeroU64,
+    /// Approximate most bytes in one part, measured as the stored row size.
+    pub part_bytes: NonZeroU64,
+}
+
+// `describe()` text, quoted from the sample notice in `deploy/legal/privacy.en.md`.
+const CONTRACT: &str = "performance of a contract, Art. 6(1)(b)";
+const SECURITY_BASIS: &str = "performance of a contract, Art. 6(1)(b), and the security of \
+                              processing, Art. 32";
+const INTEREST: &str = "legitimate interest in running the instance securely, Art. 6(1)(f)";
+const WITH_ACCOUNT: &str = "until you delete your account";
+const NONE: &str = "none";
+const ACCOUNT: &str = "Account: to let you sign in and to contact you about your account";
+const SIGN_IN: &str = "Sign-in security: to keep your account secure and let you manage how \
+                       you sign in";
+const SIGN_IN_KEPT: &str = "until you revoke the session or credential, or delete your account";
+const SHORT_LIVED: &str = "Short-lived sign-in state, which expires within minutes to hours";
+const SHORT_LIVED_KEPT: &str = "until it expires or is used, at the latest until you delete \
+                                your account";
+const LIBRARY: &str = "Library: tracking what you read";
+const LIBRARY_KEPT: &str = "until you remove an entry or delete your account";
+const LIBRARY_TO: &str = "none, unless you link an external tracker";
+const NOTIFY: &str = "Notifications: to tell you about changes to series you track";
+const TASTE: &str = "Taste profile: to recommend series from your own library";
+const TRACKER: &str = "the linked tracker receives your reading progress";
+const TRACKER_SYNC: &str = "Linked trackers: to keep your reading progress in step with the \
+                            trackers you chose to link";
+const TRACKER_BASIS: &str = "performance of a contract at your request, Art. 6(1)(b)";
+const TRACKER_KEPT: &str = "until you unlink the account or delete your account";
+const AUDIT: &str = "Audit trail: to detect misuse and to account for privileged actions";
+const AUDIT_BASIS: &str = "legitimate interest in security and accountability, Art. 6(1)(f)";
+const AUDIT_KEPT: &str = "for the operator's configured retention window; no longer naming \
+                          you after the account is deleted";
+const REQUESTS: &str = "Privacy requests: to answer your request and to show that it was \
+                        answered";
+const REQUESTS_BASIS: &str = "legal obligation, Art. 6(1)(c), with Art. 12 and Art. 5(2)";
+const REQUESTS_KEPT: &str = "after the account is deleted, with the reference to you removed";
+const PERMS: &str = "Permissions: to decide what your account may do";
+const PERMS_KEPT: &str = "until revoked or until you delete your account";
+
+#[derive(Clone, Copy)]
+enum Source {
+    Paged(Paged),
+    Whole(Whole),
+    /// Not exported; the policy says why.
+    None,
+}
+
+#[derive(Clone, Copy)]
+enum Export {
+    Exported,
+    Excluded(&'static str),
+    Derived(&'static str),
+}
+
+#[derive(Clone, Copy)]
+enum Erase {
+    Cascade,
+    Explicit,
+    Retained(&'static str),
+}
+
+/// One section: what it reads, its policies, and the `(table, column)` user references it owns.
+struct Spec {
+    name: &'static str,
+    source: Source,
+    info: [&'static str; 4],
+    export: Export,
+    erase: Erase,
+    claims: &'static [(&'static str, &'static str)],
+}
+
+const fn exported(
+    name: &'static str,
+    source: Source,
+    info: [&'static str; 4],
+    erase: Erase,
+    claims: &'static [(&'static str, &'static str)],
+) -> Spec {
+    Spec {
+        name,
+        source,
+        info,
+        export: Export::Exported,
+        erase,
+        claims,
+    }
+}
+
+const fn left_out(
+    name: &'static str,
+    info: [&'static str; 4],
+    export: Export,
+    claims: &'static [(&'static str, &'static str)],
+) -> Spec {
+    Spec {
+        name,
+        source: Source::None,
+        info,
+        export,
+        erase: Erase::Cascade,
+        claims,
+    }
+}
+
+const AUDIT_RETAINED: &str = "the audit trail is kept for the operator's retention window under \
+                              legitimate interest; the actor reference is nulled";
+const REQUEST_RETAINED: &str = "the compliance record of a request outlives the account; the \
+                                subject reference is nulled";
+
+static SPECS: &[Spec] = &[
+    exported(
+        "profile",
+        Source::Whole(Whole::Profile),
+        [ACCOUNT, CONTRACT, WITH_ACCOUNT, NONE],
+        Erase::Explicit,
+        &[],
+    ),
+    exported(
+        "sessions",
+        Source::Paged(Paged::Sessions),
+        [SIGN_IN, SECURITY_BASIS, SIGN_IN_KEPT, NONE],
+        Erase::Cascade,
+        &[("refresh_tokens", "user_id")],
+    ),
+    exported(
+        "webauthn_credentials",
+        Source::Whole(Whole::WebauthnCredentials),
+        [SIGN_IN, SECURITY_BASIS, SIGN_IN_KEPT, NONE],
+        Erase::Cascade,
+        &[("user_webauthn_credentials", "user_id")],
+    ),
+    exported(
+        "two_factor",
+        Source::Whole(Whole::TwoFactor),
+        [SIGN_IN, SECURITY_BASIS, SIGN_IN_KEPT, NONE],
+        Erase::Cascade,
+        &[("user_totp", "user_id")],
+    ),
+    exported(
+        "recovery_codes",
+        Source::Whole(Whole::RecoveryCodes),
+        [SIGN_IN, SECURITY_BASIS, SIGN_IN_KEPT, NONE],
+        Erase::Cascade,
+        &[("user_recovery_codes", "user_id")],
+    ),
+    exported(
+        "watchlist",
+        Source::Paged(Paged::Watchlist),
+        [LIBRARY, CONTRACT, LIBRARY_KEPT, LIBRARY_TO],
+        Erase::Cascade,
+        &[("watchlist_entries", "user_id")],
+    ),
+    exported(
+        "read_progress",
+        Source::Paged(Paged::ReadProgress),
+        [LIBRARY, CONTRACT, LIBRARY_KEPT, LIBRARY_TO],
+        Erase::Cascade,
+        &[("read_progress", "user_id")],
+    ),
+    exported(
+        "watchlist_import_pending",
+        Source::Paged(Paged::WatchlistImportPending),
+        [
+            LIBRARY,
+            CONTRACT,
+            "until matched, cleared, or the account is deleted",
+            NONE,
+        ],
+        Erase::Cascade,
+        &[("watchlist_import_pending", "user_id")],
+    ),
+    exported(
+        "source_preferences",
+        Source::Whole(Whole::SourcePreferences),
+        [LIBRARY, CONTRACT, LIBRARY_KEPT, NONE],
+        Erase::Cascade,
+        &[("user_provider_priority", "user_id")],
+    ),
+    exported(
+        "early_access_sources",
+        Source::Whole(Whole::EarlyAccessSources),
+        [LIBRARY, CONTRACT, LIBRARY_KEPT, NONE],
+        Erase::Cascade,
+        &[("user_provider_early_access", "user_id")],
+    ),
+    exported(
+        "notifications",
+        Source::Paged(Paged::Notifications),
+        [NOTIFY, CONTRACT, WITH_ACCOUNT, NONE],
+        Erase::Cascade,
+        &[("notifications", "user_id")],
+    ),
+    exported(
+        "recommendation_affinity",
+        Source::Paged(Paged::RecommendationAffinity),
+        [TASTE, CONTRACT, WITH_ACCOUNT, NONE],
+        Erase::Cascade,
+        &[("user_series_affinity", "user_id")],
+    ),
+    exported(
+        "recommendation_profile",
+        Source::Whole(Whole::RecommendationProfile),
+        [TASTE, CONTRACT, WITH_ACCOUNT, NONE],
+        Erase::Cascade,
+        &[("user_taste_profile", "user_id")],
+    ),
+    exported(
+        "recommendation_feedback",
+        Source::Paged(Paged::RecommendationFeedback),
+        [TASTE, CONTRACT, WITH_ACCOUNT, NONE],
+        Erase::Cascade,
+        &[("recommendation_feedback", "user_id")],
+    ),
+    exported(
+        "recommendation_shelf",
+        Source::Whole(Whole::RecommendationShelf),
+        [TASTE, CONTRACT, WITH_ACCOUNT, NONE],
+        Erase::Cascade,
+        &[("user_recommendations", "user_id")],
+    ),
+    exported(
+        "linked_accounts",
+        Source::Whole(Whole::LinkedAccounts),
+        [TRACKER_SYNC, TRACKER_BASIS, TRACKER_KEPT, TRACKER],
+        Erase::Cascade,
+        &[("external_accounts", "user_id")],
+    ),
+    exported(
+        "sync_remote_entries",
+        Source::Paged(Paged::SyncRemoteEntries),
+        [TRACKER_SYNC, TRACKER_BASIS, TRACKER_KEPT, TRACKER],
+        Erase::Cascade,
+        &[("sync_remote_entries", "user_id")],
+    ),
+    exported(
+        "sync_overrides",
+        Source::Paged(Paged::SyncOverrides),
+        [TRACKER_SYNC, TRACKER_BASIS, TRACKER_KEPT, TRACKER],
+        Erase::Cascade,
+        &[("series_sync_overrides", "user_id")],
+    ),
+    exported(
+        "sync_conflicts",
+        Source::Paged(Paged::SyncConflicts),
+        [TRACKER_SYNC, TRACKER_BASIS, TRACKER_KEPT, TRACKER],
+        Erase::Cascade,
+        &[("sync_conflicts", "user_id")],
+    ),
+    exported(
+        "sync_history",
+        Source::Paged(Paged::SyncHistory),
+        [TRACKER_SYNC, TRACKER_BASIS, TRACKER_KEPT, TRACKER],
+        Erase::Cascade,
+        &[("sync_history", "user_id")],
+    ),
+    exported(
+        "sync_decisions",
+        Source::Paged(Paged::SyncDecisions),
+        [TRACKER_SYNC, TRACKER_BASIS, TRACKER_KEPT, TRACKER],
+        Erase::Cascade,
+        &[("sync_decisions", "user_id")],
+    ),
+    exported(
+        "audit_entries",
+        Source::Paged(Paged::AuditEntries),
+        [AUDIT, AUDIT_BASIS, AUDIT_KEPT, NONE],
+        Erase::Retained(AUDIT_RETAINED),
+        &[("audit_log", "actor_id")],
+    ),
+    exported(
+        "permissions",
+        Source::Whole(Whole::Permissions),
+        [PERMS, INTEREST, PERMS_KEPT, NONE],
+        Erase::Cascade,
+        &[("user_permissions", "user_id")],
+    ),
+    exported(
+        "privacy_requests",
+        Source::Whole(Whole::PrivacyRequests),
+        [REQUESTS, REQUESTS_BASIS, REQUESTS_KEPT, NONE],
+        Erase::Retained(REQUEST_RETAINED),
+        &[("gdpr_requests", "user_id")],
+    ),
+    left_out(
+        "password_reset_tokens",
+        [SHORT_LIVED, SECURITY_BASIS, SHORT_LIVED_KEPT, NONE],
+        Export::Excluded("live credential material, and an export is a commonly emailed file"),
+        &[("password_reset_tokens", "user_id")],
+    ),
+    left_out(
+        "email_verification_tokens",
+        [SHORT_LIVED, SECURITY_BASIS, SHORT_LIVED_KEPT, NONE],
+        Export::Excluded("live credential material, and an export is a commonly emailed file"),
+        &[("email_verification_tokens", "user_id")],
+    ),
+    left_out(
+        "webauthn_ceremonies",
+        [SHORT_LIVED, SECURITY_BASIS, SHORT_LIVED_KEPT, NONE],
+        Export::Excluded("in-flight sign-in state that expires within minutes"),
+        &[("webauthn_ceremonies", "user_id")],
+    ),
+    left_out(
+        "mfa_challenges",
+        [SHORT_LIVED, SECURITY_BASIS, SHORT_LIVED_KEPT, NONE],
+        Export::Excluded("in-flight sign-in state that expires within minutes"),
+        &[("mfa_challenges", "user_id")],
+    ),
+    left_out(
+        "oauth_link_states",
+        [SHORT_LIVED, SECURITY_BASIS, SHORT_LIVED_KEPT, NONE],
+        Export::Excluded("in-flight account-linking state that expires within minutes"),
+        &[("oauth_link_states", "user_id")],
+    ),
+    left_out(
+        "step_up_grants",
+        [SHORT_LIVED, SECURITY_BASIS, SHORT_LIVED_KEPT, NONE],
+        Export::Excluded("a short-lived authorisation grant, credential material while live"),
+        &[("step_up_grants", "user_id")],
+    ),
+    left_out(
+        "auth_throttle",
+        [SHORT_LIVED, SECURITY_BASIS, SHORT_LIVED_KEPT, NONE],
+        Export::Excluded("abuse-control counters that expire, not a record about the subject"),
+        &[("auth_throttle", "user_id")],
+    ),
+    left_out(
+        "notification_dedup",
+        [NOTIFY, CONTRACT, WITH_ACCOUNT, NONE],
+        Export::Derived("delivery bookkeeping for the notifications section"),
+        &[("notification_dedup", "user_id")],
+    ),
+    left_out(
+        "watchlist_unread",
+        [LIBRARY, CONTRACT, WITH_ACCOUNT, NONE],
+        Export::Derived("unread counts computed from the watchlist and the catalogue"),
+        &[("watchlist_unread", "user_id")],
+    ),
+];
+
+struct SpecSection {
+    spec: &'static Spec,
+    pool: PgPool,
+    settings: SectionSettings,
+}
+
+/// Every section of the export, each with its export and erase policy.
+///
+/// # Errors
+/// [`RegistryError`] when two sections share a name, which is a bug in this module.
+pub fn registry(pool: PgPool, settings: SectionSettings) -> Result<SectionRegistry, RegistryError> {
+    SectionRegistry::new(
+        SPECS
+            .iter()
+            .map(|spec| {
+                Arc::new(SpecSection {
+                    spec,
+                    pool: pool.clone(),
+                    settings,
+                }) as Arc<dyn Section>
+            })
+            .collect(),
+    )
+}
+
+/// The `(table, column)` pairs referencing a user that the registry's sections claim.
+#[must_use]
+pub fn claims() -> Vec<(&'static str, &'static str)> {
+    SPECS
+        .iter()
+        .flat_map(|s| s.claims.iter().copied())
+        .collect()
+}
+
+/// Every exported section's rows as one JSON object keyed by section name, read on `conn`.
+///
+/// `profile` is the one object-valued key (`null` for an unknown user); every other key is an
+/// array. Each section is its own short statement, so callers wanting one snapshot run this inside
+/// a `REPEATABLE READ` transaction.
+pub(crate) async fn document(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<serde_json::Map<String, Json>, sqlx::Error> {
+    let mut doc = serde_json::Map::new();
+    for spec in SPECS {
+        let rows = match spec.source {
+            Source::None => continue,
+            Source::Whole(area) => queries::whole(&mut *conn, area, user).await?,
+            Source::Paged(area) => {
+                let keys = queries::keys(&mut *conn, area, user).await?;
+                match keys.into_iter().last() {
+                    Some((hi, _)) => queries::rows(&mut *conn, area, user, None, hi).await?,
+                    None => Vec::new(),
+                }
+            }
+        };
+        let value = if matches!(spec.source, Source::Whole(Whole::Profile)) {
+            rows.into_iter().next().unwrap_or(Json::Null)
+        } else {
+            Json::Array(rows)
+        };
+        doc.insert(spec.name.to_owned(), value);
+    }
+    Ok(doc)
+}
+
+/// Cuts keys, in keyset order, into partitions of at most `part_rows` rows, closing one early
+/// once it reaches `part_bytes`. Each partition is `(exclusive lower key, inclusive upper key,
+/// rows)`; the first lower key is `None`.
+fn cut(keys: Vec<(Json, i64)>, settings: SectionSettings) -> Vec<(Option<Json>, Json, u64)> {
+    let mut out = Vec::new();
+    let mut lo: Option<Json> = None;
+    let (mut rows, mut bytes) = (0_u64, 0_u64);
+    let mut last = None;
+    for (key, size) in keys {
+        rows += 1;
+        bytes = bytes.saturating_add(u64::try_from(size).unwrap_or(0));
+        if rows >= settings.part_rows.get() || bytes >= settings.part_bytes.get() {
+            out.push((lo.take(), key.clone(), rows));
+            lo = Some(key);
+            (rows, bytes) = (0, 0);
+            last = None;
+        } else {
+            last = Some(key);
+        }
+    }
+    if let Some(key) = last {
+        out.push((lo, key, rows));
+    }
+    out
+}
+
+fn subject_id(subject: &SubjectRef) -> Result<Uuid, SectionError> {
+    Uuid::parse_str(subject.as_str())
+        .map_err(|_| SectionError::permanent("subject is not a user id"))
+}
+
+fn db_error(name: &str, err: &sqlx::Error) -> SectionError {
+    tracing::warn!(section = name, error = %err, "privacy section query failed");
+    SectionError::transient(format!("section {name}: database error"))
+}
+
+#[async_trait]
+impl Section for SpecSection {
+    fn name(&self) -> &str {
+        self.spec.name
+    }
+
+    fn describe(&self) -> SectionInfo {
+        let [purpose, basis, retention, recipients] = self.spec.info;
+        SectionInfo::new(purpose, basis, retention, recipients)
+    }
+
+    fn export_policy(&self) -> ExportPolicy {
+        match self.spec.export {
+            Export::Exported => ExportPolicy::Exported,
+            Export::Excluded(reason) => ExportPolicy::Excluded {
+                reason: reason.to_owned(),
+            },
+            Export::Derived(reason) => ExportPolicy::Derived {
+                reason: reason.to_owned(),
+            },
+        }
+    }
+
+    fn erase_policy(&self) -> ErasePolicy {
+        match self.spec.erase {
+            Erase::Cascade => ErasePolicy::Cascade,
+            Erase::Explicit => ErasePolicy::Explicit,
+            Erase::Retained(reason) => ErasePolicy::RetainedPseudonymised {
+                reason: reason.to_owned(),
+            },
+        }
+    }
+
+    async fn plan(
+        &self,
+        subject: &SubjectRef,
+        as_of: OffsetDateTime,
+    ) -> Result<Vec<Partition>, SectionError> {
+        let user = subject_id(subject)?;
+        let as_of = as_of.unix_timestamp_nanos().to_string();
+        match self.spec.source {
+            Source::None => Ok(Vec::new()),
+            Source::Whole(_) => Ok(vec![Partition {
+                bounds: json!({ "as_of": as_of }),
+                cost: 1,
+            }]),
+            Source::Paged(area) => {
+                let mut conn = self
+                    .pool
+                    .acquire()
+                    .await
+                    .map_err(|e| db_error(self.spec.name, &e))?;
+                let keys = queries::keys(&mut conn, area, user)
+                    .await
+                    .map_err(|e| db_error(self.spec.name, &e))?;
+                Ok(cut(keys, self.settings)
+                    .into_iter()
+                    .map(|(lo, hi, rows)| Partition {
+                        bounds: json!({ "as_of": as_of, "lo": lo, "hi": hi }),
+                        cost: rows,
+                    })
+                    .collect())
+            }
+        }
+    }
+
+    async fn extract(
+        &self,
+        subject: &SubjectRef,
+        partition: &Partition,
+        sink: &mut dyn RowSink,
+    ) -> Result<(), SectionError> {
+        let user = subject_id(subject)?;
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| db_error(self.spec.name, &e))?;
+        let rows = match self.spec.source {
+            Source::None => {
+                return Err(SectionError::permanent(format!(
+                    "section {} is not exported",
+                    self.spec.name
+                )));
+            }
+            Source::Whole(area) => queries::whole(&mut conn, area, user).await,
+            Source::Paged(area) => {
+                let bounds = &partition.bounds;
+                let hi = bounds
+                    .get("hi")
+                    .filter(|v| v.is_array())
+                    .cloned()
+                    .ok_or_else(|| SectionError::permanent("partition has no upper bound"))?;
+                let lo = bounds.get("lo").filter(|v| !v.is_null()).cloned();
+                queries::rows(&mut conn, area, user, lo, hi).await
+            }
+        }
+        .map_err(|e| db_error(self.spec.name, &e))?;
+        drop(conn);
+        for row in rows {
+            sink.push(row).await?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(rows: u64, bytes: u64) -> SectionSettings {
+        SectionSettings {
+            part_rows: NonZeroU64::new(rows).expect("non-zero"),
+            part_bytes: NonZeroU64::new(bytes).expect("non-zero"),
+        }
+    }
+
+    fn keys(n: i64, size: i64) -> Vec<(Json, i64)> {
+        (0..n).map(|i| (json!([i]), size)).collect()
+    }
+
+    /// Each key lands in exactly one partition: a boundary key closes one partition as its
+    /// inclusive upper bound and opens the next as its exclusive lower bound.
+    #[test]
+    fn partitions_tile_the_keys_without_gaps_or_overlap() {
+        let parts = cut(keys(7, 1), settings(3, u64::MAX));
+        assert_eq!(
+            parts,
+            vec![
+                (None, json!([2]), 3),
+                (Some(json!([2])), json!([5]), 3),
+                (Some(json!([5])), json!([6]), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_byte_target_closes_a_partition_early() {
+        let parts = cut(keys(4, 10), settings(100, 20));
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0], (None, json!([1]), 2));
+    }
+
+    #[test]
+    fn no_keys_means_no_partitions() {
+        assert!(cut(Vec::new(), settings(10, 10)).is_empty());
+    }
+
+    /// A new exported section has to be named in every language of the sample privacy notice,
+    /// so the notice cannot fall behind what the export contains.
+    #[test]
+    fn every_exported_section_is_named_in_the_privacy_notice() {
+        let legal = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/legal");
+        for lang in ["en", "de"] {
+            let path = legal.join(format!("privacy.{lang}.md"));
+            let notice = std::fs::read_to_string(&path).expect("read the privacy notice");
+            for spec in SPECS
+                .iter()
+                .filter(|s| matches!(s.export, Export::Exported))
+            {
+                assert!(
+                    notice.contains(&format!("`{}`", spec.name)),
+                    "{} does not name section `{}`",
+                    path.display(),
+                    spec.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn section_names_are_unique_and_claims_are_distinct() {
+        let mut names: Vec<_> = SPECS.iter().map(|s| s.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), SPECS.len());
+        let mut claims = claims();
+        let total = claims.len();
+        claims.sort_unstable();
+        claims.dedup();
+        assert_eq!(claims.len(), total);
+    }
+}

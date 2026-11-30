@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(f) - 'user_id' AS \"row!\" FROM recommendation_feedback f WHERE f.user_id = $1 AND ($2::jsonb IS NULL OR f.series_id > ($2::jsonb->>0)::uuid) AND f.series_id <= ($3::jsonb->>0)::uuid ORDER BY f.series_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b0649655328a067d8114f498618b36ba42c55cfa650d972ba8fc80663e35e35a"
+}

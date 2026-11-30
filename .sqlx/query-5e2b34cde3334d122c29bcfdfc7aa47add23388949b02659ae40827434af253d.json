@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(g) - 'user_id' AS \"row!\" FROM user_permissions g WHERE g.user_id = $1 ORDER BY g.granted_at, g.permission",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5e2b34cde3334d122c29bcfdfc7aa47add23388949b02659ae40827434af253d"
+}

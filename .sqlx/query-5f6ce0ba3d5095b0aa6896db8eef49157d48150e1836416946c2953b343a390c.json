@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(c) AS \"row!\" FROM sync_conflicts c WHERE c.user_id = $1 AND ($2::jsonb IS NULL OR (c.detected_at, c.id) > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) AND (c.detected_at, c.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) ORDER BY c.detected_at, c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5f6ce0ba3d5095b0aa6896db8eef49157d48150e1836416946c2953b343a390c"
+}

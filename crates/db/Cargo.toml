@@ -34,6 +34,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+# The export sections implement the DSR engine's `Section`; the engine never depends back.
+dsr-core = { path = "../dsr/core" }
+async-trait = { workspace = true }
 
 [features]
 # Opt-in: the DB-backed repo tests need Docker (an ephemeral Postgres via the harness). Off by
@@ -52,6 +55,10 @@ sqlx = { workspace = true }
 uuid = { workspace = true }
 time = { workspace = true }
 serde_json = { workspace = true }
+# The section parity suite writes parts to the engine's filesystem blob store and reads them back.
+dsr-blob = { path = "../dsr/blob" }
+futures = { workspace = true }
+bytes = { workspace = true }
 
 [lints]
 workspace = true

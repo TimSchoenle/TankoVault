@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_object( 'provider_id', ea.provider_id, 'provider_slug', pr.slug, 'enabled_at', ea.enabled_at) AS \"row!\" FROM user_provider_early_access ea JOIN providers pr ON pr.id = ea.provider_id WHERE ea.user_id = $1 ORDER BY pr.slug, ea.provider_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "aa68bb45a7e9e469c574b278c3b69c23d9e5cbacd40c47f56b9e92c5b14c1dcd"
+}

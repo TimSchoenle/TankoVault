@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(o) AS \"row!\" FROM series_sync_overrides o WHERE o.user_id = $1 AND ($2::jsonb IS NULL OR (o.series_id, o.provider) > (($2::jsonb->>0)::uuid, $2::jsonb->>1)) AND (o.series_id, o.provider) <= (($3::jsonb->>0)::uuid, $3::jsonb->>1) ORDER BY o.series_id, o.provider",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6e1226586975bf4de44418ddcb90a6d2212475a765a342dfcf69287cef5ff586"
+}

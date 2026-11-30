@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(r) - 'token_hash' AS \"row!\" FROM refresh_tokens r WHERE r.user_id = $1 AND ($2::jsonb IS NULL OR (r.created_at, r.id) > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) AND (r.created_at, r.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) ORDER BY r.created_at, r.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "90b0c3cad816036f4180676dae86266662e20d47b83212d23c3f97a62727a043"
+}

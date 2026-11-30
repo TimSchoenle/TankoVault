@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_array(d.decided_at, d.id) AS \"key!\", pg_column_size(d.*)::int8 AS \"size!\" FROM sync_decisions d WHERE d.user_id = $1 ORDER BY d.decided_at, d.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "e3f8491e8d9d8644d0a4592d65029e27b89c14fce967b7f1f60212bd7b113e38"
+}

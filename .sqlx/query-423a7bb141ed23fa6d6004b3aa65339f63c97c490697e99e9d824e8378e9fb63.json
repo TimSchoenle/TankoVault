@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(ip) - 'user_id' AS \"row!\" FROM watchlist_import_pending ip WHERE ip.user_id = $1 AND ($2::jsonb IS NULL OR (ip.queued_at, ip.id) > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) AND (ip.queued_at, ip.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) ORDER BY ip.queued_at, ip.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "423a7bb141ed23fa6d6004b3aa65339f63c97c490697e99e9d824e8378e9fb63"
+}

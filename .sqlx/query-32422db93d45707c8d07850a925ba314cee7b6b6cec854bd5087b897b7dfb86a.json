@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_array(o.series_id, o.provider) AS \"key!\", pg_column_size(o.*)::int8 AS \"size!\" FROM series_sync_overrides o WHERE o.user_id = $1 ORDER BY o.series_id, o.provider",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "32422db93d45707c8d07850a925ba314cee7b6b6cec854bd5087b897b7dfb86a"
+}

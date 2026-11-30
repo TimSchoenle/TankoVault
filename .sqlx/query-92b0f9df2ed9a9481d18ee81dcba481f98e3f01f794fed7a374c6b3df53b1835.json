@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(q) - 'user_id' AS \"row!\" FROM gdpr_requests q WHERE q.user_id = $1 ORDER BY q.requested_at, q.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "92b0f9df2ed9a9481d18ee81dcba481f98e3f01f794fed7a374c6b3df53b1835"
+}

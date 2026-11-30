@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_array(s.provider, s.external_id) AS \"key!\", pg_column_size(s.*)::int8 AS \"size!\" FROM sync_remote_entries s WHERE s.user_id = $1 ORDER BY s.provider, s.external_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "7283ee0c55f103ce6e401cf4bd28ff262d93eff9cf7abb2a36510a3ccf17be6b"
+}

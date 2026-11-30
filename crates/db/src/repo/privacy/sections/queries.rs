@@ -174,6 +174,11 @@ pub(super) async fn keys(
 }
 
 /// The subject's rows of one partition, in keyset order.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one `query!` per paged section: the length is the SQL literals, and each must stay \
+              a literal for the offline cache and the query-plan sweep"
+)]
 pub(super) async fn rows(
     conn: &mut PgConnection,
     area: Paged,

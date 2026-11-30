@@ -162,7 +162,7 @@ async fn every_user_reference_is_claimed_by_a_section_or_allowlisted() {
 #[tokio::test]
 async fn every_section_has_both_policies_and_a_description() {
     let db = TestDb::spawn().await;
-    let registry = sections::registry(db.pool.clone(), settings()).expect("registry builds");
+    let registry = sections::registry(&db.pool, settings()).expect("registry builds");
     assert!(!registry.is_empty());
     for section in registry.iter() {
         let _ = section.export_policy();

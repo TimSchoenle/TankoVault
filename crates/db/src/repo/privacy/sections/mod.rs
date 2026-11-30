@@ -390,7 +390,10 @@ struct SpecSection {
 ///
 /// # Errors
 /// [`RegistryError`] when two sections share a name, which is a bug in this module.
-pub fn registry(pool: PgPool, settings: SectionSettings) -> Result<SectionRegistry, RegistryError> {
+pub fn registry(
+    pool: &PgPool,
+    settings: SectionSettings,
+) -> Result<SectionRegistry, RegistryError> {
     SectionRegistry::new(
         SPECS
             .iter()
@@ -627,7 +630,7 @@ mod tests {
 
     #[test]
     fn no_keys_means_no_partitions() {
-        assert!(cut(Vec::new(), settings(10, 10)).is_empty());
+        assert_eq!(cut(Vec::new(), settings(10, 10)), Vec::new());
     }
 
     /// A new exported section has to be named in every language of the sample privacy notice,

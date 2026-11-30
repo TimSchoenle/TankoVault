@@ -98,7 +98,7 @@ pub fn section_settings(cfg: &PrivacyWorkerConfig) -> anyhow::Result<SectionSett
 pub fn worker(cfg: &PrivacyWorkerConfig, pool: PgPool) -> anyhow::Result<Worker> {
     let profile = profile(cfg)?;
     let runtime = runtime(cfg)?;
-    let registry = sections::registry(pool.clone(), section_settings(cfg)?)
+    let registry = sections::registry(&pool, section_settings(cfg)?)
         .context("building the export section registry")?;
     let store = PgJobStore::new(pool, store(cfg)?);
     let blobs = FsBlobStore::new(&cfg.blob_root)

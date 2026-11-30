@@ -8,6 +8,7 @@
 #![cfg(feature = "integration")]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::num::NonZeroU64;
 
 use async_trait::async_trait;
@@ -113,7 +114,10 @@ struct Fixture {
 }
 
 fn hex(text: &str) -> String {
-    text.bytes().map(|b| format!("{b:02x}")).collect()
+    text.bytes().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
 }
 
 async fn seed_activity(
@@ -126,7 +130,8 @@ async fn seed_activity(
 ) {
     let mut sql = String::new();
     for (i, s) in series.iter().enumerate() {
-        sql.push_str(&format!(
+        let _ = write!(
+            sql,
             "INSERT INTO refresh_tokens (user_id, family_id, token_hash, expires_at) \
                VALUES ('{user}', gen_random_uuid(), 'tokhash-{tag}-{i}', now() + interval '1 day'); \
              INSERT INTO watchlist_entries (user_id, series_id) VALUES ('{user}', '{s}'); \
@@ -148,9 +153,10 @@ async fn seed_activity(
              INSERT INTO sync_decisions (id, run_id, user_id, provider, scope, action, reason) \
                VALUES (gen_random_uuid(), gen_random_uuid(), '{user}', 'anilist', 'progress', 'push', 'r'); \
              INSERT INTO user_recovery_codes (user_id, code_hash) VALUES ('{user}', 'codehash-{tag}-{i}'); "
-        ));
+        );
     }
-    sql.push_str(&format!(
+    let _ = write!(
+        sql,
         "INSERT INTO audit_log (actor_id, action, target, outcome) VALUES \
            ('{user}', 'test.self', '{user}', 'success'), \
            ('{user}', 'test.other', '{other}', 'success'), \
@@ -168,7 +174,7 @@ async fn seed_activity(
          INSERT INTO gdpr_requests (user_id, kind) VALUES ('{user}', 'access');",
         p0 = providers[0],
         p1 = providers[1],
-    ));
+    );
     // Built from generated uuids and fixed tags only.
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
         .execute(pool)
@@ -270,7 +276,7 @@ async fn export_parts(
 ) -> BTreeMap<String, Vec<String>> {
     let root = std::env::temp_dir().join(format!("tv-parity-{}", Uuid::now_v7()));
     let blobs = FsBlobStore::new(&root).expect("open the blob store");
-    let registry = sections::registry(pool.clone(), settings).expect("registry builds");
+    let registry = sections::registry(pool, settings).expect("registry builds");
     let subject_ref = SubjectRef::new(subject.as_uuid().to_string()).expect("subject ref");
     let as_of = time::OffsetDateTime::now_utc();
 

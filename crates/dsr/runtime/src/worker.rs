@@ -680,11 +680,10 @@ impl Inner {
                 Ok(Completion::default())
             }
             TaskPhase::Assemble => {
-                let parts = self
-                    .store
-                    .parts(task.job_id)
-                    .await
-                    .map_err(|e| SectionError::transient(e.to_string()))?;
+                let parts = self.store.parts(task.job_id).await.map_err(|err| {
+                    tracing::warn!(job = %task.job_id, error = %err, "dsr could not list parts");
+                    SectionError::transient("could not list the job's parts")
+                })?;
                 self.finisher
                     .assemble(task, &parts, self.blobs.as_ref())
                     .await?;
@@ -716,7 +715,11 @@ impl Inner {
                         self.eraser_for(section.name())?;
                         true
                     }
-                    ErasePolicy::Cascade | ErasePolicy::External { .. } => false,
+                    ErasePolicy::Cascade => {
+                        self.eraser_for(section.name())?;
+                        false
+                    }
+                    ErasePolicy::External { .. } => false,
                     _ => {
                         return Err(SectionError::permanent(format!(
                             "section {} has an erase policy this engine does not know",

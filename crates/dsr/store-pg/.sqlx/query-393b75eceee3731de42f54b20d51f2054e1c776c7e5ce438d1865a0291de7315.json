@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.jobs\n             SET blob_sweeps = blob_sweeps + 1, blob_sweep_retry_at = NULL, updated_at = $3\n             WHERE id = $1 AND blob_sweeps = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "393b75eceee3731de42f54b20d51f2054e1c776c7e5ce438d1865a0291de7315"
+}

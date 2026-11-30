@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.jobs SET tasks_total = tasks_total + 1 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "27a0dba72f6b68055876b64d8c3b1c256ef32225bb8f35cb09d865c256f6d5a1"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.jobs SET status = 'succeeded', finished_at = $2, updated_at = $2\n                     WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8598220445c6ebdc031eff5179cec456ce78d03147ac4a52a920ddd05781d710"
+}

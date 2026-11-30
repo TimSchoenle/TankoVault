@@ -1641,6 +1641,72 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
+name = "dsr-blob"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "dsr-core",
+ "futures",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "dsr-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "dsr-runtime"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "dsr-blob",
+ "dsr-core",
+ "dsr-store-pg",
+ "futures",
+ "metrics",
+ "serde_json",
+ "sha2 0.11.2",
+ "sqlx",
+ "testcontainers",
+ "testcontainers-modules",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "dsr-store-pg"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "dsr-core",
+ "futures",
+ "serde_json",
+ "sqlx",
+ "testcontainers",
+ "testcontainers-modules",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "dtoa"
 version = "1.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"

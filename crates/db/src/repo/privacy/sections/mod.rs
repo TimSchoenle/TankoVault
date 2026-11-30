@@ -17,6 +17,7 @@ use dsr_core::{
     ErasePolicy, ExportPolicy, Partition, RegistryError, RowSink, Section, SectionError,
     SectionInfo, SectionRegistry, SubjectRef,
 };
+use futures::TryStreamExt;
 use serde_json::{Value as Json, json};
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -434,7 +435,11 @@ pub(crate) async fn document(
             Source::Paged(area) => {
                 let keys = queries::keys(&mut *conn, area, user).await?;
                 match keys.into_iter().last() {
-                    Some((hi, _)) => queries::rows(&mut *conn, area, user, None, hi).await?,
+                    Some((hi, _)) => {
+                        queries::rows(&mut *conn, area, user, None, &hi)
+                            .try_collect()
+                            .await?
+                    }
                     None => Vec::new(),
                 }
             }
@@ -563,31 +568,39 @@ impl Section for SpecSection {
             .acquire()
             .await
             .map_err(|e| db_error(self.spec.name, &e))?;
-        let rows = match self.spec.source {
-            Source::None => {
-                return Err(SectionError::permanent(format!(
-                    "section {} is not exported",
-                    self.spec.name
-                )));
+        match self.spec.source {
+            Source::None => Err(SectionError::permanent(format!(
+                "section {} is not exported",
+                self.spec.name
+            ))),
+            Source::Whole(area) => {
+                let rows = queries::whole(&mut conn, area, user)
+                    .await
+                    .map_err(|e| db_error(self.spec.name, &e))?;
+                drop(conn);
+                for row in rows {
+                    sink.push(row).await?;
+                }
+                Ok(())
             }
-            Source::Whole(area) => queries::whole(&mut conn, area, user).await,
             Source::Paged(area) => {
                 let bounds = &partition.bounds;
                 let hi = bounds
                     .get("hi")
                     .filter(|v| v.is_array())
-                    .cloned()
                     .ok_or_else(|| SectionError::permanent("partition has no upper bound"))?;
-                let lo = bounds.get("lo").filter(|v| !v.is_null()).cloned();
-                queries::rows(&mut conn, area, user, lo, hi).await
+                let lo = bounds.get("lo").filter(|v| !v.is_null());
+                let mut rows = queries::rows(&mut conn, area, user, lo, hi);
+                while let Some(row) = rows
+                    .try_next()
+                    .await
+                    .map_err(|e| db_error(self.spec.name, &e))?
+                {
+                    sink.push(row).await?;
+                }
+                Ok(())
             }
         }
-        .map_err(|e| db_error(self.spec.name, &e))?;
-        drop(conn);
-        for row in rows {
-            sink.push(row).await?;
-        }
-        Ok(())
     }
 }
 

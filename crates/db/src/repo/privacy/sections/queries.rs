@@ -6,6 +6,7 @@
 //! plan scan emits; `$2` is the exclusive lower bound (`NULL` for the first partition) and `$3`
 //! the inclusive upper bound, both fixed when the job was planned.
 
+use futures::{StreamExt, stream::BoxStream};
 use serde_json::Value as Json;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -58,8 +59,8 @@ macro_rules! keys {
 macro_rules! rows {
     ($pool:expr, $user:expr, $lo:expr, $hi:expr, $sql:literal) => {
         sqlx::query_scalar!($sql, $user, $lo, $hi)
-            .fetch_all($pool)
-            .await?
+            .fetch($pool)
+            .boxed()
     };
 }
 
@@ -179,14 +180,14 @@ pub(super) async fn keys(
     reason = "one `query!` per paged section: the length is the SQL literals, and each must stay \
               a literal for the offline cache and the query-plan sweep"
 )]
-pub(super) async fn rows(
-    conn: &mut PgConnection,
+pub(super) fn rows<'a>(
+    conn: &'a mut PgConnection,
     area: Paged,
     user: Uuid,
-    lo: Option<Json>,
-    hi: Json,
-) -> Result<Vec<Json>, sqlx::Error> {
-    Ok(match area {
+    lo: Option<&'a Json>,
+    hi: &'a Json,
+) -> BoxStream<'a, Result<Json, sqlx::Error>> {
+    match area {
         Paged::Sessions => rows!(
             conn,
             user,
@@ -364,7 +365,7 @@ pub(super) async fn rows(
                 AND (a.created_at, a.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) \
               ORDER BY a.created_at, a.id"
         ),
-    })
+    }
 }
 
 /// Every row of a single-partition area.

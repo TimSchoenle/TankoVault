@@ -388,6 +388,63 @@ async fn assert_parity(part_rows: u64) {
     );
 }
 
+/// Adds a read-progress row for `user` on a new series with the given id.
+async fn add_read_progress(pool: &PgPool, user: UserId, series: Uuid) {
+    sqlx::query("INSERT INTO series (id, canonical_title, normalized_title) VALUES ($1, $2, $2)")
+        .bind(series)
+        .bind(format!("late series {series}"))
+        .execute(pool)
+        .await
+        .expect("add a series");
+    sqlx::query(
+        "INSERT INTO read_progress (user_id, series_id, last_read_whole_number) VALUES ($1, $2, 1)",
+    )
+    .bind(user.as_uuid())
+    .bind(series)
+    .execute(pool)
+    .await
+    .expect("add read progress");
+}
+
+/// Pins the read contract: planning fixes a part's key range, not its rows. A row added after
+/// planning is read when its key falls inside the range and never when it falls past the last one;
+/// the API's `as_of` used to claim a cutoff that excluded both.
+#[tokio::test]
+async fn a_row_added_after_planning_is_read_only_inside_the_planned_range() {
+    let db = TestDb::spawn().await;
+    let fixture = seed(&db).await;
+    let settings = SectionSettings {
+        part_rows: NonZeroU64::new(10_000).expect("non-zero"),
+        part_bytes: NonZeroU64::MAX,
+    };
+    let registry = sections::registry(&db.pool, settings).expect("registry builds");
+    let section = registry
+        .iter()
+        .find(|s| s.name() == "read_progress")
+        .expect("the section exists");
+    let subject = SubjectRef::new(fixture.subject.as_uuid().to_string()).expect("subject ref");
+    let partitions = section
+        .plan(&subject, time::OffsetDateTime::now_utc())
+        .await
+        .expect("plan");
+
+    let (inside, past) = (Uuid::from_u128(1), Uuid::max());
+    add_read_progress(&db.pool, fixture.subject, inside).await;
+    add_read_progress(&db.pool, fixture.subject, past).await;
+
+    let mut sink = Ndjson::default();
+    for partition in &partitions {
+        section
+            .extract(&subject, partition, &mut sink)
+            .await
+            .expect("extract");
+    }
+    let text = String::from_utf8(sink.0).expect("a part is UTF-8");
+    assert_eq!(text.lines().count(), ROWS + 1);
+    assert!(text.contains(&inside.to_string()));
+    assert!(!text.contains(&past.to_string()));
+}
+
 #[tokio::test]
 async fn sections_match_the_former_export_record_for_record() {
     assert_parity(10_000).await;

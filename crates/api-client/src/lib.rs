@@ -1147,7 +1147,7 @@ pub mod types {
     #[doc = "A background export job."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct ExportJob {
-        #[doc = "The planning cutoff: the job's partitions are bounded at this moment. Rows are read as\nthey stand when their part is written, so a row changed later can differ from this time."]
+        #[doc = "When the job was requested. Not a data cutoff: key ranges are fixed when the job is\nplanned, and rows are read as they stand when their part is written, so a row added or\nchanged later can be included, and one added after planning can be left out."]
         pub as_of: ::std::string::String,
         #[doc = "When it was started."]
         pub created_at: ::std::string::String,

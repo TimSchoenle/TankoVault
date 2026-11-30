@@ -716,7 +716,7 @@ pub struct JobSummary {
     pub subject: Option<SubjectRef>,
     /// The host's request id.
     pub external_ref: String,
-    /// The point in time the data is read as of.
+    /// When the job was requested. Not a snapshot time.
     pub as_of: OffsetDateTime,
     /// When the job was created.
     pub created_at: OffsetDateTime,

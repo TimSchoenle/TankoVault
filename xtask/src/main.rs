@@ -199,6 +199,9 @@ const DSR_STORE_CRATE: &str = "dsr-store-pg";
 /// `crates/dsr/store-pg/.sqlx/`. Needs `DATABASE_URL` pointing at a migrated database and
 /// `sqlx-cli` installed. The `dsr` schema is migrated here even under `check`, because the
 /// engine's queries cannot be described without it: point it at a disposable database.
+///
+/// This binary links `dsr-store-pg` through the API, so on a database without that schema build it
+/// with `SQLX_OFFLINE=true`.
 #[cfg(feature = "full")]
 async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
     let Some(url) = std::env::var_os("DATABASE_URL") else {
@@ -217,23 +220,14 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
     );
     migrate_dsr_schema(&url, &dsr_store.join("migrations")).await?;
 
-    run_sqlx_prepare(
-        workspace_root,
-        check,
-        &[
-            "--workspace",
-            "--",
-            "--workspace",
-            "--exclude",
-            DSR_STORE_CRATE,
-        ],
-    )?;
-    // Its integration tests use checked queries too.
+    // First, because the workspace run reads this cache. Its integration tests use checked
+    // queries too.
     run_sqlx_prepare(
         &dsr_store,
         check,
         &["--", "--all-targets", "--features", "integration"],
     )?;
+    prepare_workspace_cache(workspace_root, &dsr_store.join(".sqlx"), check)?;
     println!(
         "sqlx offline query caches {}",
         if check {
@@ -245,11 +239,124 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Prepares (or checks) the workspace cache, keeping `dsr-store-pg`'s queries out of it.
+///
+/// `--exclude` does not stop cargo compiling that crate as a dependency, and `cargo sqlx prepare`
+/// records every query compiled. Those entries are dropped after a write; under `check` they are
+/// lent to `.sqlx/` for the run, or it would report them missing.
+///
+/// Entries are named by their SQL alone, so a workspace query must never be textually identical to
+/// one of `dsr-store-pg`'s: its entry would be dropped here and the check could not tell.
+#[cfg(feature = "full")]
+fn prepare_workspace_cache(
+    workspace_root: &std::path::Path,
+    dsr_cache: &std::path::Path,
+    check: bool,
+) -> anyhow::Result<()> {
+    let cache = workspace_root.join(".sqlx");
+    let lent = if check {
+        lend_cache_entries(dsr_cache, &cache)?
+    } else {
+        Vec::new()
+    };
+
+    let prepared = run_sqlx_prepare(
+        workspace_root,
+        check,
+        &[
+            "--workspace",
+            "--",
+            "--workspace",
+            "--exclude",
+            DSR_STORE_CRATE,
+        ],
+    );
+
+    let dropped = if check {
+        remove_files(&lent)
+    } else {
+        cache_entries(dsr_cache).and_then(|entries| {
+            let copies: Vec<_> = entries
+                .iter()
+                .filter_map(|entry| entry.file_name().map(|name| cache.join(name)))
+                .filter(|path| path.exists())
+                .collect();
+            remove_files(&copies)
+        })
+    };
+    match (prepared, dropped) {
+        (Err(error), Err(cleanup)) => {
+            Err(error.context(format!("and `.sqlx/` was left dirty: {cleanup:#}")))
+        }
+        (prepared, dropped) => prepared.and(dropped),
+    }
+}
+
+/// The `query-*.json` files in `dir`.
+#[cfg(feature = "full")]
+fn cache_entries(dir: &std::path::Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let is_query = path.extension().is_some_and(|ext| ext == "json")
+            && path
+                .file_stem()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|stem| stem.starts_with("query-"));
+        if is_query {
+            entries.push(path);
+        }
+    }
+    Ok(entries)
+}
+
+/// Copies every entry of `from` that `to` lacks, returning the copies so they can be removed.
+#[cfg(feature = "full")]
+fn lend_cache_entries(
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    let mut lent = Vec::new();
+    for entry in cache_entries(from)? {
+        let Some(name) = entry.file_name() else {
+            continue;
+        };
+        let copy = to.join(name);
+        if copy.exists() {
+            continue;
+        }
+        let copied = std::fs::copy(&entry, &copy);
+        // Recorded before the result is read: a failed copy can leave a partial file.
+        if copied.is_ok() || copy.exists() {
+            lent.push(copy);
+        }
+        if let Err(error) = copied {
+            let error = anyhow::Error::from(error);
+            return Err(match remove_files(&lent) {
+                Ok(()) => error,
+                Err(cleanup) => error.context(format!("and the loan was kept: {cleanup:#}")),
+            });
+        }
+    }
+    Ok(lent)
+}
+
+/// Removes every file in `paths`, trying them all and returning the first failure.
+#[cfg(feature = "full")]
+fn remove_files(paths: &[std::path::PathBuf]) -> anyhow::Result<()> {
+    let mut result = Ok(());
+    for path in paths {
+        let removed = std::fs::remove_file(path)
+            .map_err(|error| anyhow::anyhow!("remove {}: {error}", path.display()));
+        result = result.and(removed);
+    }
+    result
+}
+
 /// Applies `dsr-store-pg`'s migrations, which its checked queries are described against.
 ///
-/// Read from the directory at run time rather than through `dsr_store_pg::migrate`: depending on
-/// that crate would make building this command compile its queries against a database that does
-/// not have the `dsr` schema yet. The schema and history table must match `dsr_store_pg::migrate`.
+/// Read from the directory at run time, not through `dsr_store_pg::migrate`, so this applies
+/// the migrations in the tree and not the ones the binary was built with. The schema and history table must match `dsr_store_pg::migrate`.
 #[cfg(feature = "full")]
 async fn migrate_dsr_schema(url: &SecretString, dir: &std::path::Path) -> anyhow::Result<()> {
     let pool = tankovault_db::connect(url, tankovault_db::PoolSettings::new(1, 10)).await?;
@@ -280,7 +387,7 @@ fn run_sqlx_prepare(dir: &std::path::Path, check: bool, args: &[&str]) -> anyhow
     if !status.success() {
         anyhow::bail!(
             "`cargo sqlx prepare{}` failed; the offline query cache is stale — \
-             run `cargo run -p xtask -- sqlx-prepare` against a migrated database",
+             run `cargo run -p xtask -- sqlx-prepare` against a migrated database (built with              `SQLX_OFFLINE=true` if it has no `dsr` schema yet)",
             if check { " --check" } else { "" }
         );
     }
@@ -1070,5 +1177,41 @@ mod tests {
             let document = json!({ key.clone(): value.clone() });
             prop_assert_eq!(downgraded(document.clone()), document);
         }
+    }
+}
+
+#[cfg(all(test, feature = "full"))]
+mod sqlx_cache_tests {
+    use super::{cache_entries, lend_cache_entries, remove_files};
+
+    /// Lending used not to exist: the workspace check compiled `dsr-store-pg` as a dependency and
+    /// reported its queries missing from `.sqlx/`. Taking the loan back must leave the workspace's
+    /// own entries alone, including one both caches hold.
+    #[test]
+    fn a_loan_returns_the_cache_to_what_it_was() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("xtask-sqlx-cache-{}", std::process::id()));
+        let (store, workspace) = (root.join("store"), root.join("workspace"));
+        std::fs::create_dir_all(&store)?;
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::write(store.join("query-shared.json"), "store")?;
+        std::fs::write(store.join("query-engine.json"), "store")?;
+        std::fs::write(store.join("notes.json"), "store")?;
+        std::fs::write(workspace.join("query-shared.json"), "workspace")?;
+
+        let lent = lend_cache_entries(&store, &workspace)?;
+        assert_eq!(lent, [workspace.join("query-engine.json")]);
+        assert!(workspace.join("query-engine.json").exists());
+
+        remove_files(&lent)?;
+        assert_eq!(
+            cache_entries(&workspace)?,
+            [workspace.join("query-shared.json")]
+        );
+        assert_eq!(
+            std::fs::read_to_string(workspace.join("query-shared.json"))?,
+            "workspace"
+        );
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
     }
 }

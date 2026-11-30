@@ -135,7 +135,8 @@ pub struct ExportJobView {
     pub status: ExportJobStatus,
     /// How far it has got.
     pub progress: ExportJobProgress,
-    /// The moment the exported data reflects.
+    /// The planning cutoff: the job's partitions are bounded at this moment. Rows are read as
+    /// they stand when their part is written, so a row changed later can differ from this time.
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String)]
     pub as_of: OffsetDateTime,

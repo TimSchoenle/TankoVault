@@ -33,6 +33,15 @@ impl ExportJobs {
         }
     }
 
+    /// The same settings over `pool`, for a route tree that runs on its own pool.
+    #[must_use]
+    pub fn on_pool(&self, pool: PgPool) -> Self {
+        Self {
+            store: Arc::new(PgJobStore::new(pool, PgStoreConfig::default())),
+            max_attempts: self.max_attempts,
+        }
+    }
+
     /// Starts an export of `subject`'s data, unless one is already queued or running.
     ///
     /// # Errors

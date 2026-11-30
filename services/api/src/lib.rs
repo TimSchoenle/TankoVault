@@ -271,12 +271,14 @@ pub fn build_router(
     let (readers, mut api) = reader_routes().split_for_parts();
     let (admin, admin_api) = admin_routes().split_for_parts();
     api.merge(admin_api);
+    let admin_state = AppState {
+        export_jobs: state.export_jobs.on_pool(admin_pool.clone()),
+        pool: admin_pool,
+        ..state.clone()
+    };
     let router = readers
         .with_state(state.clone())
-        .merge(admin.with_state(AppState {
-            pool: admin_pool,
-            ..state.clone()
-        }));
+        .merge(admin.with_state(admin_state));
 
     let limiter = RateLimiter::from_config(rate_limit, route_classifier(), redis);
     let features = FeatureLayer::new(state.features.clone(), route_features());

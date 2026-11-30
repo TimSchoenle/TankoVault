@@ -1324,7 +1324,7 @@
         "description": "A background export job.",
         "properties": {
           "as_of": {
-            "description": "The moment the exported data reflects.",
+            "description": "The planning cutoff: the job's partitions are bounded at this moment. Rows are read as\nthey stand when their part is written, so a row changed later can differ from this time.",
             "type": "string"
           },
           "created_at": {

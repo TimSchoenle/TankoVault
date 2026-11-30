@@ -356,7 +356,8 @@ fn remove_files(paths: &[std::path::PathBuf]) -> anyhow::Result<()> {
 /// Applies `dsr-store-pg`'s migrations, which its checked queries are described against.
 ///
 /// Read from the directory at run time, not through `dsr_store_pg::migrate`, so this applies
-/// the migrations in the tree and not the ones the binary was built with. The schema and history table must match `dsr_store_pg::migrate`.
+/// the migrations in the tree and not the ones the binary was built with. The schema and history
+/// table must match `dsr_store_pg::migrate`.
 #[cfg(feature = "full")]
 async fn migrate_dsr_schema(url: &SecretString, dir: &std::path::Path) -> anyhow::Result<()> {
     let pool = tankovault_db::connect(url, tankovault_db::PoolSettings::new(1, 10)).await?;
@@ -387,7 +388,8 @@ fn run_sqlx_prepare(dir: &std::path::Path, check: bool, args: &[&str]) -> anyhow
     if !status.success() {
         anyhow::bail!(
             "`cargo sqlx prepare{}` failed; the offline query cache is stale — \
-             run `cargo run -p xtask -- sqlx-prepare` against a migrated database (built with              `SQLX_OFFLINE=true` if it has no `dsr` schema yet)",
+             run `cargo run -p xtask -- sqlx-prepare` against a migrated database (built with \
+             `SQLX_OFFLINE=true` if it has no `dsr` schema yet)",
             if check { " --check" } else { "" }
         );
     }

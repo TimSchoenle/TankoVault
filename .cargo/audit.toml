@@ -52,4 +52,7 @@ ignore = [
     # RUSTSEC-2026-0543: `chrono` is unmaintained; recorded in `Cargo.lock` through `serde_with`'s
     # optional feature but never compiled. See `deny.toml` for the review.
     "RUSTSEC-2026-0543",
+    # RUSTSEC-2026-0620: `curve25519-dalek` 4.1.3's AVX-512 backend, compiled on nightly only; every
+    # image is built on the pinned stable toolchain. See `deny.toml` for the review.
+    "RUSTSEC-2026-0620",
 ]

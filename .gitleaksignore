@@ -32,4 +32,4 @@
 701a7cb71d756684fb6c3385d6125a39d807c429:fuzz/seeds/config_env_load/internal-token-one-short:generic-api-key:1
 #
 # Not a credential: `blob_key` is a storage path in a unit test, `jobs/x/sections/s/part`.
-76dd653dda6e412db0d02e71ffd4188dc2acd91b:services/privacy/src/finisher.rs:generic-api-key:91
+e511d13a44376b1b83872ec7d6af43786d95408d:services/privacy/src/finisher.rs:generic-api-key:91

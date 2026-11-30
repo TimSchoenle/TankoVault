@@ -36,36 +36,73 @@ impl FsBlobStore {
     /// # Errors
     /// Returns the I/O error when the directory cannot be created or resolved.
     pub fn new(root: impl AsRef<Path>) -> io::Result<Self> {
-        fs::create_dir_all(root.as_ref())?;
+        private_dirs(root.as_ref())?;
         let store = Self {
             root: fs::canonicalize(root)?,
         };
-        fs::create_dir_all(store.temp_dir())?;
+        // Checked before anything is created there, so a planted link is never written through.
+        if fs::symlink_metadata(store.temp_dir()).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "temporary directory is a symlink",
+            ));
+        }
+        private_dirs(&store.temp_dir())?;
+        if fs::symlink_metadata(store.temp_dir())?
+            .file_type()
+            .is_symlink()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "temporary directory is a symlink",
+            ));
+        }
         store.sweep_temp(STALE_TEMP)?;
         Ok(store)
     }
 
     /// Deletes temporary files older than `max_age` and returns how many were removed. They hold
-    /// subject data from writes that never finished, so erasure depends on this running.
+    /// subject data from writes that never finished, so erasure depends on this running. Age is
+    /// the last write, so a live writer stays fresh while it streams; a writer stalled for longer
+    /// than `max_age` loses its file and fails at the rename. A zero `max_age` removes every
+    /// write in flight, so pass it only when none can be running.
     ///
     /// # Errors
-    /// Returns the I/O error when the temporary directory cannot be read.
+    /// Returns the first I/O error when the temporary directory cannot be read or a stale file
+    /// cannot be removed; the rest are still swept.
     pub fn sweep_temp(&self, max_age: Duration) -> io::Result<u64> {
         let now = SystemTime::now();
         let mut removed = 0;
+        let mut first_error = None;
         for entry in fs::read_dir(self.temp_dir())? {
-            let entry = entry?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(err) => {
+                    first_error.get_or_insert(err);
+                    continue;
+                }
+            };
             let stale = entry
                 .metadata()
                 .and_then(|m| m.modified())
                 .map_or(true, |at| {
                     now.duration_since(at).unwrap_or_default() >= max_age
                 });
-            if stale && entry.file_type()?.is_file() && fs::remove_file(entry.path()).is_ok() {
-                removed += 1;
+            let is_file = entry.file_type().is_ok_and(|t| t.is_file());
+            if stale && is_file {
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => removed += 1,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        first_error.get_or_insert(err);
+                    }
+                }
             }
         }
-        Ok(removed)
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(removed),
+        }
     }
 
     fn temp_dir(&self) -> PathBuf {
@@ -104,7 +141,14 @@ fn confine(root: &Path, path: &Path) -> Result<(), BlobError> {
         match fs::symlink_metadata(&current) {
             Ok(meta) if meta.file_type().is_symlink() => return Err(escape()),
             Ok(_) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(());
+            }
             Err(err) => return Err(err.into()),
         }
     }
@@ -117,7 +161,10 @@ fn confine(root: &Path, path: &Path) -> Result<(), BlobError> {
 }
 
 fn not_found(key: &BlobKey, err: io::Error) -> BlobError {
-    if err.kind() == io::ErrorKind::NotFound {
+    if matches!(
+        err.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    ) {
         BlobError::NotFound(key.as_str().to_owned())
     } else {
         err.into()
@@ -129,12 +176,23 @@ impl BlobStore for FsBlobStore {
     async fn put_stream(&self, key: &BlobKey, body: ByteStream) -> Result<BlobMeta, BlobError> {
         let target = self.path_for(key).await?;
         let parent = target.parent().ok_or_else(escape)?;
-        tokio::fs::create_dir_all(parent).await?;
+        let dirs = parent.to_path_buf();
+        tokio::task::spawn_blocking(move || private_dirs(&dirs))
+            .await
+            .map_err(io::Error::other)??;
         let temp = self.temp_dir().join(format!("{}.tmp", Uuid::new_v4()));
         // Removes the temporary file on every exit but success, including the future being
         // dropped mid-write when the runtime aborts a task whose lease was lost.
         let mut guard = TempGuard(Some(temp.clone()));
-        let bytes = write_then_rename(&temp, &target, body).await?;
+        let bytes = match write_then_rename(&temp, &target, body).await {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                // The file handle is closed by now, so the removal can finish before returning.
+                let _ = tokio::fs::remove_file(&temp).await;
+                guard.0 = None;
+                return Err(err);
+            }
+        };
         guard.0 = None;
         sync_dirs(&self.root, parent).await;
         Ok(BlobMeta::new(bytes))
@@ -142,9 +200,19 @@ impl BlobStore for FsBlobStore {
 
     async fn get_stream(&self, key: &BlobKey) -> Result<ByteStream, BlobError> {
         let path = self.path_for(key).await?;
+        // Checked before opening: Windows refuses to open a directory with `PermissionDenied`.
+        if tokio::fs::metadata(&path)
+            .await
+            .is_ok_and(|meta| meta.is_dir())
+        {
+            return Err(BlobError::NotFound(key.as_str().to_owned()));
+        }
         let file = tokio::fs::File::open(&path)
             .await
             .map_err(|e| not_found(key, e))?;
+        if !file.metadata().await?.is_file() {
+            return Err(BlobError::NotFound(key.as_str().to_owned()));
+        }
         let chunks = stream::unfold(file, |mut file| async move {
             let mut buf = vec![0u8; READ_CHUNK];
             match file.read(&mut buf).await {
@@ -165,16 +233,37 @@ impl BlobStore for FsBlobStore {
         match tokio::fs::metadata(&path).await {
             Ok(meta) if meta.is_file() => Ok(Some(BlobMeta::new(meta.len()))),
             Ok(_) => Ok(None),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(None)
+            }
             Err(err) => Err(err.into()),
         }
     }
 
     async fn delete(&self, key: &BlobKey) -> Result<(), BlobError> {
         let path = self.path_for(key).await?;
+        // A key that names a directory holds no blob, so there is nothing to delete.
+        if tokio::fs::metadata(&path)
+            .await
+            .is_ok_and(|meta| meta.is_dir())
+        {
+            return Ok(());
+        }
         match tokio::fs::remove_file(&path).await {
             Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(())
+            }
             Err(err) => Err(err.into()),
         }
     }
@@ -188,6 +277,15 @@ impl BlobStore for FsBlobStore {
             .map_err(io::Error::other)??;
         Ok(removed)
     }
+}
+
+/// Creates `dir` and any missing parents, readable by the owner only where the platform allows.
+fn private_dirs(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
 }
 
 /// Deletes `path` and everything below it without following symlinks, and returns how many
@@ -244,22 +342,21 @@ impl Drop for TempGuard {
         let Some(path) = self.0.take() else {
             return;
         };
-        if fs::remove_file(&path).is_ok() {
-            return;
-        }
-        // On Windows a write still in flight on a blocking thread holds the handle, and the
-        // delete fails until it finishes. Retry briefly; the startup sweep catches the rest.
+        // Asynchronous, so a blocking remove never stalls a runtime worker thread.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
+                // On Windows a write still in flight holds the handle, so the delete can fail
+                // until it finishes. Retry briefly; the startup sweep catches the rest.
                 for _ in 0..10 {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
                     match tokio::fs::remove_file(&path).await {
                         Ok(()) => return,
                         Err(err) if err.kind() == io::ErrorKind::NotFound => return,
-                        Err(_) => {}
+                        Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
                     }
                 }
             });
+        } else {
+            let _ = fs::remove_file(&path);
         }
     }
 }
@@ -269,11 +366,12 @@ async fn write_then_rename(
     target: &Path,
     mut body: ByteStream,
 ) -> Result<u64, BlobError> {
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(temp)
-        .await?;
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Subject data stays readable by its owner only.
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(temp).await?;
     let mut written = 0u64;
     while let Some(chunk) = body.next().await {
         let chunk = chunk?;
@@ -499,13 +597,46 @@ mod tests {
         assert!(!scratch.0.join("jobs/j1/part").exists());
     }
 
+    /// Pins the crash leftover: a temporary file older than the cutoff holds subject data and must
+    /// go when a store opens, while a fresh one may belong to a live writer and must stay.
     #[tokio::test]
     async fn opening_a_store_sweeps_stale_temporary_files() {
         let scratch = Scratch::new();
+        drop(FsBlobStore::new(&scratch.0).expect("store"));
+        let temp = scratch.0.join(TEMP_DIR);
+        let orphan = fs::File::create(temp.join("orphan.tmp")).expect("orphan");
+        orphan
+            .set_modified(SystemTime::now() - STALE_TEMP - Duration::from_secs(60))
+            .expect("age the orphan");
+        drop(orphan);
+        fs::write(temp.join("live.tmp"), b"in flight").expect("live");
+        FsBlobStore::new(&scratch.0).expect("reopen");
+        assert!(!temp.join("orphan.tmp").exists());
+        assert!(temp.join("live.tmp").exists());
+    }
+
+    #[tokio::test]
+    async fn a_key_below_a_blob_or_naming_a_directory_holds_nothing() {
+        let scratch = Scratch::new();
         let store = FsBlobStore::new(&scratch.0).expect("store");
-        fs::write(scratch.0.join(TEMP_DIR).join("orphan.tmp"), b"subject data").expect("orphan");
-        assert_eq!(store.sweep_temp(Duration::ZERO).expect("sweep"), 1);
-        assert_eq!(temp_files(&scratch.0), 0);
+        store
+            .put_stream(&key("jobs/j1/part"), body(vec![b"1"]))
+            .await
+            .expect("put");
+        let below = key("jobs/j1/part/x");
+        assert!(matches!(
+            store.get_stream(&below).await,
+            Err(BlobError::NotFound(_))
+        ));
+        assert_eq!(store.head(&below).await.expect("head"), None);
+        store.delete(&below).await.expect("delete below a blob");
+        let dir = key("jobs/j1");
+        assert!(matches!(
+            store.get_stream(&dir).await,
+            Err(BlobError::NotFound(_))
+        ));
+        store.delete(&dir).await.expect("delete a directory key");
+        assert!(scratch.0.join("jobs/j1/part").exists());
     }
 
     #[tokio::test]

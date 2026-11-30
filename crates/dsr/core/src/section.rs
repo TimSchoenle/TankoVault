@@ -123,6 +123,9 @@ impl SectionError {
 #[async_trait]
 pub trait RowSink: Send {
     /// Appends one row. Rows are written in call order.
+    ///
+    /// # Errors
+    /// A transient error when the writer behind the sink has stopped; the section must return it.
     async fn push(&mut self, row: serde_json::Value) -> Result<(), SectionError>;
 }
 
@@ -146,13 +149,19 @@ pub trait Section: Send + Sync {
     fn erase_policy(&self) -> ErasePolicy;
 
     /// Splits the subject's data into partitions. Each partition becomes one task.
+    ///
+    /// # Errors
+    /// The section's own failure; a permanent one fails the job without a retry.
     async fn plan(
         &self,
         subject: &SubjectRef,
         as_of: OffsetDateTime,
     ) -> Result<Vec<Partition>, SectionError>;
 
-    /// Streams one partition's rows into `sink`.
+    /// Streams one partition's rows into `sink`. A retry starts the partition over.
+    ///
+    /// # Errors
+    /// The section's own failure, or the error `sink` returned.
     async fn extract(
         &self,
         subject: &SubjectRef,
@@ -161,9 +170,18 @@ pub trait Section: Send + Sync {
     ) -> Result<(), SectionError>;
 
     /// Erases one partition's rows and returns how many were removed.
+    ///
+    /// A lost lease or a failed settle replays the call after it may already have run, so it
+    /// must be idempotent: a replay finds nothing left and returns `Ok(0)`, not an error.
+    ///
+    /// # Errors
+    /// The section's own failure.
     async fn erase(&self, subject: &SubjectRef, batch: &Partition) -> Result<u64, SectionError>;
 
     /// Returns `true` when no row of the subject remains in the section.
+    ///
+    /// # Errors
+    /// The section's own failure; `Ok(false)` is not an error but fails the verify attempt.
     async fn verify_erased(&self, subject: &SubjectRef) -> Result<bool, SectionError>;
 }
 

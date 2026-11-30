@@ -222,7 +222,7 @@ impl From<WorkerId> for String {
 
 /// Error returned for a section name outside the allowed set.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("invalid section name {0:?}: expected 1 to 64 characters of [a-z0-9_-]")]
+#[error("invalid section name {0:?}: expected 1 to 64 characters of [a-z0-9_-], not a device name")]
 pub struct InvalidSectionName(pub String);
 
 /// The stable name of a section. It goes into blob keys and metric labels, so it is restricted
@@ -238,15 +238,17 @@ impl SectionName {
     /// Validates a section name.
     ///
     /// # Errors
-    /// Returns [`InvalidSectionName`] if the name is empty, longer than 64 bytes, or contains a
-    /// character outside `[a-z0-9_-]`.
+    /// Returns [`InvalidSectionName`] if the name is empty, longer than 64 bytes, contains a
+    /// character outside `[a-z0-9_-]`, or is a Windows device name (`con`, `com1`, ...) that no
+    /// blob key segment may carry.
     pub fn new(value: impl Into<String>) -> Result<Self, InvalidSectionName> {
         let value = value.into();
         let valid = !value.is_empty()
             && value.len() <= Self::MAX_LEN
             && value
                 .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+            && !crate::blob::is_windows_device(&value);
         if valid {
             Ok(Self(value))
         } else {

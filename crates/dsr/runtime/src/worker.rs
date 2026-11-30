@@ -44,9 +44,35 @@ pub trait Finisher: Send + Sync {
     async fn deliver(&self, task: &ClaimedTask) -> Result<(), SectionError>;
 }
 
-/// A [`Finisher`] that does nothing; assembling and delivering are later phases.
+/// A [`Finisher`] that reports success without producing anything. For tests and hosts that
+/// only extract; a real export needs a finisher that builds and delivers the archive.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoopFinisher;
+
+/// The default [`Finisher`]: fails both phases permanently, so a host that forgot to configure
+/// one gets a failed job instead of one that claims success with nothing delivered.
+#[derive(Clone, Copy, Debug, Default)]
+struct MissingFinisher;
+
+#[async_trait]
+impl Finisher for MissingFinisher {
+    async fn assemble(
+        &self,
+        _task: &ClaimedTask,
+        _parts: &[PartRecord],
+        _blobs: &dyn BlobStore,
+    ) -> Result<(), SectionError> {
+        Err(SectionError::permanent(
+            "no finisher is configured to assemble",
+        ))
+    }
+
+    async fn deliver(&self, _task: &ClaimedTask) -> Result<(), SectionError> {
+        Err(SectionError::permanent(
+            "no finisher is configured to deliver",
+        ))
+    }
+}
 
 #[async_trait]
 impl Finisher for NoopFinisher {
@@ -150,6 +176,8 @@ enum Outcome {
     Cancelled,
     /// Shutdown outlasted the grace period: hand the lease back.
     Released,
+    /// Shutdown outlasted the grace period and the work would not stop: leave the lease to expire.
+    Unsettled,
 }
 
 /// Why the heartbeat stopped.
@@ -181,12 +209,12 @@ impl Worker {
                 profile,
                 clock,
                 config,
-                finisher: Arc::new(NoopFinisher),
+                finisher: Arc::new(MissingFinisher),
             },
         }
     }
 
-    /// Replaces the assemble/deliver hooks.
+    /// Sets the assemble/deliver hooks. Without them, assemble and deliver tasks fail.
     #[must_use]
     pub fn with_finisher(mut self, finisher: Arc<dyn Finisher>) -> Self {
         self.inner.finisher = finisher;
@@ -216,15 +244,30 @@ impl Worker {
         let release_all = CancellationToken::new();
         let mut tasks = JoinSet::new();
         let mut idle = inner.config.poll_min;
-        let mut next_reap = Instant::now();
+        // Its own task, so a worker at full capacity still reaps expired leases.
+        let _reaper = AbortOnDrop(vec![
+            tokio::spawn({
+                let inner = Arc::clone(&inner);
+                let shutdown = shutdown.clone();
+                async move {
+                    loop {
+                        tokio::select! {
+                            () = shutdown.cancelled() => break,
+                            () = inner.reap() => {}
+                        }
+                        tokio::select! {
+                            () = shutdown.cancelled() => break,
+                            () = tokio::time::sleep(inner.config.reap_interval) => {}
+                        }
+                    }
+                }
+            })
+            .abort_handle(),
+        ]);
 
         loop {
             while let Some(joined) = tasks.try_join_next() {
                 log_join(joined);
-            }
-            if Instant::now() >= next_reap {
-                inner.reap().await;
-                next_reap = Instant::now() + inner.config.reap_interval;
             }
             let permit = tokio::select! {
                 () = shutdown.cancelled() => break,
@@ -234,7 +277,10 @@ impl Worker {
                 },
             };
             let now = inner.clock.now();
-            let claimed = inner.store.claim(&inner.id, &inner.profile, now).await;
+            let claimed = tokio::select! {
+                () = shutdown.cancelled() => break,
+                claimed = inner.store.claim(&inner.id, &inner.profile, now) => claimed,
+            };
             match claimed {
                 Ok(Some(task)) => {
                     idle = inner.config.poll_min;
@@ -265,13 +311,15 @@ impl Worker {
         .await;
         if drained.is_err() {
             release_all.cancel();
-            // Each settle is bounded by `settle_timeout`; this bounds the whole drain too.
-            let released = tokio::time::timeout(inner.config.settle_timeout * 2, async {
-                while let Some(joined) = tasks.join_next().await {
-                    log_join(joined);
-                }
-            })
-            .await;
+            // Each task stops its work, then settles, within `settle_timeout` apiece; this bounds
+            // the whole drain too.
+            let released =
+                tokio::time::timeout(inner.config.settle_timeout.saturating_mul(3), async {
+                    while let Some(joined) = tasks.join_next().await {
+                        log_join(joined);
+                    }
+                })
+                .await;
             if released.is_err() {
                 tracing::warn!(worker = %inner.id, "dsr tasks did not release in time; their leases will expire");
                 tasks.abort_all();
@@ -286,6 +334,26 @@ fn log_join(joined: Result<(), tokio::task::JoinError>) {
         && err.is_panic()
     {
         tracing::error!(error = %err, "dsr task runner panicked");
+    }
+}
+
+/// Cancels the work and waits up to `grace` for it to stop. `false` if it is still running.
+async fn stop_work(
+    work: &mut tokio::task::JoinHandle<Result<Completion, SectionError>>,
+    grace: Duration,
+) -> bool {
+    work.abort();
+    tokio::time::timeout(grace, work).await.is_ok()
+}
+
+/// Aborts the listed tasks when dropped, so cancelling `Worker::run` stops what it spawned.
+struct AbortOnDrop(Vec<tokio::task::AbortHandle>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        for handle in &self.0 {
+            handle.abort();
+        }
     }
 }
 
@@ -341,6 +409,7 @@ impl Inner {
             async move { inner.keep_lease(id, lease, heartbeat).await }
         });
 
+        let _children = AbortOnDrop(vec![work.abort_handle(), beat.abort_handle()]);
         let outcome = tokio::select! {
             joined = &mut work => match joined {
                 Ok(Ok(done)) => Outcome::Done(done),
@@ -351,24 +420,37 @@ impl Inner {
                 }
             },
             stop = &mut beat => {
-                work.abort();
+                // The lease is gone, so no settle follows; wait for the work to stop first so it
+                // cannot write after another worker has claimed the task.
+                let _ = stop_work(&mut work, self.config.settle_timeout).await;
                 match stop {
                     Ok(Stop::Cancelled) => Outcome::Cancelled,
                     Ok(Stop::Lost) | Err(_) => Outcome::Lost,
                 }
             }
             () = release.cancelled() => {
-                work.abort();
-                Outcome::Released
+                // Hand the lease back only once the work has stopped writing.
+                if stop_work(&mut work, self.config.settle_timeout).await {
+                    Outcome::Released
+                } else {
+                    Outcome::Unsettled
+                }
             }
         };
         beat.abort();
 
+        // Work that finished or may still be writing keeps its blob; any other extract attempt
+        // wrote under its own claim's key, which nothing will record.
+        let may_keep_blob = matches!(outcome, Outcome::Done(_) | Outcome::Unsettled);
         let now = self.clock.now();
         let store = self.store.as_ref();
         let settled = match outcome {
             Outcome::Lost => Some(Settle::LeaseLost),
             Outcome::Cancelled => None,
+            Outcome::Unsettled => {
+                tracing::warn!(task = %task.id, "dsr task did not stop in time; its lease will expire");
+                None
+            }
             Outcome::Done(done) => {
                 self.settle(task.id, store.complete(task.id, task.lease, done, now))
                     .await
@@ -397,8 +479,28 @@ impl Inner {
         if lost {
             ::metrics::counter!(LEASE_LOST).increment(1);
         }
+        if task.phase == TaskPhase::Extract && (lost || !may_keep_blob) {
+            self.discard_part(&task).await;
+        }
         ::metrics::histogram!(TASK_DURATION, "class" => class, "section" => section)
             .record(started.elapsed().as_secs_f64());
+    }
+
+    /// Deletes the blob this claim wrote, best effort; job cleanup removes anything left.
+    async fn discard_part(&self, task: &ClaimedTask) {
+        let Some(section) = task.section.as_deref() else {
+            return;
+        };
+        let Ok(key) = part_key(task.job_id, section, task.seq, task.lease) else {
+            return;
+        };
+        match tokio::time::timeout(self.config.settle_timeout, self.blobs.delete(&key)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                tracing::warn!(task = %task.id, error = %err, "dsr could not discard a part");
+            }
+            Err(_) => tracing::warn!(task = %task.id, "dsr part discard timed out"),
+        }
     }
 
     /// Runs one settle call under `settle_timeout`, logging failures. `None` if it did not land.
@@ -427,16 +529,19 @@ impl Inner {
         let mut last_ok = Instant::now();
         loop {
             tokio::time::sleep(interval).await;
+            // The store sets the new expiry from the time it receives the call, so the lease
+            // counts from before the call, and a call that hangs past the lease counts as lost.
+            let sent = Instant::now();
+            let remaining = self.profile.lease.saturating_sub(last_ok.elapsed());
             let now = self.clock.now();
-            match self
+            let call = self
                 .store
-                .heartbeat(task, lease_id, self.profile.lease, now)
-                .await
-            {
-                Ok(Heartbeat::Extended) => last_ok = Instant::now(),
-                Ok(Heartbeat::Cancelled) => return Stop::Cancelled,
-                Ok(Heartbeat::Lost) => return Stop::Lost,
-                Err(err) => {
+                .heartbeat(task, lease_id, self.profile.lease, now);
+            match tokio::time::timeout(remaining, call).await {
+                Err(_) | Ok(Ok(Heartbeat::Lost)) => return Stop::Lost,
+                Ok(Ok(Heartbeat::Extended)) => last_ok = sent,
+                Ok(Ok(Heartbeat::Cancelled)) => return Stop::Cancelled,
+                Ok(Err(err)) => {
                     tracing::warn!(%task, error = %err, "dsr heartbeat failed");
                     if last_ok.elapsed() >= self.profile.lease {
                         return Stop::Lost;
@@ -451,7 +556,7 @@ impl Inner {
             TaskPhase::Plan => self.plan(task).await,
             TaskPhase::Extract => {
                 let (section, subject, partition) = self.scoped(task)?;
-                let key = part_key(task.job_id, section.name(), task.seq)?;
+                let key = part_key(task.job_id, section.name(), task.seq, task.lease)?;
                 let part = extract_part(
                     section.as_ref(),
                     subject,

@@ -61,8 +61,7 @@ pub struct NewTask {
     pub section: Option<String>,
     /// The partition the task works on.
     pub partition: Option<Partition>,
-    /// Position of the partition within its section; names an extract's blob, so a retry
-    /// writes the same key.
+    /// Position of the partition within its section; numbers the extract's part.
     pub seq: u32,
 }
 
@@ -181,13 +180,22 @@ pub struct JobRecord {
 /// Every call takes `now`, and lease expiry compares it with the stored deadline. Callers must
 /// run within a bounded clock skew, far smaller than the lease, or a fast clock reclaims live
 /// leases. Production hosts should pass the database's time or keep skew well below the lease.
+///
+/// The lease token, not the expiry, fences writes: an expired lease that no reap or claim has
+/// taken over yet still heartbeats and settles, because no other worker can hold the task.
+///
+/// # Errors
+/// Every method returns [`StoreError::Backend`] when the backing store fails and
+/// [`StoreError::Corrupt`] when a stored value does not parse; a lost lease is a result
+/// ([`Settle::LeaseLost`], [`Heartbeat::Lost`]), not an error.
 #[async_trait]
 pub trait JobStore: Send + Sync {
     /// Creates a job and enqueues its `Plan` task.
     async fn create_job(&self, job: NewJob, now: OffsetDateTime) -> Result<(), StoreError>;
 
     /// Claims one task that `profile` can run, or returns `None` when none is available.
-    /// Expired leases are claimable and count as an attempt.
+    /// A task whose lease expired is claimable once [`JobStore::reap`] has requeued it; that
+    /// claim counts as a new attempt.
     async fn claim(
         &self,
         worker: &WorkerId,
@@ -196,7 +204,7 @@ pub trait JobStore: Send + Sync {
     ) -> Result<Option<ClaimedTask>, StoreError>;
 
     /// Extends the lease on a task the worker holds. The lease token must match the current
-    /// claim.
+    /// claim; otherwise the result is [`Heartbeat::Lost`] and nothing changes.
     async fn heartbeat(
         &self,
         task: TaskId,
@@ -206,7 +214,10 @@ pub trait JobStore: Send + Sync {
     ) -> Result<Heartbeat, StoreError>;
 
     /// Marks a task done, records its part, and enqueues the next phase when this one has
-    /// finished.
+    /// finished. A stale lease token yields [`Settle::LeaseLost`] and writes nothing.
+    ///
+    /// # Errors
+    /// [`StoreError::Corrupt`] when `done.next` holds a task for the wrong phase.
     async fn complete(
         &self,
         task: TaskId,
@@ -216,7 +227,8 @@ pub trait JobStore: Send + Sync {
     ) -> Result<Settle, StoreError>;
 
     /// Records a failed attempt. The task is retried with backoff until its attempts run out,
-    /// then the task and its job fail.
+    /// then the task and its job fail. On a job that already ended the task is cancelled instead.
+    /// A stale lease token yields [`Settle::LeaseLost`] and writes nothing.
     async fn fail(
         &self,
         task: TaskId,
@@ -227,7 +239,8 @@ pub trait JobStore: Send + Sync {
     ) -> Result<Settle, StoreError>;
 
     /// Returns a claimed task to the queue immediately, without counting the attempt. Used on
-    /// shutdown.
+    /// shutdown. On a job that already ended the task is cancelled instead. A stale lease token
+    /// yields [`Settle::LeaseLost`] and writes nothing.
     async fn release(
         &self,
         task: TaskId,
@@ -240,6 +253,10 @@ pub trait JobStore: Send + Sync {
     async fn reap(&self, now: OffsetDateTime) -> Result<ReapReport, StoreError>;
 
     /// Cancels a job: queued tasks are cancelled, and leased tasks stop at their next heartbeat.
+    /// Cancelling a job that already ended changes nothing.
+    ///
+    /// # Errors
+    /// [`StoreError::JobNotFound`] when no job has that id.
     async fn cancel_job(&self, job: JobId, now: OffsetDateTime) -> Result<(), StoreError>;
 
     /// Reads a job, or `None` if it does not exist.

@@ -82,7 +82,7 @@ fn valid_segment(segment: &str) -> bool {
 }
 
 /// Windows device names reserved in every directory, with or without an extension.
-fn is_windows_device(stem: &str) -> bool {
+pub(crate) fn is_windows_device(stem: &str) -> bool {
     match stem {
         "con" | "prn" | "aux" | "nul" => true,
         _ => {
@@ -137,11 +137,18 @@ impl BlobMeta {
 }
 
 /// Stores large immutable objects addressed by [`BlobKey`].
+///
+/// # Errors
+/// Every method returns [`BlobError::Io`] or [`BlobError::Backend`] when storage fails, and
+/// [`BlobError::Io`] with `PermissionDenied` when the key would leave the store.
 #[async_trait]
 pub trait BlobStore: Send + Sync {
     /// Writes the stream under `key`. The blob appears only when the whole stream succeeded, and
     /// a failed write leaves no partial blob behind. An existing blob is replaced. The stream is
     /// consumed, so a caller that retries must supply a fresh one.
+    ///
+    /// # Errors
+    /// [`BlobError::Io`] carries the stream's own error when the body fails.
     async fn put_stream(&self, key: &BlobKey, body: ByteStream) -> Result<BlobMeta, BlobError>;
 
     /// Opens the blob under `key` for reading.
@@ -158,5 +165,9 @@ pub trait BlobStore: Send + Sync {
 
     /// Deletes every blob whose key starts with `prefix` and returns how many were removed.
     /// The prefix is a key path: `jobs/abc` matches `jobs/abc/x` but not `jobs/abcd`.
+    ///
+    /// # Errors
+    /// The first failure, after every other blob under the prefix was still attempted; a retry
+    /// deletes what is left.
     async fn delete_prefix(&self, prefix: &BlobKey) -> Result<u64, BlobError>;
 }

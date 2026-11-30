@@ -5,13 +5,25 @@ use std::path::Path;
 use super::Finding;
 use super::text::{is_comment, rust_sources, walk};
 
-/// The macros that create a series. `describe_*` is deliberately absent: it does not create
-/// one, and matching it would make the catalogue's own describes look like call sites.
-const RECORDING_MACROS: [&str; 3] = [
-    "metrics::counter!(",
-    "metrics::gauge!(",
-    "metrics::histogram!(",
-];
+/// The macros that create a series, matched with or without a path so an imported `counter!`
+/// counts too. `describe_*` is deliberately absent: it does not create one, and matching it
+/// would make the catalogue's own describes look like call sites.
+const RECORDING_MACROS: [&str; 3] = ["counter!(", "gauge!(", "histogram!("];
+
+/// Where `needle` occurs in `src` as a whole macro name: not the tail of a longer identifier
+/// such as `describe_counter!(` or `my_gauge!(`, and not on a comment line.
+fn macro_calls<'a>(src: &'a str, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
+    src.match_indices(needle).filter_map(move |(at, _)| {
+        let joined = src[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let open = at + needle.len();
+        let line_start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+        // The prose documenting a metric must not read as an emission or a description of it.
+        (!joined && !is_comment(&src[line_start..open])).then_some(open)
+    })
+}
 
 /// Path to the catalogue, which is the rule's reference set.
 const CATALOGUE_SRC: &str = "crates/service/src/metrics.rs";
@@ -157,8 +169,8 @@ fn described_names(
         "describe_gauge!(",
         "describe_histogram!(",
     ] {
-        for (at, _) in source.match_indices(macro_call) {
-            let arg: String = source[at + macro_call.len()..]
+        for open in macro_calls(source, macro_call) {
+            let arg: String = source[open..]
                 .chars()
                 .take_while(|c| *c != ',' && *c != ')')
                 .collect();
@@ -220,16 +232,7 @@ fn recorded_metrics(
 ) -> Vec<(usize, Option<String>)> {
     let mut out = Vec::new();
     for macro_call in RECORDING_MACROS {
-        let mut from = 0;
-        while let Some(at) = src[from..].find(macro_call) {
-            let open = from + at + macro_call.len();
-            from = open;
-            // Comment lines are skipped for the same reason every other rule skips them: the
-            // prose documenting a metric must not read as an emission of it.
-            let line_start = src[..open].rfind('\n').map_or(0, |i| i + 1);
-            if is_comment(&src[line_start..open]) {
-                continue;
-            }
+        for open in macro_calls(src, macro_call) {
             let line = src[..open].matches('\n').count() + 1;
             let arg: String = src[open..]
                 .chars()
@@ -247,6 +250,7 @@ fn recorded_metrics(
             out.push((line, resolved));
         }
     }
+    out.sort();
     out
 }
 
@@ -300,4 +304,40 @@ pub(super) fn every_service_serves_metrics(root: &Path) -> anyhow::Result<Vec<Fi
         }
     }
     Ok(findings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn constants() -> std::collections::HashMap<String, String> {
+        metric_constants("pub const TASKS: &str = \"dsr_tasks_total\";")
+    }
+
+    /// Pins the imported-macro hole: only `metrics::counter!(` was matched, so a file that
+    /// imported `counter!` recorded a series the rule never saw.
+    #[test]
+    fn an_imported_recording_macro_is_seen() {
+        let src = "use metrics::counter;\nfn f() {\n    counter!(TASKS).increment(1);\n}\n";
+        assert_eq!(
+            recorded_metrics(src, &constants()),
+            vec![(3, Some("dsr_tasks_total".to_owned()))]
+        );
+    }
+
+    #[test]
+    fn describe_and_longer_macro_names_are_not_recordings() {
+        let src = "describe_counter!(TASKS, \"x\");\nmy_gauge!(TASKS);\n// counter!(TASKS)\n";
+        assert_eq!(recorded_metrics(src, &constants()), Vec::new());
+    }
+
+    /// Pins the commented-out describe: a `// describe_counter!(…)` line counted as a
+    /// description, so a series whose describe was disabled still passed.
+    #[test]
+    fn a_commented_out_describe_does_not_count() {
+        let src = "// describe_counter!(TASKS, \"x\");\n/// describe_counter!(TASKS, \"x\");\n";
+        assert!(described_names(src, &constants()).is_empty());
+        let live = "    describe_counter!(TASKS, \"x\");\n";
+        assert!(described_names(live, &constants()).contains("dsr_tasks_total"));
+    }
 }

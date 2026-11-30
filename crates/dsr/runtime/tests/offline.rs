@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use dsr_blob::FsBlobStore;
@@ -40,6 +40,8 @@ struct FakeStore {
     calls: Mutex<Vec<Call>>,
     beat: Beat,
     beats: AtomicUsize,
+    /// When the current lease runs out, as the store sees it.
+    expires: Mutex<Option<Instant>>,
 }
 
 impl FakeStore {
@@ -49,6 +51,7 @@ impl FakeStore {
             calls: Mutex::new(Vec::new()),
             beat,
             beats: AtomicUsize::new(0),
+            expires: Mutex::new(None),
         })
     }
 
@@ -74,7 +77,11 @@ impl JobStore for FakeStore {
         _profile: &WorkerProfile,
         _now: OffsetDateTime,
     ) -> Result<Option<ClaimedTask>, StoreError> {
-        Ok(self.queue.lock().expect("lock").pop_front())
+        let task = self.queue.lock().expect("lock").pop_front();
+        if task.is_some() {
+            *self.expires.lock().expect("lock") = Some(Instant::now() + LEASE);
+        }
+        Ok(task)
     }
 
     async fn heartbeat(
@@ -86,7 +93,15 @@ impl JobStore for FakeStore {
     ) -> Result<Heartbeat, StoreError> {
         self.beats.fetch_add(1, Ordering::SeqCst);
         match self.beat {
-            Beat::Extend => Ok(Heartbeat::Extended),
+            Beat::Extend => {
+                // Like the real store, a lease that already ran out is not renewed.
+                let mut expires = self.expires.lock().expect("lock");
+                if expires.is_some_and(|at| Instant::now() > at) {
+                    return Ok(Heartbeat::Lost);
+                }
+                *expires = Some(Instant::now() + LEASE);
+                Ok(Heartbeat::Extended)
+            }
             Beat::Lost => Ok(Heartbeat::Lost),
             Beat::Cancelled => Ok(Heartbeat::Cancelled),
             Beat::Unreachable => Err(StoreError::Backend("connection refused".to_owned())),
@@ -208,7 +223,9 @@ impl Section for TestSection {
     ) -> Result<(), SectionError> {
         let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);
-        let result = match self.behaviour {
+        // Counts the call as over even when the runtime drops it mid-way.
+        let _active = Active(&self.active);
+        match self.behaviour {
             Behaviour::Rows(n) => {
                 tokio::time::sleep(Duration::from_millis(30)).await;
                 for k in 0..n {
@@ -227,9 +244,7 @@ impl Section for TestSection {
                 Ok(())
             }
             Behaviour::Permanent => Err(SectionError::permanent("partition bounds are invalid")),
-        };
-        self.active.fetch_sub(1, Ordering::SeqCst);
-        result
+        }
     }
 
     async fn erase(&self, _subject: &SubjectRef, _batch: &Partition) -> Result<u64, SectionError> {
@@ -238,6 +253,14 @@ impl Section for TestSection {
 
     async fn verify_erased(&self, _subject: &SubjectRef) -> Result<bool, SectionError> {
         Ok(true)
+    }
+}
+
+struct Active<'a>(&'a AtomicUsize);
+
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -408,15 +431,19 @@ async fn a_permanent_section_error_is_not_retried() {
 /// settle nothing, because another claim owns its outcome.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lost_lease_aborts_the_task_without_settling() {
+    let section = TestSection::new(Behaviour::Pending);
     let h = start(
         FakeStore::new(vec![extract_task(0)], Beat::Lost),
-        TestSection::new(Behaviour::Pending),
+        Arc::clone(&section),
         1,
         Duration::from_millis(100),
     );
     h.until("heartbeat", |s| s.beats.load(Ordering::SeqCst) >= 1)
         .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    h.until("the section to stop", |_| {
+        section.active.load(Ordering::SeqCst) == 0
+    })
+    .await;
     let store = h.stop().await;
     assert!(store.calls().is_empty(), "calls: {:?}", store.calls());
 }
@@ -440,15 +467,28 @@ async fn a_cancelled_job_aborts_the_task_without_settling() {
 /// after its lease expired and another worker had taken it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unreachable_store_abandons_the_task_after_one_lease() {
+    let section = TestSection::new(Behaviour::Pending);
+    let claimed = Instant::now();
     let h = start(
         FakeStore::new(vec![extract_task(0)], Beat::Unreachable),
-        TestSection::new(Behaviour::Pending),
+        Arc::clone(&section),
         1,
         Duration::from_secs(5),
     );
-    // Heartbeats every lease/3; abandoning after a full lease of errors takes about 3 of them.
-    h.until("heartbeats", |s| s.beats.load(Ordering::SeqCst) >= 3)
-        .await;
+    h.until("the section to start", |_| {
+        section.active.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    h.until("the section to stop", |_| {
+        section.active.load(Ordering::SeqCst) == 0
+    })
+    .await;
+    // Abandoned at the lease deadline: not before it, and not a whole heartbeat after it.
+    let abandoned = claimed.elapsed();
+    assert!(
+        abandoned >= LEASE && abandoned < LEASE + LEASE / 3,
+        "abandoned after {abandoned:?}, lease {LEASE:?}"
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
     let beats = h.store.beats.load(Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(400)).await;

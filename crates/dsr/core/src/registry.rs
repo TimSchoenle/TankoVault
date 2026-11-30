@@ -13,9 +13,9 @@ pub enum RegistryError {
     /// Two sections share a name.
     #[error("duplicate section name {0:?}")]
     Duplicate(String),
-    /// The name is empty, too long, or has a character outside `[a-z0-9_-]`. Names go into blob
-    /// keys and metric labels, so they are kept to a safe alphabet.
-    #[error("invalid section name {0:?}: use 1 to 64 characters of [a-z0-9_-]")]
+    /// The name is empty, too long, has a character outside `[a-z0-9_-]`, or is a Windows device
+    /// name. Names go into blob keys and metric labels, so they are kept to a safe alphabet.
+    #[error("invalid section name {0:?}: use 1 to 64 characters of [a-z0-9_-], not a device name")]
     InvalidName(String),
 }
 
@@ -144,10 +144,12 @@ mod tests {
         );
     }
 
+    /// A device name such as `con` passed the alphabet check but cannot be a blob key segment,
+    /// so its first extract failed at runtime instead of at registration.
     #[test]
     fn rejects_names_outside_the_safe_alphabet() {
         let overlong: &'static str = Box::leak("x".repeat(65).into_boxed_str());
-        for name in ["", "Orders", "a/b", "..", "a b", overlong] {
+        for name in ["", "Orders", "a/b", "..", "a b", "con", "com1", overlong] {
             let result = SectionRegistry::new(vec![Arc::new(Named(name)) as Arc<dyn Section>]);
             assert_eq!(
                 result.map(|_| ()),

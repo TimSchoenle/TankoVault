@@ -17,7 +17,7 @@ use dsr_core::{
     Partition, RowSink, Section, SectionError, SectionInfo, SectionRegistry, SubjectRef, TaskClass,
     WorkerProfile,
 };
-use dsr_runtime::{RuntimeConfig, SystemClock, Worker};
+use dsr_runtime::{NoopFinisher, RuntimeConfig, SystemClock, Worker};
 use dsr_store_pg::{PgJobStore, PgStoreConfig};
 use futures::StreamExt as _;
 use sha2::{Digest as _, Sha256};
@@ -168,6 +168,16 @@ async fn create_export(store: &dyn JobStore) -> JobId {
     job
 }
 
+/// A key is `<part>.<lease>.ndjson`: fixed per partition, plus the claim that wrote it.
+fn part_of(key: &str) -> String {
+    let (base, lease) = key
+        .strip_suffix(".ndjson")
+        .and_then(|stem| stem.rsplit_once('.'))
+        .expect("key has a lease and an extension");
+    uuid::Uuid::parse_str(lease).expect("the lease segment is a uuid");
+    base.to_owned()
+}
+
 #[tokio::test]
 async fn two_differently_sized_workers_complete_an_export() {
     let pool = support::fresh_pool().await;
@@ -204,7 +214,8 @@ async fn two_differently_sized_workers_complete_an_export() {
             profile,
             Arc::new(SystemClock),
             config.clone(),
-        );
+        )
+        .with_finisher(Arc::new(NoopFinisher));
         runners.push(tokio::spawn(worker.run(shutdown.clone())));
     }
 
@@ -233,19 +244,22 @@ async fn two_differently_sized_workers_complete_an_export() {
     let mut expected = BTreeMap::new();
     for section in sections() {
         for (p, rows) in section.partitions.iter().enumerate() {
-            let key = format!("jobs/{job}/sections/{}/part-{p:05}.ndjson", section.name);
+            let key = format!("jobs/{job}/sections/{}/part-{p:05}", section.name);
             let p = u64::try_from(p).expect("small");
             expected.insert(key, (ndjson(section.name, p, *rows), *rows));
         }
     }
     let parts = store.parts(job).await.expect("parts");
     assert_eq!(
-        parts.iter().map(|p| p.blob_key.clone()).collect::<Vec<_>>(),
+        parts
+            .iter()
+            .map(|p| part_of(&p.blob_key))
+            .collect::<Vec<_>>(),
         expected.keys().cloned().collect::<Vec<_>>(),
-        "every partition has exactly one part, under its deterministic key"
+        "every partition has exactly one part, under its partition's key"
     );
     for part in &parts {
-        let (bytes, rows) = &expected[&part.blob_key];
+        let (bytes, rows) = &expected[&part_of(&part.blob_key)];
         assert_eq!(
             part.sha256,
             hex(Sha256::digest(bytes).as_ref()),

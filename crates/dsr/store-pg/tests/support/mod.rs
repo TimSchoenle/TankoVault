@@ -37,20 +37,36 @@ fn unix_secs() -> u64 {
 async fn shared() -> &'static Shared {
     PG.get_or_init(|| async {
         // A stopped container of the same name blocks both reuse and creation, so start it
-        // first; the command fails harmlessly when no such container exists.
-        let _ = std::process::Command::new("docker")
-            .args(["start", CONTAINER])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        let container = Postgres::default()
-            .with_name(IMAGE)
-            .with_tag(TAG)
-            .with_container_name(CONTAINER)
-            .with_reuse(ReuseDirective::Always)
-            .start()
-            .await
-            .expect("start postgres container (is Docker running?)");
+        // first; the command fails harmlessly when no such container exists. Two test binaries
+        // starting cold both try to create it, and the loser fails on the taken name; by its
+        // retry the winner's container exists and is reused.
+        let mut attempt = 0;
+        let container = loop {
+            let _ = tokio::task::spawn_blocking(|| {
+                std::process::Command::new("docker")
+                    .args(["start", CONTAINER])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+            })
+            .await;
+            let started = Postgres::default()
+                .with_name(IMAGE)
+                .with_tag(TAG)
+                .with_container_name(CONTAINER)
+                .with_reuse(ReuseDirective::Always)
+                .start()
+                .await;
+            attempt += 1;
+            match started {
+                Ok(container) => break container,
+                Err(err) if attempt < 5 => {
+                    eprintln!("postgres container start failed ({err}); retrying");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                Err(err) => panic!("start postgres container (is Docker running?): {err}"),
+            }
+        };
         let host = container.get_host().await.expect("host").to_string();
         // `localhost` tries `::1` first on Windows and stalls on the IPv4-only mapping.
         let host = if host == "localhost" {
@@ -73,18 +89,21 @@ async fn sweep(base_url: &str) {
     let Ok(mut admin) = PgConnection::connect(&format!("{base_url}/postgres")).await else {
         return;
     };
-    let rows: Vec<(String,)> =
-        sqlx::query_as("SELECT datname FROM pg_database WHERE datname LIKE 'dsr_test_%'")
-            .fetch_all(&mut admin)
-            .await
-            .unwrap_or_default();
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT datname FROM pg_database")
+        .fetch_all(&mut admin)
+        .await
+        .unwrap_or_default();
     let now = unix_secs();
     for (name,) in rows {
+        // Only names this harness created, with a parseable timestamp older than the cutoff.
         let created = name
             .strip_prefix(DB_PREFIX)
             .and_then(|rest| rest.split('_').next())
             .and_then(|secs| secs.parse::<u64>().ok());
-        if created.is_some_and(|c| now.saturating_sub(c) < STALE_AFTER.as_secs()) {
+        let Some(created) = created else {
+            continue;
+        };
+        if now.saturating_sub(created) < STALE_AFTER.as_secs() {
             continue;
         }
         // The name came from `pg_database` and matched our prefix; DROP cannot bind parameters.

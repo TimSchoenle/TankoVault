@@ -147,6 +147,14 @@ fn corrupt(what: impl std::fmt::Display) -> StoreError {
     StoreError::Corrupt(what.to_string())
 }
 
+/// `now + span` (a lease or a backoff), or an error when it is too long to represent.
+fn expires(now: OffsetDateTime, span: Duration) -> Result<OffsetDateTime, StoreError> {
+    time::Duration::try_from(span)
+        .ok()
+        .and_then(|d| now.checked_add(d))
+        .ok_or_else(|| corrupt("lease or backoff is too long to represent"))
+}
+
 fn to_i64(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -750,7 +758,7 @@ RETURNING t.id AS "id!", t.lease_id AS "lease_id!", t.job_id AS "job_id!", bump.
           bump.options AS "options!"
 "#,
             worker.as_str(),
-            now + profile.lease,
+            expires(now, profile.lease)?,
             now,
             &classes,
             to_i64(profile.max_task_cost),
@@ -777,7 +785,7 @@ RETURNING t.id AS "id!", t.lease_id AS "lease_id!", t.job_id AS "job_id!", bump.
                AND j.id = t.job_id AND j.status IN ('queued', 'running')",
             task.as_uuid(),
             lease_id.as_uuid(),
-            now + lease,
+            expires(now, lease)?,
             now,
         )
         .execute(&self.pool)
@@ -797,7 +805,7 @@ RETURNING t.id AS "id!", t.lease_id AS "lease_id!", t.job_id AS "job_id!", bump.
                 sqlx::query!(
                     "UPDATE dsr.tasks SET lease_expires_at = $2, updated_at = $3 WHERE id = $1",
                     task.as_uuid(),
-                    now + lease,
+                    expires(now, lease)?,
                     now,
                 )
                 .execute(&mut *tx)
@@ -919,7 +927,7 @@ RETURNING t.id AS "id!", t.lease_id AS "lease_id!", t.job_id AS "job_id!", bump.
         } else if kind == FailureKind::Permanent || locked.attempts >= locked.max_attempts {
             fail_final(&mut tx, task.as_uuid(), &locked, message, now).await?;
         } else {
-            let retry_at = now + self.backoff(locked.attempts);
+            let retry_at = expires(now, self.backoff(locked.attempts))?;
             requeue(
                 &mut tx,
                 task.as_uuid(),

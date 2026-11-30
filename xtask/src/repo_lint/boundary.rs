@@ -19,7 +19,8 @@ const ENGINE_DIR: &str = "crates/dsr";
 /// `workspace = true` entry, a path dependency, a `[target.*]` table or an edge through a third
 /// crate cannot hide one. A host crate is any local package outside `crates/dsr`, or any package
 /// whose name starts with `tankovault`; dev-dependencies count, since a test-only edge blocks the
-/// move just the same.
+/// move just the same. Resolved with every feature on, so an optional dependency that no default
+/// build activates is still seen.
 pub(super) fn engine_depends_on_no_host_crate(root: &Path) -> anyhow::Result<Vec<Finding>> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = std::process::Command::new(cargo)
@@ -28,6 +29,7 @@ pub(super) fn engine_depends_on_no_host_crate(root: &Path) -> anyhow::Result<Vec
             "--format-version",
             "1",
             "--locked",
+            "--all-features",
             "--manifest-path",
         ])
         .arg(root.join("Cargo.toml"))

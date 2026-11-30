@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO dsr.jobs\n             (id, kind, subject_ref, external_ref, status, priority, deadline, as_of, options,\n              tasks_total, singleton_class, max_attempts, created_at, updated_at)\n         VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, 1, $9, $10, $11, $11)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz",
+        "Jsonb",
+        "Text",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d270ce8539809c3b53765ffefc43a04e57bd4a2acfc4dc91267c218a68fa04a6"
+}

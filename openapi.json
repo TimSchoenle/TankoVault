@@ -1320,6 +1320,88 @@
         ],
         "type": "object"
       },
+      "ExportJob": {
+        "description": "A background export job.",
+        "properties": {
+          "as_of": {
+            "description": "The moment the exported data reflects.",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When it was started.",
+            "type": "string"
+          },
+          "error": {
+            "description": "Why it failed, `null` unless `status` is `failed`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "description": "When it ended, `null` while it runs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The job.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ExportJobProgress",
+            "description": "How far it has got."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExportJobStatus",
+            "description": "Where it is."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "progress",
+          "as_of",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ExportJobProgress": {
+        "description": "How far an export job has got.",
+        "properties": {
+          "done": {
+            "description": "Steps finished.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "description": "Steps known so far; grows once the job has planned its work.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "total"
+        ],
+        "type": "object"
+      },
+      "ExportJobStatus": {
+        "description": "Where a background export job is.",
+        "enum": [
+          "queued",
+          "running",
+          "parts_ready",
+          "completed",
+          "failed",
+          "cancelled"
+        ],
+        "type": "string"
+      },
       "ExtendRequest": {
         "properties": {
           "due_at": {
@@ -1484,6 +1566,7 @@
           "privacy.self_export",
           "privacy.self_erasure",
           "privacy.requests",
+          "privacy.async_export",
           "tracking.watchlist",
           "tracking.progress",
           "tracking.feed",
@@ -10141,6 +10224,95 @@
         ]
       }
     },
+    "/v1/admin/privacy/requests/{id}/export-job": {
+      "post": {
+        "description": "Starts a background export of the request's subject, for an access (Art. 15) or portability\n(Art. 20) request. The operator receives the job only, never the subject's data: delivery to\nthe subject is not built yet. Same permission and the same refusals as\n[`export_subject_data`]; the job's deadline is the request's Art. 12(3) deadline.",
+        "operationId": "start_subject_export_job",
+        "parameters": [
+          {
+            "description": "Request id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJob"
+                }
+              }
+            },
+            "description": "The started job"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "this request kind does not call for an export"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no such request, its subject no longer exists, or background export jobs are switched off"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "the request was already resolved, or its subject already has an export job queued or running"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Start an export job for a request",
+        "tags": [
+          "admin-privacy"
+        ]
+      }
+    },
     "/v1/admin/privacy/requests/{id}/extend": {
       "post": {
         "description": "Art. 12(3) allows up to two further months for complex requests. Only moves a deadline\nlater: the subject has been told a date, and a controller shortening its own window after\nthe fact is not an extension.",
@@ -16556,6 +16728,180 @@
           }
         ],
         "summary": "Change the password",
+        "tags": [
+          "me-account"
+        ]
+      }
+    },
+    "/v1/me/privacy/exports": {
+      "get": {
+        "description": "The authenticated account's export jobs, newest first, with their progress.",
+        "operationId": "list_export_jobs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExportJob"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The caller's export jobs"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "background export jobs are switched off"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "List my export jobs",
+        "tags": [
+          "me-account"
+        ]
+      },
+      "post": {
+        "description": "Starts a background export of everything the system holds about the authenticated user. One\nexport job per account runs at a time. This release stops once every part is written and\nverified (`parts_ready`); packaging and download come later.\n\nBehind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.",
+        "operationId": "start_export_job",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJob"
+                }
+              }
+            },
+            "description": "The started job"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "a step-up is required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "background export jobs are switched off"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "an export job for this account is already queued or running"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Start an export job",
+        "tags": [
+          "me-account"
+        ]
+      }
+    },
+    "/v1/me/privacy/exports/{id}": {
+      "get": {
+        "description": "Scoped to the caller: another account's job answers `404`, exactly like an unknown id, so the\nid alone discloses nothing.",
+        "operationId": "get_export_job",
+        "parameters": [
+          {
+            "description": "Export job id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportJob"
+                }
+              }
+            },
+            "description": "The job"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no such export job for this caller"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Read one of my export jobs",
         "tags": [
           "me-account"
         ]

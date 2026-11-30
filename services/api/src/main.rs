@@ -277,6 +277,7 @@ async fn serve_once(
 
     let state = AppState {
         pool: pool.clone(),
+        export_jobs: tankovault_api::ExportJobs::new(pool.clone(), &cfg.privacy),
         // The only place these cross from text to key material; `Arc` because axum clones
         // state per request (see `AppState::jwt_secret`).
         jwt_secret: Arc::new(secret_bytes(&cfg.auth.jwt_secret)),

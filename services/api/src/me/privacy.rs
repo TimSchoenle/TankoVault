@@ -15,7 +15,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use tankovault_contracts::me::{PrivacyRequestKind, PrivacyRequestView};
+use tankovault_contracts::me::{ExportJobView, PrivacyRequestKind, PrivacyRequestView};
 use tankovault_db::repo::gdpr::RequestStatus;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -179,6 +179,94 @@ async fn close_open_requests_for_self_erasure(
         {
             tracing::warn!(error = %e, request_id = %request.id, "could not close a privacy request");
         }
+    }
+}
+
+/// Start an export job
+///
+/// Starts a background export of everything the system holds about the authenticated user. One
+/// export job per account runs at a time. This release stops once every part is written and
+/// verified (`parts_ready`); packaging and download come later.
+///
+/// Behind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.
+#[utoipa::path(
+    post,
+    path = "/v1/me/privacy/exports",
+    tag = ME_ACCOUNT_TAG,
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 202, description = "The started job", body = ExportJobView),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "a step-up is required", body = crate::error::ProblemDetails),
+        (status = 404, description = "background export jobs are switched off", body = crate::error::ProblemDetails),
+        (status = 409, description = "an export job for this account is already queued or running", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn start_export_job(
+    State(state): State<AppState>,
+    Elevated(user): Elevated,
+) -> ApiResult<(StatusCode, Json<ExportJobView>)> {
+    let subject = user.user_id.as_uuid().to_string();
+    let job = state
+        .export_jobs
+        .start(user.user_id, subject.clone(), None)
+        .await?;
+    audit(
+        &state,
+        &user,
+        "account.export.requested",
+        &subject,
+        &serde_json::json!({ "job_id": job.id }),
+    )
+    .await;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+/// List my export jobs
+///
+/// The authenticated account's export jobs, newest first, with their progress.
+#[utoipa::path(
+    get,
+    path = "/v1/me/privacy/exports",
+    tag = ME_ACCOUNT_TAG,
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The caller's export jobs", body = Vec<ExportJobView>),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 404, description = "background export jobs are switched off", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn list_export_jobs(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<Vec<ExportJobView>>> {
+    Ok(Json(state.export_jobs.list(user.user_id).await?))
+}
+
+/// Read one of my export jobs
+///
+/// Scoped to the caller: another account's job answers `404`, exactly like an unknown id, so the
+/// id alone discloses nothing.
+#[utoipa::path(
+    get,
+    path = "/v1/me/privacy/exports/{id}",
+    tag = ME_ACCOUNT_TAG,
+    params(("id" = Uuid, Path, description = "Export job id")),
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The job", body = ExportJobView),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 404, description = "no such export job for this caller", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn get_export_job(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ExportJobView>> {
+    match state.export_jobs.get(id).await? {
+        Some((Some(subject), job)) if subject == user.user_id.as_uuid() => Ok(Json(job)),
+        _ => Err(ApiError::NotFound),
     }
 }
 

@@ -10,11 +10,11 @@ use crate::state::{AppState, AuthUser};
 use crate::views::{IntoStored, IntoView};
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use tankovault_contracts::admin::AdminPrivacyRequestView;
-use tankovault_contracts::me::PrivacyRequestStatus;
+use tankovault_contracts::me::{ExportJobView, PrivacyRequestStatus};
 use tankovault_domain::{Permission, UserId};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -351,6 +351,70 @@ pub async fn export_subject_data(
             .insert(header::CONTENT_DISPOSITION, value);
     }
     Ok(response)
+}
+
+/// Start an export job for a request
+///
+/// Starts a background export of the request's subject, for an access (Art. 15) or portability
+/// (Art. 20) request. The operator receives the job only, never the subject's data: delivery to
+/// the subject is not built yet. Same permission and the same refusals as
+/// [`export_subject_data`]; the job's deadline is the request's Art. 12(3) deadline.
+#[utoipa::path(
+    post,
+    path = "/v1/admin/privacy/requests/{id}/export-job",
+    tag = ADMIN_PRIVACY_TAG,
+    params(("id" = Uuid, Path, description = "Request id")),
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 202, description = "The started job", body = ExportJobView),
+        (status = 400, description = "this request kind does not call for an export", body = crate::error::ProblemDetails),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
+        (status = 404, description = "no such request, its subject no longer exists, or background export jobs are switched off", body = crate::error::ProblemDetails),
+        (status = 409, description = "the request was already resolved, or its subject already has an export job queued or running", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn start_subject_export_job(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<(StatusCode, Json<ExportJobView>)> {
+    user.require(Permission::PrivacyExport).await?;
+
+    let request = tankovault_db::repo::gdpr::get_admin(&state.pool, id).await?;
+    if !request.request.kind.needs_export() {
+        return Err(ApiError::BadRequest(
+            "this request is not an access or portability request".to_owned(),
+        ));
+    }
+    if !request.request.status.is_open() {
+        return Err(ApiError::Conflict(
+            "this request has already been resolved".to_owned(),
+        ));
+    }
+    let subject = request
+        .user_id
+        .map(UserId::from_uuid)
+        .ok_or(ApiError::NotFound)?;
+
+    let job = state
+        .export_jobs
+        .start(subject, id.to_string(), Some(request.request.due_at))
+        .await?;
+
+    audit(
+        &state,
+        &user,
+        "privacy.subject.export_job",
+        &id.to_string(),
+        &serde_json::json!({
+            "subject_id": subject.as_uuid(),
+            "kind": request.request.kind,
+            "job_id": job.id,
+        }),
+    )
+    .await;
+    Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

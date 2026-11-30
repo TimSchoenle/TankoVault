@@ -10,7 +10,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use tankovault_api_test_support::{TestApp, TestConfig};
-use tankovault_domain::{AccountStatus, UserId};
+use tankovault_domain::{AccountStatus, Feature, UserId};
 
 /// How a route carries its credential.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,14 @@ struct Gate {
     /// leaving the flag behind as a header nobody reads and the route reachable with a bare
     /// token.
     elevated: bool,
+}
+
+/// The harness defaults, with the features that ship off but publish routes switched on: a
+/// switched-off route answers `404` before authentication, which would mask every leg here.
+fn matrix_config() -> TestConfig {
+    TestConfig::new()
+        .without_rate_limiting()
+        .with_features_enabled(&[Feature::PrivacyAsyncExport])
 }
 
 fn empty() -> Option<Value> {
@@ -345,6 +353,12 @@ fn me_gates() -> Vec<Gate> {
             "DELETE",
             "/v1/me/privacy/requests/{id}",
             "/v1/me/privacy/requests/00000000-0000-7000-8000-00000000000a",
+        ),
+        get("/v1/me/privacy/exports", "/v1/me/privacy/exports"),
+        elevated("POST", "/v1/me/privacy/exports", "/v1/me/privacy/exports"),
+        get(
+            "/v1/me/privacy/exports/{id}",
+            "/v1/me/privacy/exports/00000000-0000-7000-8000-00000000000b",
         ),
         // --- reading progress ---
         get(
@@ -771,7 +785,7 @@ async fn a_user(app: &TestApp, username: &str, status: AccountStatus) -> Caller 
 /// who guesses the path, while every other (authenticated) test in the suite passes.
 #[tokio::test]
 async fn no_me_endpoint_answers_without_a_session() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
 
     for gate in me_gates() {
         let status = status_of(&app, &gate, None, false).await;
@@ -792,7 +806,7 @@ async fn no_me_endpoint_answers_without_a_session() {
 /// `403` alone can't distinguish "suspended" from "insufficient privileges".
 #[tokio::test]
 async fn every_me_endpoint_refuses_a_suspended_account() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let banned = a_user(&app, "banned", AccountStatus::Suspended).await;
 
     for gate in me_gates() {
@@ -819,7 +833,7 @@ async fn every_me_endpoint_refuses_a_suspended_account() {
 /// absent rows and an unreachable sync service on purpose, so `404`/`400`/`502` are correct.
 #[tokio::test]
 async fn every_me_endpoint_admits_an_ordinary_account() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let plain = a_user(&app, "plain", AccountStatus::Active).await;
 
     for gate in me_gates() {
@@ -855,7 +869,7 @@ async fn every_me_endpoint_admits_an_ordinary_account() {
 /// be a different bug wearing the same status code.
 #[tokio::test]
 async fn only_the_declared_routes_demand_a_step_up() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let plain = a_user(&app, "unelevated", AccountStatus::Active).await;
 
     for gate in me_gates() {
@@ -880,7 +894,7 @@ async fn only_the_declared_routes_demand_a_step_up() {
 /// The catalogue tier stays open to anonymous callers.
 #[tokio::test]
 async fn the_public_catalogue_is_reachable_without_a_session() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
 
     for (template, path) in public_gates() {
         let (status, _) = app.call("GET", path, None, None).await;
@@ -950,7 +964,7 @@ async fn every_published_endpoint_is_covered_by_one_of_these_matrices() {
 /// lands there while a rejected one is `401`.
 #[tokio::test]
 async fn a_stream_ticket_cannot_open_the_stream_twice() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let reader = a_user(&app, "streamer", AccountStatus::Active).await;
     let ticket = app.stream_ticket(reader.user).await;
 
@@ -995,7 +1009,7 @@ async fn a_stream_ticket_cannot_open_the_stream_twice() {
 /// `?access_token=`), leaves the endpoint answering `200` and the stream `401` forever.
 #[tokio::test]
 async fn the_minted_ticket_is_the_one_the_stream_accepts() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(matrix_config()).await;
     let reader = a_user(&app, "minter", AccountStatus::Active).await;
 
     let (status, body) = app

@@ -122,6 +122,10 @@ pub struct Config {
     #[serde(default)]
     #[config(nested)]
     pub metadata: tankovault_config::MetadataReadConfig,
+    /// Background export jobs this service creates; the `privacy` service runs them.
+    #[serde(default)]
+    #[config(nested)]
+    pub privacy: tankovault_config::PrivacyJobsConfig,
 }
 
 /// Everything the API needs to issue a credential and to recognise one it issued.

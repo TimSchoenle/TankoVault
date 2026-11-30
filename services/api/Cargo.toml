@@ -26,6 +26,9 @@ terrace-legal = { workspace = true }
 terrace-legal-axum = { workspace = true }
 tankovault-service = { workspace = true, features = ["db", "redis"] }
 tankovault-db = { workspace = true }
+# Export jobs: the API creates and reads them; the `privacy` service runs them.
+dsr-core = { path = "../../crates/dsr/core" }
+dsr-store-pg = { path = "../../crates/dsr/store-pg" }
 tankovault-recsys = { workspace = true }
 # `dns` supplies `ssrf::validate_and_resolve`, which `admin/providers.rs` needs before it
 # stores an operator-supplied `base_url`. `tankovault-adapters`, `tankovault-fetch` and

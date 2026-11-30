@@ -537,11 +537,13 @@ is merely sign-in-walled.
 
 | Endpoint | Right | Feature | Notes |
 |---|---|---|---|
-| `GET /v1/me/export` | Art. 20, portability | `privacy.self_export` | One JSON document assembled in a single query, so the export is a consistent snapshot. Served as an attachment. |
+| `GET /v1/me/export` | Art. 20, portability | `privacy.self_export` | One JSON document, read one data area at a time inside a single read-only `REPEATABLE READ` transaction, so the export is a consistent snapshot. Served as an attachment. |
+| `POST/GET /v1/me/privacy/exports`, `GET …/{id}` | Art. 15/20 | `privacy.async_export` (ships off) | Starts and follows a background export job run by the `privacy` service. One active job per account (`409` otherwise); another account's job id answers `404`. Jobs currently end at `parts_ready`: every part written and verified, packaging and download not built yet. |
 | `DELETE /v1/me` | Art. 17, erasure | `privacy.self_erasure` | Requires the caller's own username echoed back in `{"confirm_username": "..."}`. Closes the caller's own open requests first, so the compliance record shows the erasure was carried out. |
 
-Both act only on the authenticated principal; there is no operator override on these paths.
-Both draw from the `expensive` rate-limit class.
+All of them act only on the authenticated principal; there is no operator override on these
+paths. The export, the erasure and starting an export job draw from the `expensive` rate-limit
+class; polling a job does not.
 
 ### The request queue
 
@@ -565,6 +567,7 @@ the rest of Chapter III, so a tracked queue sits alongside them (`gdpr_requests`
 | `POST …/{id}/resolve` | `privacy.write` | Complete or reject. A rejection **must** state reasons (Art. 12(4)) |
 | `POST …/{id}/extend` | `privacy.write` | Art. 12(3) extension; only ever moves the deadline later |
 | `GET …/{id}/export` | `privacy.export` | Disclose the subject's record to fulfil an access request |
+| `POST …/{id}/export-job` | `privacy.export` | Start a background export job for the subject (feature `privacy.async_export`). The operator receives the job, never the data |
 | `POST …/{id}/fulfil-erasure` | `privacy.write` **+** `users.delete` | Carry out an erasure and complete the request in one call |
 
 Recording an outcome and performing it are **separate endpoints with separate permissions**, so

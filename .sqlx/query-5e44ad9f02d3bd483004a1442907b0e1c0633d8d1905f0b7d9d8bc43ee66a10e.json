@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM oauth_link_states WHERE token_hash IN (SELECT token_hash FROM oauth_link_states WHERE user_id = $1 ORDER BY token_hash LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5e44ad9f02d3bd483004a1442907b0e1c0633d8d1905f0b7d9d8bc43ee66a10e"
+}

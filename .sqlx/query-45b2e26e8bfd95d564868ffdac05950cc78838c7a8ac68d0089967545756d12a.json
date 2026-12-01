@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))::text AS \"admin_lock\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "admin_lock",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "45b2e26e8bfd95d564868ffdac05950cc78838c7a8ac68d0089967545756d12a"
+}

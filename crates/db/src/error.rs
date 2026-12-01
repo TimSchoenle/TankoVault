@@ -22,6 +22,9 @@ pub enum DbError {
     /// A typed document could not be encoded for a `jsonb` column.
     #[error(transparent)]
     Serialization(#[from] serde_json::Error),
+    /// The data-subject-request job store failed inside a repository transaction.
+    #[error("job store: {0}")]
+    JobStore(#[from] dsr_core::StoreError),
 }
 
 impl DbError {

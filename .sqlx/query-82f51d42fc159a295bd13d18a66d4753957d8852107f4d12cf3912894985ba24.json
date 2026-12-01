@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO privacy_erasure_ledger (subject_hmac, erased_at) VALUES ($1, $2)\n         ON CONFLICT (subject_hmac) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82f51d42fc159a295bd13d18a66d4753957d8852107f4d12cf3912894985ba24"
+}

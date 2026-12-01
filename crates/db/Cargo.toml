@@ -36,6 +36,8 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 # The export sections implement the DSR engine's `Section`; the engine never depends back.
 dsr-core = { path = "../dsr/core" }
+# An erasure's job is created in the transaction that freezes its account.
+dsr-store-pg = { path = "../dsr/store-pg" }
 async-trait = { workspace = true }
 # The paged section queries stream their rows into the engine's sink.
 futures = { workspace = true }

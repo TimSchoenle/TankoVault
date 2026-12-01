@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT user_id, provider, access_token, refresh_token, expires_at, external_username, last_synced_at, last_error, auto_sync_enabled, conflict_policy FROM external_accounts WHERE user_id = $1 AND provider = $2",
+  "query": "SELECT user_id, provider, access_token, refresh_token, expires_at, external_username, last_synced_at, last_error, auto_sync_enabled, conflict_policy FROM external_accounts WHERE user_id = $1 AND provider = $2 AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.status = 'erasing')",
   "describe": {
     "columns": [
       {
@@ -133,5 +133,5 @@
       false
     ]
   },
-  "hash": "980738bfb0930559d2331a0077fe72b9e889303c7a396ba80d71e9d3bcea2f93"
+  "hash": "ebe486a0d890529ce705c15cb9ab98f2ccf3a796533b386e40f7455ecba20bca"
 }

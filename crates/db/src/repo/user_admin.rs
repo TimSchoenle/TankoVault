@@ -275,7 +275,8 @@ pub async fn update_identity<'e, E: PgExecutor<'e>>(
 /// `suspended_at`.
 ///
 /// # Errors
-/// [`DbError::NotFound`] (404) when `id` matches no row; otherwise [`DbError::Sqlx`]. Setting the
+/// [`DbError::NotFound`] (404) when `id` matches no row; [`DbError::Conflict`] (409) for an
+/// account being erased, or a request to set `erasing`; otherwise [`DbError::Sqlx`]. Setting the
 /// status an account already has is not [`DbError::Conflict`].
 pub async fn set_status<'e, E: PgExecutor<'e>>(
     exec: E,
@@ -283,23 +284,40 @@ pub async fn set_status<'e, E: PgExecutor<'e>>(
     status: AccountStatus,
     reason: Option<&str>,
 ) -> DbResult<()> {
+    // Only an erasure's freeze sets `erasing`, and nothing takes it back: a frozen account has
+    // already lost its sessions and part of its data, so reinstating it would hand back a
+    // half-erased account.
+    if status == AccountStatus::Erasing {
+        return Err(DbError::Conflict(
+            "an account is frozen for erasure only by erasing it".to_owned(),
+        ));
+    }
     let suspending = status == AccountStatus::Suspended;
-    let result = sqlx::query!(
-        "UPDATE users SET status = $2, \
-                suspended_at = CASE WHEN $3 THEN now() ELSE NULL END, \
-                suspension_reason = CASE WHEN $3 THEN $4 ELSE NULL END \
-         WHERE id = $1",
+    let row = sqlx::query!(
+        r#"WITH target AS (SELECT status FROM users WHERE id = $1),
+                changed AS (
+                    UPDATE users SET status = $2,
+                           suspended_at = CASE WHEN $3 THEN now() ELSE NULL END,
+                           suspension_reason = CASE WHEN $3 THEN $4 ELSE NULL END
+                    WHERE id = $1 AND status <> 'erasing'
+                    RETURNING id
+                )
+           SELECT (SELECT status = 'erasing' FROM target) AS erasing,
+                  EXISTS (SELECT 1 FROM changed) AS "changed!""#,
         id.as_uuid(),
         status as AccountStatus,
         suspending,
         reason,
     )
-    .execute(exec)
+    .fetch_one(exec)
     .await?;
-    if result.rows_affected() == 0 {
-        return Err(DbError::NotFound);
+    match (row.changed, row.erasing) {
+        (true, _) => Ok(()),
+        (false, Some(true)) => Err(DbError::Conflict(
+            "this account is being erased and cannot change status".to_owned(),
+        )),
+        (false, _) => Err(DbError::NotFound),
     }
-    Ok(())
 }
 
 /// Confirms a user's email address administratively.

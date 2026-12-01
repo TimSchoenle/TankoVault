@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT user_id, provider FROM external_accounts WHERE auto_sync_enabled ORDER BY user_id, provider",
+  "query": "SELECT a.user_id, a.provider FROM external_accounts a JOIN users u ON u.id = a.user_id WHERE a.auto_sync_enabled AND u.status <> 'erasing' ORDER BY a.user_id, a.provider",
   "describe": {
     "columns": [
       {
@@ -34,5 +34,5 @@
       false
     ]
   },
-  "hash": "e402375d83e6b5f304c4a17cf815a8b0177d0584d385b711afed6c58d238aec4"
+  "hash": "1f6768dee4d5467588e7bd537e3304f955ac15b6406d2e9ac577a89a04bd7496"
 }

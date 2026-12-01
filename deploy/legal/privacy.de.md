@@ -106,6 +106,18 @@ exportiert.
 - **Dauer:** über die Löschung Ihres Kontos hinaus, ohne Bezug zu Ihrer Person.
 - **Empfänger:** keine.
 
+### Einschränkungen und Widersprüche
+
+- **Was:** welche Verwendungen Ihrer Daten Sie eingeschränkt (Art. 18) oder denen Sie
+  widersprochen haben (Art. 21), seit wann, und wann und warum eine Einschränkung aufgehoben
+  wurde. _Exportiert (`processing_restrictions`)._
+- **Zweck:** damit jeder Teil dieser Instanz sie beachten kann.
+- **Rechtsgrundlage:** rechtliche Verpflichtung, Art. 6 Abs. 1 lit. c, mit Art. 18, Art. 21 und
+  Art. 5 Abs. 2.
+- **Dauer:** bis Sie Ihr Konto löschen; eine aufgehobene bleibt als Nachweis, dass sie beachtet
+  wurde.
+- **Empfänger:** keine.
+
 ## Empfehlungen und das Profil dahinter
 
 Diese Instanz erstellt aus Ihrer Bibliothek ein **Geschmacksprofil**, um Ihnen Serien zu empfehlen:

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
+use secrecy::ExposeSecret as _;
 use serde_json::Value;
 use tankovault_api_test_support::{TestApp, TestConfig, test_kek};
 use tankovault_config::PrivacyWorkerConfig;
@@ -570,6 +571,36 @@ async fn ending_the_sessions_voids_outstanding_tickets() {
     assert_eq!(setup.redeem(&ticket).await.0, StatusCode::NOT_FOUND);
 }
 
+/// Pins two things about signing out: it voids the tickets its session may have minted, and replaying
+/// the dead refresh cookie afterwards does not let its holder void the account's later ones.
+#[tokio::test]
+async fn signing_out_voids_tickets_and_a_dead_cookie_does_not() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("logout").await;
+    let raw = tankovault_auth::generate_refresh_token();
+    tankovault_db::repo::users::insert_refresh(
+        &setup.app.db.pool,
+        owner.user,
+        Uuid::now_v7(),
+        &tankovault_auth::hash_refresh_token(&raw),
+        time::OffsetDateTime::now_utc() + time::Duration::DAY,
+    )
+    .await
+    .expect("a session");
+    let cookie = format!("__Host-refresh_token={}", raw.expose_secret());
+    for (round, after) in [(1, StatusCode::NOT_FOUND), (2, StatusCode::OK)] {
+        // Signing out revokes the step-up as well.
+        let owner = setup.caller(owner.user).await;
+        let ticket = setup.ticket(&owner, &job, 1).await;
+        let logout = Request::post("/v1/auth/logout")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("request");
+        assert_eq!(setup.app.request(logout).await.status(), StatusCode::OK);
+        assert_eq!(setup.redeem(&ticket).await.0, after, "sign-out {round}");
+    }
+}
+
 /// Pins an export outliving an account that registration released: changing the address unconfirms
 /// it, and registering its name again then deletes the account.
 #[tokio::test]
@@ -769,6 +800,15 @@ async fn a_ticket_appears_in_no_log_or_trace() {
     let served = setup.ticket(&owner, &job, 1).await;
     let failing = setup.ticket(&owner, &job, 2).await;
 
+    // A callsite first reached on another test's thread, which has no subscriber, is cached as
+    // disabled for every thread. A default for all of them keeps the capture below complete; an
+    // error means one is installed already.
+    let _ = tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(std::io::sink)
+            .finish(),
+    );
     let captured = Captured::default();
     let sink = captured.clone();
     let subscriber = tracing_subscriber::fmt()

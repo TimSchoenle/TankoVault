@@ -857,6 +857,15 @@ async fn a_download_ticket_is_forwarded_and_never_logged() {
         }
     }
 
+    // A callsite first reached on another test's thread, which has no subscriber, is cached as
+    // disabled for every thread. A default for all of them keeps the capture below complete; an
+    // error means one is installed already.
+    let _ = tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(std::io::sink)
+            .finish(),
+    );
     let captured = Captured::default();
     let sink = captured.clone();
     let subscriber = tracing_subscriber::fmt()

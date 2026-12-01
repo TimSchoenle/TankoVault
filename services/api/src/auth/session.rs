@@ -216,13 +216,15 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<
     {
         let ended =
             tankovault_db::repo::users::revoke_family(&state.pool, record.family_id).await?;
+        // As in `refresh`, a dead token voids nothing. A token live when it was read counts even if a
+        // concurrent rotation hid its successor from the revocation. Before the step-ups, whose
+        // failure would otherwise leave the tickets live with no session left to retry with.
+        if record.revoked_at.is_none() || ended > 0 {
+            state.export_jobs.void_tickets(record.user_id).await;
+        }
         // A step-up outliving the sign-out that ended it would leave the next holder of the
         // browser an elevation the previous one earned.
         tankovault_db::repo::users::mfa::revoke_step_ups(&state.pool, record.user_id).await?;
-        // As in `refresh`: a dead token ends no session, so it voids nothing.
-        if ended > 0 {
-            state.export_jobs.void_tickets(record.user_id).await;
-        }
     }
     // The removal must match the cookie's name and path, or the browser keeps its old copy.
     // `Secure` matters too: a `__Host-` removal without it is refused by the browser instead

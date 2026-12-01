@@ -177,7 +177,10 @@ pub async fn is_email_verified<'e, E: PgExecutor<'e>>(exec: E, user_id: UserId) 
     Ok(verified.unwrap_or(false))
 }
 
-/// Deletes the account holding `username` if it was never confirmed and holds no permission.
+/// Deletes the account holding `username` if it is unconfirmed and holds no permission.
+///
+/// Returns its id: a changed address is unconfirmed too, so it can be an established account whose
+/// data outside this schema the caller still has to erase.
 ///
 /// Registration calls this so an unconfirmed sign-up does not reserve its username: if it did,
 /// registering a name with a target email and then again with a throwaway one would answer
@@ -186,18 +189,18 @@ pub async fn is_email_verified<'e, E: PgExecutor<'e>>(exec: E, user_id: UserId) 
 /// it is somehow unconfirmed.
 ///
 /// # Errors
-/// [`crate::DbError::Sqlx`] only; nothing to release is `Ok(false)`.
+/// [`crate::DbError::Sqlx`] only; nothing to release is `Ok(None)`.
 pub async fn release_unconfirmed_username<'e, E: PgExecutor<'e>>(
     exec: E,
     username: &str,
-) -> DbResult<bool> {
-    let deleted = sqlx::query!(
+) -> DbResult<Option<UserId>> {
+    let deleted = sqlx::query_scalar!(
         "DELETE FROM users u WHERE u.username = $1 AND u.email_verified_at IS NULL \
-         AND NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id)",
+         AND NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id) \
+         RETURNING u.id",
         CiText(username) as _,
     )
-    .execute(exec)
-    .await?
-    .rows_affected();
-    Ok(deleted > 0)
+    .fetch_optional(exec)
+    .await?;
+    Ok(deleted.map(UserId::from_uuid))
 }

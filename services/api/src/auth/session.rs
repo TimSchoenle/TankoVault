@@ -112,6 +112,7 @@ pub async fn refresh(
             tankovault_db::repo::users::revoke_family(&mut *tx, record.family_id).await?;
         if now - revoked_at > ROTATION_GRACE || standing == 0 {
             tankovault_db::commit(tx).await?;
+            state.export_jobs.void_tickets(record.user_id).await;
             // The highest-signal security event this service emits: a rotated token replayed
             // means two parties hold the same credential.
             tracing::warn!(
@@ -214,6 +215,7 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<
         // A step-up outliving the sign-out that ended it would leave the next holder of the
         // browser an elevation the previous one earned.
         tankovault_db::repo::users::mfa::revoke_step_ups(&state.pool, record.user_id).await?;
+        state.export_jobs.void_tickets(record.user_id).await;
     }
     // The removal must match the cookie's name and path, or the browser keeps its old copy.
     // `Secure` matters too: a `__Host-` removal without it is refused by the browser instead

@@ -532,6 +532,89 @@ async fn erasing_an_account_ends_its_exports() {
     }
 }
 
+/// Pins a ticket that outlives the sign-out of whoever minted it: with a stolen session, the thief's
+/// ticket must die with the session.
+#[tokio::test]
+async fn ending_the_sessions_voids_outstanding_tickets() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("signedout").await;
+    let operator = setup
+        .app
+        .seed_user(
+            "operator",
+            &[Permission::UsersRead, Permission::UsersSessions],
+            AccountStatus::Active,
+        )
+        .await;
+    setup.app.seed_totp(operator).await;
+    let operator = setup.caller(operator).await;
+    let id = owner.user.as_uuid();
+    let ticket = setup.ticket(&owner, &job, 1).await;
+    let path = format!("/v1/admin/users/{id}/revoke-sessions");
+    let (status, body) = setup.elevated(&operator, "POST", &path).await;
+    assert!(status.is_success(), "{body}");
+    assert_eq!(setup.redeem(&ticket).await.0, StatusCode::NOT_FOUND);
+
+    let ticket = setup.ticket(&owner, &job, 1).await;
+    let (status, body) = setup
+        .app
+        .call_elevated(
+            "POST",
+            "/v1/me/password",
+            Some(&owner.bearer),
+            Some(&owner.grant),
+            Some(serde_json::json!({ "new_password": "correct horse battery staple" })),
+        )
+        .await;
+    assert!(status.is_success(), "{status} {body}");
+    assert_eq!(setup.redeem(&ticket).await.0, StatusCode::NOT_FOUND);
+}
+
+/// Pins an export outliving an account that registration released: changing the address unconfirms
+/// it, and registering its name again then deletes the account.
+#[tokio::test]
+async fn releasing_an_unconfirmed_account_ends_its_exports() {
+    let root = std::env::temp_dir().join(format!("tv-downloads-{}", Uuid::now_v7()));
+    let app = TestApp::spawn_with(
+        TestConfig::new()
+            .without_rate_limiting()
+            .with_mailer(Arc::new(tankovault_test_support::RecordingMailer::enabled()))
+            .with_features_enabled(&[Feature::PrivacyAsyncExport])
+            .with_export_blob_root(&root),
+    )
+    .await;
+    let setup = Setup { app, root };
+    let (owner, _) = setup.exported("released").await;
+    sqlx::query("UPDATE users SET email_verified_at = NULL WHERE id = $1")
+        .bind(owner.user.as_uuid())
+        .execute(&setup.app.db.pool)
+        .await
+        .expect("unconfirm");
+    let (status, body) = setup
+        .app
+        .call(
+            "POST",
+            "/v1/auth/register",
+            None,
+            Some(serde_json::json!({
+                "email": "someone-else@example.test",
+                "username": "released",
+                "password": "correct horse battery",
+            })),
+        )
+        .await;
+    assert!(status.is_success(), "{status} {body}");
+    let keys: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM dsr.artifacts a JOIN dsr.jobs j ON j.id = a.job_id \
+         WHERE j.subject_ref = $1 AND a.wrapped_key IS NOT NULL",
+    )
+    .bind(owner.user.as_uuid().to_string())
+    .fetch_one(&setup.app.db.pool)
+    .await
+    .expect("count keys");
+    assert_eq!(keys, 0);
+}
+
 /// Pins an export sealed after its subject was erased, when nothing cancelled it.
 #[tokio::test]
 async fn an_export_is_not_sealed_for_an_erased_account() {

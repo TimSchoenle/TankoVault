@@ -289,6 +289,22 @@ impl PgJobStore {
             .transpose()
     }
 
+    /// Deletes every unspent ticket of `subject`, for a host that ends the sessions they were
+    /// minted from.
+    ///
+    /// # Errors
+    /// [`StoreError::Backend`].
+    pub async fn void_tickets(&self, subject: &SubjectRef) -> Result<(), StoreError> {
+        sqlx::query!(
+            "DELETE FROM dsr.download_tickets WHERE subject_ref = $1",
+            subject.as_str(),
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(())
+    }
+
     /// Purges a job's artifacts now and returns how many were. Dropping the wrapped keys makes
     /// the blobs unreadable at once; the sweeper deletes the blobs themselves.
     ///

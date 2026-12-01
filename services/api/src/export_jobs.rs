@@ -327,8 +327,9 @@ impl ExportJobs {
     }
 
     /// Cancels `subject`'s running exports and makes the finished ones unreadable. Every path that
-    /// erases an account calls this before, so a failure erases nothing, and
-    /// [`Self::end_all_after_erasure`] after, for an export started in between.
+    /// erases an account on request calls this before, so a failure erases nothing, and
+    /// [`Self::end_all_after_erasure`] after, for an export started in between. Registration, which
+    /// knows whom it released only afterwards, calls just the latter.
     ///
     /// # Errors
     /// `ApiError::Internal` when the store fails.
@@ -351,6 +352,24 @@ impl ExportJobs {
             tracing::error!(
                 user_id = %subject.as_uuid(),
                 "an erased account's exports could not be ended"
+            );
+        }
+    }
+
+    /// Voids `subject`'s unspent tickets. Every path that ends sessions calls this after it did:
+    /// a ticket is a credential of its own, and would outlive the sign-out of whoever minted it.
+    ///
+    /// Best effort, because the sessions are already gone; a ticket it misses lives for its TTL.
+    pub async fn void_tickets(&self, subject: UserId) {
+        let voided = match subject_ref(subject) {
+            Ok(subject) => self.store.void_tickets(&subject).await,
+            Err(_) => return,
+        };
+        if let Err(error) = voided {
+            tracing::error!(
+                %error,
+                user_id = %subject.as_uuid(),
+                "download tickets outlive the sessions they were minted from"
             );
         }
     }

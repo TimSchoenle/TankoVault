@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.tasks SET held = false, available_at = $2, updated_at = $2\n         WHERE job_id = $1 AND held AND status = 'queued' AND level = (\n             SELECT min(level) FROM dsr.tasks\n             WHERE job_id = $1 AND held AND status = 'queued'\n         )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fdd3b3bf17d1e429fb3da91ad7a1217a51fd61642a4556e489dac32ce1f78ab6"
+}

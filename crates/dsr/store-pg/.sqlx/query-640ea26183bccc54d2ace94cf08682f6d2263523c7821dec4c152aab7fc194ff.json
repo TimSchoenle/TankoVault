@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status FROM dsr.jobs WHERE id = $1 FOR UPDATE",
+  "query": "SELECT kind, status FROM dsr.jobs WHERE id = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dsr.jobs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -21,8 +32,9 @@
       ]
     },
     "nullable": [
+      false,
       false
     ]
   },
-  "hash": "4443c1a03cf3b6f705128ccb6bbd93e02960d2c9617f212e4fae584b560c7850"
+  "hash": "640ea26183bccc54d2ace94cf08682f6d2263523c7821dec4c152aab7fc194ff"
 }

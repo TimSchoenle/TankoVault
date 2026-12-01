@@ -89,6 +89,15 @@ x-nats-password-worker: &nats-password-worker
   "${TANKOVAULT_NATS_PASSWORD_WORKER:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
 x-nats-password-notifier: &nats-password-notifier
   "${TANKOVAULT_NATS_PASSWORD_NOTIFIER:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
+x-nats-password-privacy: &nats-password-privacy
+  "${TANKOVAULT_NATS_PASSWORD_PRIVACY:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
+
+# The keys export volumes are sealed under: `privacy` seals, `api` opens, nothing else may read
+# them. Rotating: add a second key to both, point CURRENT at it, and drop the first once every
+# volume it sealed has expired.
+x-privacy-kek: &privacy-kek
+  TANKOVAULT_PRIVACY__KEK__CURRENT: "v1"
+  TANKOVAULT_PRIVACY__KEK__KEYS__V1: "${TANKOVAULT_PRIVACY__KEK__KEYS__V1:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -base64 32`}"
 
 # scratch images have no shell/wget/curl, so the service binary probes its own bind_addr instead
 # (`--healthcheck`, crates/service/src/healthcheck.rs). Liveness only, not readiness.
@@ -221,6 +230,7 @@ services:
       TANKOVAULT_NATS_PASSWORD_CONTROL_PLANE: *nats-password-control-plane
       TANKOVAULT_NATS_PASSWORD_WORKER: *nats-password-worker
       TANKOVAULT_NATS_PASSWORD_NOTIFIER: *nats-password-notifier
+      TANKOVAULT_NATS_PASSWORD_PRIVACY: *nats-password-privacy
     volumes:
       - ./nats/nats.conf:/etc/nats/nats.conf:ro
     healthcheck:
@@ -313,8 +323,9 @@ services:
       <<: *build
       args: { BIN: api }
     environment:
-      <<: [*telemetry, *internal-api]
+      <<: [*telemetry, *internal-api, *privacy-kek]
       TANKOVAULT_TELEMETRY__SERVICE_NAME: api
+      TANKOVAULT_PRIVACY__BLOB_ROOT: /var/lib/tankovault/privacy
       TANKOVAULT_DATABASE__URL: *db-url
       # Required, no fallback: the previous published default made every session forgeable.
       # `validate_auth_secrets` refuses it in every profile.
@@ -382,6 +393,8 @@ services:
     volumes:
       # Read-only: the API reads these as configuration, it never writes them.
       - ./legal:/etc/tankovault/legal:ro
+      # Read-only: the API streams finished exports, the privacy service writes and deletes them.
+      - privacy-blobs:/var/lib/tankovault/privacy:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
       # Registration is open once the api listens; a stranger who registers the admin's
@@ -465,8 +478,9 @@ services:
       migrate: { condition: service_completed_successfully }
       nats: { condition: service_healthy }
 
-  # Personal-data exports. Talks to Postgres only; part files go to its own volume, which no
-  # other service mounts because they hold subject data.
+  # Personal-data exports. Talks to Postgres, and to NATS only to announce a finished one. Part
+  # files and sealed volumes go to a volume only the API also mounts, read-only, because they hold
+  # subject data.
   privacy:
     deploy: { resources: { limits: { memory: 512m } } }
     healthcheck: *healthcheck
@@ -475,14 +489,16 @@ services:
       <<: *build
       args: { BIN: privacy }
     environment:
-      <<: *telemetry
+      <<: [*telemetry, *privacy-kek]
       TANKOVAULT_TELEMETRY__SERVICE_NAME: privacy
       TANKOVAULT_DATABASE__URL: *db-url
+      TANKOVAULT_NATS__URL: "nats://privacy:${TANKOVAULT_NATS_PASSWORD_PRIVACY:?set it in deploy/local.env — see deploy/local.env.example}@nats:4222"
       TANKOVAULT_PRIVACY__BLOB_ROOT: /var/lib/tankovault/privacy
     volumes:
       - privacy-blobs:/var/lib/tankovault/privacy
     depends_on:
       migrate: { condition: service_completed_successfully }
+      nats: { condition: service_healthy }
 
   sync:
     deploy: { resources: { limits: { memory: 512m } } }

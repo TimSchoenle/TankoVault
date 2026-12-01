@@ -16,8 +16,22 @@ pub struct Config {
     /// Log filter, log format and Sentry reporting.
     #[config(nested)]
     pub telemetry: tankovault_config::TelemetryConfig,
-    /// Which export tasks this worker runs, how many at once, and where their parts are written.
+    /// The broker the live half of a notification is pushed through. Absent or unreachable, an
+    /// export still completes and its notification waits in the inbox.
     #[serde(default)]
+    #[config(nested)]
+    pub nats: Option<tankovault_config::NatsConfig>,
+    /// Internal-tier identity, read only for the broker's certificate material under
+    /// `identity = "mtls"`: this service serves no internal route and calls no peer.
+    #[serde(default)]
+    #[config(nested)]
+    pub internal: tankovault_config::InternalAuthConfig,
+    /// The audit trail purges are recorded in.
+    #[serde(default)]
+    #[config(nested)]
+    pub audit: tankovault_config::AuditConfig,
+    /// Which export tasks this worker runs, how many at once, and where and under which keys
+    /// their output is written.
     #[config(nested)]
     pub privacy: tankovault_config::PrivacyWorkerConfig,
     /// Ops listener binding: probes and the metrics scrape, no delivery contract.

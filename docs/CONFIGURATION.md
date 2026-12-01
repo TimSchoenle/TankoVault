@@ -93,12 +93,13 @@ than one that surfaces during a deploy.
 |---|---|---|
 | `TANKOVAULT_DATABASE__URL` | api, control-plane, worker, notifier, sync, privacy, bootstrap | Boot fails: figment reports a missing field. Note the error names `database.url`, not the environment spelling. |
 | `TANKOVAULT_TELEMETRY__SERVICE_NAME` | all | Boot fails. The compose file sets it per service. |
-| `TANKOVAULT_NATS__URL` | control-plane, worker, notifier | Boot fails. **Optional for `api`**, where its absence only degrades `/v1/me/stream`. |
+| `TANKOVAULT_NATS__URL` | control-plane, worker, notifier | Boot fails. **Optional for `api`**, where its absence only degrades `/v1/me/stream`, and **for `privacy`**, where a finished export is then announced only when the inbox is next loaded. |
+| `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | api, privacy | Boot fails, also when a key is not base64 (standard alphabet) of exactly 32 bytes or is all zeroes: `openssl rand -base64 32`. The same set on both: `privacy` seals export volumes with it, `api` opens them. |
 | `TANKOVAULT_AUTH__JWT_SECRET` | api | Boot fails. Minimum 32 characters; a known placeholder is refused **in every profile**, not just production, because the previous default is published in this repository and every session signed with it is forgeable. |
 | `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY` | sync | Boot fails. Base64 (standard alphabet) of exactly 32 bytes: `openssl rand -base64 32`. This key seals every user's AniList access and refresh tokens at rest, and there is no fallback key. |
 | `TANKOVAULT_ANILIST__CLIENT_ID` / `__CLIENT_SECRET` / `__REDIRECT_URI` | sync | Boot fails. |
 | `TANKOVAULT_SEED_ADMIN_PASSWORD` | bootstrap (`seed-admin`), `xtask seed` | The step fails. **`bootstrap` has no default**; `xtask seed` falls back to `changeme12345`, which is a known placeholder the api refuses: a local convenience that cannot survive into a deployment. |
-| `TANKOVAULT_INTERNAL__IDENTITY` | api, control-plane, worker, sync, render, challenge-solver, notifier | **Under `TANKOVAULT_PROFILE=production` only**, boot fails when it is `off`. Elsewhere an explicit `off` leaves the internal tier unidentified for local development; the default is `token`. See [§3 `internal`](#internal-service-to-service-identity-and-authorisation). |
+| `TANKOVAULT_INTERNAL__IDENTITY` | api, control-plane, worker, sync, render, challenge-solver, notifier, privacy | **Under `TANKOVAULT_PROFILE=production` only**, boot fails when it is `off`. Elsewhere an explicit `off` leaves the internal tier unidentified for local development; the default is `token`. See [§3 `internal`](#internal-service-to-service-identity-and-authorisation). |
 | `TANKOVAULT_INTERNAL__CALLER__TOKEN` | api, worker | Boot fails under `identity=token` when the service names a caller without one, or when it is shorter than 32 characters. `openssl rand -hex 32`. |
 | `TANKOVAULT_INTERNAL__PEERS` | control-plane, worker, sync, render, challenge-solver | Boot fails under `identity=token`/`mtls` if a listed peer lacks the credential that mode verifies. An **empty** map is allowed and means "nothing may call me". |
 | `TANKOVAULT_INTERNAL__TLS__CERT` / `__KEY` / `__CA` | all, under `identity=mtls` | Boot fails if any of the three is unset or unreadable. |
@@ -147,7 +148,7 @@ a service only if that service names it: the *Services* column is the authoritat
 
 | Key | Default | Services | Notes |
 |---|---|---|---|
-| `TANKOVAULT_NATS__URL` | *(required, except on `api`)* | api (optional), control-plane, worker, notifier | The stream names (`TANKOVAULT_TASKS`, `TANKOVAULT_EVENTS`) are compiled-in constants, **not** environment variables. |
+| `TANKOVAULT_NATS__URL` | *(required, except on `api` and `privacy`)* | api (optional), control-plane, worker, notifier, privacy (optional) | The stream names (`TANKOVAULT_TASKS`, `TANKOVAULT_EVENTS`) are compiled-in constants, **not** environment variables. |
 | `TANKOVAULT_NATS__EVENTS_MAX_AGE_SECS` | `604800` (7 days) | control-plane, worker, notifier | Longest `TANKOVAULT_EVENTS` keeps an event no consumer has acked. The stream uses `Interest` retention, so an event is normally dropped as soon as every consumer bound to its subject acks it; this bounds the rest: events for a consumer that is down, or retired but never deleted. A notifier down for longer than this loses those chapter notifications. `0` is refused at boot, because JetStream reads it as unlimited. Each of the three services rewrites the stream config on start, so give them all the same value or the last to start wins. `TANKOVAULT_TASKS` has no age limit on purpose: the reconciler reads its backlog as the truth for what is queued. |
 
 ### `telemetry`: logging
@@ -667,6 +668,9 @@ that can disagree.
 | `TANKOVAULT_STATEMENT_TIMEOUTS__ADMIN_MAX_CONNECTIONS` | `4` | Size of that admin pool, **on top of** `DATABASE__MAX_CONNECTIONS`. Count it when sizing Postgres's `max_connections`: an API replica holds up to both. A slow console aggregate queues behind other console requests here, never behind a reader's. |
 | `TANKOVAULT_WORKER_URL` | `http://worker:8085` | The worker's ops listener, which also serves the internally-authenticated adapter dry-run behind `POST /v1/admin/providers/{id}/test`. The API does not reach the challenge solver: running the dry-run in-process would make the API binary link the whole `wreq`/BoringSSL crawl stack. Only the **worker** talks to the challenge solver. |
 | `TANKOVAULT_PRIVACY__MAX_ATTEMPTS` | `5` | Attempts each task of a background export job gets before the job fails. Read when the job is created, so a change applies to new jobs only. |
+| `TANKOVAULT_PRIVACY__TICKET_TTL_SECS` | `60` | How long a download ticket can be redeemed for. 1 to 3600. |
+| `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Where the `privacy` service writes sealed volumes. Mount it read-only. Opened per download, so it may be missing while `privacy.async_export` is off. |
+| `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | *(required)* | The same set the `privacy` service has. See [`privacy`](#privacy). |
 | `TANKOVAULT_AUTH__JWT_SECRET` | *(required, ≥32 chars)* | |
 | `TANKOVAULT_AUTH__PASSWORD_PEPPER` | `""` | Optional server-side secret mixed into every argon2id hash, so a database leak alone cannot be brute-forced offline. **Once set it must never change** or every existing password stops verifying, and it must be given to both `api` and the `seed` step with the same value. |
 | `TANKOVAULT_AUTH__ACCESS_TTL_MINUTES` | `15` | |
@@ -731,8 +735,11 @@ that can disagree.
 
 ### `privacy`
 
-Runs the background personal-data export jobs the API creates behind `privacy.async_export`.
-Connects to Postgres only, with the shared database URL; it runs no migrations.
+Runs the background personal-data export jobs the API creates behind `privacy.async_export`: it
+writes the parts, seals them into encrypted ZIP volumes, notifies the subject and deletes it all
+once it expires. Connects to Postgres with the shared database URL, and to NATS to announce a
+finished export; it runs no migrations. Also takes the shared `nats`, `internal` and `audit`
+blocks, so `TANKOVAULT_INTERNAL__IDENTITY=off` refuses to boot in production here too.
 
 | Key | Default | Notes |
 |---|---|---|
@@ -741,11 +748,18 @@ Connects to Postgres only, with the shared database URL; it runs no migrations.
 | `TANKOVAULT_PRIVACY__CONCURRENCY` | `4` | Tasks run at once. Each holds a database connection while it reads. |
 | `TANKOVAULT_PRIVACY__MAX_TASK_COST` | `1000000` | Largest partition, in estimated rows, this replica claims. |
 | `TANKOVAULT_PRIVACY__LEASE_SECS` | `60` | How long a claimed task is leased before another replica may take it over. |
-| `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Directory holding part files. **They are personal data**: mount a volume only this service can read. Parts are deleted shortly after their job ends. |
+| `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Directory holding part files and sealed volumes. **Parts are personal data in the clear**: mount a volume only this service can write and only `api` can also read. Parts are deleted once their job ends. |
 | `TANKOVAULT_PRIVACY__PART_ROWS` | `10000` | Most rows in one part file. |
 | `TANKOVAULT_PRIVACY__PART_BYTES` | `16777216` (16 MiB) | Approximate most bytes in one part file, counted as stored row size. |
 | `TANKOVAULT_PRIVACY__HEAVY_COST` | `50000` | Partitions estimated above this many rows go to `privacy.heavy`, the rest to `privacy.light`. |
 | `TANKOVAULT_PRIVACY__MAX_IN_FLIGHT_PER_JOB` | `4` | Most tasks of one job leased at once, so one large export cannot take every slot. |
+| `TANKOVAULT_PRIVACY__KEK__CURRENT` | *(required)* | Id of the key that seals new volumes. Ids are lower-cased by the environment layer. |
+| `TANKOVAULT_PRIVACY__KEK__KEYS` | *(required)* | Secret. A map, spelled one key per variable as `…__KEYS__<ID>`: base64 of 32 bytes each. Rotate by adding a second one on `api` and `privacy`, pointing `CURRENT` at it, and dropping the first after `ARTIFACT_TTL_SECS`. |
+| `TANKOVAULT_PRIVACY__ARCHIVE__VOLUME_MAX_BYTES` | `1073741824` (1 GiB) | Most bytes in one volume. At least four times `PART_BYTES`, or the boot fails. A part is never split, so one that is larger than this gets a volume of its own. |
+| `TANKOVAULT_PRIVACY__ARTIFACT_TTL_SECS` | `604800` (7 days) | How long a finished export stays downloadable. At most a year. |
+| `TANKOVAULT_PRIVACY__MAX_DOWNLOADS` | `5` | Downloads each volume allows. |
+| `TANKOVAULT_PRIVACY__SWEEPER_INTERVAL_SECS` | `300` | Seconds between sweeps for expired, used-up and orphaned blobs. Safe on every replica. |
+| `TANKOVAULT_PRIVACY__ORPHAN_GRACE_SECS` | `86400` (1 day) | Age at which a blob no row refers to is deleted. At least an hour: a blob is written before its row. |
 
 ### `sync`
 
@@ -893,6 +907,7 @@ existing installation exactly as it is, so a revoked permission stays revoked.
 ```bash
 openssl rand -hex 32      # TANKOVAULT_AUTH__JWT_SECRET, and one per internal caller
 openssl rand -base64 32   # TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY (must decode to 32 bytes)
+openssl rand -base64 32   # TANKOVAULT_PRIVACY__KEK__KEYS__V1 (must decode to 32 bytes)
 ```
 
 Placeholder values published in this repository are **refused at boot in every profile**, not

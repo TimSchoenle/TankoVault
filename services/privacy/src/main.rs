@@ -1,12 +1,13 @@
 //! Owns running the data-subject-request engine's export tasks: planning each job into
-//! per-section partitions, extracting each partition to a part file, and the finishing phases.
-//!
-//! Packaging the parts into an archive is not built yet, so every export ends `failed` with
-//! `ARCHIVE_PENDING`; see [`tankovault_privacy::finisher::PendingArchive`].
+//! per-section partitions, extracting each partition to a part file, sealing the parts into
+//! volumes, telling the subject, and deleting it all once it expires.
 
 use std::sync::Arc;
 
 use tankovault_privacy::config::Config;
+use tankovault_privacy::delivery::LiveBus;
+use tankovault_privacy::engine::Engine;
+use tankovault_service::audit::{AuditSink, NoopAuditSink, PostgresAuditSink};
 use tankovault_service::health::PostgresCheck;
 use tankovault_service::{CancellationToken, Health, HttpStack, MetricsRegistry};
 
@@ -27,17 +28,21 @@ async fn main() -> anyhow::Result<()> {
     let metrics =
         MetricsRegistry::install(&boot.value.metrics, &boot.value.telemetry.service_name)?;
     dsr_runtime::metrics::describe();
+    dsr_archive::metrics::describe();
     let shutdown = tankovault_service::install_shutdown();
     tankovault_service::spawn_metrics_server(metrics.clone(), shutdown.clone());
 
-    tankovault_service::run_reloading(boot, &shutdown, |cfg, generation| {
-        serve_once(cfg, metrics.clone(), generation)
-    })
+    // Boxed: the generation's future is too large to hold inline.
+    Box::pin(tankovault_service::run_reloading(
+        boot,
+        &shutdown,
+        |cfg, generation| serve_once(cfg, metrics.clone(), generation),
+    ))
     .await
 }
 
 /// Builds and runs everything a configuration change rebuilds: the pool, the ops listener and
-/// the engine worker.
+/// the engine.
 ///
 /// Returns when `shutdown` is cancelled; the worker then drains its in-flight tasks within its
 /// grace period and hands back the leases of any that outlast it.
@@ -61,14 +66,34 @@ async fn serve_once(
         .apply(axum::Router::new())
         .merge(tankovault_service::ops_router(health, metrics));
 
-    let worker = tankovault_privacy::engine::worker(&cfg.privacy, pool)?;
-    tracing::info!(worker = %worker.id(), classes = ?cfg.privacy.classes, "privacy worker starting");
+    let internal_auth = tankovault_service::internal_auth::resolve(&cfg.internal)?;
+    let bus = live_bus(cfg.nats.as_ref(), internal_auth.tls)?;
+    let audit: Arc<dyn AuditSink> = if cfg.audit.enabled {
+        Arc::new(PostgresAuditSink::new(pool.clone(), &cfg.audit))
+    } else {
+        Arc::new(NoopAuditSink)
+    };
+    let engine = Engine::new(&cfg.privacy, &pool, bus, audit)?;
 
     let stop = shutdown.child_token();
-    tankovault_privacy::supervise::run(
+    Box::pin(tankovault_privacy::supervise::run(
         tankovault_service::serve(&cfg.bind_addr, ops, stop.clone()),
-        worker.run(stop.clone()),
+        engine.run(stop.clone()),
         &stop,
-    )
+    ))
     .await
+}
+
+/// The broker when one is configured. An unreachable one does not stop exports: it only costs the
+/// live push, since the notification row is the durable copy.
+fn live_bus(
+    nats: Option<&tankovault_config::NatsConfig>,
+    tls: Option<tankovault_config::ResolvedTls>,
+) -> anyhow::Result<Option<LiveBus>> {
+    let Some(nats) = nats else {
+        tracing::info!("no NATS configured; export notifications are not pushed live");
+        return Ok(None);
+    };
+    nats.validate()?;
+    Ok(Some(LiveBus::new(nats.clone(), tls)))
 }

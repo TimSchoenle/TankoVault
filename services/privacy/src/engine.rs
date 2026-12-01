@@ -5,15 +5,28 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
+use dsr_archive::{AesKeyRing, ArchiveConfig, Terms};
 use dsr_blob::FsBlobStore;
-use dsr_core::{TaskClass, WorkerProfile};
-use dsr_runtime::{RuntimeConfig, SystemClock, Worker};
-use dsr_store_pg::{PgJobStore, PgStoreConfig};
+use dsr_core::{ArtifactStore, BlobStore, Clock, JobStore, TaskClass, WorkerProfile};
+use dsr_runtime::{RuntimeConfig, Sweeper, SweeperConfig, SystemClock, Worker};
+use dsr_store_pg::{PgJobStore, PgStoreConfig, ResumeReport};
 use tankovault_config::PrivacyWorkerConfig;
 use tankovault_db::PgPool;
-use tankovault_db::repo::privacy::sections::{self, HEAVY_CLASS, LIGHT_CLASS, SectionSettings};
+use tankovault_db::repo::privacy::sections::{
+    self, ARCHIVE_PENDING, ARCHIVE_PREFIX, HEAVY_CLASS, LIGHT_CLASS, PARTS_EXPIRED, SectionSettings,
+};
+use tankovault_service::CancellationToken;
+use tankovault_service::audit::AuditSink;
+use time::OffsetDateTime;
 
-use crate::finisher::PendingArchive;
+use crate::delivery::{Delivery, LiveBus};
+use crate::finisher::ArchiveFinisher;
+use crate::purge_audit::AuditedPurge;
+
+/// Longest lifetime an artifact may have.
+const MAX_ARTIFACT_TTL_SECS: u64 = 365 * 24 * 60 * 60;
+/// Shortest orphan grace: a blob is written before the row that refers to it.
+const MIN_ORPHAN_GRACE_SECS: u64 = 60 * 60;
 
 /// The task classes, concurrency, cost ceiling and lease this worker claims under.
 ///
@@ -90,37 +103,256 @@ pub fn section_settings(cfg: &PrivacyWorkerConfig) -> anyhow::Result<SectionSett
     })
 }
 
-/// Builds the worker over `pool`. Does not migrate: `bootstrap migrate` owns the `dsr` schema.
+/// The archive settings every export is assembled with.
 ///
 /// # Errors
-/// Any invalid setting above, a section registry that will not build, or a blob root that cannot
-/// be created.
-pub fn worker(cfg: &PrivacyWorkerConfig, pool: PgPool) -> anyhow::Result<Worker> {
-    let profile = profile(cfg)?;
-    let runtime = runtime(cfg)?;
-    let registry = sections::registry(&pool, section_settings(cfg)?)
-        .context("building the export section registry")?;
-    let store = PgJobStore::new(pool, store(cfg)?);
-    let blobs = FsBlobStore::new(&cfg.blob_root)
-        .with_context(|| format!("opening the blob root {:?}", cfg.blob_root))?;
-    Ok(Worker::new(
-        Arc::new(store),
-        Arc::new(blobs),
-        registry,
-        profile,
-        Arc::new(SystemClock),
-        runtime,
+/// A volume cap below four times `part_bytes`.
+pub fn archive(cfg: &PrivacyWorkerConfig) -> anyhow::Result<ArchiveConfig> {
+    ArchiveConfig::new(ARCHIVE_PREFIX, cfg.archive.volume_max_bytes, cfg.part_bytes)
+        .context("privacy.archive.volume_max_bytes")
+}
+
+/// How long and how often a volume can be downloaded.
+///
+/// # Errors
+/// A zero `artifact_ttl_secs` or `max_downloads`, or a lifetime too long to represent.
+pub fn terms(cfg: &PrivacyWorkerConfig) -> anyhow::Result<Terms> {
+    if cfg.artifact_ttl_secs == 0 {
+        bail!("privacy.artifact_ttl_secs must be at least 1");
+    }
+    if cfg.artifact_ttl_secs > MAX_ARTIFACT_TTL_SECS {
+        bail!("privacy.artifact_ttl_secs must be at most {MAX_ARTIFACT_TTL_SECS}, a year");
+    }
+    if cfg.max_downloads == 0 || i32::try_from(cfg.max_downloads).is_err() {
+        bail!("privacy.max_downloads must be between 1 and {}", i32::MAX);
+    }
+    Ok(Terms {
+        ttl: Duration::from_secs(cfg.artifact_ttl_secs),
+        max_downloads: cfg.max_downloads,
+    })
+}
+
+/// How often the sweeper runs, and how old a blob nothing refers to must be.
+///
+/// # Errors
+/// A zero interval, or a grace below an hour.
+pub fn sweeper(cfg: &PrivacyWorkerConfig) -> anyhow::Result<SweeperConfig> {
+    if cfg.sweeper_interval_secs == 0 {
+        bail!("privacy.sweeper_interval_secs must be at least 1");
+    }
+    if cfg.orphan_grace_secs < MIN_ORPHAN_GRACE_SECS {
+        bail!("privacy.orphan_grace_secs must be at least {MIN_ORPHAN_GRACE_SECS}");
+    }
+    Ok(SweeperConfig::new(
+        Duration::from_secs(cfg.sweeper_interval_secs),
+        Duration::from_secs(cfg.orphan_grace_secs),
+    ))
+}
+
+/// The keys volumes are sealed under.
+///
+/// # Errors
+/// A current key that is missing, malformed or a placeholder, or any other key that is malformed.
+pub fn keys(cfg: &PrivacyWorkerConfig) -> anyhow::Result<AesKeyRing> {
+    let keys = cfg.kek.keys.iter().map(|(id, key)| (id.as_str(), key));
+    AesKeyRing::from_base64(&cfg.kek.current, keys).context(
+        "privacy.kek: set TANKOVAULT_PRIVACY__KEK__CURRENT to a key id and \
+         TANKOVAULT_PRIVACY__KEK__KEYS__<ID> to its key; generate one with \
+         `openssl rand -base64 32`",
     )
-    .with_finisher(Arc::new(PendingArchive)))
+}
+
+/// The worker and the sweeper, over one store and blob root.
+pub struct Engine {
+    worker: Worker,
+    sweeper: Sweeper,
+    store: Arc<PgJobStore>,
+    resume_interval: Duration,
+}
+
+impl Engine {
+    /// Builds the engine over `pool`. Does not migrate: `bootstrap migrate` owns the `dsr` schema.
+    ///
+    /// # Errors
+    /// Any invalid setting above, a section registry that will not build, or a blob root that
+    /// cannot be created.
+    pub fn new(
+        cfg: &PrivacyWorkerConfig,
+        pool: &PgPool,
+        bus: Option<LiveBus>,
+        audit: Arc<dyn AuditSink>,
+    ) -> anyhow::Result<Self> {
+        let profile = profile(cfg)?;
+        let runtime = runtime(cfg)?;
+        let sweeper_config = sweeper(cfg)?;
+        let registry = || {
+            sections::registry(pool, section_settings(cfg)?)
+                .context("building the export section registry")
+        };
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let store = Arc::new(PgJobStore::new(pool.clone(), store(cfg)?));
+        let blobs: Arc<dyn BlobStore> = Arc::new(
+            FsBlobStore::new(&cfg.blob_root)
+                .with_context(|| format!("opening the blob root {:?}", cfg.blob_root))?,
+        );
+        let finisher = ArchiveFinisher {
+            archive: archive(cfg)?,
+            terms: terms(cfg)?,
+            registry: registry()?,
+            keys: Arc::new(keys(cfg)?),
+            clock: Arc::clone(&clock),
+            delivery: Delivery::new(pool.clone(), Arc::clone(&store), bus),
+        };
+        let sweeper = Sweeper::new(
+            Arc::clone(&store) as Arc<dyn ArtifactStore>,
+            Arc::clone(&blobs),
+            Arc::new(AuditedPurge(audit)),
+            Arc::clone(&clock),
+            sweeper_config,
+        );
+        let worker = Worker::new(
+            Arc::clone(&store) as Arc<dyn JobStore>,
+            blobs,
+            registry()?,
+            profile,
+            clock,
+            runtime,
+        )
+        .with_finisher(Arc::new(finisher));
+        Ok(Self {
+            worker,
+            sweeper,
+            store,
+            resume_interval: sweeper_config.interval,
+        })
+    }
+
+    /// Runs the worker, the sweeper and the resume of exports an earlier release left at "parts
+    /// ready", until `stop`. A worker that fails stops the others.
+    ///
+    /// # Errors
+    /// The worker's error.
+    pub async fn run(self, stop: CancellationToken) -> anyhow::Result<()> {
+        tracing::info!(worker = %self.worker.id(), "privacy worker starting");
+        let stop = stop.child_token();
+        let Self {
+            worker,
+            sweeper,
+            store,
+            resume_interval,
+        } = self;
+        let work = async {
+            let result = worker.run(stop.clone()).await;
+            stop.cancel();
+            result
+        };
+        let (result, (), ()) = tokio::join!(
+            work,
+            sweeper.run(stop.clone()),
+            resume_waiting(&store, resume_interval, &stop)
+        );
+        result.map_err(Into::into)
+    }
+}
+
+/// Repeated, not only at startup: in a rolling deploy a worker of the earlier release can still
+/// leave a job waiting after this one has started.
+async fn resume_waiting(store: &PgJobStore, interval: Duration, stop: &CancellationToken) {
+    while !stop.is_cancelled() {
+        let now = OffsetDateTime::now_utc();
+        match store
+            .resume_failed_assembly(ARCHIVE_PENDING, PARTS_EXPIRED, now)
+            .await
+        {
+            Ok(report) if report != ResumeReport::default() => tracing::info!(
+                resumed = report.resumed,
+                expired = report.expired,
+                "exports that waited for an archive"
+            ),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(%error, "could not resume exports that waited for an archive");
+            }
+        }
+        tokio::select! {
+            () = stop.cancelled() => return,
+            () = tokio::time::sleep(interval) => {}
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use secrecy::SecretString;
+    use tankovault_config::{KekConfig, PrivacyArchiveConfig};
+
     use super::*;
+
+    /// Base64 of the bytes 0 to 31.
+    const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+
+    fn kek(id: &str, key: &str) -> KekConfig {
+        KekConfig {
+            current: "k1".to_owned(),
+            keys: BTreeMap::from([(id.to_owned(), SecretString::from(key.to_owned()))]),
+        }
+    }
+
+    fn base() -> PrivacyWorkerConfig {
+        PrivacyWorkerConfig::with_kek(kek("k1", KEY))
+    }
+
+    /// Pins a worker that starts without a usable current key, or under a published one, and so
+    /// fails every export at its last step or seals it under a key anyone knows.
+    #[test]
+    fn a_missing_malformed_or_placeholder_key_is_refused() {
+        keys(&base()).expect("a random key is accepted");
+        for (id, key) in [
+            ("k2", KEY),
+            ("k1", ""),
+            ("k1", "not base64"),
+            ("k1", "AAECAw=="),
+            ("k1", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+        ] {
+            let cfg = PrivacyWorkerConfig::with_kek(kek(id, key));
+            assert!(keys(&cfg).is_err(), "{id}={key:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn a_volume_cap_below_four_parts_is_refused() {
+        let capped = |volume_max_bytes| PrivacyWorkerConfig {
+            archive: PrivacyArchiveConfig { volume_max_bytes },
+            ..base()
+        };
+        let part_bytes = base().part_bytes;
+        assert!(archive(&capped(part_bytes * 4 - 1)).is_err());
+        archive(&capped(part_bytes * 4)).expect("exactly four parts");
+        archive(&base()).expect("defaults are valid");
+    }
+
+    #[test]
+    fn lifetimes_and_intervals_out_of_range_are_refused() {
+        terms(&base()).expect("defaults are valid");
+        sweeper(&base()).expect("defaults are valid");
+        let with = |change: fn(&mut PrivacyWorkerConfig)| {
+            let mut cfg = base();
+            change(&mut cfg);
+            cfg
+        };
+        assert!(terms(&with(|c| c.artifact_ttl_secs = 0)).is_err());
+        assert!(terms(&with(|c| c.artifact_ttl_secs = u64::MAX)).is_err());
+        assert!(terms(&with(|c| c.max_downloads = 0)).is_err());
+        assert!(terms(&with(|c| c.max_downloads = u32::MAX)).is_err());
+        assert!(sweeper(&with(|c| c.sweeper_interval_secs = 0)).is_err());
+        assert!(sweeper(&with(|c| c.orphan_grace_secs = 3_599)).is_err());
+    }
 
     #[test]
     fn the_default_config_builds_a_valid_profile() {
-        let cfg = PrivacyWorkerConfig::default();
+        let cfg = base();
         let profile = profile(&cfg).expect("defaults are valid");
         assert_eq!(profile.classes.len(), 3);
         assert_eq!(profile.validate(profile.lease / 3), Ok(()));
@@ -132,7 +364,7 @@ mod tests {
     /// them and a heavy-only one sits idle.
     #[test]
     fn the_runtime_splits_on_the_configured_heavy_cost() {
-        let cfg = PrivacyWorkerConfig::default();
+        let cfg = base();
         let runtime = runtime(&cfg).expect("defaults are valid");
         assert_eq!(runtime.heavy_cost, cfg.heavy_cost);
         assert_eq!(runtime.light_class.as_str(), LIGHT_CLASS);
@@ -143,7 +375,7 @@ mod tests {
     fn a_long_lease_stretches_the_blob_sweep_delay() {
         let cfg = PrivacyWorkerConfig {
             lease_secs: 3_600,
-            ..PrivacyWorkerConfig::default()
+            ..base()
         };
         let runtime = runtime(&cfg).expect("valid");
         assert!(runtime.blob_sweep_delay > Duration::from_secs(3_600) + runtime.settle_timeout);
@@ -151,7 +383,6 @@ mod tests {
 
     #[test]
     fn zero_and_duplicate_settings_are_refused() {
-        let base = PrivacyWorkerConfig::default;
         assert!(
             profile(&PrivacyWorkerConfig {
                 concurrency: 0,

@@ -25,6 +25,7 @@
 //! (`integration`) so the default `cargo test --workspace` unit path stays green without Docker.
 
 mod catalogue;
+pub mod privacy_fixture;
 pub mod seed;
 
 use std::sync::Mutex;

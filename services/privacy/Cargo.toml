@@ -27,16 +27,22 @@ dsr-core = { path = "../../crates/dsr/core" }
 dsr-runtime = { path = "../../crates/dsr/runtime" }
 dsr-store-pg = { path = "../../crates/dsr/store-pg" }
 dsr-blob = { path = "../../crates/dsr/blob" }
+dsr-archive = { path = "../../crates/dsr/archive" }
+tankovault-bus = { workspace = true }
+tankovault-contracts = { workspace = true }
+tankovault-domain = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 async-trait = { workspace = true }
-
-[dev-dependencies]
 serde_json = { workspace = true }
 time = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+secrecy = { workspace = true }
 
 [lints]
 workspace = true

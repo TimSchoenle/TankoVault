@@ -601,8 +601,8 @@ async fn signing_out_voids_tickets_and_a_dead_cookie_does_not() {
     }
 }
 
-/// Pins an export outliving an account that registration released: changing the address unconfirms
-/// it, and registering its name again then deletes the account.
+/// Pins an export outliving an account that registration released: an unconfirmed account that
+/// never signed in loses its name, and itself, to the next registration of it.
 #[tokio::test]
 async fn releasing_an_unconfirmed_account_ends_its_exports() {
     let root = std::env::temp_dir().join(format!("tv-downloads-{}", Uuid::now_v7()));
@@ -617,6 +617,12 @@ async fn releasing_an_unconfirmed_account_ends_its_exports() {
     let setup = Setup { app, root };
     let (owner, _) = setup.exported("released").await;
     sqlx::query("UPDATE users SET email_verified_at = NULL WHERE id = $1")
+        .bind(owner.user.as_uuid())
+        .execute(&setup.app.db.pool)
+        .await
+        .expect("unconfirm");
+    // The mark a trigger just left protects the account; without it this is a pending sign-up.
+    sqlx::query("UPDATE users SET email_previously_verified_at = NULL WHERE id = $1")
         .bind(owner.user.as_uuid())
         .execute(&setup.app.db.pool)
         .await

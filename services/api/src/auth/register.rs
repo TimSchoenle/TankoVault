@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::session::issue_session_tokens;
 use super::validate::{validate_email, validate_password, validate_username};
-use super::verification::send_verification_email;
+use super::verification::{issue_verification_link, mail_verification_link};
 use crate::error::{ApiError, ApiResult};
 use crate::mailer;
 use crate::openapi::AUTH_TAG;
@@ -106,7 +106,7 @@ pub async fn register(
     if verifying {
         // The username is checked before the email: otherwise a known username paired with a
         // registered email answers 200 and with an unused one 409, which probes emails.
-        if username_protected(&state, username).await? {
+        if tankovault_db::repo::users::is_username_protected(&state.pool, username).await? {
             return Err(ApiError::Conflict("username already taken".to_owned()));
         }
         if notify_existing_owner(&state, email).await? {
@@ -121,9 +121,13 @@ pub async fn register(
             state.export_jobs.end_all_after_erasure(released).await;
         }
     }
-    let user = match tankovault_db::repo::users::create(&state.pool, email, username, &hash).await {
+    // The account and its link in one transaction: a link stored after the account is visible could
+    // arrive behind an address change, survive its voiding and confirm the new address.
+    let mut tx = tankovault_db::begin(&state.pool).await?;
+    let user = match tankovault_db::repo::users::create(&mut *tx, email, username, &hash).await {
         Ok(user) => user,
         Err(DbError::Conflict(_)) if verifying => {
+            drop(tx);
             // The email may have been registered since the lookup above; only a username
             // collision is reported.
             if notify_existing_owner(&state, email).await? {
@@ -137,13 +141,16 @@ pub async fn register(
     if verifying {
         // Send the link out of band and issue no session; the welcome email waits until
         // confirmed (see [`verify_email`]).
-        send_verification_email(&state, &user).await?;
+        let link = issue_verification_link(&mut *tx, &state, &user).await?;
+        tankovault_db::commit(tx).await?;
+        mail_verification_link(&state, &user, &link);
         return Ok((jar, Json(RegisterResponse::verification_sent())));
     }
 
     // Confirmation isn't in play: activate and sign in immediately, so dev/CI and
     // switched-off deployments keep a one-step sign-up.
-    tankovault_db::repo::users::mark_email_verified(&state.pool, user.id).await?;
+    tankovault_db::repo::users::mark_email_verified(&mut *tx, user.id).await?;
+    tankovault_db::commit(tx).await?;
     mailer::send_in_background(
         &state,
         mailer::welcome(state.branding.name(), &user.email, &user.username),
@@ -180,27 +187,6 @@ async fn notify_existing_owner(state: &AppState, email: &str) -> ApiResult<bool>
         mailer::registration_attempted(state.branding.name(), &owner.email, &owner.username),
     );
     Ok(true)
-}
-
-/// Whether `username` belongs to an account registration must not release: one whose email is
-/// confirmed, or one holding any permission.
-///
-/// Mirrors the guard in `release_unconfirmed_username`. A holder this refuses to release but did
-/// not refuse up front would answer 200 for a registered email and 409 for an unused one.
-/// `validate_username` rejects `@`, so [`find_credentials`] matches the username column only.
-///
-/// [`find_credentials`]: tankovault_db::repo::users::find_credentials
-async fn username_protected(state: &AppState, username: &str) -> ApiResult<bool> {
-    let Some(holder) = tankovault_db::repo::users::find_credentials(&state.pool, username).await?
-    else {
-        return Ok(false);
-    };
-    if holder.email_verified {
-        return Ok(true);
-    }
-    let grants =
-        tankovault_db::repo::permissions::list_for_user(&state.pool, holder.user.id).await?;
-    Ok(!grants.is_empty())
 }
 
 /// Validates every field a registration writes, in the order the user filled them in.

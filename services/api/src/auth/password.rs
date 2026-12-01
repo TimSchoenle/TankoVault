@@ -97,16 +97,14 @@ async fn deliver_reset_link(state: AppState, email: String) {
     let raw = generate_refresh_token();
     let token_hash = hash_refresh_token(&raw);
     let expires_at = OffsetDateTime::now_utc() + RESET_TOKEN_TTL;
-    if let Err(e) = tankovault_db::repo::users::insert_password_reset(
-        &state.pool,
-        user.id,
-        &token_hash,
-        expires_at,
-    )
-    .await
-    {
-        tracing::warn!(error = %e, "failed to store a password-reset token");
-        return;
+    match store_reset_token(&state, &user, &token_hash, expires_at).await {
+        Ok(true) => {}
+        // The address was replaced since the lookup.
+        Ok(false) => return,
+        Err(e) => {
+            tracing::warn!(error = %e, "failed to store a password-reset token");
+            return;
+        }
     }
 
     if !state.mailer.is_enabled() {
@@ -130,6 +128,28 @@ async fn deliver_reset_link(state: AppState, email: String) {
     {
         tracing::warn!(error = %e, "failed to send the password-reset email");
     }
+}
+
+/// Stores a reset token for `user`, or returns `false` if the address is no longer theirs.
+///
+/// Under the session lock: a link stored behind an address change would survive the voiding and
+/// let whoever reads the old mailbox set the password.
+async fn store_reset_token(
+    state: &AppState,
+    user: &tankovault_domain::User,
+    token_hash: &str,
+    expires_at: OffsetDateTime,
+) -> ApiResult<bool> {
+    let mut tx = tankovault_db::begin(&state.pool).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, user.id).await?;
+    let current = tankovault_db::repo::users::find_by_email(&mut *tx, &user.email).await?;
+    if current.is_none_or(|current| current.id != user.id) {
+        return Ok(false);
+    }
+    tankovault_db::repo::users::insert_password_reset(&mut *tx, user.id, token_hash, expires_at)
+        .await?;
+    tankovault_db::commit(tx).await?;
+    Ok(true)
 }
 
 /// Reset a password with a token
@@ -168,6 +188,7 @@ pub async fn reset_password(
     // One transaction: a failure after the token is spent must not leave the password changed
     // with the old sessions or step-up grants still live, and no link left to retry with.
     let mut tx = tankovault_db::begin(&state.pool).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, record.user_id).await?;
     // Atomic `used_at` flip closes the race between concurrent resets; the loser sees 0 rows.
     let consumed = tankovault_db::repo::users::consume_password_reset(&mut *tx, record.id).await?;
     if consumed == 0 {
@@ -176,6 +197,7 @@ pub async fn reset_password(
         ));
     }
     tankovault_db::repo::users::update_password(&mut *tx, record.user_id, &hash).await?;
+    tankovault_db::repo::users::void_password_resets(&mut *tx, record.user_id).await?;
     tankovault_db::repo::users::revoke_all_for_user(&mut *tx, record.user_id).await?;
     // As `change_password` does: an elevation earned under the old credential must not outlive it.
     tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, record.user_id).await?;

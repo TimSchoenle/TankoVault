@@ -64,17 +64,22 @@ pub async fn verify_email(
         ));
     }
 
+    // Locked against an address change, which voids the links sent before it: between consuming
+    // one and marking the account, the address it was sent to must not be replaced.
+    let mut tx = tankovault_db::begin(&state.pool).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, record.user_id).await?;
     // Single-use guard: atomic `used_at` flip closes the race; the loser sees 0 rows.
     let consumed =
-        tankovault_db::repo::users::consume_email_verification(&state.pool, record.id).await?;
+        tankovault_db::repo::users::consume_email_verification(&mut *tx, record.id).await?;
     if consumed == 0 {
         return Err(ApiError::BadRequest(
             "invalid or expired confirmation token".into(),
         ));
     }
 
-    tankovault_db::repo::users::mark_email_verified(&state.pool, record.user_id).await?;
-    let user = tankovault_db::repo::users::get(&state.pool, record.user_id).await?;
+    tankovault_db::repo::users::mark_email_verified(&mut *tx, record.user_id).await?;
+    let user = tankovault_db::repo::users::get(&mut *tx, record.user_id).await?;
+    tankovault_db::commit(tx).await?;
     // Now that the address is confirmed, send the welcome email that registration deferred.
     mailer::send_in_background(
         &state,
@@ -134,8 +139,10 @@ async fn deliver_verification_resend(state: AppState, email: String) {
         }
     };
 
-    let link = match issue_verification_link(&state, &user).await {
-        Ok(link) => link,
+    let link = match issue_resend_link(&state, &user).await {
+        Ok(Some(link)) => link,
+        // The address was replaced or confirmed since the lookup.
+        Ok(None) => return,
         Err(e) => {
             tracing::warn!(error = %e, "failed to store a confirmation token");
             return;
@@ -147,7 +154,7 @@ async fn deliver_verification_resend(state: AppState, email: String) {
             state.branding.name(),
             &user.email,
             &user.username,
-            &link,
+            link.expose_secret(),
         ))
         .await
     {
@@ -155,41 +162,60 @@ async fn deliver_verification_resend(state: AppState, email: String) {
     }
 }
 
-/// Issues and emails a fresh single-use confirmation link for `user`, off the request path.
-///
-/// For callers where a slow relay must not show up in the response: [`super::register`] and
-/// the address change in `me::account`.
-pub(crate) async fn send_verification_email(state: &AppState, user: &User) -> ApiResult<()> {
-    let link = issue_verification_link(state, user).await?;
+/// Emails `link` to `user`, off the request path.
+pub(crate) fn mail_verification_link(state: &AppState, user: &User, link: &SecretString) {
     mailer::send_in_background(
         state,
-        mailer::verification(state.branding.name(), &user.email, &user.username, &link),
+        mailer::verification(
+            state.branding.name(),
+            &user.email,
+            &user.username,
+            link.expose_secret(),
+        ),
     );
-    Ok(())
+}
+
+/// Issues a link for `user`, unless the address stopped being theirs or unconfirmed meanwhile.
+///
+/// Under the session lock: a link issued behind an address change would survive the voiding and
+/// confirm an address it was not sent to.
+async fn issue_resend_link(state: &AppState, user: &User) -> ApiResult<Option<SecretString>> {
+    let mut tx = tankovault_db::begin(&state.pool).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, user.id).await?;
+    let current =
+        tankovault_db::repo::users::find_by_email_with_verification(&mut *tx, &user.email).await?;
+    if !current.is_some_and(|(current, verified)| current.id == user.id && !verified) {
+        return Ok(None);
+    }
+    let link = issue_verification_link(&mut *tx, state, user).await?;
+    tankovault_db::commit(tx).await?;
+    Ok(Some(link))
 }
 
 /// Mints a confirmation token for `user`, stores its hash, and returns the link to send.
 ///
-/// Split from [`send_verification_email`] so the delivery decision belongs to the caller; the
-/// resend path is already detached and awaits the send itself.
+/// Delivery is the caller's: the resend path is already detached and awaits the send itself.
+///
+/// Registration and an address change pass their own transaction, so the link is stored before
+/// anyone else can change the address and void it.
 ///
 /// Reuses the high-entropy opaque-token generator; only the SHA-256 hash is stored.
-async fn issue_verification_link(state: &AppState, user: &User) -> ApiResult<String> {
+pub(crate) async fn issue_verification_link<'e, E: tankovault_db::PgExecutor<'e>>(
+    exec: E,
+    state: &AppState,
+    user: &User,
+) -> ApiResult<SecretString> {
     let raw = generate_refresh_token();
     let token_hash = hash_refresh_token(&raw);
     let expires_at = OffsetDateTime::now_utc() + VERIFY_TOKEN_TTL;
-    tankovault_db::repo::users::insert_email_verification(
-        &state.pool,
-        user.id,
-        &token_hash,
-        expires_at,
-    )
-    .await?;
+    tankovault_db::repo::users::insert_email_verification(exec, user.id, &token_hash, expires_at)
+        .await?;
     // Deliberate unwrapping: the token has to be in the emailed link for the link to work.
     // The link itself is never logged.
     Ok(format!(
         "{}/verify-email?token={}",
         state.email_base_url.trim_end_matches('/'),
         raw.expose_secret(),
-    ))
+    )
+    .into())
 }

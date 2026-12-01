@@ -21,6 +21,23 @@ pub(crate) async fn audit(
     record(state, user, action, target, detail, AuditOutcome::Success).await;
 }
 
+/// Records a successful action that erased the account of whoever took it.
+///
+/// Without an actor: the column references `users`, and naming the erased account would have the
+/// sink drop the record.
+pub(crate) async fn audit_erased_actor(
+    state: &AppState,
+    action: &'static str,
+    target: &str,
+    detail: &Value,
+) {
+    let event = AuditEvent::new(action)
+        .target(target)
+        .detail(detail.clone())
+        .outcome(AuditOutcome::Success);
+    state.audit.record(event).await;
+}
+
 /// Records a privileged action that was attempted and failed.
 ///
 /// Distinct from a denial: the caller was entitled to act, and the action did not take

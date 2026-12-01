@@ -422,6 +422,81 @@ pub async fn resolve<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected() > 0)
 }
 
+/// Resolves the user's open requests as completed, in the transaction that erases the account.
+///
+/// Best-effort, each under a savepoint: failing to close a request must not block someone
+/// exercising Art. 17, and without the savepoint it would abort the erasure's transaction.
+///
+/// # Errors
+/// `Sqlx` only, when a savepoint fails.
+pub async fn close_open_for_self_erasure(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: UserId,
+) -> DbResult<()> {
+    let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
+    let requests = match list_for_user(&mut *savepoint, user_id).await {
+        Ok(requests) => {
+            savepoint.commit().await?;
+            requests
+        }
+        Err(error) => {
+            tracing::warn!(
+                %error, user_id = %user_id.as_uuid(),
+                "could not read privacy requests before erasure"
+            );
+            savepoint.rollback().await?;
+            return close_unread(tx, user_id).await;
+        }
+    };
+    for request in requests.iter().filter(|r| r.status.is_open()) {
+        let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
+        let resolved = resolve(
+            &mut *savepoint,
+            request.id,
+            RequestStatus::Completed,
+            None,
+            Some("closed automatically: the subject erased their own account"),
+        )
+        .await;
+        match resolved {
+            Ok(_) => savepoint.commit().await?,
+            Err(error) => {
+                tracing::warn!(%error, request_id = %request.id, "could not close a privacy request");
+                savepoint.rollback().await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Closes the user's open requests without reading them: the erasure unlinks them, and one left
+/// open could never be fulfilled or traced to its subject.
+async fn close_unread(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: UserId,
+) -> DbResult<()> {
+    let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
+    let closed = sqlx::query!(
+        "UPDATE gdpr_requests SET status = 'completed', resolved_at = now(), \
+                resolution_note = 'closed automatically: the subject erased their own account' \
+         WHERE user_id = $1 AND status IN ('pending','in_progress')",
+        user_id.as_uuid(),
+    )
+    .execute(&mut *savepoint)
+    .await;
+    match closed {
+        Ok(_) => savepoint.commit().await?,
+        Err(error) => {
+            tracing::warn!(
+                %error, user_id = %user_id.as_uuid(),
+                "could not close privacy requests before erasure"
+            );
+            savepoint.rollback().await?;
+        }
+    }
+    Ok(())
+}
+
 /// Withdraws the caller's own open request.
 ///
 /// Scoped to the owner, so an id alone cannot cancel someone else's. Another user's request

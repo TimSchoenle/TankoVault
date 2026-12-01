@@ -189,6 +189,10 @@ pub struct AuthUser {
     /// A grant earned by password is **not** counted once a factor is enrolled: see
     /// `crate::step_up` for why.
     pub elevated: bool,
+    /// The session (refresh-token family) the access token belongs to, for [`Self::reauthorize`].
+    session: Option<uuid::Uuid>,
+    /// The digest of the presented step-up grant, for [`Self::reauthorize`].
+    step_up_grant: Option<String>,
     /// Carried so [`Self::require`] can record a refused privileged action without every
     /// handler having to thread `AppState` into its authorization check.
     audit: Arc<dyn AuditSink>,
@@ -290,6 +294,31 @@ impl AuthUser {
         Err(ApiError::Forbidden)
     }
 
+    /// Re-checks, in a transaction that holds the session lock, that this principal may still act
+    /// with an elevation.
+    ///
+    /// The extractor decided that before the handler waited for the lock. Without this, a request
+    /// from a session that a password reset ended meanwhile would still write after it, and undo
+    /// the owner's recovery. Call it right after `lock_sessions`.
+    ///
+    /// # Errors
+    /// [`ApiError::Unauthorized`] if the account or session is gone, [`ApiError::Suspended`] if the
+    /// account may no longer act, [`ApiError::StepUpRequired`] if the elevation has ended.
+    pub(crate) async fn reauthorize(
+        &self,
+        state: &AppState,
+        tx: &mut tankovault_db::PgTransaction<'_>,
+    ) -> Result<(), ApiError> {
+        let principal = resolve_principal(&mut **tx, self.user_id, self.session).await?;
+        let grant = self.step_up_grant.as_deref();
+        let enrolled = principal.mfa_enrolled;
+        if crate::step_up::resolve(&mut **tx, state, self.user_id, enrolled, grant).await? {
+            Ok(())
+        } else {
+            Err(ApiError::StepUpRequired)
+        }
+    }
+
     /// Builds an audit event already attributed to this principal and its request origin.
     #[must_use]
     pub fn event(&self, action: &'static str) -> AuditEvent {
@@ -297,6 +326,25 @@ impl AuthUser {
             .actor(self.user_id)
             .client(self.client.ip.clone(), self.client.user_agent.clone())
     }
+}
+
+/// The principal as it stands now, refused when its account, session or standing is gone.
+async fn resolve_principal(
+    exec: impl tankovault_db::PgExecutor<'_>,
+    user_id: UserId,
+    session: Option<uuid::Uuid>,
+) -> Result<tankovault_db::repo::permissions::Principal, ApiError> {
+    let principal = match session {
+        Some(session) => {
+            tankovault_db::repo::permissions::resolve_for_session(exec, user_id, session).await?
+        }
+        None => tankovault_db::repo::permissions::resolve(exec, user_id).await?,
+    }
+    .ok_or(ApiError::Unauthorized)?;
+    if !principal.status.may_authenticate() {
+        return Err(ApiError::Suspended);
+    }
+    Ok(principal)
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -324,18 +372,7 @@ impl FromRequestParts<AppState> for AuthUser {
         // minted. All three are settled here, and so is its session: a token whose
         // refresh-token family was revoked (logout, password reset, a revoked or forced-out
         // session) is refused now, not at `exp`. Only test and tooling tokens carry no session.
-        let principal = match session {
-            Some(session) => {
-                tankovault_db::repo::permissions::resolve_for_session(&state.pool, user_id, session)
-                    .await?
-            }
-            None => tankovault_db::repo::permissions::resolve(&state.pool, user_id).await?,
-        }
-        .ok_or(ApiError::Unauthorized)?;
-
-        if !principal.status.may_authenticate() {
-            return Err(ApiError::Suspended);
-        }
+        let principal = resolve_principal(&state.pool, user_id, session).await?;
 
         // The deployment-wide requirement, distinct from the privileged-account one in
         // `require_all`. Enforced here because it applies to *every* authenticated route, and
@@ -350,6 +387,7 @@ impl FromRequestParts<AppState> for AuthUser {
             return Err(ApiError::MfaEnrolmentRequired);
         }
 
+        let step_up_grant = crate::step_up::presented_grant(&parts.headers);
         Ok(Self {
             user_id,
             permissions: principal.permissions,
@@ -357,12 +395,15 @@ impl FromRequestParts<AppState> for AuthUser {
             client: ClientContext::from_parts(parts),
             mfa_enrolled: principal.mfa_enrolled,
             elevated: crate::step_up::resolve(
+                &state.pool,
                 state,
                 user_id,
                 principal.mfa_enrolled,
-                &parts.headers,
+                step_up_grant.as_deref(),
             )
             .await?,
+            session,
+            step_up_grant,
             audit: Arc::clone(&state.audit),
         })
     }

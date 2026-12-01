@@ -255,7 +255,7 @@ The privacy toggles are enforced **in the sink**, at the single point where data
 persisted, so no handler can retain an IP by constructing its event differently.
 
 Recorded actions include `authz.denied`, `auth.login` (every outcome), `auth.refresh`
-(token-reuse detection), `account.export`, `account.delete`, and every privileged provider,
+(token-reuse detection), `account.export`, `account.delete` (preceded by `account.delete.attempt`), and every privileged provider,
 scan, merge and sync mutation.
 
 ### `rate_limit`

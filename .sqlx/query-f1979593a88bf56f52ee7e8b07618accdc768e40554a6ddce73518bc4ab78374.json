@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM users u WHERE u.username = $1 AND u.email_verified_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id) RETURNING u.id",
+  "query": "DELETE FROM users u WHERE u.username = $1 AND u.email_verified_at IS NULL AND u.email_previously_verified_at IS NULL AND u.last_login_at IS NULL AND NOT EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id) RETURNING u.id",
   "describe": {
     "columns": [
       {
@@ -29,5 +29,5 @@
       false
     ]
   },
-  "hash": "bcf54325699ce9630070b1cf0eac113e4f26dee0bc9cc59a7844b479fabf2254"
+  "hash": "f1979593a88bf56f52ee7e8b07618accdc768e40554a6ddce73518bc4ab78374"
 }

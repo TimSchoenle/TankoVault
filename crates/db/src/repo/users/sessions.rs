@@ -60,6 +60,28 @@ pub async fn list_sessions<'e, E: PgExecutor<'e>>(
         .collect())
 }
 
+/// Locks the user's sessions until the transaction ends, so a rotation and a revocation cannot
+/// overlap.
+///
+/// Take it before anything else in the transaction. Without it a revocation misses a successor
+/// that a concurrent rotation has inserted but not committed, and that session outlives the
+/// sign-out. The lock leaves foreign-key checks from other tables alone. Sign-ins do not take it.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only; an unknown user locks nothing and is `Ok(())`.
+pub async fn lock_sessions(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: UserId,
+) -> DbResult<()> {
+    sqlx::query!(
+        "SELECT 1 AS \"one!\" FROM users WHERE id = $1 FOR NO KEY UPDATE",
+        user_id.as_uuid(),
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Revokes one of the user's own sessions (its whole rotation family), returning the tokens
 /// revoked. A foreign `session_id` revokes `0`, which prevents probing other users' session ids.
 ///

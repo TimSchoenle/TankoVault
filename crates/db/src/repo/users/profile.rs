@@ -12,7 +12,8 @@ use time::OffsetDateTime;
 ///
 /// A changed email clears `email_verified_at`, so an attacker with a short-lived token cannot
 /// re-point the account to an address that looks verified. `$3 <> email` compares through
-/// [`CiText`], so re-capitalising one's own address is not a change.
+/// [`CiText`], so re-capitalising one's own address is not a change. That the account was ever
+/// confirmed stays on record (a trigger, migration 0071), or registration would delete it.
 ///
 /// An unknown `id` arrives as `RowNotFound` inside [`DbError::Sqlx`]: every caller holds an
 /// authenticated id, so a miss means erasure mid-request.

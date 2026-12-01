@@ -410,6 +410,139 @@ async fn a_privileged_unconfirmed_account_keeps_its_name_whatever_the_email() {
     assert_eq!(holder.user.id, warden.user.id);
 }
 
+/// Changing the address of a confirmed account must not put its name up for grabs.
+///
+/// # The bug this pins
+///
+/// A change clears `email_verified_at`, and registration took that for a sign-up nobody confirmed:
+/// anyone registering the username deleted the account and everything it owned. The refusal must
+/// also not depend on whether the submitted email is registered.
+#[tokio::test]
+async fn an_account_between_addresses_keeps_its_name_and_its_data() {
+    let (app, _mailer) = app_with_mail().await;
+    register_confirmed(&app, "mover").await;
+    register(&app, "victim").await;
+    let mover = tankovault_db::repo::users::find_credentials(&app.db.pool, "mover")
+        .await
+        .expect("query")
+        .expect("just registered")
+        .user
+        .id;
+    // Twice: the second change starts from an unconfirmed address and must not forget the first.
+    for email in ["moved@example.test", "moved-again@example.test"] {
+        tankovault_db::repo::users::update_profile(&app.db.pool, mover, None, Some(email))
+            .await
+            .expect("change the address");
+    }
+
+    for email in ["victim@example.test", "nobody@example.test"] {
+        let resp = app
+            .request(post(
+                "/v1/auth/register",
+                None,
+                Some(json!({
+                    "email": email,
+                    "username": "mover",
+                    "password": "correct horse battery",
+                })),
+            ))
+            .await;
+        assert_eq!(resp.status(), StatusCode::CONFLICT, "{email}");
+    }
+    assert!(
+        tankovault_db::repo::users::release_unconfirmed_username(&app.db.pool, "mover")
+            .await
+            .expect("release")
+            .is_none(),
+        "the statement that deletes must refuse too, not only the check before it"
+    );
+    tankovault_db::repo::users::get(&app.db.pool, mover)
+        .await
+        .expect("the account must survive");
+}
+
+/// Pins a confirmation link for the old address confirming the new one, which nobody has proved
+/// they can read.
+#[tokio::test]
+async fn a_change_of_address_voids_the_links_sent_before_it() {
+    let (app, _mailer) = app_with_mail().await;
+    let user = app
+        .seed_user("linked", &[], tankovault_domain::AccountStatus::Active)
+        .await;
+    let token = "an-old-link";
+    tankovault_db::repo::users::insert_email_verification(
+        &app.db.pool,
+        user,
+        &tankovault_auth::hash_refresh_token(&token.to_owned().into()),
+        time::OffsetDateTime::now_utc() + time::Duration::hours(1),
+    )
+    .await
+    .expect("link");
+    let step_up = app.enrolled_and_elevated(user).await;
+    let (status, body) = app
+        .call_elevated(
+            "PATCH",
+            "/v1/me/profile",
+            Some(&app.bearer(user)),
+            Some(&step_up),
+            Some(json!({ "email": "unproven@example.test" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let resp = app
+        .request(post(
+            "/v1/auth/verify-email",
+            None,
+            Some(json!({ "token": token })),
+        ))
+        .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+/// Pins an address change committed with its sessions alive because the confirmation link could not
+/// be stored afterwards: whoever held a stolen session kept it. Now neither happens.
+#[tokio::test]
+async fn an_address_change_whose_link_cannot_be_stored_does_not_happen() {
+    let (app, _mailer) = app_with_mail().await;
+    let user = app
+        .seed_user("stuck", &[], tankovault_domain::AccountStatus::Active)
+        .await;
+    tankovault_db::repo::users::insert_refresh(
+        &app.db.pool,
+        user,
+        uuid::Uuid::now_v7(),
+        "stuck-hash",
+        time::OffsetDateTime::now_utc() + time::Duration::days(1),
+    )
+    .await
+    .expect("session");
+    let step_up = app.enrolled_and_elevated(user).await;
+    app.db
+        .execute(
+            "ALTER TABLE email_verification_tokens              ADD CONSTRAINT refuse CHECK (false) NOT VALID",
+        )
+        .await;
+
+    let (status, _) = app
+        .call_elevated(
+            "PATCH",
+            "/v1/me/profile",
+            Some(&app.bearer(user)),
+            Some(&step_up),
+            Some(json!({ "email": "elsewhere@example.test" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let account = tankovault_db::repo::users::get(&app.db.pool, user)
+        .await
+        .expect("account");
+    assert_ne!(account.email, "elsewhere@example.test");
+    let live = tankovault_db::repo::users::list_sessions(&app.db.pool, user)
+        .await
+        .expect("sessions");
+    assert_eq!(live.len(), 1, "nothing changed, so the session stays");
+}
+
 #[tokio::test]
 async fn an_unconfirmed_account_cannot_log_in_and_is_told_why() {
     let (app, _mailer) = app_with_mail().await;
@@ -1037,4 +1170,357 @@ async fn timed_forgot(app: &TestApp, email: &str) -> (StatusCode, std::time::Dur
         ))
         .await;
     (resp.status(), started.elapsed())
+}
+
+/// Pins a link issued or redeemed beside an address change confirming the new address: the change
+/// holds the lock, so a redemption that waited for it finds the link voided, however early its
+/// own transaction began, and a resend that waited issues nothing.
+#[tokio::test]
+async fn a_link_redeemed_or_resent_during_an_address_change_is_worthless() {
+    use tankovault_db::repo::users;
+
+    let (app, _mailer) = app_with_mail().await;
+    let app = Arc::new(app);
+    register(&app, "racer").await;
+    let user = users::find_credentials(&app.db.pool, "racer")
+        .await
+        .expect("query")
+        .expect("registered")
+        .user
+        .id;
+    let token = "an-early-link";
+    users::insert_email_verification(
+        &app.db.pool,
+        user,
+        &tankovault_auth::hash_refresh_token(&token.to_owned().into()),
+        time::OffsetDateTime::now_utc() + time::Duration::hours(1),
+    )
+    .await
+    .expect("link");
+
+    let mut change = app.db.pool.begin().await.expect("begin");
+    users::lock_sessions(&mut change, user).await.expect("lock");
+    let links: i64 = sqlx::query_scalar("SELECT count(*) FROM email_verification_tokens")
+        .fetch_one(&app.db.pool)
+        .await
+        .expect("count");
+    let redeemed = {
+        let app = Arc::clone(&app);
+        tokio::spawn(async move {
+            let body = Some(json!({ "token": token }));
+            let resp = app.request(post("/v1/auth/verify-email", None, body)).await;
+            resp.status()
+        })
+    };
+    let body = Some(json!({ "email": "racer@example.test" }));
+    app.request(post("/v1/auth/verify-email/resend", None, body))
+        .await;
+    // Both must be inside their transactions, waiting, before the change goes on.
+    waiting_for_the_lock(&app, 2).await;
+    users::update_profile(&mut *change, user, None, Some("racer-new@example.test"))
+        .await
+        .expect("change");
+    users::void_email_verifications(&mut *change, user)
+        .await
+        .expect("void");
+    change.commit().await.expect("commit");
+
+    assert_eq!(redeemed.await.expect("join"), StatusCode::BAD_REQUEST);
+    assert!(
+        !users::is_email_verified(&app.db.pool, user)
+            .await
+            .expect("read")
+    );
+    transactions_are_over(&app).await;
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM email_verification_tokens")
+        .fetch_one(&app.db.pool)
+        .await
+        .expect("count");
+    assert_eq!(
+        after, links,
+        "a resend for a replaced address issues nothing"
+    );
+}
+
+/// Waits until `expected` requests are blocked on the session lock.
+async fn waiting_for_the_lock(app: &TestApp, expected: i64) {
+    backends(
+        app,
+        "wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'",
+        expected,
+    )
+    .await;
+}
+
+/// Waits until no request is left inside a transaction, so detached work has finished.
+async fn transactions_are_over(app: &TestApp) {
+    backends(app, "xact_start IS NOT NULL", 0).await;
+}
+
+async fn backends(app: &TestApp, condition: &'static str, expected: i64) {
+    let sql = format!(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+         AND pid <> pg_backend_pid() AND {condition}"
+    );
+    let mut count = -1;
+    for _ in 0..200 {
+        count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql.as_str()))
+            .fetch_one(&app.db.pool)
+            .await
+            .expect("read the backends");
+        if count == expected {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{count} backends, not {expected}, where {condition}");
+}
+
+async fn elevated_session(
+    app: &TestApp,
+    mailer: &RecordingMailer,
+    name: &str,
+) -> (tankovault_domain::UserId, String, String) {
+    let (access, _cookie) = signed_in(app, mailer, name).await;
+    let user = tankovault_db::repo::users::find_credentials(&app.db.pool, name)
+        .await
+        .expect("query")
+        .expect("registered")
+        .user
+        .id;
+    let step_up = app.enrolled_and_elevated(user).await;
+    (user, format!("Bearer {access}"), step_up)
+}
+
+/// The bug: authorization was decided before the request waited for the session lock, so a stolen
+/// session that the owner's password reset ended meanwhile still changed the password, moved the
+/// address, ended sessions or erased the account.
+#[tokio::test]
+async fn a_session_or_elevation_ended_during_the_wait_can_no_longer_act() {
+    use tankovault_db::repo::users;
+
+    let (app, mailer) = app_with_mail().await;
+    let app = Arc::new(app);
+    let unknown_session = format!("/v1/me/sessions/{}", uuid::Uuid::now_v7());
+    let requests = [
+        (
+            "POST",
+            "/v1/me/password",
+            json!({ "new_password": "the thief's own passphrase" }),
+        ),
+        (
+            "PATCH",
+            "/v1/me/profile",
+            json!({ "email": "thief@example.test" }),
+        ),
+        ("DELETE", unknown_session.as_str(), Value::Null),
+        ("DELETE", "/v1/me", Value::Null),
+    ];
+    for (n, (method, path, body)) in requests.into_iter().enumerate() {
+        for (ended, expected) in [
+            ("session", StatusCode::UNAUTHORIZED),
+            ("elevation", StatusCode::FORBIDDEN),
+        ] {
+            let name = format!("victim_{ended}_{n}");
+            let (user, bearer, step_up) = elevated_session(&app, &mailer, &name).await;
+            let before = users::find_credentials(&app.db.pool, &name)
+                .await
+                .expect("query")
+                .expect("registered");
+            let body = if path == "/v1/me" {
+                json!({ "confirm_username": name })
+            } else {
+                body.clone()
+            };
+            let mut owner = app.db.pool.begin().await.expect("begin");
+            users::lock_sessions(&mut owner, user).await.expect("lock");
+            let request = {
+                let (app, path) = (Arc::clone(&app), path.to_owned());
+                tokio::spawn(async move {
+                    app.call_elevated(method, &path, Some(&bearer), Some(&step_up), Some(body))
+                        .await
+                        .0
+                })
+            };
+            waiting_for_the_lock(&app, 1).await;
+            if ended == "session" {
+                users::revoke_all_for_user(&mut *owner, user)
+                    .await
+                    .expect("revoke");
+            } else {
+                users::mfa::revoke_step_ups(&mut *owner, user)
+                    .await
+                    .expect("revoke");
+            }
+            owner.commit().await.expect("commit");
+
+            assert_eq!(
+                request.await.expect("join"),
+                expected,
+                "{method} {path} {ended}"
+            );
+            let after = users::find_credentials(&app.db.pool, &name)
+                .await
+                .expect("query")
+                .expect("the account survives");
+            assert_eq!(after.user.email, before.user.email, "{path}");
+            assert!(after.password_hash == before.password_hash, "{path}");
+        }
+    }
+}
+
+/// The bug: an address change left reset links alive, so whoever reads the old mailbox could set
+/// the password of the account that had left it. Grants outlived it too.
+#[tokio::test]
+async fn an_address_change_ends_reset_links_and_elevations() {
+    use tankovault_db::repo::users;
+
+    let (app, mailer) = app_with_mail().await;
+    let (_, bearer, step_up) = elevated_session(&app, &mailer, "leaver").await;
+    let forgot = Some(json!({ "email": "leaver@example.test" }));
+    app.request(post("/v1/auth/password/forgot", None, forgot))
+        .await;
+    let token = next_link_token(&mailer, "/reset-password").await;
+    let (status, _) = app
+        .call_elevated(
+            "PATCH",
+            "/v1/me/profile",
+            Some(&bearer),
+            Some(&step_up),
+            Some(json!({ "email": "moved@example.test" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let body = Some(json!({ "token": token, "new_password": "the old mailbox's passphrase" }));
+    let resp = app
+        .request(post("/v1/auth/password/reset", None, body))
+        .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let user = users::find_credentials(&app.db.pool, "leaver")
+        .await
+        .expect("query")
+        .expect("registered")
+        .user
+        .id;
+    let fresh = app.bearer(user);
+    let (status, _) = app
+        .call_elevated(
+            "POST",
+            "/v1/me/password",
+            Some(&fresh),
+            Some(&step_up),
+            Some(json!({ "new_password": "another passphrase here" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the elevation ended");
+}
+
+/// As the resend race above, for a reset link requested while the address is being replaced.
+#[tokio::test]
+async fn a_reset_link_requested_during_an_address_change_is_not_issued() {
+    use tankovault_db::repo::users;
+
+    let (app, mailer) = app_with_mail().await;
+    let (user, _, _) = elevated_session(&app, &mailer, "shifter").await;
+    let mut change = app.db.pool.begin().await.expect("begin");
+    users::lock_sessions(&mut change, user).await.expect("lock");
+    let forgot = Some(json!({ "email": "shifter@example.test" }));
+    app.request(post("/v1/auth/password/forgot", None, forgot))
+        .await;
+    waiting_for_the_lock(&app, 1).await;
+    users::update_profile(&mut *change, user, None, Some("shifted@example.test"))
+        .await
+        .expect("change");
+    change.commit().await.expect("commit");
+    transactions_are_over(&app).await;
+    let issued: i64 = sqlx::query_scalar("SELECT count(*) FROM password_reset_tokens")
+        .fetch_one(&app.db.pool)
+        .await
+        .expect("count");
+    assert_eq!(issued, 0);
+}
+
+/// Pins a second reset link outliving the password change that should have closed the first one's
+/// door: whoever holds it could undo the change.
+#[tokio::test]
+async fn a_new_password_voids_the_other_reset_links() {
+    let (app, mailer) = app_with_mail().await;
+    for by_reset in [true, false] {
+        let name = format!("twolinks_{by_reset}");
+        let (_, bearer, step_up) = elevated_session(&app, &mailer, &name).await;
+        let mut tokens = Vec::new();
+        for _ in 0..2 {
+            let body = Some(json!({ "email": format!("{name}@example.test") }));
+            app.request(post("/v1/auth/password/forgot", None, body))
+                .await;
+            tokens.push(next_link_token(&mailer, "/reset-password").await);
+        }
+        let new = "a whole new passphrase";
+        if by_reset {
+            let body = Some(json!({ "token": tokens[0], "new_password": new }));
+            let resp = app
+                .request(post("/v1/auth/password/reset", None, body))
+                .await;
+            assert_eq!(resp.status(), StatusCode::OK);
+        } else {
+            let body = Some(json!({ "new_password": new }));
+            let (status, _) = app
+                .call_elevated(
+                    "POST",
+                    "/v1/me/password",
+                    Some(&bearer),
+                    Some(&step_up),
+                    body,
+                )
+                .await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        }
+        let body = Some(json!({ "token": tokens[1], "new_password": new }));
+        let resp = app
+            .request(post("/v1/auth/password/reset", None, body))
+            .await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "by_reset: {by_reset}"
+        );
+    }
+}
+
+/// The bug: registration committed the account before storing its link, so a resend could confirm
+/// it and the address change before the link arrived, behind the voiding, to confirm the new one.
+#[tokio::test]
+async fn a_registration_is_invisible_until_its_link_is_stored() {
+    use tankovault_db::repo::users;
+
+    let (app, _mailer) = app_with_mail().await;
+    let app = Arc::new(app);
+    let mut stall = app.db.pool.begin().await.expect("begin");
+    sqlx::query("LOCK TABLE email_verification_tokens IN SHARE MODE")
+        .execute(&mut *stall)
+        .await
+        .expect("lock");
+    let registration = {
+        let app = Arc::clone(&app);
+        tokio::spawn(async move { register(&app, "early").await.status() })
+    };
+    backends(
+        &app,
+        "wait_event_type = 'Lock' AND query LIKE 'INSERT INTO email_verification_tokens%'",
+        1,
+    )
+    .await;
+    let early = users::find_credentials(&app.db.pool, "early")
+        .await
+        .expect("query");
+    assert!(
+        early.is_none(),
+        "the account must not exist without its link"
+    );
+    stall.commit().await.expect("release");
+    assert_eq!(registration.await.expect("join"), StatusCode::OK);
+    let late = users::find_credentials(&app.db.pool, "early")
+        .await
+        .expect("query");
+    assert!(late.is_some());
 }

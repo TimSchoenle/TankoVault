@@ -78,15 +78,19 @@ pub async fn set_user_status(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    tankovault_db::repo::user_admin::set_status(&state.pool, target, body.status, reason).await?;
+    let mut tx = tankovault_db::begin(&state.pool).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, target).await?;
+    tankovault_db::repo::user_admin::set_status(&mut *tx, target, body.status, reason).await?;
 
     let revoked = if body.revoke_sessions {
-        let revoked = tankovault_db::repo::users::revoke_all_sessions(&state.pool, target).await?;
-        state.export_jobs.void_tickets(target).await;
-        revoked
+        tankovault_db::repo::users::revoke_all_sessions(&mut *tx, target).await?
     } else {
         0
     };
+    tankovault_db::commit(tx).await?;
+    if body.revoke_sessions {
+        state.export_jobs.void_tickets(target).await;
+    }
 
     audit(
         &state,
@@ -132,7 +136,10 @@ pub async fn revoke_user_sessions(
     let target = UserId::from_uuid(id);
     guard_not_super_user(&state, &user, target, "user.sessions.revoke").await?;
     guard_outranks(&state, &user, target, "user.sessions.revoke").await?;
-    let revoked = tankovault_db::repo::users::revoke_all_sessions(&state.pool, target).await?;
+    let mut tx = tankovault_db::begin(&state.pool).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, target).await?;
+    let revoked = tankovault_db::repo::users::revoke_all_sessions(&mut *tx, target).await?;
+    tankovault_db::commit(tx).await?;
     state.export_jobs.void_tickets(target).await;
     audit(
         &state,

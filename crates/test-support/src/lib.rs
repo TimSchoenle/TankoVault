@@ -121,6 +121,10 @@ fn container_name() -> String {
     format!("tankovault-test-postgres-{major}")
 }
 
+/// Shared memory, where Postgres keeps the statistics of every database: Docker's 64 MB is full
+/// after about a thousand, and then no connection succeeds, not even the sweep's.
+const SHM_BYTES: u64 = 512 * 1024 * 1024;
+
 /// How old a `tv_test_*` database must be before the sweep drops it.
 ///
 /// Sized to be far longer than any conceivable test run and far shorter than "until the disk
@@ -203,6 +207,7 @@ async fn shared_container() -> &'static PgContainer {
             .with_name(POSTGRES_IMAGE)
             .with_tag(POSTGRES_TAG)
             .with_container_name(container_name())
+            .with_shm_size(SHM_BYTES)
             .with_reuse(ReuseDirective::Always)
             .start()
             .await

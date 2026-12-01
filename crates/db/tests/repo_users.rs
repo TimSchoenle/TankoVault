@@ -593,6 +593,84 @@ async fn a_password_reset_invalidates_only_the_resetting_users_sessions() {
 // Email verification
 // ---------------------------------------------------------------------------
 
+/// A reset token that expires after its transaction began cannot be consumed.
+///
+/// The bug: the consume compared against `now()`, the start of a transaction that then waits for
+/// the session lock, so a link that expired during the wait was honoured.
+#[tokio::test]
+async fn a_reset_token_expiring_mid_transaction_cannot_be_consumed() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "tx-reset")
+        .email("tx-reset@example.test")
+        .create()
+        .await;
+    users::insert_password_reset(
+        &db.pool,
+        user,
+        "mid-tx-hash",
+        OffsetDateTime::now_utc() + Duration::hours(1),
+    )
+    .await
+    .expect("insert");
+    let id = users::find_password_reset(&db.pool, "mid-tx-hash")
+        .await
+        .expect("find")
+        .expect("the token exists")
+        .id;
+
+    let mut tx = tankovault_db::begin(&db.pool).await.expect("begin");
+    // Later than the transaction's `now()`, already past when the consume runs.
+    sqlx::query("UPDATE password_reset_tokens SET expires_at = clock_timestamp()")
+        .execute(&mut *tx)
+        .await
+        .expect("expire");
+    assert_eq!(
+        users::consume_password_reset(&mut *tx, id)
+            .await
+            .expect("consume"),
+        0
+    );
+}
+
+/// A verification token that expires after its transaction began cannot be consumed.
+///
+/// The bug: the consume compared against `now()`, the start of a transaction that then waits for
+/// the session lock, so a link that expired during the wait was honoured.
+#[tokio::test]
+async fn a_verification_token_expiring_mid_transaction_cannot_be_consumed() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "tx-verification")
+        .email("tx-verification@example.test")
+        .create()
+        .await;
+    users::insert_email_verification(
+        &db.pool,
+        user,
+        "mid-tx-hash",
+        OffsetDateTime::now_utc() + Duration::hours(1),
+    )
+    .await
+    .expect("insert");
+    let id = users::find_email_verification(&db.pool, "mid-tx-hash")
+        .await
+        .expect("find")
+        .expect("the token exists")
+        .id;
+
+    let mut tx = tankovault_db::begin(&db.pool).await.expect("begin");
+    // Later than the transaction's `now()`, already past when the consume runs.
+    sqlx::query("UPDATE email_verification_tokens SET expires_at = clock_timestamp()")
+        .execute(&mut *tx)
+        .await
+        .expect("expire");
+    assert_eq!(
+        users::consume_email_verification(&mut *tx, id)
+            .await
+            .expect("consume"),
+        0
+    );
+}
+
 /// An expired verification token cannot be consumed, mirroring the reset token.
 ///
 /// The bug: `consume_email_verification` checked only `used_at`, so a token that expired
@@ -1313,4 +1391,110 @@ async fn a_disabled_provider_drops_out_of_the_order() {
             .is_empty(),
         "a disabled provider is not offered as a ranked source"
     );
+}
+
+/// Registration answers from `is_username_protected` and deletes with
+/// `release_unconfirmed_username`: a gap between them reveals whether an email is registered, and
+/// one that errs the other way deletes an account in use.
+#[tokio::test]
+async fn the_username_check_is_the_complement_of_the_release() {
+    let db = TestDb::spawn().await;
+    let states = [
+        ("pending", "SELECT 1", false),
+        (
+            "confirmed",
+            "UPDATE users SET email_verified_at = now() WHERE username = 'confirmed'",
+            true,
+        ),
+        (
+            "signedin",
+            "UPDATE users SET last_login_at = now() WHERE username = 'signedin'",
+            true,
+        ),
+        (
+            "session",
+            "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at) \
+             SELECT gen_random_uuid(), id, gen_random_uuid(), 'h', now() FROM users \
+             WHERE username = 'session'",
+            true,
+        ),
+        (
+            "privileged",
+            "INSERT INTO user_permissions (user_id, permission) \
+             SELECT id, 'users.read' FROM users WHERE username = 'privileged'",
+            true,
+        ),
+    ];
+    for (name, arrange, protected) in states {
+        unconfirmed(&db, name).await;
+        db.execute(arrange).await;
+        assert_eq!(
+            users::is_username_protected(&db.pool, name)
+                .await
+                .expect("check"),
+            protected,
+            "{name}"
+        );
+        assert_eq!(
+            users::release_unconfirmed_username(&db.pool, name)
+                .await
+                .expect("release")
+                .is_some(),
+            !protected,
+            "{name}"
+        );
+    }
+}
+
+/// Clearing a confirmation in plain SQL leaves the mark: a replica on the previous release does
+/// exactly that, and its accounts would be deletable for good.
+#[tokio::test]
+async fn clearing_a_confirmation_by_hand_keeps_the_account_protected() {
+    let db = TestDb::spawn().await;
+    unconfirmed(&db, "old").await;
+    db.execute("UPDATE users SET email_verified_at = now()")
+        .await;
+    db.execute("UPDATE users SET email_verified_at = NULL")
+        .await;
+    assert!(
+        users::is_username_protected(&db.pool, "old")
+            .await
+            .expect("check")
+    );
+}
+
+/// The backfill of migration 0071 marks accounts that were in use, and not a pending sign-up.
+#[tokio::test]
+async fn the_backfill_marks_every_account_in_use_and_no_pending_one() {
+    let sql = include_str!("../../../migrations/0071_email_previously_verified.up.sql");
+    let backfill = &sql[sql.find("UPDATE users u SET").expect("the backfill")..];
+    let db = TestDb::spawn().await;
+    for name in ["pending", "signedin", "session", "link"] {
+        unconfirmed(&db, name).await;
+    }
+    for arrange in [
+        "UPDATE users SET last_login_at = now() WHERE username = 'signedin'",
+        "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at) \
+         SELECT gen_random_uuid(), id, gen_random_uuid(), 'h', now() FROM users \
+         WHERE username = 'session'",
+        "INSERT INTO email_verification_tokens (id, user_id, token_hash, expires_at, used_at) \
+         SELECT gen_random_uuid(), id, 'h', now(), now() FROM users WHERE username = 'link'",
+        backfill,
+    ] {
+        db.execute(arrange).await;
+    }
+    let marked: Vec<String> = sqlx::query_scalar(
+        "SELECT username::text FROM users WHERE email_previously_verified_at IS NOT NULL \
+         ORDER BY username",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .expect("read");
+    assert_eq!(marked, ["link", "session", "signedin"]);
+}
+
+async fn unconfirmed(db: &TestDb, name: &str) {
+    users::create(&db.pool, &format!("{name}@example.test"), name, "hash")
+        .await
+        .expect("create");
 }

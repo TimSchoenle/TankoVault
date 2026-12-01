@@ -203,6 +203,8 @@ These have no working default, and the stack refuses to boot instead of starting
 - `TANKOVAULT_ANILIST__CLIENT_ID`, `__CLIENT_SECRET` and `__REDIRECT_URI` are the AniList OAuth
   application.
 - `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY` is a base64 32-byte key for those tokens at rest.
+- `TANKOVAULT_PRIVACY__KEK__CURRENT` and `__KEYS__<ID>` are the base64 32-byte keys personal-data
+  exports are sealed under. `api` and `privacy` need the same set.
 
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md) is the full reference: every key, its default,
 which services read it, and the failure modes worth knowing. Several of those are silent.

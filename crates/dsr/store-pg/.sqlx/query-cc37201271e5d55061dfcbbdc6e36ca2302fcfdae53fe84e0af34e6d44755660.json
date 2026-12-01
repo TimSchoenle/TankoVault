@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.tasks t SET lease_expires_at = $3, updated_at = $4\n             FROM dsr.jobs j\n             WHERE t.id = $1 AND t.lease_id = $2 AND t.status = 'leased'\n               AND j.id = t.job_id\n               AND (j.status IN ('queued', 'running')\n                    OR (j.status = 'succeeded' AND t.phase = 'deliver'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cc37201271e5d55061dfcbbdc6e36ca2302fcfdae53fe84e0af34e6d44755660"
+}

@@ -20,12 +20,18 @@ use crate::wire::types::{DeleteAccount, Feature, NewPrivacyRequest, RequestKind,
 use dioxus::prelude::*;
 use inkstone_ui::{Button, Gap, Hint, Section, Size, Tone};
 use progenitor_client::ResponseValue;
+
+use super::privacy_archive::ArchiveCard;
+
 #[component]
 pub(crate) fn PrivacyPanel() -> Element {
     let caps = use_capabilities();
     rsx! {
         if caps.has_feature(Feature::PrivacySelfExport) {
             ExportCard {}
+        }
+        if caps.has_feature(Feature::PrivacyAsyncExport) {
+            ArchiveCard {}
         }
         if caps.has_feature(Feature::PrivacyRequests) {
             RequestsCard {}

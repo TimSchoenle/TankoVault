@@ -182,6 +182,33 @@ pub mod types {
             Default::default()
         }
     }
+    #[doc = "A request's background export as the operator sees it: how far it is and whether the subject\nwas told and has fetched it, never what is in it."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct AdminExportJob {
+        #[doc = "When it was started."]
+        pub created_at: ::std::string::String,
+        #[doc = "When the subject was told it is ready, `null` until then."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub delivered_at: ::std::option::Option<::std::string::String>,
+        #[doc = "Why it failed, `null` unless `status` is `failed`."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub error: ::std::option::Option<::std::string::String>,
+        #[doc = "When it ended, `null` while it runs."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub finished_at: ::std::option::Option<::std::string::String>,
+        #[doc = "When the subject first downloaded any of it, `null` until then."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub first_download_at: ::std::option::Option<::std::string::String>,
+        #[doc = "The job."]
+        pub id: ::uuid::Uuid,
+        pub progress: ExportJobProgress,
+        pub status: ExportJobStatus,
+    }
+    impl AdminExportJob {
+        pub fn builder() -> builder::AdminExportJob {
+            Default::default()
+        }
+    }
     #[doc = "One row of the admin Sync console's \"Series mappings\" table."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct AdminMappingRow {
@@ -223,6 +250,8 @@ pub mod types {
         #[doc = "The subject's address, `null` once they have been erased."]
         #[serde(skip_serializing_if = "::std::option::Option::is_none")]
         pub email: ::std::option::Option<::std::string::String>,
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub export_job: ::std::option::Option<AdminExportJob>,
         #[doc = "Whether fulfilling this request means disclosing the subject's data export, which is\nwhether the queue offers the \"release export\" action on this row.\n\nDerived on the server from `RequestKind::needs_export`, so the set of kinds that\ndisclose an export lives in one place and the button the operator sees matches what the\nserver accepts."]
         pub needs_export: bool,
         #[doc = "Whether the Art. 12(3) deadline has passed with the request still open. Computed in SQL\nagainst `now()`, so the queue agrees with itself about what is late whatever a client's\nclock says."]
@@ -1144,10 +1173,23 @@ pub mod types {
             Default::default()
         }
     }
+    #[doc = "A single-use credential for one download of one export volume."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct ExportDownloadTicket {
+        #[doc = "Seconds it can be spent for."]
+        pub expires_in: i64,
+        #[doc = "Spend it at `GET /v1/privacy/downloads/{ticket}`."]
+        pub ticket: ::std::string::String,
+    }
+    impl ExportDownloadTicket {
+        pub fn builder() -> builder::ExportDownloadTicket {
+            Default::default()
+        }
+    }
     #[doc = "A background export job."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct ExportJob {
-        #[doc = "The planning cutoff: the job's partitions are bounded at this moment. Rows are read as\nthey stand when their part is written, so a row changed later can differ from this time."]
+        #[doc = "When the job was requested. Not a data cutoff: key ranges are fixed when the job is\nplanned, and rows are read as they stand when their part is written, so a row added or\nchanged later can be included, and one added after planning can be left out."]
         pub as_of: ::std::string::String,
         #[doc = "When it was started."]
         pub created_at: ::std::string::String,
@@ -1161,6 +1203,9 @@ pub mod types {
         pub id: ::uuid::Uuid,
         pub progress: ExportJobProgress,
         pub status: ExportJobStatus,
+        #[doc = "The archives to download, in order. Empty until the job has completed."]
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub volumes: ::std::vec::Vec<ExportVolume>,
     }
     impl ExportJob {
         pub fn builder() -> builder::ExportJob {
@@ -1245,6 +1290,27 @@ pub mod types {
             value: ::std::string::String,
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
+        }
+    }
+    #[doc = "One archive of a completed export. Each opens on its own."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct ExportVolume {
+        #[doc = "Size of the download in bytes."]
+        pub bytes: i64,
+        #[doc = "Downloads it still allows."]
+        pub downloads_remaining: i32,
+        #[doc = "When it stops being downloadable."]
+        pub expires_at: ::std::string::String,
+        #[doc = "Position among the export's volumes, from 1."]
+        pub number: i32,
+        #[doc = "Whether it has been deleted."]
+        pub purged: bool,
+        #[doc = "Lowercase hex sha256 of the download."]
+        pub sha256: ::std::string::String,
+    }
+    impl ExportVolume {
+        pub fn builder() -> builder::ExportVolume {
+            Default::default()
         }
     }
     #[doc = "`ExtendRequest`"]
@@ -7377,6 +7443,156 @@ pub mod types {
             }
         }
         #[derive(Clone, Debug)]
+        pub struct AdminExportJob {
+            created_at: ::std::result::Result<::std::string::String, ::std::string::String>,
+            delivered_at: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            error: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            finished_at: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            first_download_at: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            id: ::std::result::Result<::uuid::Uuid, ::std::string::String>,
+            progress: ::std::result::Result<super::ExportJobProgress, ::std::string::String>,
+            status: ::std::result::Result<super::ExportJobStatus, ::std::string::String>,
+        }
+        impl ::std::default::Default for AdminExportJob {
+            fn default() -> Self {
+                Self {
+                    created_at: Err("no value supplied for created_at".to_string()),
+                    delivered_at: Ok(Default::default()),
+                    error: Ok(Default::default()),
+                    finished_at: Ok(Default::default()),
+                    first_download_at: Ok(Default::default()),
+                    id: Err("no value supplied for id".to_string()),
+                    progress: Err("no value supplied for progress".to_string()),
+                    status: Err("no value supplied for status".to_string()),
+                }
+            }
+        }
+        impl AdminExportJob {
+            pub fn created_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.created_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for created_at: {e}"));
+                self
+            }
+            pub fn delivered_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.delivered_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for delivered_at: {e}"));
+                self
+            }
+            pub fn error<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.error = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for error: {e}"));
+                self
+            }
+            pub fn finished_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.finished_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for finished_at: {e}"));
+                self
+            }
+            pub fn first_download_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.first_download_at = value.try_into().map_err(|e| {
+                    format!("error converting supplied value for first_download_at: {e}")
+                });
+                self
+            }
+            pub fn id<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::uuid::Uuid>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.id = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for id: {e}"));
+                self
+            }
+            pub fn progress<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::ExportJobProgress>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.progress = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for progress: {e}"));
+                self
+            }
+            pub fn status<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::ExportJobStatus>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.status = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for status: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<AdminExportJob> for super::AdminExportJob {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: AdminExportJob,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    created_at: value.created_at?,
+                    delivered_at: value.delivered_at?,
+                    error: value.error?,
+                    finished_at: value.finished_at?,
+                    first_download_at: value.first_download_at?,
+                    id: value.id?,
+                    progress: value.progress?,
+                    status: value.status?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::AdminExportJob> for AdminExportJob {
+            fn from(value: super::AdminExportJob) -> Self {
+                Self {
+                    created_at: Ok(value.created_at),
+                    delivered_at: Ok(value.delivered_at),
+                    error: Ok(value.error),
+                    finished_at: Ok(value.finished_at),
+                    first_download_at: Ok(value.first_download_at),
+                    id: Ok(value.id),
+                    progress: Ok(value.progress),
+                    status: Ok(value.status),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
         pub struct AdminMappingRow {
             external_id: ::std::result::Result<::std::string::String, ::std::string::String>,
             provider: ::std::result::Result<::std::string::String, ::std::string::String>,
@@ -7542,6 +7758,10 @@ pub mod types {
                 ::std::option::Option<::std::string::String>,
                 ::std::string::String,
             >,
+            export_job: ::std::result::Result<
+                ::std::option::Option<super::AdminExportJob>,
+                ::std::string::String,
+            >,
             needs_export: ::std::result::Result<bool, ::std::string::String>,
             overdue: ::std::result::Result<bool, ::std::string::String>,
             request: ::std::result::Result<super::RequestRow, ::std::string::String>,
@@ -7563,6 +7783,7 @@ pub mod types {
                 Self {
                     claimed_by: Ok(Default::default()),
                     email: Ok(Default::default()),
+                    export_job: Ok(Default::default()),
                     needs_export: Err("no value supplied for needs_export".to_string()),
                     overdue: Err("no value supplied for overdue".to_string()),
                     request: Err("no value supplied for request".to_string()),
@@ -7591,6 +7812,16 @@ pub mod types {
                 self.email = value
                     .try_into()
                     .map_err(|e| format!("error converting supplied value for email: {e}"));
+                self
+            }
+            pub fn export_job<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<super::AdminExportJob>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.export_job = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for export_job: {e}"));
                 self
             }
             pub fn needs_export<T>(mut self, value: T) -> Self
@@ -7662,6 +7893,7 @@ pub mod types {
                 Ok(Self {
                     claimed_by: value.claimed_by?,
                     email: value.email?,
+                    export_job: value.export_job?,
                     needs_export: value.needs_export?,
                     overdue: value.overdue?,
                     request: value.request?,
@@ -7676,6 +7908,7 @@ pub mod types {
                 Self {
                     claimed_by: Ok(value.claimed_by),
                     email: Ok(value.email),
+                    export_job: Ok(value.export_job),
                     needs_export: Ok(value.needs_export),
                     overdue: Ok(value.overdue),
                     request: Ok(value.request),
@@ -10560,6 +10793,60 @@ pub mod types {
             }
         }
         #[derive(Clone, Debug)]
+        pub struct ExportDownloadTicket {
+            expires_in: ::std::result::Result<i64, ::std::string::String>,
+            ticket: ::std::result::Result<::std::string::String, ::std::string::String>,
+        }
+        impl ::std::default::Default for ExportDownloadTicket {
+            fn default() -> Self {
+                Self {
+                    expires_in: Err("no value supplied for expires_in".to_string()),
+                    ticket: Err("no value supplied for ticket".to_string()),
+                }
+            }
+        }
+        impl ExportDownloadTicket {
+            pub fn expires_in<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<i64>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.expires_in = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for expires_in: {e}"));
+                self
+            }
+            pub fn ticket<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.ticket = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for ticket: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<ExportDownloadTicket> for super::ExportDownloadTicket {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: ExportDownloadTicket,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    expires_in: value.expires_in?,
+                    ticket: value.ticket?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::ExportDownloadTicket> for ExportDownloadTicket {
+            fn from(value: super::ExportDownloadTicket) -> Self {
+                Self {
+                    expires_in: Ok(value.expires_in),
+                    ticket: Ok(value.ticket),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
         pub struct ExportJob {
             as_of: ::std::result::Result<::std::string::String, ::std::string::String>,
             created_at: ::std::result::Result<::std::string::String, ::std::string::String>,
@@ -10574,6 +10861,8 @@ pub mod types {
             id: ::std::result::Result<::uuid::Uuid, ::std::string::String>,
             progress: ::std::result::Result<super::ExportJobProgress, ::std::string::String>,
             status: ::std::result::Result<super::ExportJobStatus, ::std::string::String>,
+            volumes:
+                ::std::result::Result<::std::vec::Vec<super::ExportVolume>, ::std::string::String>,
         }
         impl ::std::default::Default for ExportJob {
             fn default() -> Self {
@@ -10585,6 +10874,7 @@ pub mod types {
                     id: Err("no value supplied for id".to_string()),
                     progress: Err("no value supplied for progress".to_string()),
                     status: Err("no value supplied for status".to_string()),
+                    volumes: Ok(Default::default()),
                 }
             }
         }
@@ -10659,6 +10949,16 @@ pub mod types {
                     .map_err(|e| format!("error converting supplied value for status: {e}"));
                 self
             }
+            pub fn volumes<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::vec::Vec<super::ExportVolume>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.volumes = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for volumes: {e}"));
+                self
+            }
         }
         impl ::std::convert::TryFrom<ExportJob> for super::ExportJob {
             type Error = super::error::ConversionError;
@@ -10673,6 +10973,7 @@ pub mod types {
                     id: value.id?,
                     progress: value.progress?,
                     status: value.status?,
+                    volumes: value.volumes?,
                 })
             }
         }
@@ -10686,6 +10987,7 @@ pub mod types {
                     id: Ok(value.id),
                     progress: Ok(value.progress),
                     status: Ok(value.status),
+                    volumes: Ok(value.volumes),
                 }
             }
         }
@@ -10740,6 +11042,118 @@ pub mod types {
                 Self {
                     done: Ok(value.done),
                     total: Ok(value.total),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
+        pub struct ExportVolume {
+            bytes: ::std::result::Result<i64, ::std::string::String>,
+            downloads_remaining: ::std::result::Result<i32, ::std::string::String>,
+            expires_at: ::std::result::Result<::std::string::String, ::std::string::String>,
+            number: ::std::result::Result<i32, ::std::string::String>,
+            purged: ::std::result::Result<bool, ::std::string::String>,
+            sha256: ::std::result::Result<::std::string::String, ::std::string::String>,
+        }
+        impl ::std::default::Default for ExportVolume {
+            fn default() -> Self {
+                Self {
+                    bytes: Err("no value supplied for bytes".to_string()),
+                    downloads_remaining: Err(
+                        "no value supplied for downloads_remaining".to_string()
+                    ),
+                    expires_at: Err("no value supplied for expires_at".to_string()),
+                    number: Err("no value supplied for number".to_string()),
+                    purged: Err("no value supplied for purged".to_string()),
+                    sha256: Err("no value supplied for sha256".to_string()),
+                }
+            }
+        }
+        impl ExportVolume {
+            pub fn bytes<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<i64>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.bytes = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for bytes: {e}"));
+                self
+            }
+            pub fn downloads_remaining<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<i32>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.downloads_remaining = value.try_into().map_err(|e| {
+                    format!("error converting supplied value for downloads_remaining: {e}")
+                });
+                self
+            }
+            pub fn expires_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.expires_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for expires_at: {e}"));
+                self
+            }
+            pub fn number<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<i32>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.number = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for number: {e}"));
+                self
+            }
+            pub fn purged<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<bool>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.purged = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for purged: {e}"));
+                self
+            }
+            pub fn sha256<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.sha256 = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for sha256: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<ExportVolume> for super::ExportVolume {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: ExportVolume,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    bytes: value.bytes?,
+                    downloads_remaining: value.downloads_remaining?,
+                    expires_at: value.expires_at?,
+                    number: value.number?,
+                    purged: value.purged?,
+                    sha256: value.sha256?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::ExportVolume> for ExportVolume {
+            fn from(value: super::ExportVolume) -> Self {
+                Self {
+                    bytes: Ok(value.bytes),
+                    downloads_remaining: Ok(value.downloads_remaining),
+                    expires_at: Ok(value.expires_at),
+                    number: Ok(value.number),
+                    purged: Ok(value.purged),
+                    sha256: Ok(value.sha256),
                 }
             }
         }
@@ -28154,7 +28568,7 @@ impl Client {
     pub fn export_subject_data(&self) -> builder::ExportSubjectData<'_> {
         builder::ExportSubjectData::new(self)
     }
-    #[doc = "Start an export job for a request\n\nStarts a background export of the request's subject, for an access (Art. 15) or portability\n(Art. 20) request. The operator receives the job only, never the subject's data: delivery to\nthe subject is not built yet. Same permission and the same refusals as\n[`export_subject_data`]; the job's deadline is the request's Art. 12(3) deadline.\n\nSends a `POST` request to `/v1/admin/privacy/requests/{id}/export-job`\n\nArguments:\n- `id`: Request id\n```ignore\nlet response = client.start_subject_export_job()\n    .id(id)\n    .send()\n    .await;\n```"]
+    #[doc = "Start an export job for a request\n\nStarts a background export of the request's subject, for an access (Art. 15) or portability\n(Art. 20) request. The operator receives the job only, never the subject's data: the export is\ndelivered to the subject's own account. Same permission and the same refusals as\n[`export_subject_data`]; the job's deadline is the request's Art. 12(3) deadline.\n\nSends a `POST` request to `/v1/admin/privacy/requests/{id}/export-job`\n\nArguments:\n- `id`: Request id\n```ignore\nlet response = client.start_subject_export_job()\n    .id(id)\n    .send()\n    .await;\n```"]
     pub fn start_subject_export_job(&self) -> builder::StartSubjectExportJob<'_> {
         builder::StartSubjectExportJob::new(self)
     }
@@ -28566,13 +28980,21 @@ impl Client {
     pub fn list_export_jobs(&self) -> builder::ListExportJobs<'_> {
         builder::ListExportJobs::new(self)
     }
-    #[doc = "Start an export job\n\nStarts a background export of everything the system holds about the authenticated user. One\nexport job per account runs at a time. This release stops once every part is written and\nverified (`parts_ready`); packaging and download come later.\n\nBehind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.\n\nSends a `POST` request to `/v1/me/privacy/exports`\n\n```ignore\nlet response = client.start_export_job()\n    .send()\n    .await;\n```"]
+    #[doc = "Start an export job\n\nStarts a background export of everything the system holds about the authenticated user. One\nexport job per account runs at a time. Once it has completed, a notification says so and its\nvolumes can be downloaded until they expire.\n\nBehind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.\n\nSends a `POST` request to `/v1/me/privacy/exports`\n\n```ignore\nlet response = client.start_export_job()\n    .send()\n    .await;\n```"]
     pub fn start_export_job(&self) -> builder::StartExportJob<'_> {
         builder::StartExportJob::new(self)
     }
     #[doc = "Read one of my export jobs\n\nScoped to the caller: another account's job answers `404`, exactly like an unknown id, so the\nid alone discloses nothing.\n\nSends a `GET` request to `/v1/me/privacy/exports/{id}`\n\nArguments:\n- `id`: Export job id\n```ignore\nlet response = client.get_export_job()\n    .id(id)\n    .send()\n    .await;\n```"]
     pub fn get_export_job(&self) -> builder::GetExportJob<'_> {
         builder::GetExportJob::new(self)
+    }
+    #[doc = "Cancel an export job, or delete what it produced\n\nCancels a job that has not finished. For one that has, deletes its volumes now: they can no\nlonger be downloaded, whatever tickets are outstanding. Repeating it changes nothing.\n\nSends a `DELETE` request to `/v1/me/privacy/exports/{id}`\n\nArguments:\n- `id`: Export job id\n```ignore\nlet response = client.delete_export_job()\n    .id(id)\n    .send()\n    .await;\n```"]
+    pub fn delete_export_job(&self) -> builder::DeleteExportJob<'_> {
+        builder::DeleteExportJob::new(self)
+    }
+    #[doc = "Mint a download ticket\n\nA single-use credential for one download of one volume, spent at `GET\n/v1/privacy/downloads/{ticket}`. A browser download cannot carry the access token, which the\nclient keeps in memory; this stands in for it.\n\nBehind a step-up for the reason [`export_data`] is.\n\nSends a `POST` request to `/v1/me/privacy/exports/{id}/volumes/{n}/ticket`\n\nArguments:\n- `id`: Export job id\n- `n`: Volume number, from 1\n```ignore\nlet response = client.export_download_ticket()\n    .id(id)\n    .n(n)\n    .send()\n    .await;\n```"]
+    pub fn export_download_ticket(&self) -> builder::ExportDownloadTicket<'_> {
+        builder::ExportDownloadTicket::new(self)
     }
     #[doc = "List my data-subject requests\n\nThe authenticated account's own requests, newest first, including resolved ones: the\nsubject is entitled to see how their requests were handled, not only which are outstanding.\n\nSends a `GET` request to `/v1/me/privacy/requests`\n\n```ignore\nlet response = client.list_privacy_requests()\n    .send()\n    .await;\n```"]
     pub fn list_privacy_requests(&self) -> builder::ListPrivacyRequests<'_> {
@@ -28773,6 +29195,10 @@ impl Client {
     #[doc = "Set a per-provider sync-exclusion override\n\nPer-provider override of the blanket exclusion flag (design v2 §A.5).\n\nSends a `PUT` request to `/v1/me/watchlist/{series_id}/sync/{provider}`\n\nArguments:\n- `series_id`: Series id\n- `provider`: Provider slug\n- `body`\n```ignore\nlet response = client.put_sync_override()\n    .series_id(series_id)\n    .provider(provider)\n    .body(body)\n    .send()\n    .await;\n```"]
     pub fn put_sync_override(&self) -> builder::PutSyncOverride<'_> {
         builder::PutSyncOverride::new(self)
+    }
+    #[doc = "Download an export volume\n\nStreams one volume of a personal-data export as a ZIP archive. The single-use ticket in the\npath is the credential, from `POST /v1/me/privacy/exports/{id}/volumes/{n}/ticket`: no bearer\ntoken is read. A ticket that is unknown, spent or expired, or whose volume is gone, answers\n`404`.\n\nThe body is authenticated as it is sent. A connection that closes before `Content-Length` bytes\ndid not deliver the archive.\n\nSends a `GET` request to `/v1/privacy/downloads/{ticket}`\n\nArguments:\n- `ticket`: Single-use download ticket\n```ignore\nlet response = client.download_export_volume()\n    .ticket(ticket)\n    .send()\n    .await;\n```"]
+    pub fn download_export_volume(&self) -> builder::DownloadExportVolume<'_> {
+        builder::DownloadExportVolume::new(self)
     }
     #[doc = "List public providers\n\nProvider list and per-provider series counts, for the Discover provider filter (frontend\n§9.3). Operator-only fields (config/politeness/health) are not exposed; disabled providers\nare hidden.\n\nSends a `GET` request to `/v1/providers`\n\n```ignore\nlet response = client.providers()\n    .send()\n    .await;\n```"]
     pub fn providers(&self) -> builder::Providers<'_> {
@@ -38889,6 +39315,161 @@ pub mod builder {
             }
         }
     }
+    #[doc = "Builder for [`Client::delete_export_job`]\n\n[`Client::delete_export_job`]: super::Client::delete_export_job"]
+    #[derive(Debug, Clone)]
+    pub struct DeleteExportJob<'a> {
+        client: &'a super::Client,
+        id: Result<::uuid::Uuid, String>,
+    }
+    impl<'a> DeleteExportJob<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                id: Err("id was not initialized".to_string()),
+            }
+        }
+        pub fn id<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::uuid::Uuid>,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|_| "conversion to `:: uuid :: Uuid` for id failed".to_string());
+            self
+        }
+        #[doc = "Sends a `DELETE` request to `/v1/me/privacy/exports/{id}`"]
+        pub async fn send(self) -> Result<ResponseValue<()>, Error<types::ProblemDetails>> {
+            let Self { client, id } = self;
+            let id = id.map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/me/privacy/exports/{}",
+                client.baseurl,
+                encode_path(&id.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .delete(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "delete_export_job",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                204u16 => Ok(ResponseValue::empty(response)),
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::export_download_ticket`]\n\n[`Client::export_download_ticket`]: super::Client::export_download_ticket"]
+    #[derive(Debug, Clone)]
+    pub struct ExportDownloadTicket<'a> {
+        client: &'a super::Client,
+        id: Result<::uuid::Uuid, String>,
+        n: Result<i32, String>,
+    }
+    impl<'a> ExportDownloadTicket<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                id: Err("id was not initialized".to_string()),
+                n: Err("n was not initialized".to_string()),
+            }
+        }
+        pub fn id<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::uuid::Uuid>,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|_| "conversion to `:: uuid :: Uuid` for id failed".to_string());
+            self
+        }
+        pub fn n<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<i32>,
+        {
+            self.n = value
+                .try_into()
+                .map_err(|_| "conversion to `i32` for n failed".to_string());
+            self
+        }
+        #[doc = "Sends a `POST` request to `/v1/me/privacy/exports/{id}/volumes/{n}/ticket`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<types::ExportDownloadTicket>, Error<types::ProblemDetails>>
+        {
+            let Self { client, id, n } = self;
+            let id = id.map_err(Error::InvalidRequest)?;
+            let n = n.map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/me/privacy/exports/{}/volumes/{}/ticket",
+                client.baseurl,
+                encode_path(&id.to_string()),
+                encode_path(&n.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .post(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "export_download_ticket",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                409u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
     #[doc = "Builder for [`Client::list_privacy_requests`]\n\n[`Client::list_privacy_requests`]: super::Client::list_privacy_requests"]
     #[derive(Debug, Clone)]
     pub struct ListPrivacyRequests<'a> {
@@ -42673,6 +43254,63 @@ pub mod builder {
             match response.status().as_u16() {
                 200u16 => ResponseValue::from_response(response).await,
                 401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::download_export_volume`]\n\n[`Client::download_export_volume`]: super::Client::download_export_volume"]
+    #[derive(Debug, Clone)]
+    pub struct DownloadExportVolume<'a> {
+        client: &'a super::Client,
+        ticket: Result<::std::string::String, String>,
+    }
+    impl<'a> DownloadExportVolume<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                ticket: Err("ticket was not initialized".to_string()),
+            }
+        }
+        pub fn ticket<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::std::string::String>,
+        {
+            self.ticket = value.try_into().map_err(|_| {
+                "conversion to `:: std :: string :: String` for ticket failed".to_string()
+            });
+            self
+        }
+        #[doc = "Sends a `GET` request to `/v1/privacy/downloads/{ticket}`"]
+        pub async fn send(self) -> Result<ResponseValue<ByteStream>, Error<types::ProblemDetails>> {
+            let Self { client, ticket } = self;
+            let ticket = ticket.map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/privacy/downloads/{}",
+                client.baseurl,
+                encode_path(&ticket.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client.client.get(url).headers(header_map).build()?;
+            let info = OperationInfo {
+                operation_id: "download_export_volume",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => Ok(ResponseValue::stream(response)),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                500u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),
                 _ => Err(Error::UnexpectedResponse(response)),

@@ -29,6 +29,9 @@ tankovault-db = { workspace = true }
 # Export jobs: the API creates and reads them; the `privacy` service runs them.
 dsr-core = { path = "../../crates/dsr/core" }
 dsr-store-pg = { path = "../../crates/dsr/store-pg" }
+# Opening a finished export for download: the sealed volumes, and the directory they are in.
+dsr-archive = { path = "../../crates/dsr/archive" }
+dsr-blob = { path = "../../crates/dsr/blob" }
 tankovault-recsys = { workspace = true }
 # `dns` supplies `ssrf::validate_and_resolve`, which `admin/providers.rs` needs before it
 # stores an operator-supplied `base_url`. `tankovault-adapters`, `tankovault-fetch` and
@@ -96,6 +99,15 @@ tankovault-control-plane = { path = "../control-plane" }
 # suites do not compile this service to run SQL tests.
 tankovault-api-test-support = { path = "test-support" }
 tankovault-test-support = { path = "../../crates/test-support" }
+# `privacy_downloads.rs` runs the real worker and unzips what it wrote; `zip` is already locked,
+# for `dsr-archive`'s tests.
+tankovault-privacy = { path = "../privacy" }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# It also captures everything logged, to prove a download ticket is not in it.
+tracing-subscriber = { workspace = true }
+# And ages tickets and reads what is stored, and checks digests against the bytes received.
+sqlx = { workspace = true }
+sha2 = { workspace = true }
 # `mfa.rs` decodes the base32 secret an enrolment response hands back, so it can produce the
 # code that confirms it. The same crate `crates/auth` encodes it with.
 data-encoding = { workspace = true }

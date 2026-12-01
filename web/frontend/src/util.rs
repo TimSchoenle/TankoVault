@@ -80,6 +80,23 @@ pub(crate) fn compact_count(n: i64) -> String {
     }
 }
 
+/// A byte count in the largest binary unit it fills, to one decimal.
+pub(crate) fn file_size(bytes: i64) -> String {
+    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
+    let mut scaled = bytes.max(0);
+    let mut tenths = 0;
+    let mut unit = 0;
+    while scaled >= 1024 && unit + 1 < UNITS.len() {
+        tenths = scaled % 1024 * 10 / 1024;
+        scaled /= 1024;
+        unit += 1;
+    }
+    match unit {
+        0 => format!("{scaled} B"),
+        _ => format!("{scaled}.{tenths} {}", UNITS[unit]),
+    }
+}
+
 /// The date component of an RFC-3339 timestamp (`2026-07-25`), or an empty string.
 ///
 /// Slices, not parses: the API always emits RFC-3339, whose first ten bytes are the
@@ -394,5 +411,19 @@ mod tests {
         assert!(!fresh_age(FRESH_MS + 1.0));
         // A future timestamp is a clock skew, not a new release.
         assert!(!fresh_age(-1.0));
+    }
+
+    #[test]
+    fn a_file_size_uses_the_largest_unit_it_fills() {
+        for (bytes, shown) in [
+            (-1, "0 B"),
+            (0, "0 B"),
+            (1023, "1023 B"),
+            (1536, "1.5 KiB"),
+            (1_073_741_824, "1.0 GiB"),
+            (5_000 * 1_073_741_824, "5000.0 GiB"),
+        ] {
+            assert_eq!(file_size(bytes), shown);
+        }
     }
 }

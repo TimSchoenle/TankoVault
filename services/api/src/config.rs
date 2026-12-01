@@ -122,8 +122,7 @@ pub struct Config {
     #[serde(default)]
     #[config(nested)]
     pub metadata: tankovault_config::MetadataReadConfig,
-    /// Background export jobs this service creates; the `privacy` service runs them.
-    #[serde(default)]
+    /// Background export jobs this service creates and serves; the `privacy` service runs them.
     #[config(nested)]
     pub privacy: tankovault_config::PrivacyJobsConfig,
 }

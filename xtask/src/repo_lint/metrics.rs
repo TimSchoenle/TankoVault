@@ -40,7 +40,7 @@ const CATALOGUE_SRC: &str = "crates/service/src/metrics.rs";
 /// name constants, so their names are literals; this is what holds them to the list.
 ///
 /// `crates/dsr` is skipped: the engine must not name host types (see `boundary.rs`), so it
-/// describes its own series in `dsr_runtime::metrics::describe`, which the host calls when it
+/// describes its own series in its `metrics::describe` functions, which the host calls when it
 /// wires the engine in. A host row for them would be the engine's names living in the host.
 pub(super) fn every_metric_is_described(root: &Path) -> anyhow::Result<Vec<Finding>> {
     let source = std::fs::read_to_string(root.join(CATALOGUE_SRC))?;
@@ -103,23 +103,33 @@ pub(super) fn every_metric_is_described(root: &Path) -> anyhow::Result<Vec<Findi
     Ok(findings)
 }
 
-/// The engine's own metric names and their descriptions.
-const ENGINE_METRICS_SRC: &str = "crates/dsr/runtime/src/metrics.rs";
+/// The engine's own metric names and their descriptions. `dsr-archive` has its own, because the API
+/// opens volumes without linking the runtime.
+const ENGINE_METRICS_SRCS: [&str; 2] = [
+    "crates/dsr/runtime/src/metrics.rs",
+    "crates/dsr/archive/src/metrics.rs",
+];
 
 /// The catalogue rule, applied inside `crates/dsr` against the engine's own reference set: every
-/// series the engine records must be described in `dsr_runtime::metrics::describe`, and every
+/// series the engine records must be described in one of [`ENGINE_METRICS_SRCS`], and every
 /// description must be recorded.
 ///
 /// The engine is skipped by [`every_metric_is_described`] because it cannot name the host's
 /// catalogue; without this rule its series would have no check at all.
 pub(super) fn engine_metrics_are_described(root: &Path) -> anyhow::Result<Vec<Finding>> {
-    let source = std::fs::read_to_string(root.join(ENGINE_METRICS_SRC))?;
-    let constants = metric_constants(&source);
-    let described = described_names(&source, &constants);
-    anyhow::ensure!(
-        !described.is_empty(),
-        "{ENGINE_METRICS_SRC} describes no metric; the rule would pass vacuously"
-    );
+    let mut constants = std::collections::HashMap::new();
+    let mut described = std::collections::HashMap::new();
+    for path in ENGINE_METRICS_SRCS {
+        let source = std::fs::read_to_string(root.join(path))?;
+        let own = metric_constants(&source);
+        let names = described_names(&source, &own);
+        anyhow::ensure!(
+            !names.is_empty(),
+            "{path} describes no metric; the rule would pass vacuously"
+        );
+        described.extend(names.into_iter().map(|name| (name, path)));
+        constants.extend(own);
+    }
 
     let mut findings = Vec::new();
     let mut emitted = std::collections::HashSet::new();
@@ -129,7 +139,7 @@ pub(super) fn engine_metrics_are_described(root: &Path) -> anyhow::Result<Vec<Fi
         };
         for (line, name) in recorded_metrics(&src, &constants) {
             match name {
-                Some(name) if described.contains(&name) => {
+                Some(name) if described.contains_key(&name) => {
                     emitted.insert(name);
                 }
                 other => findings.push(Finding {
@@ -137,19 +147,22 @@ pub(super) fn engine_metrics_are_described(root: &Path) -> anyhow::Result<Vec<Fi
                     file: file.clone(),
                     line,
                     detail: format!(
-                        "{} is recorded here but `dsr_runtime::metrics::describe` does not \
-                         describe it; name it with a constant from {ENGINE_METRICS_SRC} and \
-                         describe it there",
-                        other.map_or_else(|| "a metric".to_owned(), |n| format!("`{n}`"))
+                        "{} is recorded here but the engine does not describe it; name it with a \
+                         constant from {} and describe it there",
+                        other.map_or_else(|| "a metric".to_owned(), |n| format!("`{n}`")),
+                        ENGINE_METRICS_SRCS.join(" or ")
                     ),
                 }),
             }
         }
     }
-    for name in described.difference(&emitted) {
+    for (name, path) in described
+        .iter()
+        .filter(|(name, _)| !emitted.contains(*name))
+    {
         findings.push(Finding {
             rule: "dsr-metrics-described",
-            file: root.join(ENGINE_METRICS_SRC),
+            file: root.join(path),
             line: 0,
             detail: format!("`{name}` is described but the engine never records it"),
         });

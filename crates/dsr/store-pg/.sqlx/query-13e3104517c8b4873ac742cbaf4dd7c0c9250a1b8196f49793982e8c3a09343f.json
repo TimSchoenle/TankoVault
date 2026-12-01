@@ -1,10 +1,32 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT blob_key, sha256, rows, bytes FROM dsr.parts WHERE job_id = $1 ORDER BY blob_key",
+  "query": "SELECT t.section, t.seq, p.blob_key, p.sha256, p.rows, p.bytes\n             FROM dsr.parts p JOIN dsr.tasks t ON t.id = p.task_id\n             WHERE p.job_id = $1\n             ORDER BY t.section, t.seq",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "section",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dsr.tasks",
+            "name": "section"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "seq",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "dsr.tasks",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "blob_key",
         "type_info": "Text",
         "origin": {
@@ -15,7 +37,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 3,
         "name": "sha256",
         "type_info": "Text",
         "origin": {
@@ -26,7 +48,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 4,
         "name": "rows",
         "type_info": "Int8",
         "origin": {
@@ -37,7 +59,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 5,
         "name": "bytes",
         "type_info": "Int8",
         "origin": {
@@ -54,11 +76,13 @@
       ]
     },
     "nullable": [
+      true,
+      false,
       false,
       false,
       false,
       false
     ]
   },
-  "hash": "07688af06aabe3b49e967fa061d22f68d6efc7621894b1f87435e50e3b149754"
+  "hash": "13e3104517c8b4873ac742cbaf4dd7c0c9250a1b8196f49793982e8c3a09343f"
 }

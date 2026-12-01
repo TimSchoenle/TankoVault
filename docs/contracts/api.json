@@ -3000,6 +3000,111 @@
         "required": false,
         "secret": false,
         "reserved": false
+      },
+      {
+        "path": "privacy.ticket_ttl_secs",
+        "env": "TANKOVAULT_PRIVACY__TICKET_TTL_SECS",
+        "env_file": "TANKOVAULT_PRIVACY__TICKET_TTL_SECS_FILE",
+        "secrets_file": "privacy__ticket_ttl_secs",
+        "docs": "Seconds a download ticket can be redeemed for.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "maximum": 3600,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "60",
+        "default_value": 60,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob_root",
+        "env": "TANKOVAULT_PRIVACY__BLOB_ROOT",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB_ROOT_FILE",
+        "secrets_file": "privacy__blob_root",
+        "docs": "Directory the `privacy` service writes sealed volumes to. Read only.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "/var/lib/tankovault/privacy",
+        "default_value": "/var/lib/tankovault/privacy",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.kek.current",
+        "env": "TANKOVAULT_PRIVACY__KEK__CURRENT",
+        "env_file": "TANKOVAULT_PRIVACY__KEK__CURRENT_FILE",
+        "secrets_file": "privacy__kek__current",
+        "docs": "Id of the key that seals new volumes.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": true,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.kek.keys",
+        "env": "TANKOVAULT_PRIVACY__KEK__KEYS",
+        "env_file": "TANKOVAULT_PRIVACY__KEK__KEYS_FILE",
+        "secrets_file": "privacy__kek__keys",
+        "docs": "Base64 (standard alphabet) 32-byte keys by id. Keep a previous key until every volume it\nsealed has expired. An id with an empty value counts as not set.",
+        "ty": "BTreeMap<String, SecretString>",
+        "values": [],
+        "constraint": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[\\[\\{][\\s\\S]*[\\]\\}]\\s*$",
+          "type": "string"
+        },
+        "text_form": "structured",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
       }
     ]
   },
@@ -3503,11 +3608,41 @@
       "privacy": {
         "additionalProperties": false,
         "properties": {
+          "blob_root": {
+            "default": "/var/lib/tankovault/privacy",
+            "description": "Directory the `privacy` service writes sealed volumes to. Read only.",
+            "type": "string"
+          },
+          "kek": {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "description": "Id of the key that seals new volumes.",
+                "type": "string"
+              },
+              "keys": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Base64 (standard alphabet) 32-byte keys by id. Keep a previous key until every volume it\nsealed has expired. An id with an empty value counts as not set.",
+                "type": "object",
+                "writeOnly": true
+              }
+            },
+            "type": "object"
+          },
           "max_attempts": {
             "default": 5,
             "description": "Attempts each task of a job gets before the job fails.",
             "maximum": 4294967295,
             "minimum": 0,
+            "type": "integer"
+          },
+          "ticket_ttl_secs": {
+            "default": 60,
+            "description": "Seconds a download ticket can be redeemed for.",
+            "maximum": 3600,
+            "minimum": 1,
             "type": "integer"
           }
         },

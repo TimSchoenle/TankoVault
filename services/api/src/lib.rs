@@ -26,6 +26,7 @@ mod mailer;
 mod me;
 mod mfa;
 pub mod passkey;
+mod privacy_download;
 mod secret;
 mod series;
 mod slug;
@@ -97,6 +98,8 @@ pub fn route_classifier() -> RouteClassifier {
         // Starting an export job queues a read of the whole record; the reads that poll it are
         // cheap and stay on the global budget.
         .expensive_write("/v1/me/privacy/exports")
+        // Decrypts and streams up to a gigabyte for whoever holds the ticket.
+        .expensive("/v1/privacy/downloads")
         // A backup is the whole watchlist in one response, and an import resolves and rewrites
         // up to ten thousand entries in one transaction.
         .expensive("/v1/me/watchlist/export")
@@ -182,6 +185,7 @@ pub fn route_features() -> RouteFeatures {
         .gate("/v1/admin/privacy", Feature::PrivacyRequests)
         // Longer prefixes, so they win over the two rules above.
         .gate("/v1/me/privacy/exports", Feature::PrivacyAsyncExport)
+        .gate("/v1/privacy/downloads", Feature::PrivacyAsyncExport)
         .gate(
             "/v1/admin/privacy/requests/{id}/export-job",
             Feature::PrivacyAsyncExport,
@@ -299,6 +303,7 @@ pub fn build_router(
     let app = HttpStack::new(security, metrics.clone())
         .with_rate_limit(limiter)
         .with_principal(Some(principal))
+        .with_secret_path_prefix(tankovault_service::http::EXPORT_DOWNLOAD_PREFIX)
         .apply(
             router
                 .layer(axum::middleware::from_fn_with_state(
@@ -540,7 +545,9 @@ fn reader_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(me::cancel_privacy_request))
         .routes(routes!(me::list_export_jobs, me::start_export_job))
-        .routes(routes!(me::get_export_job))
+        .routes(routes!(me::get_export_job, me::delete_export_job))
+        .routes(routes!(me::export_download_ticket))
+        .routes(routes!(privacy_download::download_export_volume))
         // live SSE stream and the mint for its query credential (a single-use ticket, not the
         // access token). Both gated by the one `/v1/me/stream` prefix rule below.
         .routes(routes!(me::stream, me::stream_ticket))

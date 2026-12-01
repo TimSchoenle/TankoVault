@@ -155,6 +155,7 @@ fn build_app(
     health: Health,
 ) -> Router {
     HttpStack::new(&stack_security(frontend), metrics.clone())
+        .with_secret_path_prefix(tankovault_service::http::EXPORT_DOWNLOAD_PREFIX)
         .apply(build_router(frontend, branding, state))
         .merge(tankovault_service::ops_router(health, metrics.clone()))
 }

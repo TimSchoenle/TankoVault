@@ -25,10 +25,18 @@ use uuid::Uuid;
 
 use queries::{Paged, Whole};
 
-/// Error message an export job ends with once its parts are verified and only the archive, which
-/// is not built yet, remains. The API reports a job failed with exactly this message as
-/// "parts ready".
+/// Error message of a job that ended before archives were built.
+///
+/// Every part was verified and nothing packaged them. The privacy service resumes such a job when
+/// it starts; until then the API reports one failed with exactly this message as "parts ready".
 pub const ARCHIVE_PENDING: &str = "archive pending: parts are ready, packaging is not built yet";
+
+/// Error message a job that waited for packaging ends with when its parts were deleted meanwhile.
+pub const PARTS_EXPIRED: &str =
+    "the extracted parts expired before the archive could be built; start a new export";
+
+/// Prefix of a downloaded archive's file name.
+pub const ARCHIVE_PREFIX: &str = "tankovault";
 
 /// Task class of partitions at or below the heavy-cost threshold.
 pub const LIGHT_CLASS: &str = "privacy.light";

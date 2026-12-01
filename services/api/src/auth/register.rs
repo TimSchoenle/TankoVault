@@ -115,7 +115,11 @@ pub async fn register(
         // Released only after the email check, so a registered email leaves no trace. If an
         // unconfirmed sign-up kept its name, a second registration with that name would answer
         // 409 only when the first one's email had been new.
-        tankovault_db::repo::users::release_unconfirmed_username(&state.pool, username).await?;
+        let released =
+            tankovault_db::repo::users::release_unconfirmed_username(&state.pool, username).await?;
+        if let Some(released) = released {
+            state.export_jobs.end_all_after_erasure(released).await;
+        }
     }
     let user = match tankovault_db::repo::users::create(&state.pool, email, username, &hash).await {
         Ok(user) => user,

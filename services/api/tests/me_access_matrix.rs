@@ -360,6 +360,16 @@ fn me_gates() -> Vec<Gate> {
             "/v1/me/privacy/exports/{id}",
             "/v1/me/privacy/exports/00000000-0000-7000-8000-00000000000b",
         ),
+        elevated(
+            "DELETE",
+            "/v1/me/privacy/exports/{id}",
+            "/v1/me/privacy/exports/00000000-0000-7000-8000-00000000000b",
+        ),
+        elevated(
+            "POST",
+            "/v1/me/privacy/exports/{id}/volumes/{n}/ticket",
+            "/v1/me/privacy/exports/00000000-0000-7000-8000-00000000000b/volumes/1/ticket",
+        ),
         // --- reading progress ---
         get(
             "/v1/me/progress/{series_id}",
@@ -635,6 +645,10 @@ fn covered_elsewhere() -> Vec<(&'static str, &'static str)> {
                 .into_iter()
                 .map(|op| (op, "mfa.rs, with a real sign-in challenge")),
         )
+        .chain([(
+            "GET /v1/privacy/downloads/{ticket}",
+            "authenticated by a single-use ticket, not a bearer token: privacy_downloads.rs",
+        )])
         .collect()
 }
 

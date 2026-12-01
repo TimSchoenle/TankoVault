@@ -642,6 +642,434 @@
         "reserved": false
       },
       {
+        "path": "nats.url",
+        "env": "TANKOVAULT_NATS__URL",
+        "env_file": "TANKOVAULT_NATS__URL_FILE",
+        "secrets_file": "nats__url",
+        "docs": "The connection URL, such as `nats://nats:4222` or `nats://user:pass@host`.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "nats.events_max_age_secs",
+        "env": "TANKOVAULT_NATS__EVENTS_MAX_AGE_SECS",
+        "env_file": "TANKOVAULT_NATS__EVENTS_MAX_AGE_SECS_FILE",
+        "secrets_file": "nats__events_max_age_secs",
+        "docs": "Longest the events stream keeps an event no consumer has acked, in seconds.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "604800",
+        "default_value": 604800,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "internal.identity",
+        "env": "TANKOVAULT_INTERNAL__IDENTITY",
+        "env_file": "TANKOVAULT_INTERNAL__IDENTITY_FILE",
+        "secrets_file": "internal__identity",
+        "docs": "How callers are identified.",
+        "ty": "IdentityMode",
+        "values": [
+          "off",
+          "token",
+          "mtls"
+        ],
+        "constraint": {
+          "enum": [
+            "off",
+            "token",
+            "mtls"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(off|token|mtls)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "token",
+        "default_value": "token",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "internal.caller.name",
+        "env": "TANKOVAULT_INTERNAL__CALLER__NAME",
+        "env_file": "TANKOVAULT_INTERNAL__CALLER__NAME_FILE",
+        "secrets_file": "internal__caller__name",
+        "docs": "The name peers know this service by, matching the key they list it under.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "internal.caller.token",
+        "env": "TANKOVAULT_INTERNAL__CALLER__TOKEN",
+        "env_file": "TANKOVAULT_INTERNAL__CALLER__TOKEN_FILE",
+        "secrets_file": "internal__caller__token",
+        "docs": "Presented to peers under `identity = \"token\"`. Ignored under `mtls`, where the client\ncertificate is the credential.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "internal.peers",
+        "env": "TANKOVAULT_INTERNAL__PEERS",
+        "env_file": "TANKOVAULT_INTERNAL__PEERS_FILE",
+        "secrets_file": "internal__peers",
+        "docs": "Which services may call this one, keyed by caller name.",
+        "ty": "BTreeMap<String, PeerConfig>",
+        "values": [],
+        "constraint": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "properties": {
+              "san": {
+                "description": "The client-certificate subject alternative name this peer presents under\n`identity = \"mtls\"`, such as `api.tankovault.svc`.",
+                "type": "string"
+              },
+              "token": {
+                "description": "The token this peer presents under `identity = \"token\"`.",
+                "type": "string",
+                "writeOnly": true
+              }
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[\\[\\{][\\s\\S]*[\\]\\}]\\s*$",
+          "type": "string"
+        },
+        "text_form": "structured",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "{  }",
+        "default_value": {},
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "internal.tls.cert",
+        "env": "TANKOVAULT_INTERNAL__TLS__CERT",
+        "env_file": "TANKOVAULT_INTERNAL__TLS__CERT_FILE",
+        "secrets_file": "internal__tls__cert",
+        "docs": "PEM certificate chain this service serves and presents.",
+        "ty": "PathBuf",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "internal.tls.key",
+        "env": "TANKOVAULT_INTERNAL__TLS__KEY",
+        "env_file": "TANKOVAULT_INTERNAL__TLS__KEY_FILE",
+        "secrets_file": "internal__tls__key",
+        "docs": "PEM private key for [`Self::cert`].",
+        "ty": "PathBuf",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "internal.tls.ca",
+        "env": "TANKOVAULT_INTERNAL__TLS__CA",
+        "env_file": "TANKOVAULT_INTERNAL__TLS__CA_FILE",
+        "secrets_file": "internal__tls__ca",
+        "docs": "PEM bundle of the authorities a peer certificate must chain to.",
+        "ty": "PathBuf",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "internal.tls.probe_listen",
+        "env": "TANKOVAULT_INTERNAL__TLS__PROBE_LISTEN",
+        "env_file": "TANKOVAULT_INTERNAL__TLS__PROBE_LISTEN_FILE",
+        "secrets_file": "internal__tls__probe_listen",
+        "docs": "Address the credential-free `/health` and `/ready` probes bind to, in **plaintext**, on\ntheir own listener (default `0.0.0.0:9091`). Read under `mtls` only.\n\nAn orchestrator probe presents no client certificate, so on the mTLS port its plain `GET`\ngets a TLS alert and the replica is restarted as unhealthy. Set it to `null`, which drops\nthe listener, only where the prober can present a certificate.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "0.0.0.0:9091",
+        "default_value": "0.0.0.0:9091",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "internal.token",
+        "env": "TANKOVAULT_INTERNAL__TOKEN",
+        "env_file": "TANKOVAULT_INTERNAL__TOKEN_FILE",
+        "secrets_file": "internal__token",
+        "docs": "Refused at boot. [`InternalAuthConfig::resolve`] names the per-caller keys that replace it.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "audit.enabled",
+        "env": "TANKOVAULT_AUDIT__ENABLED",
+        "env_file": "TANKOVAULT_AUDIT__ENABLED_FILE",
+        "secrets_file": "audit__enabled",
+        "docs": "Write audit records. `false` installs a sink that discards them.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "true",
+        "default_value": true,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "audit.record_ip",
+        "env": "TANKOVAULT_AUDIT__RECORD_IP",
+        "env_file": "TANKOVAULT_AUDIT__RECORD_IP_FILE",
+        "secrets_file": "audit__record_ip",
+        "docs": "Record the client IP. Off by default, since an IP is personal data under GDPR Art. 4(1).",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "audit.record_user_agent",
+        "env": "TANKOVAULT_AUDIT__RECORD_USER_AGENT",
+        "env_file": "TANKOVAULT_AUDIT__RECORD_USER_AGENT_FILE",
+        "secrets_file": "audit__record_user_agent",
+        "docs": "Record the client `User-Agent` alongside each event.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "audit.retention_days",
+        "env": "TANKOVAULT_AUDIT__RETENTION_DAYS",
+        "env_file": "TANKOVAULT_AUDIT__RETENTION_DAYS_FILE",
+        "secrets_file": "audit__retention_days",
+        "docs": "Days to retain audit records before the sweep deletes them. `0` disables the sweep, which\nGDPR Art. 5(1)(e), storage limitation, rarely allows.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "365",
+        "default_value": 365,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "audit.sweep_interval_hours",
+        "env": "TANKOVAULT_AUDIT__SWEEP_INTERVAL_HOURS",
+        "env_file": "TANKOVAULT_AUDIT__SWEEP_INTERVAL_HOURS_FILE",
+        "secrets_file": "audit__sweep_interval_hours",
+        "docs": "Hours between retention sweeps. Ignored when [`Self::retention_days`] is `0`.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "24",
+        "default_value": 24,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
         "path": "privacy.classes",
         "env": "TANKOVAULT_PRIVACY__CLASSES",
         "env_file": "TANKOVAULT_PRIVACY__CLASSES_FILE",
@@ -765,7 +1193,7 @@
         "env": "TANKOVAULT_PRIVACY__BLOB_ROOT",
         "env_file": "TANKOVAULT_PRIVACY__BLOB_ROOT_FILE",
         "secrets_file": "privacy__blob_root",
-        "docs": "Directory that holds part files. Owned by this service alone: it holds subject data.",
+        "docs": "Directory that holds part files and sealed volumes. It holds subject data: only this\nservice may write it, and only the API may also read it.",
         "ty": "String",
         "values": [],
         "constraint": {
@@ -891,6 +1319,200 @@
         "secrets_file_aliases": [],
         "default": "4",
         "default_value": 4,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.kek.current",
+        "env": "TANKOVAULT_PRIVACY__KEK__CURRENT",
+        "env_file": "TANKOVAULT_PRIVACY__KEK__CURRENT_FILE",
+        "secrets_file": "privacy__kek__current",
+        "docs": "Id of the key that seals new volumes.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": true,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.kek.keys",
+        "env": "TANKOVAULT_PRIVACY__KEK__KEYS",
+        "env_file": "TANKOVAULT_PRIVACY__KEK__KEYS_FILE",
+        "secrets_file": "privacy__kek__keys",
+        "docs": "Base64 (standard alphabet) 32-byte keys by id. Keep a previous key until every volume it\nsealed has expired. An id with an empty value counts as not set.",
+        "ty": "BTreeMap<String, SecretString>",
+        "values": [],
+        "constraint": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[\\[\\{][\\s\\S]*[\\]\\}]\\s*$",
+          "type": "string"
+        },
+        "text_form": "structured",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "privacy.archive.volume_max_bytes",
+        "env": "TANKOVAULT_PRIVACY__ARCHIVE__VOLUME_MAX_BYTES",
+        "env_file": "TANKOVAULT_PRIVACY__ARCHIVE__VOLUME_MAX_BYTES_FILE",
+        "secrets_file": "privacy__archive__volume_max_bytes",
+        "docs": "Most bytes in one volume. At least four times `privacy.part_bytes`.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1073741824",
+        "default_value": 1073741824,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.artifact_ttl_secs",
+        "env": "TANKOVAULT_PRIVACY__ARTIFACT_TTL_SECS",
+        "env_file": "TANKOVAULT_PRIVACY__ARTIFACT_TTL_SECS_FILE",
+        "secrets_file": "privacy__artifact_ttl_secs",
+        "docs": "Seconds a finished export stays downloadable.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "604800",
+        "default_value": 604800,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.max_downloads",
+        "env": "TANKOVAULT_PRIVACY__MAX_DOWNLOADS",
+        "env_file": "TANKOVAULT_PRIVACY__MAX_DOWNLOADS_FILE",
+        "secrets_file": "privacy__max_downloads",
+        "docs": "Downloads each volume allows.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "5",
+        "default_value": 5,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.sweeper_interval_secs",
+        "env": "TANKOVAULT_PRIVACY__SWEEPER_INTERVAL_SECS",
+        "env_file": "TANKOVAULT_PRIVACY__SWEEPER_INTERVAL_SECS_FILE",
+        "secrets_file": "privacy__sweeper_interval_secs",
+        "docs": "Seconds between sweeps for expired and orphaned blobs.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "300",
+        "default_value": 300,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.orphan_grace_secs",
+        "env": "TANKOVAULT_PRIVACY__ORPHAN_GRACE_SECS",
+        "env_file": "TANKOVAULT_PRIVACY__ORPHAN_GRACE_SECS_FILE",
+        "secrets_file": "privacy__orphan_grace_secs",
+        "docs": "Seconds before a blob nothing refers to is deleted. At least an hour.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 3600,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "86400",
+        "default_value": 86400,
         "note": null,
         "required": false,
         "secret": false,
@@ -1302,6 +1924,40 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false,
     "properties": {
+      "audit": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "description": "Write audit records. `false` installs a sink that discards them.",
+            "type": "boolean"
+          },
+          "record_ip": {
+            "default": false,
+            "description": "Record the client IP. Off by default, since an IP is personal data under GDPR Art. 4(1).",
+            "type": "boolean"
+          },
+          "record_user_agent": {
+            "default": false,
+            "description": "Record the client `User-Agent` alongside each event.",
+            "type": "boolean"
+          },
+          "retention_days": {
+            "default": 365,
+            "description": "Days to retain audit records before the sweep deletes them. `0` disables the sweep, which\nGDPR Art. 5(1)(e), storage limitation, rarely allows.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sweep_interval_hours": {
+            "default": 24,
+            "description": "Hours between retention sweeps. Ignored when [`Self::retention_days`] is `0`.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "bind_addr": {
         "default": "0.0.0.0:8086",
         "description": "Ops listener binding: probes and the metrics scrape, no delivery contract.",
@@ -1325,6 +1981,85 @@
           },
           "url": {
             "description": "The connection URL, such as `postgres://user:pass@host:5432/tankovault`.",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "type": "object"
+      },
+      "internal": {
+        "additionalProperties": false,
+        "properties": {
+          "caller": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "The name peers know this service by, matching the key they list it under.",
+                "type": "string"
+              },
+              "token": {
+                "description": "Presented to peers under `identity = \"token\"`. Ignored under `mtls`, where the client\ncertificate is the credential.",
+                "type": "string",
+                "writeOnly": true
+              }
+            },
+            "type": "object"
+          },
+          "identity": {
+            "default": "token",
+            "description": "How callers are identified.",
+            "enum": [
+              "off",
+              "token",
+              "mtls"
+            ],
+            "type": "string"
+          },
+          "peers": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "san": {
+                  "description": "The client-certificate subject alternative name this peer presents under\n`identity = \"mtls\"`, such as `api.tankovault.svc`.",
+                  "type": "string"
+                },
+                "token": {
+                  "description": "The token this peer presents under `identity = \"token\"`.",
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "type": "object"
+            },
+            "default": {},
+            "description": "Which services may call this one, keyed by caller name.",
+            "type": "object"
+          },
+          "tls": {
+            "additionalProperties": false,
+            "properties": {
+              "ca": {
+                "description": "PEM bundle of the authorities a peer certificate must chain to.",
+                "type": "string"
+              },
+              "cert": {
+                "description": "PEM certificate chain this service serves and presents.",
+                "type": "string"
+              },
+              "key": {
+                "description": "PEM private key for [`Self::cert`].",
+                "type": "string"
+              },
+              "probe_listen": {
+                "default": "0.0.0.0:9091",
+                "description": "Address the credential-free `/health` and `/ready` probes bind to, in **plaintext**, on\ntheir own listener (default `0.0.0.0:9091`). Read under `mtls` only.\n\nAn orchestrator probe presents no client certificate, so on the mTLS port its plain `GET`\ngets a TLS alert and the replica is restarted as unhealthy. Set it to `null`, which drops\nthe listener, only where the prober can present a certificate.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "token": {
+            "description": "Refused at boot. [`InternalAuthConfig::resolve`] names the per-caller keys that replace it.",
             "type": "string",
             "writeOnly": true
           }
@@ -1357,12 +2092,47 @@
         },
         "type": "object"
       },
+      "nats": {
+        "additionalProperties": false,
+        "properties": {
+          "events_max_age_secs": {
+            "default": 604800,
+            "description": "Longest the events stream keeps an event no consumer has acked, in seconds.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "url": {
+            "description": "The connection URL, such as `nats://nats:4222` or `nats://user:pass@host`.",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "type": "object"
+      },
       "privacy": {
         "additionalProperties": false,
         "properties": {
+          "archive": {
+            "additionalProperties": false,
+            "properties": {
+              "volume_max_bytes": {
+                "default": 1073741824,
+                "description": "Most bytes in one volume. At least four times `privacy.part_bytes`.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "artifact_ttl_secs": {
+            "default": 604800,
+            "description": "Seconds a finished export stays downloadable.",
+            "minimum": 1,
+            "type": "integer"
+          },
           "blob_root": {
             "default": "/var/lib/tankovault/privacy",
-            "description": "Directory that holds part files. Owned by this service alone: it holds subject data.",
+            "description": "Directory that holds part files and sealed volumes. It holds subject data: only this\nservice may write it, and only the API may also read it.",
             "type": "string"
           },
           "classes": {
@@ -1390,10 +2160,35 @@
             "minimum": 0,
             "type": "integer"
           },
+          "kek": {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "description": "Id of the key that seals new volumes.",
+                "type": "string"
+              },
+              "keys": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Base64 (standard alphabet) 32-byte keys by id. Keep a previous key until every volume it\nsealed has expired. An id with an empty value counts as not set.",
+                "type": "object",
+                "writeOnly": true
+              }
+            },
+            "type": "object"
+          },
           "lease_secs": {
             "default": 60,
             "description": "Seconds a claimed task is leased for before another worker may take it over.",
             "minimum": 0,
+            "type": "integer"
+          },
+          "max_downloads": {
+            "default": 5,
+            "description": "Downloads each volume allows.",
+            "maximum": 4294967295,
+            "minimum": 1,
             "type": "integer"
           },
           "max_in_flight_per_job": {
@@ -1409,6 +2204,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "orphan_grace_secs": {
+            "default": 86400,
+            "description": "Seconds before a blob nothing refers to is deleted. At least an hour.",
+            "minimum": 3600,
+            "type": "integer"
+          },
           "part_bytes": {
             "default": 16777216,
             "description": "Approximate most bytes in one part file, counted as stored row size.",
@@ -1419,6 +2220,12 @@
             "default": 10000,
             "description": "Most rows in one part file.",
             "minimum": 0,
+            "type": "integer"
+          },
+          "sweeper_interval_secs": {
+            "default": 300,
+            "description": "Seconds between sweeps for expired and orphaned blobs.",
+            "minimum": 1,
             "type": "integer"
           }
         },

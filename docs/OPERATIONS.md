@@ -538,7 +538,9 @@ is merely sign-in-walled.
 | Endpoint | Right | Feature | Notes |
 |---|---|---|---|
 | `GET /v1/me/export` | Art. 20, portability | `privacy.self_export` | One JSON document, read one data area at a time inside a single read-only `REPEATABLE READ` transaction, so the export is a consistent snapshot. Served as an attachment. |
-| `POST/GET /v1/me/privacy/exports`, `GET …/{id}` | Art. 15/20 | `privacy.async_export` (ships off) | Starts and follows a background export job run by the `privacy` service. One active job per account (`409` otherwise); another account's job id answers `404`. Jobs currently end at `parts_ready`: every part written and verified, packaging and download not built yet. |
+| `POST/GET /v1/me/privacy/exports`, `GET/DELETE …/{id}` | Art. 15/20 | `privacy.async_export` (ships off) | Starts and follows a background export job run by the `privacy` service. One active job per account (`409` otherwise); another account's job id answers `404`. A finished job lists its volumes; `DELETE` cancels a running one or deletes a finished one's volumes at once (step-up). |
+| `POST …/exports/{id}/volumes/{n}/ticket` | Art. 15/20 | `privacy.async_export` | Step-up. Mints a single-use, 60-second ticket for one volume. Only its digest is stored. |
+| `GET /v1/privacy/downloads/{ticket}` | Art. 15/20 | `privacy.async_export` | No bearer token: the ticket is the credential. Streams the decrypted ZIP. Unknown, spent and expired tickets all answer `404`. |
 | `DELETE /v1/me` | Art. 17, erasure | `privacy.self_erasure` | Requires the caller's own username echoed back in `{"confirm_username": "..."}`. Closes the caller's own open requests first, so the compliance record shows the erasure was carried out. |
 
 All of them act only on the authenticated principal; there is no operator override on these
@@ -567,7 +569,7 @@ the rest of Chapter III, so a tracked queue sits alongside them (`gdpr_requests`
 | `POST …/{id}/resolve` | `privacy.write` | Complete or reject. A rejection **must** state reasons (Art. 12(4)) |
 | `POST …/{id}/extend` | `privacy.write` | Art. 12(3) extension; only ever moves the deadline later |
 | `GET …/{id}/export` | `privacy.export` | Disclose the subject's record to fulfil an access request |
-| `POST …/{id}/export-job` | `privacy.export` | Start a background export job for the subject (feature `privacy.async_export`). The operator receives the job, never the data |
+| `POST …/{id}/export-job` | `privacy.export` | Start a background export job for the subject (feature `privacy.async_export`). The operator receives the job, never the data: it is delivered to the subject's own account. The queue shows when it was delivered and first downloaded; resolving the request stays manual |
 | `POST …/{id}/fulfil-erasure` | `privacy.write` **+** `users.delete` | Carry out an erasure and complete the request in one call |
 
 Recording an outcome and performing it are **separate endpoints with separate permissions**, so
@@ -580,6 +582,20 @@ by join, and the moment an erasure completes the row degrades by itself into "an
 request was filed on D1 and completed on D2 by operator O": an accountability record that is
 no longer personal data. Copying the email in for the operator's convenience would have
 re-created, in the compliance log, the identifier the erasure destroyed.
+
+**Background exports at rest.** The `privacy` service writes parts in the clear while a job runs,
+seals them into AES-256-GCM encrypted ZIP volumes, and deletes the parts. Each volume has its own
+key, wrapped under `privacy.kek`; deleting a volume erases the wrapped key first, so the file is
+unreadable from that moment. The sweeper deletes volumes that have expired or used up their
+downloads, and any blob no row refers to. `api` decrypts as it streams, so **`api` and `privacy`
+must share one filesystem** (compose mounts the `privacy-blobs` volume read-only into `api`) until
+an object-store backend exists. Erasing an account cancels its running exports and erases the keys
+of its finished ones.
+
+**Download tickets in logs.** The ticket is in the request path. `api` and `frontend` redact it
+before any log, span or error report; a reverse proxy in front of them does not. Exclude
+`/v1/privacy/downloads/` from its access log, or rely on the ticket being spent by then. A proxy
+must also not buffer these responses to disk.
 
 **Export redaction** is by explicit column exclusion, spelled out in the SQL next to the
 table it applies to: `users.password_hash`, `refresh_tokens.token_hash`, and

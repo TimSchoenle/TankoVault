@@ -105,7 +105,7 @@ pub enum ExportJobStatus {
     Queued,
     /// Reading data.
     Running,
-    /// Every part is written and verified; packaging them into a download is not available yet.
+    /// Every part is written and verified, and waits for the privacy service to package it.
     PartsReady,
     /// Packaged and ready.
     Completed,
@@ -135,8 +135,9 @@ pub struct ExportJobView {
     pub status: ExportJobStatus,
     /// How far it has got.
     pub progress: ExportJobProgress,
-    /// The planning cutoff: the job's partitions are bounded at this moment. Rows are read as
-    /// they stand when their part is written, so a row changed later can differ from this time.
+    /// When the job was requested. Not a data cutoff: key ranges are fixed when the job is
+    /// planned, and rows are read as they stand when their part is written, so a row added or
+    /// changed later can be included, and one added after planning can be left out.
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String)]
     pub as_of: OffsetDateTime,
@@ -150,4 +151,27 @@ pub struct ExportJobView {
     pub finished_at: Option<OffsetDateTime>,
     /// Why it failed, `null` unless `status` is `failed`.
     pub error: Option<String>,
+    /// The archives to download, in order. Empty until the job has completed.
+    #[serde(default)]
+    pub volumes: Vec<ExportVolumeView>,
+}
+
+/// One archive of a completed export. Each opens on its own.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = ExportVolume)]
+pub struct ExportVolumeView {
+    /// Position among the export's volumes, from 1.
+    pub number: u32,
+    /// Size of the download in bytes.
+    pub bytes: u64,
+    /// Lowercase hex sha256 of the download.
+    pub sha256: String,
+    /// When it stops being downloadable.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String)]
+    pub expires_at: OffsetDateTime,
+    /// Downloads it still allows.
+    pub downloads_remaining: u32,
+    /// Whether it has been deleted.
+    pub purged: bool,
 }

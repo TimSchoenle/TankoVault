@@ -112,6 +112,10 @@ pub async fn refresh(
             tankovault_db::repo::users::revoke_family(&mut *tx, record.family_id).await?;
         if now - revoked_at > ROTATION_GRACE || standing == 0 {
             tankovault_db::commit(tx).await?;
+            // Only with a session that this ended: replaying a dead token must not void tickets.
+            if standing > 0 {
+                state.export_jobs.void_tickets(record.user_id).await;
+            }
             // The highest-signal security event this service emits: a rotated token replayed
             // means two parties hold the same credential.
             tracing::warn!(
@@ -210,7 +214,14 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<
         && let Some(record) =
             tankovault_db::repo::users::find_refresh(&state.pool, &hash_refresh_token(&raw)).await?
     {
-        tankovault_db::repo::users::revoke_family(&state.pool, record.family_id).await?;
+        let ended =
+            tankovault_db::repo::users::revoke_family(&state.pool, record.family_id).await?;
+        // As in `refresh`, a dead token voids nothing. A token live when it was read counts even if a
+        // concurrent rotation hid its successor from the revocation. Before the step-ups, whose
+        // failure would otherwise leave the tickets live with no session left to retry with.
+        if record.revoked_at.is_none() || ended > 0 {
+            state.export_jobs.void_tickets(record.user_id).await;
+        }
         // A step-up outliving the sign-out that ended it would leave the next holder of the
         // browser an elevation the previous one earned.
         tankovault_db::repo::users::mfa::revoke_step_ups(&state.pool, record.user_id).await?;

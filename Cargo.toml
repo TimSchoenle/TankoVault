@@ -18,6 +18,7 @@ members = [
     "crates/dsr/core",
     "crates/dsr/store-pg",
     "crates/dsr/blob",
+    "crates/dsr/archive",
     "crates/dsr/runtime",
     "crates/api-client",
     "crates/test-support",

@@ -48,6 +48,8 @@ pub enum NotificationKind {
     SyncConflict,
     /// An operator message to the whole instance.
     Announcement,
+    /// A personal-data export of the reader's account is ready to download.
+    PrivacyExportReady,
 }
 
 impl NotificationKind {
@@ -60,6 +62,7 @@ impl NotificationKind {
             Self::SourceAdded => "source_added",
             Self::SyncConflict => "sync_conflict",
             Self::Announcement => "announcement",
+            Self::PrivacyExportReady => "privacy_export_ready",
         }
     }
 
@@ -72,6 +75,7 @@ impl NotificationKind {
             Self::SourceAdded,
             Self::SyncConflict,
             Self::Announcement,
+            Self::PrivacyExportReady,
         ]
     }
 }
@@ -92,6 +96,7 @@ impl FromStr for NotificationKind {
             "source_added" => Ok(Self::SourceAdded),
             "sync_conflict" => Ok(Self::SyncConflict),
             "announcement" => Ok(Self::Announcement),
+            "privacy_export_ready" => Ok(Self::PrivacyExportReady),
             other => Err(ParseEnumError {
                 kind: "NotificationKind",
                 value: other.to_owned(),
@@ -238,6 +243,8 @@ impl KindPrefs {
             NotificationKind::SourceAdded => self.source_added,
             NotificationKind::SyncConflict => self.sync_conflict,
             NotificationKind::Announcement => self.announcement,
+            // The answer to a request, and it expires: no switch may suppress it.
+            NotificationKind::PrivacyExportReady => true,
         }
     }
 }

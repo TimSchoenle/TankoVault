@@ -6,7 +6,7 @@ use crate::ratelimit::RateLimiter;
 use crate::{ServiceError, metrics as service_metrics};
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderName, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use std::net::SocketAddr;
@@ -16,6 +16,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use tower_http::classify::ServerErrorsFailureClass;
 use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate as _};
 use tower_http::cors::CorsLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::timeout::TimeoutLayer;
@@ -47,6 +48,7 @@ pub struct HttpStack {
     limiter: Option<RateLimiter>,
     internal_auth: Option<crate::internal_auth::InternalAuth>,
     principal: Option<PrincipalResolver>,
+    secret_path_prefix: Option<&'static str>,
 }
 
 /// Turns request headers into a **verified** caller identity, or `None` for an anonymous
@@ -68,6 +70,7 @@ impl HttpStack {
             limiter: None,
             internal_auth: None,
             principal: None,
+            secret_path_prefix: None,
         }
     }
 
@@ -100,6 +103,14 @@ impl HttpStack {
         self
     }
 
+    /// Declares that everything after `prefix` in a request path is a credential. No layer of the
+    /// stack, and so no log line, span or Sentry event, sees it.
+    #[must_use]
+    pub fn with_secret_path_prefix(mut self, prefix: &'static str) -> Self {
+        self.secret_path_prefix = Some(prefix);
+        self
+    }
+
     /// Wraps `router` in the assembled stack.
     pub fn apply(self, router: Router) -> Router {
         let Self {
@@ -108,6 +119,7 @@ impl HttpStack {
             limiter,
             internal_auth,
             principal,
+            secret_path_prefix,
         } = self;
 
         // `option_layer` turns each optional concern into a no-op `Identity` when absent,
@@ -143,7 +155,11 @@ impl HttpStack {
             // Innermost: turns a handler panic into a 500 for that request instead of
             // taking down the replica.
             .layer(tower_http::catch_panic::CatchPanicLayer::new())
-            .layer(CompressionLayer::new())
+            // A ZIP is already compressed, and compressing it would drop the `Content-Length` a
+            // client tells a complete download by.
+            .layer(CompressionLayer::new().compress_when(
+                DefaultPredicate::new().and(NotForContentType::const_new("application/zip")),
+            ))
             .layer(DefaultBodyLimit::max(security.max_body_bytes))
             .layer(TimeoutLayer::with_status_code(
                 StatusCode::REQUEST_TIMEOUT,
@@ -164,7 +180,54 @@ impl HttpStack {
             .layer(tower::util::option_layer(sentry_hub))
             .layer(TraceLayer::new_for_http().on_failure(on_response_failure))
             .layer(SetRequestIdLayer::new(REQUEST_ID, MakeRequestUuid))
+            // Outermost, so nothing above has recorded the URI by the time it is redacted.
+            .layer(tower::util::option_layer(secret_path_prefix.map(
+                |prefix| axum::middleware::from_fn_with_state(prefix, redact_secret_path),
+            )))
     }
+}
+
+/// Path every export download ticket is spent under. What follows it is a credential, so every
+/// service that handles the request declares it with [`HttpStack::with_secret_path_prefix`].
+pub const EXPORT_DOWNLOAD_PREFIX: &str = "/v1/privacy/downloads/";
+
+/// Replaces whatever follows `prefix` in the request's URI.
+///
+/// Routing is done by the time a layer runs, so the handler still receives the credential as its
+/// path parameter. A proxy, which forwards the URI, reads [`axum::extract::OriginalUri`].
+async fn redact_secret_path(
+    State(prefix): State<&'static str>,
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if let Some(redacted) = redacted_path(req.uri().path(), prefix) {
+        // A path is a valid URI; failing that, an empty one still leaks nothing.
+        *req.uri_mut() = Uri::try_from(redacted).unwrap_or_default();
+    }
+    next.run(req).await
+}
+
+/// `path` with everything after `prefix` replaced, or `None` when it has nothing to hide.
+///
+/// A spelling that reaches the prefix only once a proxy's client resolves its dot segments is
+/// hidden whole. One that percent-encodes letters of the prefix is not: it never reaches the route.
+#[must_use]
+pub fn redacted_path(path: &str, prefix: &str) -> Option<String> {
+    if let Some(secret) = path.strip_prefix(prefix) {
+        return (!secret.is_empty()).then(|| format!("{prefix}[redacted]"));
+    }
+    // A client that normalises URLs also reads a backslash as a separator.
+    let plain = path
+        .replace("%2e", ".")
+        .replace("%2E", ".")
+        .replace('\\', "/");
+    let rewritten = path.contains('\\')
+        || plain
+            .split('/')
+            .any(|segment| matches!(segment, "." | ".."));
+    let last = prefix.trim_end_matches('/').rsplit('/').next()?;
+    let named = plain.split('/').any(|segment| segment == last);
+    (rewritten && named).then(|| "/[redacted]".to_owned())
 }
 
 /// Returns the severity a failed response is logged at.
@@ -598,6 +661,28 @@ async fn project_peer_identity(
 mod tests {
     use super::*;
     use tankovault_config::CorsConfig;
+
+    /// Pins a ticket logged through a spelling the prefix check misses: a proxy's HTTP client
+    /// resolves dot segments and backslashes, so these reach the download route upstream.
+    #[test]
+    fn a_secret_is_redacted_however_its_path_is_spelled() {
+        for path in [
+            "/v1/privacy/downloads/secret",
+            "/v1/x/../privacy/downloads/secret",
+            "/v1/./privacy/downloads/secret",
+            "/v1/%2E%2e/v1/privacy/downloads/secret",
+            "/v1/privacy\\downloads\\secret",
+        ] {
+            let redacted = redacted_path(path, EXPORT_DOWNLOAD_PREFIX);
+            assert!(
+                redacted.as_ref().is_some_and(|r| !r.contains("secret")),
+                "{path}: {redacted:?}"
+            );
+        }
+        for path in ["/v1/privacy/downloads/", "/v1/series", "/assets/../app.js"] {
+            assert_eq!(redacted_path(path, EXPORT_DOWNLOAD_PREFIX), None, "{path}");
+        }
+    }
 
     /// Only a status meaning this process faulted may reach `ERROR`.
     ///

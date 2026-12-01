@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{ConnectInfo, OriginalUri, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
@@ -17,6 +17,8 @@ use super::AppState;
 pub(super) async fn proxy(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    // Not the request's own URI: that one has an export download's ticket redacted, for the logs.
+    OriginalUri(uri): OriginalUri,
     req: Request,
 ) -> Response {
     let (parts, body) = req.into_parts();
@@ -24,10 +26,9 @@ pub(super) async fn proxy(
     // Preserve the full path and query verbatim: the SSE stream's credential rides in the query
     // string (`EventSource` can't set a header) as a single-use, 30-second ticket instead of an
     // access token, since this hop and every proxy in front of it logs the URI it forwards.
-    let path_and_query = parts
-        .uri
+    let path_and_query = uri
         .path_and_query()
-        .map_or_else(|| parts.uri.path(), |pq| pq.as_str());
+        .map_or_else(|| uri.path(), |pq| pq.as_str());
     let url = format!("{}{path_and_query}", state.upstream);
 
     let Ok(body_bytes) = axum::body::to_bytes(body, state.max_body_bytes).await else {
@@ -56,7 +57,9 @@ pub(super) async fn proxy(
     let upstream = match upstream {
         Ok(response) => response,
         Err(error) => {
-            tracing::warn!(%error, %url, "upstream request failed");
+            // `without_url`: reqwest puts the whole URL, ticket and all, in its error.
+            let error = error.without_url();
+            tracing::warn!(%error, path = %parts.uri.path(), "upstream request failed");
             return (StatusCode::BAD_GATEWAY, "upstream request failed").into_response();
         }
     };

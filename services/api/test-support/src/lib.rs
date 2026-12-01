@@ -43,6 +43,7 @@ pub struct TestConfig {
     branding: tankovault_config::BrandingConfig,
     client: tankovault_config::ClientConfig,
     step_up_max_ttl: Duration,
+    export_blob_root: String,
 }
 
 impl Default for TestConfig {
@@ -73,11 +74,20 @@ impl Default for TestConfig {
             // publishes.
             client: tankovault_config::ClientConfig::default(),
             step_up_max_ttl: Duration::hours(1),
+            // Nowhere: only a suite that downloads an export names a directory.
+            export_blob_root: "/nonexistent".to_owned(),
         }
     }
 }
 
 impl TestConfig {
+    /// Reads export volumes from `root`, where a privacy worker in the test writes them.
+    #[must_use]
+    pub fn with_export_blob_root(mut self, root: &std::path::Path) -> Self {
+        self.export_blob_root = root.to_string_lossy().into_owned();
+        self
+    }
+
     /// The default wiring: no mailer, production rate limits.
     #[must_use]
     pub fn new() -> Self {
@@ -193,6 +203,20 @@ pub struct TestApp {
     stream_tickets: Arc<MemoryStreamTickets>,
 }
 
+/// The key set the harness opens export volumes with; a suite that writes volumes seals them
+/// under the same one.
+#[must_use]
+pub fn test_kek() -> tankovault_config::KekConfig {
+    // Base64 of the bytes 0 to 31: an all-zero key is refused as a placeholder.
+    let key = secrecy::SecretString::from(
+        ["AAECAwQFBgcICQoL", "DA0ODxAREhMUFRYX", "GBkaGxwdHh8="].concat(),
+    );
+    tankovault_config::KekConfig {
+        current: "test".to_owned(),
+        keys: [("test".to_owned(), key)].into(),
+    }
+}
+
 impl TestApp {
     /// Stands up an ephemeral database and the fully-wired router against it.
     pub async fn spawn() -> Self {
@@ -217,8 +241,12 @@ impl TestApp {
             pool: db.pool.clone(),
             export_jobs: tankovault_api::ExportJobs::new(
                 db.pool.clone(),
-                &tankovault_config::PrivacyJobsConfig::default(),
-            ),
+                &tankovault_config::PrivacyJobsConfig {
+                    blob_root: cfg.export_blob_root,
+                    ..tankovault_config::PrivacyJobsConfig::with_kek(test_kek())
+                },
+            )
+            .expect("the harness export key set validates"),
             jwt_secret: Arc::new(test_jwt_secret()),
             // Empty: the harness hashes un-peppered, matching a deployment that configured
             // no pepper. `SecretSlice::default()` is an empty slice, not a missing one.

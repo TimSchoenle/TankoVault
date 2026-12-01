@@ -113,6 +113,7 @@ pub async fn patch_profile(
         // The credential the address protects has changed hands: same rule as a password reset,
         // every session dies.
         tankovault_db::repo::users::revoke_all_for_user(&state.pool, user.user_id).await?;
+        state.export_jobs.void_tickets(user.user_id).await;
     }
 
     Ok(Json(ProfileDto {
@@ -170,6 +171,7 @@ pub async fn change_password(
     tankovault_db::repo::users::update_password(&state.pool, user.user_id, &hash).await?;
     tankovault_db::repo::users::revoke_all_for_user(&state.pool, user.user_id).await?;
     tankovault_db::repo::users::mfa::revoke_step_ups(&state.pool, user.user_id).await?;
+    state.export_jobs.void_tickets(user.user_id).await;
 
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
@@ -246,6 +248,7 @@ pub async fn delete_session(
     if revoked == 0 {
         return Err(ApiError::NotFound);
     }
+    state.export_jobs.void_tickets(user.user_id).await;
     Ok(Json(serde_json::json!({ "revoked": revoked })))
 }
 

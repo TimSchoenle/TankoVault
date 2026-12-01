@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.artifacts\n             SET purged_at = COALESCE(purged_at, $3), purge_reason = COALESCE(purge_reason, $4),\n                 wrapped_key = NULL, blob_deleted_at = $3, purge_claim = NULL,\n                 purge_claim_until = NULL\n             WHERE id = $1 AND purge_claim = $2 AND blob_deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de642754d550b98defb609abd8f9ea8fc0b1e8198506984c4a4ca3b57c07a972"
+}

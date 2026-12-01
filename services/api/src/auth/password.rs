@@ -180,5 +180,6 @@ pub async fn reset_password(
     // As `change_password` does: an elevation earned under the old credential must not outlive it.
     tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, record.user_id).await?;
     tankovault_db::commit(tx).await?;
+    state.export_jobs.void_tickets(record.user_id).await;
     Ok(StatusCode::OK)
 }

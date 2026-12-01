@@ -114,6 +114,23 @@ async fn export_jobs_are_off_by_default_and_leave_the_request_queue_alone() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["feature"], "privacy.async_export");
 
+    let grant = app.enrolled_and_elevated(user).await;
+    let job = uuid::Uuid::now_v7();
+    for (method, path) in [
+        ("DELETE", format!("/v1/me/privacy/exports/{job}")),
+        (
+            "POST",
+            format!("/v1/me/privacy/exports/{job}/volumes/1/ticket"),
+        ),
+        ("GET", "/v1/privacy/downloads/some-ticket".to_owned()),
+    ] {
+        let (status, body) = app
+            .call_elevated(method, &path, Some(&token), Some(&grant), None)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(body["feature"], "privacy.async_export", "{method} {path}");
+    }
+
     let (status, _) = app
         .call("GET", "/v1/me/privacy/requests", Some(&token), None)
         .await;

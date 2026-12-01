@@ -133,6 +133,44 @@ pub async fn notifications_upsert_many<'e, E: PgExecutor<'e>>(
         .collect())
 }
 
+/// Writes one notification for `user_id` unless one with this `group_key` was ever written, read
+/// or not, or the account no longer exists. `None` when it wrote nothing.
+///
+/// Not a concurrency guard by itself: two racing callers can both insert once the first row has
+/// been read. The caller serialises on something else, such as a leased task.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only.
+pub async fn notification_insert_once<'e, E: PgExecutor<'e>>(
+    exec: E,
+    user_id: UserId,
+    kind: &str,
+    group_key: &str,
+    payload: &Json,
+) -> DbResult<Option<CreatedNotification>> {
+    let row = sqlx::query!(
+        "INSERT INTO notifications (id, user_id, kind, group_key, payload) \
+         SELECT $1, u.id, $3, $4, $5 FROM users u \
+         WHERE u.id = $2 AND NOT EXISTS ( \
+           SELECT 1 FROM notifications n WHERE n.user_id = $2 AND n.group_key = $4) \
+         ON CONFLICT (user_id, group_key) WHERE read_at IS NULL AND group_key IS NOT NULL \
+         DO NOTHING \
+         RETURNING id, payload AS \"payload: Json\"",
+        NotificationId::new().as_uuid(),
+        user_id.as_uuid(),
+        kind,
+        group_key,
+        payload,
+    )
+    .fetch_optional(exec)
+    .await?;
+    Ok(row.map(|r| CreatedNotification {
+        user_id,
+        notification_id: NotificationId::from_uuid(r.id),
+        payload: r.payload,
+    }))
+}
+
 /// Which rows of the inbox a request wants.
 ///
 /// Applied server-side, not by the client over a loaded page, where "Unread" would show an empty

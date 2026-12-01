@@ -31,6 +31,28 @@ pub struct QueueQuery {
     pub include_resolved: bool,
 }
 
+/// The request `id` as the queue shows it.
+async fn request_view(state: &AppState, id: Uuid) -> ApiResult<AdminPrivacyRequestView> {
+    let row = tankovault_db::repo::gdpr::get_admin(&state.pool, id).await?;
+    let mut views = [row.into_view()];
+    attach_export_jobs(state, &mut views).await?;
+    let [view] = views;
+    Ok(view)
+}
+
+/// Adds each request's newest export job.
+async fn attach_export_jobs(
+    state: &AppState,
+    views: &mut [AdminPrivacyRequestView],
+) -> ApiResult<()> {
+    let ids: Vec<Uuid> = views.iter().map(|view| view.request.id).collect();
+    let mut jobs = state.export_jobs.for_requests(&ids).await?;
+    for view in views {
+        view.export_job = jobs.remove(&view.request.id);
+    }
+    Ok(())
+}
+
 /// List data-subject requests
 ///
 /// The privacy queue, most urgent first: open requests ordered by their Art. 12(3) deadline,
@@ -55,7 +77,9 @@ pub async fn list_privacy_queue(
     user.require(Permission::PrivacyRead).await?;
     let rows = tankovault_db::repo::gdpr::list_admin(&state.pool, !q.include_resolved, QUEUE_LIMIT)
         .await?;
-    Ok(Json(rows.into_view()))
+    let mut views: Vec<AdminPrivacyRequestView> = rows.into_view();
+    attach_export_jobs(&state, &mut views).await?;
+    Ok(Json(views))
 }
 
 /// Claim a data-subject request
@@ -100,11 +124,7 @@ pub async fn claim_privacy_request(
         &serde_json::json!({}),
     )
     .await;
-    Ok(Json(
-        tankovault_db::repo::gdpr::get_admin(&state.pool, id)
-            .await?
-            .into_view(),
-    ))
+    Ok(Json(request_view(&state, id).await?))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -198,11 +218,7 @@ pub async fn resolve_privacy_request(
         &serde_json::json!({ "status": body.status, "note": note }),
     )
     .await;
-    Ok(Json(
-        tankovault_db::repo::gdpr::get_admin(&state.pool, id)
-            .await?
-            .into_view(),
-    ))
+    Ok(Json(request_view(&state, id).await?))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -268,11 +284,7 @@ pub async fn extend_privacy_request(
         &serde_json::json!({ "due_at": body.due_at, "reason": reason }),
     )
     .await;
-    Ok(Json(
-        tankovault_db::repo::gdpr::get_admin(&state.pool, id)
-            .await?
-            .into_view(),
-    ))
+    Ok(Json(request_view(&state, id).await?))
 }
 
 /// Export a subject's data for a request
@@ -356,8 +368,8 @@ pub async fn export_subject_data(
 /// Start an export job for a request
 ///
 /// Starts a background export of the request's subject, for an access (Art. 15) or portability
-/// (Art. 20) request. The operator receives the job only, never the subject's data: delivery to
-/// the subject is not built yet. Same permission and the same refusals as
+/// (Art. 20) request. The operator receives the job only, never the subject's data: the export is
+/// delivered to the subject's own account. Same permission and the same refusals as
 /// [`export_subject_data`]; the job's deadline is the request's Art. 12(3) deadline.
 #[utoipa::path(
     post,
@@ -483,6 +495,8 @@ pub async fn fulfil_erasure(
         ));
     }
 
+    state.export_jobs.end_all(subject).await?;
+
     // Resolve before erasing: erasure nulls the request's `user_id`, so resolving afterward
     // would record the outcome against a row whose subject link is already gone.
     tankovault_db::repo::gdpr::resolve(
@@ -504,15 +518,12 @@ pub async fn fulfil_erasure(
     .await;
 
     tankovault_db::repo::privacy::erase_user(&state.pool, subject).await?;
+    state.export_jobs.end_all_after_erasure(subject).await;
     tracing::info!(
         request_id = %id,
         actor = %user.user_id.as_uuid(),
         "account erased to fulfil a data-subject request"
     );
 
-    Ok(Json(
-        tankovault_db::repo::gdpr::get_admin(&state.pool, id)
-            .await?
-            .into_view(),
-    ))
+    Ok(Json(request_view(&state, id).await?))
 }

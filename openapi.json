@@ -116,6 +116,63 @@
         ],
         "type": "object"
       },
+      "AdminExportJob": {
+        "description": "A request's background export as the operator sees it: how far it is and whether the subject\nwas told and has fetched it, never what is in it.",
+        "properties": {
+          "created_at": {
+            "description": "When it was started.",
+            "type": "string"
+          },
+          "delivered_at": {
+            "description": "When the subject was told it is ready, `null` until then.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "Why it failed, `null` unless `status` is `failed`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "description": "When it ended, `null` while it runs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_download_at": {
+            "description": "When the subject first downloaded any of it, `null` until then.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The job.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ExportJobProgress",
+            "description": "How far it has got."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExportJobStatus",
+            "description": "Where it is."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "progress",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "AdminMappingRow": {
         "description": "One row of the admin Sync console's \"Series mappings\" table.",
         "properties": {
@@ -182,6 +239,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "export_job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdminExportJob",
+                "description": "The newest background export started for this request, `null` when there is none."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "needs_export": {
@@ -1320,11 +1388,31 @@
         ],
         "type": "object"
       },
+      "ExportDownloadTicket": {
+        "description": "A single-use credential for one download of one export volume.",
+        "properties": {
+          "expires_in": {
+            "description": "Seconds it can be spent for.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ticket": {
+            "description": "Spend it at `GET /v1/privacy/downloads/{ticket}`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "expires_in"
+        ],
+        "type": "object"
+      },
       "ExportJob": {
         "description": "A background export job.",
         "properties": {
           "as_of": {
-            "description": "The planning cutoff: the job's partitions are bounded at this moment. Rows are read as\nthey stand when their part is written, so a row changed later can differ from this time.",
+            "description": "When the job was requested. Not a data cutoff: key ranges are fixed when the job is\nplanned, and rows are read as they stand when their part is written, so a row added or\nchanged later can be included, and one added after planning can be left out.",
             "type": "string"
           },
           "created_at": {
@@ -1357,6 +1445,13 @@
           "status": {
             "$ref": "#/components/schemas/ExportJobStatus",
             "description": "Where it is."
+          },
+          "volumes": {
+            "description": "The archives to download, in order. Empty until the job has completed.",
+            "items": {
+              "$ref": "#/components/schemas/ExportVolume"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1401,6 +1496,50 @@
           "cancelled"
         ],
         "type": "string"
+      },
+      "ExportVolume": {
+        "description": "One archive of a completed export. Each opens on its own.",
+        "properties": {
+          "bytes": {
+            "description": "Size of the download in bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "downloads_remaining": {
+            "description": "Downloads it still allows.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "When it stops being downloadable.",
+            "type": "string"
+          },
+          "number": {
+            "description": "Position among the export's volumes, from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purged": {
+            "description": "Whether it has been deleted.",
+            "type": "boolean"
+          },
+          "sha256": {
+            "description": "Lowercase hex sha256 of the download.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "bytes",
+          "sha256",
+          "expires_at",
+          "downloads_remaining",
+          "purged"
+        ],
+        "type": "object"
       },
       "ExtendRequest": {
         "properties": {
@@ -10226,7 +10365,7 @@
     },
     "/v1/admin/privacy/requests/{id}/export-job": {
       "post": {
-        "description": "Starts a background export of the request's subject, for an access (Art. 15) or portability\n(Art. 20) request. The operator receives the job only, never the subject's data: delivery to\nthe subject is not built yet. Same permission and the same refusals as\n[`export_subject_data`]; the job's deadline is the request's Art. 12(3) deadline.",
+        "description": "Starts a background export of the request's subject, for an access (Art. 15) or portability\n(Art. 20) request. The operator receives the job only, never the subject's data: the export is\ndelivered to the subject's own account. Same permission and the same refusals as\n[`export_subject_data`]; the job's deadline is the request's Art. 12(3) deadline.",
         "operationId": "start_subject_export_job",
         "parameters": [
           {
@@ -16783,7 +16922,7 @@
         ]
       },
       "post": {
-        "description": "Starts a background export of everything the system holds about the authenticated user. One\nexport job per account runs at a time. This release stops once every part is written and\nverified (`parts_ready`); packaging and download come later.\n\nBehind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.",
+        "description": "Starts a background export of everything the system holds about the authenticated user. One\nexport job per account runs at a time. Once it has completed, a notification says so and its\nvolumes can be downloaded until they expire.\n\nBehind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.",
         "operationId": "start_export_job",
         "responses": {
           "202": {
@@ -16849,6 +16988,66 @@
       }
     },
     "/v1/me/privacy/exports/{id}": {
+      "delete": {
+        "description": "Cancels a job that has not finished. For one that has, deletes its volumes now: they can no\nlonger be downloaded, whatever tickets are outstanding. Repeating it changes nothing.",
+        "operationId": "delete_export_job",
+        "parameters": [
+          {
+            "description": "Export job id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled, or deleted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "a step-up is required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no such export job for this caller"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Cancel an export job, or delete what it produced",
+        "tags": [
+          "me-account"
+        ]
+      },
       "get": {
         "description": "Scoped to the caller: another account's job answers `404`, exactly like an unknown id, so the\nid alone discloses nothing.",
         "operationId": "get_export_job",
@@ -16902,6 +17101,96 @@
           }
         ],
         "summary": "Read one of my export jobs",
+        "tags": [
+          "me-account"
+        ]
+      }
+    },
+    "/v1/me/privacy/exports/{id}/volumes/{n}/ticket": {
+      "post": {
+        "description": "A single-use credential for one download of one volume, spent at `GET\n/v1/privacy/downloads/{ticket}`. A browser download cannot carry the access token, which the\nclient keeps in memory; this stands in for it.\n\nBehind a step-up for the reason [`export_data`] is.",
+        "operationId": "export_download_ticket",
+        "parameters": [
+          {
+            "description": "Export job id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Volume number, from 1",
+            "in": "path",
+            "name": "n",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportDownloadTicket"
+                }
+              }
+            },
+            "description": "The ticket"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "a step-up is required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no such export job or volume for this caller"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "the volume has expired, was deleted, or has no downloads left"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Mint a download ticket",
         "tags": [
           "me-account"
         ]
@@ -19883,6 +20172,64 @@
         "summary": "Set a per-provider sync-exclusion override",
         "tags": [
           "me-watchlist"
+        ]
+      }
+    },
+    "/v1/privacy/downloads/{ticket}": {
+      "get": {
+        "description": "Streams one volume of a personal-data export as a ZIP archive. The single-use ticket in the\npath is the credential, from `POST /v1/me/privacy/exports/{id}/volumes/{n}/ticket`: no bearer\ntoken is read. A ticket that is unknown, spent or expired, or whose volume is gone, answers\n`404`.\n\nThe body is authenticated as it is sent. A connection that closes before `Content-Length` bytes\ndid not deliver the archive.",
+        "operationId": "download_export_volume",
+        "parameters": [
+          {
+            "description": "Single-use download ticket",
+            "in": "path",
+            "name": "ticket",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The archive"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no such ticket, or background export jobs are switched off"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "the archive cannot be read"
+          }
+        },
+        "summary": "Download an export volume",
+        "tags": [
+          "me-account"
         ]
       }
     },

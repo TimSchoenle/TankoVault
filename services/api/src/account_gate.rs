@@ -74,6 +74,8 @@ pub(crate) async fn enforce(State(state): State<AppState>, req: Request, next: N
 /// - `/v1/client`: the desktop updater runs from the moment the app starts, so on a private
 ///   deployment it would otherwise never learn which releases its own server supports, and would
 ///   fall back to having no ceiling at all.
+/// - `/v1/privacy/downloads/{ticket}`: the ticket is an account's credential, and a browser
+///   download cannot carry the bearer token beside it.
 ///
 /// `/v1/me/capabilities` is deliberately **not** here. It is the probe the web app gates its UI
 /// on, and its refusal is how a signed-out client learns this deployment is private at all: a
@@ -85,6 +87,7 @@ fn is_sign_in_surface(path: &str) -> bool {
         || path.starts_with("/v1/legal")
         || path == "/v1/branding"
         || path == "/v1/client"
+        || path == "/v1/privacy/downloads/{ticket}"
 }
 
 /// Whether the request presents an access token this deployment issued.
@@ -118,6 +121,7 @@ mod tests {
             "/v1/legal/{slug}",
             "/v1/branding",
             "/v1/client",
+            "/v1/privacy/downloads/{ticket}",
         ] {
             assert!(
                 is_sign_in_surface(path),

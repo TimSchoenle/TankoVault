@@ -252,6 +252,44 @@ pub(crate) async fn save_text_file(
     Ok(())
 }
 
+/// The name the browser suggests; where it saves is its own business.
+pub(crate) struct DownloadTarget(String);
+
+#[expect(
+    clippy::unused_async,
+    reason = "the surface is async because the desktop side shows a dialog"
+)]
+pub(crate) async fn choose_download(suggested_name: &str) -> Result<DownloadTarget, &'static str> {
+    Ok(DownloadTarget(suggested_name.to_owned()))
+}
+
+/// A native download: an anchor click the browser answers by streaming to disk itself.
+///
+/// Same-origin, so `download` is honoured and the served policy does not need to name anything.
+/// `noreferrer`, because this page's address is no business of the download and the download's is
+/// a credential.
+#[expect(
+    clippy::unused_async,
+    reason = "the surface is async because the desktop side streams the file itself"
+)]
+pub(crate) async fn download_url(url: &str, target: &DownloadTarget) -> Result<(), &'static str> {
+    let failed = || "common.downloadRefused";
+    let anchor = web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or_else(failed)?
+        .create_element("a")
+        .map_err(|_| failed())?
+        .dyn_into::<web_sys::HtmlAnchorElement>()
+        .map_err(|_| failed())?;
+    anchor.set_href(url);
+    anchor.set_download(&target.0);
+    anchor
+        .set_attribute("rel", "noreferrer")
+        .map_err(|_| failed())?;
+    anchor.click();
+    Ok(())
+}
+
 /// An `EventSource` and the named subscriptions taken from it.
 ///
 /// The source is held as well as the subscriptions because closing the connection is the

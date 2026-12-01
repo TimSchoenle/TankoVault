@@ -81,7 +81,9 @@ pub async fn set_user_status(
     tankovault_db::repo::user_admin::set_status(&state.pool, target, body.status, reason).await?;
 
     let revoked = if body.revoke_sessions {
-        tankovault_db::repo::users::revoke_all_sessions(&state.pool, target).await?
+        let revoked = tankovault_db::repo::users::revoke_all_sessions(&state.pool, target).await?;
+        state.export_jobs.void_tickets(target).await;
+        revoked
     } else {
         0
     };
@@ -131,6 +133,7 @@ pub async fn revoke_user_sessions(
     guard_not_super_user(&state, &user, target, "user.sessions.revoke").await?;
     guard_outranks(&state, &user, target, "user.sessions.revoke").await?;
     let revoked = tankovault_db::repo::users::revoke_all_sessions(&state.pool, target).await?;
+    state.export_jobs.void_tickets(target).await;
     audit(
         &state,
         &user,

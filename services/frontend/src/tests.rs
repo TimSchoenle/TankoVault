@@ -36,8 +36,14 @@ async fn spawn_stub_upstream() -> SocketAddr {
         StatusCode::from_u16(code).unwrap().into_response()
     }
 
+    // Answers with the ticket it was asked for, as the archive it buys.
+    async fn download(Path(ticket): Path<String>) -> Response {
+        ([(header::CONTENT_TYPE, "application/zip")], ticket).into_response()
+    }
+
     let app = Router::new()
         .route("/v1/echo", get(echo))
+        .route("/v1/privacy/downloads/{ticket}", get(download))
         .route("/v1/status/{code}", get(status))
         .route("/health", get(async || "ok"));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -831,6 +837,84 @@ async fn v1_requests_are_proxied_with_the_client_ip_forwarded() {
         .to_owned();
     assert!(echoed.contains("127.0.0.1"), "XFF not forwarded: {echoed}");
     assert_eq!(response.text().await.unwrap(), format!("echo:{echoed}"));
+}
+/// Pins a download ticket in this tier's logs: it is in the path the proxy forwards and in the
+/// error of a request that fails. The upstream must get the ticket, whole, and nothing logged may
+/// hold it.
+#[tokio::test]
+async fn a_download_ticket_is_forwarded_and_never_logged() {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // A callsite first reached on another test's thread, which has no subscriber, is cached as
+    // disabled for every thread. A default for all of them keeps the capture below complete; an
+    // error means one is installed already.
+    let _ = tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(std::io::sink)
+            .finish(),
+    );
+    let captured = Captured::default();
+    let sink = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::FULL)
+        .with_writer(move || sink.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let ticket = "ticket-that-must-not-be-logged";
+    let dir = write_bundle();
+    let upstream = spawn_stub_upstream().await;
+    let front = spawn_frontend(dir.to_str().unwrap(), upstream).await;
+    let url = format!("http://{front}/v1/privacy/downloads/{ticket}");
+    let served = conditional_client()
+        .get(&url)
+        .header(header::ACCEPT_ENCODING, "gzip, br")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(served.status(), StatusCode::OK);
+    assert_eq!(
+        served.headers()[header::CONTENT_LENGTH],
+        ticket.len().to_string(),
+        "the length a client checks the download against must survive this hop"
+    );
+    assert_eq!(served.text().await.unwrap(), ticket);
+
+    // Nothing listens there: a bound-then-dropped port.
+    let gone = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let front = spawn_frontend(dir.to_str().unwrap(), gone).await;
+    let url = format!("http://{front}/v1/privacy/downloads/{ticket}");
+    let failed = conditional_client().get(&url).send().await.unwrap();
+    assert_eq!(failed.status(), StatusCode::BAD_GATEWAY);
+
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let ours: String = log
+        .lines()
+        // The test's own client, on this thread too, is not part of the tier.
+        .filter(|line| line.contains("upstream request failed") || line.contains("uri="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(ours.contains("upstream request failed"), "{log}");
+    assert!(ours.contains("/v1/privacy/downloads/[redacted]"), "{log}");
+    assert!(!log.contains(ticket), "{log}");
 }
 
 #[tokio::test]

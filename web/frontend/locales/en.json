@@ -125,6 +125,37 @@
         "submit": "File request",
         "title": "Data protection requests",
         "withdraw": "Withdraw"
+      },
+      "archive": {
+        "title": "Download your data as an archive",
+        "intro": "We collect everything this service holds about you in the background and notify you when it is ready. The archive is encrypted while it waits and is deleted once it expires.",
+        "cta": "Prepare an archive",
+        "started": "Started. You will be notified when it is ready.",
+        "empty": "You have not prepared an archive yet.",
+        "mine": "Your archives",
+        "startedOn": "Started {date}",
+        "progress": "{done} of {total} steps",
+        "cancel": "Cancel",
+        "delete": "Delete now",
+        "volume": "Part {number}",
+        "expires": "Available until {date}",
+        "left": {
+          "one": "{count} download left",
+          "other": "{count} downloads left"
+        },
+        "purged": "Deleted",
+        "checksum": "SHA-256 {sha256}",
+        "download": "Download",
+        "downloadStarted": "Download started.",
+        "expired": "The download could not be completed. Try again for a new link.",
+        "status": {
+          "queued": "Waiting",
+          "running": "In progress",
+          "packaging": "Packaging",
+          "completed": "Ready",
+          "failed": "Failed",
+          "cancelled": "Cancelled"
+        }
       }
     },
     "profile": {
@@ -1033,7 +1064,14 @@
       "intro": "Data protection requests, most urgent first. A request must be answered within one month of being filed.",
       "overdue": "Overdue",
       "reject": "Reject",
-      "subjectErased": "(account erased)"
+      "subjectErased": "(account erased)",
+      "archive": {
+        "start": "Send export to subject",
+        "started": "Started. The export is delivered to the subject's own account.",
+        "line": "Export: {status}",
+        "delivered": "delivered {date}",
+        "downloaded": "first downloaded {date}"
+      }
     },
     "providerState": {
       "active": "active",
@@ -2007,7 +2045,8 @@
     "line": {
       "chapterRange": "{title} — Ch. {first}–{last}",
       "newChapter": "{title} — Ch. {number}",
-      "update": "Update for {title}"
+      "update": "Update for {title}",
+      "exportReady": "Your data archive is ready to download"
     },
     "markAllRead": "Mark all read",
     "new": "New",

@@ -98,6 +98,15 @@ material while it is live, so it is not exported.
 - **Kept:** after you delete your account, with the reference to you removed.
 - **Recipients:** none.
 
+### Restrictions and objections
+
+- **What:** which uses of your data you restricted (Art. 18) or objected to (Art. 21), since when,
+  and when and why a restriction was lifted. _Exported (`processing_restrictions`)._
+- **Why:** so every part of this instance can honour them.
+- **Legal basis:** legal obligation, Art. 6(1)(c), with Art. 18, Art. 21 and Art. 5(2).
+- **Kept:** until you delete your account; a lifted one is kept as the record that it was honoured.
+- **Recipients:** none.
+
 ## Recommendations, and the profile behind them
 
 This instance builds a **taste profile** from your library in order to recommend series: which

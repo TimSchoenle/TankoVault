@@ -160,6 +160,27 @@ pub async fn mark_email_verified<'e, E: PgExecutor<'e>>(exec: E, user_id: UserId
     Ok(())
 }
 
+/// Voids a user's outstanding confirmation links, for a change of address.
+///
+/// A link names the account, not the address it was sent to: one issued for the old address would
+/// confirm a new one nobody has proved they can read.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only.
+pub async fn void_email_verifications<'e, E: PgExecutor<'e>>(
+    exec: E,
+    user_id: UserId,
+) -> DbResult<()> {
+    sqlx::query!(
+        "UPDATE email_verification_tokens SET expires_at = LEAST(expires_at, now()) \
+         WHERE user_id = $1 AND used_at IS NULL",
+        user_id.as_uuid(),
+    )
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
 /// Returns whether a user's email address has been confirmed.
 ///
 /// The one-column read for sign-in paths, such as passkeys, that already know who is signing in.
@@ -177,10 +198,38 @@ pub async fn is_email_verified<'e, E: PgExecutor<'e>>(exec: E, user_id: UserId) 
     Ok(verified.unwrap_or(false))
 }
 
+/// Returns whether [`release_unconfirmed_username`] would refuse to release `username`.
+///
+/// Must stay the exact complement of that statement: registration answers 409 from this one, and
+/// a gap between the two tells a prober whether an email is registered. A free name is `false`.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only.
+pub async fn is_username_protected<'e, E: PgExecutor<'e>>(
+    exec: E,
+    username: &str,
+) -> DbResult<bool> {
+    let protected = sqlx::query_scalar!(
+        "SELECT (u.email_verified_at IS NOT NULL OR u.email_previously_verified_at IS NOT NULL \
+                 OR u.last_login_at IS NOT NULL \
+                 OR EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = u.id) \
+                 OR EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id)) \
+                AS \"protected!\" \
+         FROM users u WHERE u.username = $1",
+        CiText(username) as _,
+    )
+    .fetch_optional(exec)
+    .await?;
+    Ok(protected.unwrap_or(false))
+}
+
 /// Deletes the account holding `username` if it is unconfirmed and holds no permission.
 ///
 /// Returns its id: a changed address is unconfirmed too, so it can be an established account whose
 /// data outside this schema the caller still has to erase.
+///
+/// Anyone who ever signed in counts as confirmed: with email confirmation switched off an
+/// unconfirmed account is usable, and switching it on again must not put its data at stake.
 ///
 /// Registration calls this so an unconfirmed sign-up does not reserve its username: if it did,
 /// registering a name with a target email and then again with a throwaway one would answer
@@ -196,6 +245,8 @@ pub async fn release_unconfirmed_username<'e, E: PgExecutor<'e>>(
 ) -> DbResult<Option<UserId>> {
     let deleted = sqlx::query_scalar!(
         "DELETE FROM users u WHERE u.username = $1 AND u.email_verified_at IS NULL \
+         AND u.email_previously_verified_at IS NULL AND u.last_login_at IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = u.id) \
          AND NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id) \
          RETURNING u.id",
         CiText(username) as _,

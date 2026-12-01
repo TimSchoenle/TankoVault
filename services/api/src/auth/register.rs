@@ -106,7 +106,7 @@ pub async fn register(
     if verifying {
         // The username is checked before the email: otherwise a known username paired with a
         // registered email answers 200 and with an unused one 409, which probes emails.
-        if username_protected(&state, username).await? {
+        if tankovault_db::repo::users::is_username_protected(&state.pool, username).await? {
             return Err(ApiError::Conflict("username already taken".to_owned()));
         }
         if notify_existing_owner(&state, email).await? {
@@ -180,27 +180,6 @@ async fn notify_existing_owner(state: &AppState, email: &str) -> ApiResult<bool>
         mailer::registration_attempted(state.branding.name(), &owner.email, &owner.username),
     );
     Ok(true)
-}
-
-/// Whether `username` belongs to an account registration must not release: one whose email is
-/// confirmed, or one holding any permission.
-///
-/// Mirrors the guard in `release_unconfirmed_username`. A holder this refuses to release but did
-/// not refuse up front would answer 200 for a registered email and 409 for an unused one.
-/// `validate_username` rejects `@`, so [`find_credentials`] matches the username column only.
-///
-/// [`find_credentials`]: tankovault_db::repo::users::find_credentials
-async fn username_protected(state: &AppState, username: &str) -> ApiResult<bool> {
-    let Some(holder) = tankovault_db::repo::users::find_credentials(&state.pool, username).await?
-    else {
-        return Ok(false);
-    };
-    if holder.email_verified {
-        return Ok(true);
-    }
-    let grants =
-        tankovault_db::repo::permissions::list_for_user(&state.pool, holder.user.id).await?;
-    Ok(!grants.is_empty())
 }
 
 /// Validates every field a registration writes, in the order the user filled them in.

@@ -168,6 +168,7 @@ pub async fn reset_password(
     // One transaction: a failure after the token is spent must not leave the password changed
     // with the old sessions or step-up grants still live, and no link left to retry with.
     let mut tx = tankovault_db::begin(&state.pool).await?;
+    tankovault_db::repo::users::lock_sessions(&mut *tx, record.user_id).await?;
     // Atomic `used_at` flip closes the race between concurrent resets; the loser sees 0 rows.
     let consumed = tankovault_db::repo::users::consume_password_reset(&mut *tx, record.id).await?;
     if consumed == 0 {

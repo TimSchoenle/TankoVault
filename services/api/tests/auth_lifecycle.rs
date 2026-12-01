@@ -410,6 +410,134 @@ async fn a_privileged_unconfirmed_account_keeps_its_name_whatever_the_email() {
     assert_eq!(holder.user.id, warden.user.id);
 }
 
+/// Changing the address of a confirmed account must not put its name up for grabs.
+///
+/// # The bug this pins
+///
+/// A change clears `email_verified_at`, and registration took that for a sign-up nobody confirmed:
+/// anyone registering the username deleted the account and everything it owned. The refusal must
+/// also not depend on whether the submitted email is registered.
+#[tokio::test]
+async fn an_account_between_addresses_keeps_its_name_and_its_data() {
+    let (app, _mailer) = app_with_mail().await;
+    register_confirmed(&app, "mover").await;
+    register(&app, "victim").await;
+    let mover = tankovault_db::repo::users::find_credentials(&app.db.pool, "mover")
+        .await
+        .expect("query")
+        .expect("just registered")
+        .user
+        .id;
+    // Twice: the second change starts from an unconfirmed address and must not forget the first.
+    for email in ["moved@example.test", "moved-again@example.test"] {
+        tankovault_db::repo::users::update_profile(&app.db.pool, mover, None, Some(email))
+            .await
+            .expect("change the address");
+    }
+
+    for email in ["victim@example.test", "nobody@example.test"] {
+        let resp = app
+            .request(post(
+                "/v1/auth/register",
+                None,
+                Some(json!({
+                    "email": email,
+                    "username": "mover",
+                    "password": "correct horse battery",
+                })),
+            ))
+            .await;
+        assert_eq!(resp.status(), StatusCode::CONFLICT, "{email}");
+    }
+    assert!(
+        !tankovault_db::repo::users::release_unconfirmed_username(&app.db.pool, "mover")
+            .await
+            .expect("release"),
+        "the statement that deletes must refuse too, not only the check before it"
+    );
+    tankovault_db::repo::users::get(&app.db.pool, mover)
+        .await
+        .expect("the account must survive");
+}
+
+/// Pins a confirmation link for the old address confirming the new one, which nobody has proved
+/// they can read.
+#[tokio::test]
+async fn a_change_of_address_voids_the_links_sent_before_it() {
+    let (app, _mailer) = app_with_mail().await;
+    let user = app
+        .seed_user("linked", &[], tankovault_domain::AccountStatus::Active)
+        .await;
+    let token = "an-old-link";
+    tankovault_db::repo::users::insert_email_verification(
+        &app.db.pool,
+        user,
+        &tankovault_auth::hash_refresh_token(&token.to_owned().into()),
+        time::OffsetDateTime::now_utc() + time::Duration::hours(1),
+    )
+    .await
+    .expect("link");
+    let step_up = app.enrolled_and_elevated(user).await;
+    let (status, body) = app
+        .call_elevated(
+            "PATCH",
+            "/v1/me/profile",
+            Some(&app.bearer(user)),
+            Some(&step_up),
+            Some(json!({ "email": "unproven@example.test" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let resp = app
+        .request(post(
+            "/v1/auth/verify-email",
+            None,
+            Some(json!({ "token": token })),
+        ))
+        .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+/// Pins sessions surviving an address change because the confirmation mail could not be prepared:
+/// they were revoked after that step, so whoever held a stolen one kept it.
+#[tokio::test]
+async fn an_address_change_ends_the_sessions_even_when_the_confirmation_fails() {
+    let (app, _mailer) = app_with_mail().await;
+    let user = app
+        .seed_user("stuck", &[], tankovault_domain::AccountStatus::Active)
+        .await;
+    tankovault_db::repo::users::insert_refresh(
+        &app.db.pool,
+        user,
+        uuid::Uuid::now_v7(),
+        "stuck-hash",
+        time::OffsetDateTime::now_utc() + time::Duration::days(1),
+    )
+    .await
+    .expect("session");
+    let step_up = app.enrolled_and_elevated(user).await;
+    app.db
+        .execute(
+            "ALTER TABLE email_verification_tokens              ADD CONSTRAINT refuse CHECK (false) NOT VALID",
+        )
+        .await;
+
+    let (status, _) = app
+        .call_elevated(
+            "PATCH",
+            "/v1/me/profile",
+            Some(&app.bearer(user)),
+            Some(&step_up),
+            Some(json!({ "email": "elsewhere@example.test" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let live = tankovault_db::repo::users::list_sessions(&app.db.pool, user)
+        .await
+        .expect("sessions");
+    assert!(live.is_empty(), "the change is committed, so they must end");
+}
+
 #[tokio::test]
 async fn an_unconfirmed_account_cannot_log_in_and_is_told_why() {
     let (app, _mailer) = app_with_mail().await;

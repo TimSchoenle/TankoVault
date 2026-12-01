@@ -303,3 +303,143 @@ async fn refresh_without_a_cookie_is_unauthorized() {
     let resp = app.request(post("/v1/auth/refresh", None, None)).await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
+
+/// A session must not outlive its end because a refresh was rotating it at that moment.
+///
+/// # The bug this pins
+///
+/// The revocation's snapshot predates the rotation's commit: it waits for the old token's row and
+/// then misses the successor inserted beside it, which stays usable after the sign-out.
+#[tokio::test]
+async fn ending_a_session_waits_for_a_rotation_in_flight() {
+    use tankovault_db::repo::users;
+    use tankovault_domain::{AccountStatus, Permission};
+
+    let app = std::sync::Arc::new(
+        TestApp::spawn_with(tankovault_api_test_support::TestConfig::new().without_rate_limiting())
+            .await,
+    );
+    let operator = app
+        .seed_user(
+            "the-operator",
+            &[Permission::UsersSessions, Permission::UsersRead],
+            AccountStatus::Active,
+        )
+        .await;
+
+    for end in ["logout", "session", "password", "profile", "operator"] {
+        let user = app.seed_user(end, &[], AccountStatus::Active).await;
+        let family = uuid::Uuid::now_v7();
+        let expires = time::OffsetDateTime::now_utc() + time::Duration::days(1);
+        let token = format!("{end}-token");
+        let hash = tankovault_auth::hash_refresh_token(&token.clone().into());
+        users::insert_refresh(&app.db.pool, user, family, &hash, expires)
+            .await
+            .expect("session");
+        let record = users::find_refresh(&app.db.pool, &hash)
+            .await
+            .expect("query")
+            .expect("stored");
+
+        // What `refresh` does, stopped just before its commit.
+        let mut rotation = app.db.pool.begin().await.expect("begin");
+        users::lock_sessions(&mut *rotation, user)
+            .await
+            .expect("lock");
+        assert!(
+            users::revoke_token(&mut *rotation, record.id)
+                .await
+                .expect("rotate")
+        );
+        let successor = format!("{end}-successor");
+        users::insert_refresh(&mut *rotation, user, family, &successor, expires)
+            .await
+            .expect("successor");
+
+        let caller = if end == "operator" { operator } else { user };
+        let step_up = app.enrolled_and_elevated(caller).await;
+        let bearer = app.bearer(caller);
+        let request = {
+            let app = std::sync::Arc::clone(&app);
+            tokio::spawn(async move {
+                let (method, path, body) = match end {
+                    "logout" => {
+                        let resp = app
+                            .request(post("/v1/auth/logout", Some(&token), None))
+                            .await;
+                        return resp.status();
+                    }
+                    "session" => ("DELETE", format!("/v1/me/sessions/{}", record.id), None),
+                    "password" => (
+                        "POST",
+                        "/v1/me/password".to_owned(),
+                        Some(json!({ "new_password": "another correct horse" })),
+                    ),
+                    "profile" => (
+                        "PATCH",
+                        "/v1/me/profile".to_owned(),
+                        Some(json!({ "email": "moved@example.test" })),
+                    ),
+                    _ => (
+                        "POST",
+                        format!("/v1/admin/users/{}/revoke-sessions", user.as_uuid()),
+                        None,
+                    ),
+                };
+                app.call_elevated(method, &path, Some(&bearer), Some(&step_up), body)
+                    .await
+                    .0
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        assert!(!request.is_finished(), "{end} must wait for the rotation");
+        rotation.commit().await.expect("commit");
+        let status = request.await.expect("join");
+        assert!(status.is_success(), "{end}: {status}");
+        let live = users::list_sessions(&app.db.pool, user)
+            .await
+            .expect("sessions");
+        assert!(live.is_empty(), "{end} left the rotated session usable");
+    }
+}
+
+/// The other half of [`ending_a_session_waits_for_a_rotation_in_flight`]: it holds only while a
+/// refresh takes the same lock.
+#[tokio::test]
+async fn a_rotation_waits_for_a_session_being_ended() {
+    use tankovault_db::repo::users;
+
+    let app = std::sync::Arc::new(TestApp::spawn().await);
+    let user = app
+        .seed_user("aster", &[], tankovault_domain::AccountStatus::Active)
+        .await;
+    let hash = tankovault_auth::hash_refresh_token(&"a-token".to_owned().into());
+    let expires = time::OffsetDateTime::now_utc() + time::Duration::days(1);
+    users::insert_refresh(&app.db.pool, user, uuid::Uuid::now_v7(), &hash, expires)
+        .await
+        .expect("session");
+
+    let mut ending = app.db.pool.begin().await.expect("begin");
+    users::lock_sessions(&mut *ending, user)
+        .await
+        .expect("lock");
+    let refresh = {
+        let app = std::sync::Arc::clone(&app);
+        tokio::spawn(async move {
+            app.request(post("/v1/auth/refresh", Some("a-token"), None))
+                .await
+                .status()
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert!(!refresh.is_finished(), "the refresh must wait");
+    users::revoke_all_for_user(&mut *ending, user)
+        .await
+        .expect("revoke");
+    ending.commit().await.expect("commit");
+    assert_eq!(
+        refresh.await.expect("join"),
+        StatusCode::UNAUTHORIZED,
+        "an ended session must not rotate"
+    );
+}

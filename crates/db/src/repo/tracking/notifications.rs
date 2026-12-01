@@ -398,7 +398,7 @@ pub async fn watchers_for_series<'e, E: PgExecutor<'e>>(
          FROM watchlist_entries w \
          JOIN users u ON u.id = w.user_id \
          LEFT JOIN read_progress rp ON rp.user_id = w.user_id AND rp.series_id = w.series_id \
-         WHERE w.series_id = $1 AND w.notify",
+         WHERE w.series_id = $1 AND w.notify AND u.status <> 'erasing'",
         series_id.as_uuid(),
     )
     .fetch_all(exec)

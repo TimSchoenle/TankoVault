@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM auth_throttle WHERE user_id = $1 AND kind IN (SELECT kind FROM auth_throttle WHERE user_id = $1 ORDER BY kind LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cf3f8b28c2ab1ef1b37b62355c6320762297f0f2f0800a7dee7486b31815aad0"
+}

@@ -107,6 +107,7 @@ pub(crate) fn page_name(route: &Route, i18n: Translator) -> String {
         // `PageTitle`: the slug is operator configuration, so the route cannot spell it.
         Route::Legal { .. } => i18n.t("title.legal"),
         Route::Licenses {} => i18n.t("licenses.title"),
+        Route::ErasureInProgress {} => i18n.t("erasure.title"),
         Route::NotFound { .. } => i18n.t("notFound.title"),
     }
 }

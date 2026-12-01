@@ -5,6 +5,7 @@
 //! through [`crate::admin::privacy`] instead.
 
 use crate::audit::{audit, audit_erased_actor, audit_failure};
+use crate::erasure_jobs::{self, Erasure};
 use crate::error::{ApiError, ApiResult};
 use crate::openapi::ME_ACCOUNT_TAG;
 use crate::state::{AppState, AuthUser};
@@ -16,7 +17,11 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use tankovault_contracts::me::{ExportJobView, PrivacyRequestKind, PrivacyRequestView};
+use tankovault_contracts::me::{
+    ErasureJobView, ExportJobView, PrivacyRequestKind, PrivacyRequestView,
+};
+use tankovault_db::repo::privacy::erasure::Origin;
+use tankovault_domain::Feature;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -95,6 +100,10 @@ pub struct DeleteAccount {
 /// Any of the user's own open data-subject requests are resolved as completed *before* the
 /// cascade, so the compliance record shows the erasure was carried out instead of leaving a
 /// request that appears abandoned.
+///
+/// With `privacy.async_erasure` on, the account is frozen at once and erased by a background job:
+/// the answer is `202` with that job, every session of the account, the caller's own included,
+/// is already revoked, and the requests are resolved when the job finalises.
 #[utoipa::path(
     delete,
     path = "/v1/me",
@@ -102,11 +111,13 @@ pub struct DeleteAccount {
     security(("bearer_auth" = [])),
     request_body = DeleteAccount,
     responses(
-        (status = 204, description = "Account and all owned data erased"),
+        (status = 202, description = "Account frozen and its erasure queued (`privacy.async_erasure` on); this session has ended", body = ErasureJobView),
+        (status = 204, description = "Account and all owned data erased (`privacy.async_erasure` off)"),
         (status = 400, description = "Confirmation did not match"),
         (status = 401, description = "Unauthenticated"),
         (status = 403, description = "a step-up is required"),
         (status = 404, description = "self-service deletion is switched off; file an erasure request instead"),
+        (status = 409, description = "the account is already frozen with no erasure running"),
     )
 )]
 pub async fn delete_account(
@@ -116,7 +127,7 @@ pub async fn delete_account(
     // single irreversible action on the account reachable by anyone holding a token.
     Elevated(user): Elevated,
     Json(req): Json<DeleteAccount>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Response> {
     let account = tankovault_db::repo::users::get(&state.pool, user.user_id).await?;
 
     if req.confirm_username.trim() != account.username {
@@ -141,6 +152,19 @@ pub async fn delete_account(
     let target = user.user_id.as_uuid().to_string();
     let detail = serde_json::json!({ "username": account.username, "route": "self_service" });
     audit(&state, &user, "account.delete.attempt", &target, &detail).await;
+    if state.features.is_enabled(Feature::PrivacyAsyncErasure) {
+        let erasure = Erasure {
+            subject: user.user_id,
+            refuse_self: false,
+            request: None,
+            deadline: None,
+            origin: Origin::SelfService,
+            reauthorize: true,
+        };
+        let job = erasure_jobs::freeze(&state, &user, erasure).await?;
+        tracing::info!(user_id = %user.user_id.as_uuid(), job = %job.id, "account frozen for erasure on user request");
+        return Ok((StatusCode::ACCEPTED, Json(job)).into_response());
+    }
     if let Err(error) = erase_own_account(&state, &user).await {
         let detail = serde_json::json!({ "reason": "erasure_failed" });
         audit_failure(&state, &user, "account.delete", &target, &detail).await;
@@ -150,7 +174,7 @@ pub async fn delete_account(
     audit_erased_actor(&state, "account.delete", &target, &detail).await;
     tracing::info!(user_id = %user.user_id.as_uuid(), "account erased on user request");
 
-    Ok(StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// One transaction, so a failed erasure leaves the requests open. The account is locked first, as

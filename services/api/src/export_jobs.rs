@@ -33,8 +33,8 @@ const LIST_LIMIT: u32 = 50;
 /// The export job store, and the settings jobs are created and downloaded with.
 #[derive(Clone)]
 pub struct ExportJobs {
-    store: Arc<PgJobStore>,
-    max_attempts: u32,
+    pub(crate) store: Arc<PgJobStore>,
+    pub(crate) max_attempts: u32,
     ticket_ttl: Duration,
     blob_root: Arc<Path>,
     keys: Arc<AesKeyRing>,
@@ -393,11 +393,11 @@ fn subject_id(subject: &SubjectRef) -> Option<Uuid> {
     Uuid::parse_str(subject.as_str()).ok()
 }
 
-fn subject_ref(user: UserId) -> Result<SubjectRef, ApiError> {
+pub(crate) fn subject_ref(user: UserId) -> Result<SubjectRef, ApiError> {
     SubjectRef::new(user.as_uuid().to_string()).map_err(|e| internal(&e))
 }
 
-fn internal(err: &dyn std::fmt::Display) -> ApiError {
+pub(crate) fn internal(err: &dyn std::fmt::Display) -> ApiError {
     tracing::error!(error = %err, "export job store failed");
     ApiError::Internal
 }

@@ -674,6 +674,7 @@ impl IntoView for repo::gdpr::AdminRequestRow {
             overdue: self.overdue,
             // Filled in by the handler: the job queue is not part of this row.
             export_job: None,
+            erasure_job: None,
         }
     }
 }

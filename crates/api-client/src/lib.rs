@@ -50,12 +50,15 @@ pub mod types {
         Active,
         #[serde(rename = "suspended")]
         Suspended,
+        #[serde(rename = "erasing")]
+        Erasing,
     }
     impl ::std::fmt::Display for AccountStatus {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
             match *self {
                 Self::Active => f.write_str("active"),
                 Self::Suspended => f.write_str("suspended"),
+                Self::Erasing => f.write_str("erasing"),
             }
         }
     }
@@ -65,6 +68,7 @@ pub mod types {
             match value {
                 "active" => Ok(Self::Active),
                 "suspended" => Ok(Self::Suspended),
+                "erasing" => Ok(Self::Erasing),
                 _ => Err("invalid value".into()),
             }
         }
@@ -182,6 +186,130 @@ pub mod types {
             Default::default()
         }
     }
+    #[doc = "An erasure job as the console follows it."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct AdminErasureJob {
+        #[doc = "When it was started."]
+        pub created_at: ::std::string::String,
+        #[doc = "The request's deadline, if one."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub due_at: ::std::option::Option<::std::string::String>,
+        #[doc = "Why it failed, `null` unless `status` is `failed`."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub error: ::std::option::Option<::std::string::String>,
+        #[doc = "When it ended, `null` while it runs."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub finished_at: ::std::option::Option<::std::string::String>,
+        #[doc = "The job."]
+        pub id: ::uuid::Uuid,
+        #[doc = "Whether the deadline has passed with the job not completed."]
+        pub overdue: bool,
+        pub progress: ExportJobProgress,
+        #[doc = "The request it fulfils, if one."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub request_id: ::std::option::Option<::std::string::String>,
+        pub status: ErasureJobStatus,
+        #[doc = "Its steps in order, each section's erasure among them. Empty in a listing."]
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub steps: ::std::vec::Vec<AdminErasureStep>,
+        #[doc = "The account being erased, `null` once it is gone."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub subject_id: ::std::option::Option<::std::string::String>,
+    }
+    impl AdminErasureJob {
+        pub fn builder() -> builder::AdminErasureJob {
+            Default::default()
+        }
+    }
+    #[doc = "One step of an erasure: planning, a section's erasure, the verification or the finalise."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct AdminErasureStep {
+        #[doc = "Attempts made so far."]
+        pub attempts: i32,
+        #[doc = "Its last failure, if any."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub error: ::std::option::Option<::std::string::String>,
+        #[doc = "Its erase level: a level starts once every step of the levels below is done."]
+        pub level: i32,
+        #[doc = "`plan`, `erase`, `verify` or `finalize`."]
+        pub phase: ::std::string::String,
+        #[doc = "The section an `erase` step works on."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub section: ::std::option::Option<::std::string::String>,
+        pub status: AdminErasureStepStatus,
+    }
+    impl AdminErasureStep {
+        pub fn builder() -> builder::AdminErasureStep {
+            Default::default()
+        }
+    }
+    #[doc = "Where one step of an erasure is."]
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum AdminErasureStepStatus {
+        #[serde(rename = "held")]
+        Held,
+        #[serde(rename = "queued")]
+        Queued,
+        #[serde(rename = "running")]
+        Running,
+        #[serde(rename = "done")]
+        Done,
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "cancelled")]
+        Cancelled,
+    }
+    impl ::std::fmt::Display for AdminErasureStepStatus {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Held => f.write_str("held"),
+                Self::Queued => f.write_str("queued"),
+                Self::Running => f.write_str("running"),
+                Self::Done => f.write_str("done"),
+                Self::Failed => f.write_str("failed"),
+                Self::Cancelled => f.write_str("cancelled"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for AdminErasureStepStatus {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "held" => Ok(Self::Held),
+                "queued" => Ok(Self::Queued),
+                "running" => Ok(Self::Running),
+                "done" => Ok(Self::Done),
+                "failed" => Ok(Self::Failed),
+                "cancelled" => Ok(Self::Cancelled),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for AdminErasureStepStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for AdminErasureStepStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
     #[doc = "A request's background export as the operator sees it: how far it is and whether the subject\nwas told and has fetched it, never what is in it."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct AdminExportJob {
@@ -250,6 +378,8 @@ pub mod types {
         #[doc = "The subject's address, `null` once they have been erased."]
         #[serde(skip_serializing_if = "::std::option::Option::is_none")]
         pub email: ::std::option::Option<::std::string::String>,
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub erasure_job: ::std::option::Option<AdminErasureJob>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none")]
         pub export_job: ::std::option::Option<AdminExportJob>,
         #[doc = "Whether fulfilling this request means disclosing the subject's data export, which is\nwhether the queue offers the \"release export\" action on this row.\n\nDerived on the server from `RequestKind::needs_export`, so the set of kinds that\ndisclose an export lives in one place and the button the operator sees matches what the\nserver accepts."]
@@ -1173,6 +1303,82 @@ pub mod types {
             Default::default()
         }
     }
+    #[doc = "An account erasure, as an erasure path answers it: the account is frozen and the job queued."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct ErasureJob {
+        #[doc = "When it was started, which is when the account was frozen."]
+        pub created_at: ::std::string::String,
+        #[doc = "The job."]
+        pub id: ::uuid::Uuid,
+        pub progress: ExportJobProgress,
+        #[doc = "Whether every session of the account was revoked by the freeze. Always `true`: after\n`DELETE /v1/me` the caller's own session has ended, and nothing authenticated answers it."]
+        pub sessions_revoked: bool,
+        pub status: ErasureJobStatus,
+    }
+    impl ErasureJob {
+        pub fn builder() -> builder::ErasureJob {
+            Default::default()
+        }
+    }
+    #[doc = "Where an account erasure job is."]
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum ErasureJobStatus {
+        #[serde(rename = "queued")]
+        Queued,
+        #[serde(rename = "running")]
+        Running,
+        #[serde(rename = "completed")]
+        Completed,
+        #[serde(rename = "failed")]
+        Failed,
+    }
+    impl ::std::fmt::Display for ErasureJobStatus {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Queued => f.write_str("queued"),
+                Self::Running => f.write_str("running"),
+                Self::Completed => f.write_str("completed"),
+                Self::Failed => f.write_str("failed"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for ErasureJobStatus {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "queued" => Ok(Self::Queued),
+                "running" => Ok(Self::Running),
+                "completed" => Ok(Self::Completed),
+                "failed" => Ok(Self::Failed),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for ErasureJobStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for ErasureJobStatus {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
     #[doc = "A single-use credential for one download of one export volume."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct ExportDownloadTicket {
@@ -1439,6 +1645,8 @@ pub mod types {
         PrivacyRequests,
         #[serde(rename = "privacy.async_export")]
         PrivacyAsyncExport,
+        #[serde(rename = "privacy.async_erasure")]
+        PrivacyAsyncErasure,
         #[serde(rename = "tracking.watchlist")]
         TrackingWatchlist,
         #[serde(rename = "tracking.progress")]
@@ -1518,6 +1726,7 @@ pub mod types {
                 Self::PrivacySelfErasure => f.write_str("privacy.self_erasure"),
                 Self::PrivacyRequests => f.write_str("privacy.requests"),
                 Self::PrivacyAsyncExport => f.write_str("privacy.async_export"),
+                Self::PrivacyAsyncErasure => f.write_str("privacy.async_erasure"),
                 Self::TrackingWatchlist => f.write_str("tracking.watchlist"),
                 Self::TrackingProgress => f.write_str("tracking.progress"),
                 Self::TrackingFeed => f.write_str("tracking.feed"),
@@ -1571,6 +1780,7 @@ pub mod types {
                 "privacy.self_erasure" => Ok(Self::PrivacySelfErasure),
                 "privacy.requests" => Ok(Self::PrivacyRequests),
                 "privacy.async_export" => Ok(Self::PrivacyAsyncExport),
+                "privacy.async_erasure" => Ok(Self::PrivacyAsyncErasure),
                 "tracking.watchlist" => Ok(Self::TrackingWatchlist),
                 "tracking.progress" => Ok(Self::TrackingProgress),
                 "tracking.feed" => Ok(Self::TrackingFeed),
@@ -3590,6 +3800,8 @@ pub mod types {
         EmailNotVerified,
         #[serde(rename = "account_suspended")]
         AccountSuspended,
+        #[serde(rename = "account_erasing")]
+        AccountErasing,
         #[serde(rename = "step_up_required")]
         StepUpRequired,
         #[serde(rename = "mfa_enrolment_required")]
@@ -3619,6 +3831,7 @@ pub mod types {
                 Self::Forbidden => f.write_str("forbidden"),
                 Self::EmailNotVerified => f.write_str("email_not_verified"),
                 Self::AccountSuspended => f.write_str("account_suspended"),
+                Self::AccountErasing => f.write_str("account_erasing"),
                 Self::StepUpRequired => f.write_str("step_up_required"),
                 Self::MfaEnrolmentRequired => f.write_str("mfa_enrolment_required"),
                 Self::FeatureDisabled => f.write_str("feature_disabled"),
@@ -3642,6 +3855,7 @@ pub mod types {
                 "forbidden" => Ok(Self::Forbidden),
                 "email_not_verified" => Ok(Self::EmailNotVerified),
                 "account_suspended" => Ok(Self::AccountSuspended),
+                "account_erasing" => Ok(Self::AccountErasing),
                 "step_up_required" => Ok(Self::StepUpRequired),
                 "mfa_enrolment_required" => Ok(Self::MfaEnrolmentRequired),
                 "feature_disabled" => Ok(Self::FeatureDisabled),
@@ -6630,6 +6844,8 @@ pub mod types {
     #[doc = "One account's administrative detail, together with its grants."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct UserDetailResponse {
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub erasure_job: ::std::option::Option<AdminErasureJob>,
         #[doc = "The account's permission grants, with provenance."]
         pub permissions: ::std::vec::Vec<GrantRow>,
         pub user: UserDetail,
@@ -7443,6 +7659,320 @@ pub mod types {
             }
         }
         #[derive(Clone, Debug)]
+        pub struct AdminErasureJob {
+            created_at: ::std::result::Result<::std::string::String, ::std::string::String>,
+            due_at: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            error: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            finished_at: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            id: ::std::result::Result<::uuid::Uuid, ::std::string::String>,
+            overdue: ::std::result::Result<bool, ::std::string::String>,
+            progress: ::std::result::Result<super::ExportJobProgress, ::std::string::String>,
+            request_id: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            status: ::std::result::Result<super::ErasureJobStatus, ::std::string::String>,
+            steps: ::std::result::Result<
+                ::std::vec::Vec<super::AdminErasureStep>,
+                ::std::string::String,
+            >,
+            subject_id: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+        }
+        impl ::std::default::Default for AdminErasureJob {
+            fn default() -> Self {
+                Self {
+                    created_at: Err("no value supplied for created_at".to_string()),
+                    due_at: Ok(Default::default()),
+                    error: Ok(Default::default()),
+                    finished_at: Ok(Default::default()),
+                    id: Err("no value supplied for id".to_string()),
+                    overdue: Err("no value supplied for overdue".to_string()),
+                    progress: Err("no value supplied for progress".to_string()),
+                    request_id: Ok(Default::default()),
+                    status: Err("no value supplied for status".to_string()),
+                    steps: Ok(Default::default()),
+                    subject_id: Ok(Default::default()),
+                }
+            }
+        }
+        impl AdminErasureJob {
+            pub fn created_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.created_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for created_at: {e}"));
+                self
+            }
+            pub fn due_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.due_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for due_at: {e}"));
+                self
+            }
+            pub fn error<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.error = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for error: {e}"));
+                self
+            }
+            pub fn finished_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.finished_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for finished_at: {e}"));
+                self
+            }
+            pub fn id<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::uuid::Uuid>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.id = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for id: {e}"));
+                self
+            }
+            pub fn overdue<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<bool>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.overdue = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for overdue: {e}"));
+                self
+            }
+            pub fn progress<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::ExportJobProgress>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.progress = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for progress: {e}"));
+                self
+            }
+            pub fn request_id<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.request_id = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for request_id: {e}"));
+                self
+            }
+            pub fn status<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::ErasureJobStatus>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.status = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for status: {e}"));
+                self
+            }
+            pub fn steps<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::vec::Vec<super::AdminErasureStep>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.steps = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for steps: {e}"));
+                self
+            }
+            pub fn subject_id<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.subject_id = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for subject_id: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<AdminErasureJob> for super::AdminErasureJob {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: AdminErasureJob,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    created_at: value.created_at?,
+                    due_at: value.due_at?,
+                    error: value.error?,
+                    finished_at: value.finished_at?,
+                    id: value.id?,
+                    overdue: value.overdue?,
+                    progress: value.progress?,
+                    request_id: value.request_id?,
+                    status: value.status?,
+                    steps: value.steps?,
+                    subject_id: value.subject_id?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::AdminErasureJob> for AdminErasureJob {
+            fn from(value: super::AdminErasureJob) -> Self {
+                Self {
+                    created_at: Ok(value.created_at),
+                    due_at: Ok(value.due_at),
+                    error: Ok(value.error),
+                    finished_at: Ok(value.finished_at),
+                    id: Ok(value.id),
+                    overdue: Ok(value.overdue),
+                    progress: Ok(value.progress),
+                    request_id: Ok(value.request_id),
+                    status: Ok(value.status),
+                    steps: Ok(value.steps),
+                    subject_id: Ok(value.subject_id),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
+        pub struct AdminErasureStep {
+            attempts: ::std::result::Result<i32, ::std::string::String>,
+            error: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            level: ::std::result::Result<i32, ::std::string::String>,
+            phase: ::std::result::Result<::std::string::String, ::std::string::String>,
+            section: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            status: ::std::result::Result<super::AdminErasureStepStatus, ::std::string::String>,
+        }
+        impl ::std::default::Default for AdminErasureStep {
+            fn default() -> Self {
+                Self {
+                    attempts: Err("no value supplied for attempts".to_string()),
+                    error: Ok(Default::default()),
+                    level: Err("no value supplied for level".to_string()),
+                    phase: Err("no value supplied for phase".to_string()),
+                    section: Ok(Default::default()),
+                    status: Err("no value supplied for status".to_string()),
+                }
+            }
+        }
+        impl AdminErasureStep {
+            pub fn attempts<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<i32>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.attempts = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for attempts: {e}"));
+                self
+            }
+            pub fn error<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.error = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for error: {e}"));
+                self
+            }
+            pub fn level<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<i32>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.level = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for level: {e}"));
+                self
+            }
+            pub fn phase<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.phase = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for phase: {e}"));
+                self
+            }
+            pub fn section<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.section = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for section: {e}"));
+                self
+            }
+            pub fn status<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::AdminErasureStepStatus>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.status = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for status: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<AdminErasureStep> for super::AdminErasureStep {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: AdminErasureStep,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    attempts: value.attempts?,
+                    error: value.error?,
+                    level: value.level?,
+                    phase: value.phase?,
+                    section: value.section?,
+                    status: value.status?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::AdminErasureStep> for AdminErasureStep {
+            fn from(value: super::AdminErasureStep) -> Self {
+                Self {
+                    attempts: Ok(value.attempts),
+                    error: Ok(value.error),
+                    level: Ok(value.level),
+                    phase: Ok(value.phase),
+                    section: Ok(value.section),
+                    status: Ok(value.status),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
         pub struct AdminExportJob {
             created_at: ::std::result::Result<::std::string::String, ::std::string::String>,
             delivered_at: ::std::result::Result<
@@ -7758,6 +8288,10 @@ pub mod types {
                 ::std::option::Option<::std::string::String>,
                 ::std::string::String,
             >,
+            erasure_job: ::std::result::Result<
+                ::std::option::Option<super::AdminErasureJob>,
+                ::std::string::String,
+            >,
             export_job: ::std::result::Result<
                 ::std::option::Option<super::AdminExportJob>,
                 ::std::string::String,
@@ -7783,6 +8317,7 @@ pub mod types {
                 Self {
                     claimed_by: Ok(Default::default()),
                     email: Ok(Default::default()),
+                    erasure_job: Ok(Default::default()),
                     export_job: Ok(Default::default()),
                     needs_export: Err("no value supplied for needs_export".to_string()),
                     overdue: Err("no value supplied for overdue".to_string()),
@@ -7812,6 +8347,16 @@ pub mod types {
                 self.email = value
                     .try_into()
                     .map_err(|e| format!("error converting supplied value for email: {e}"));
+                self
+            }
+            pub fn erasure_job<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<super::AdminErasureJob>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.erasure_job = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for erasure_job: {e}"));
                 self
             }
             pub fn export_job<T>(mut self, value: T) -> Self
@@ -7893,6 +8438,7 @@ pub mod types {
                 Ok(Self {
                     claimed_by: value.claimed_by?,
                     email: value.email?,
+                    erasure_job: value.erasure_job?,
                     export_job: value.export_job?,
                     needs_export: value.needs_export?,
                     overdue: value.overdue?,
@@ -7908,6 +8454,7 @@ pub mod types {
                 Self {
                     claimed_by: Ok(value.claimed_by),
                     email: Ok(value.email),
+                    erasure_job: Ok(value.erasure_job),
                     export_job: Ok(value.export_job),
                     needs_export: Ok(value.needs_export),
                     overdue: Ok(value.overdue),
@@ -10789,6 +11336,102 @@ pub mod types {
                     series_total: Ok(value.series_total),
                     started_at: Ok(value.started_at),
                     unresolved: Ok(value.unresolved),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
+        pub struct ErasureJob {
+            created_at: ::std::result::Result<::std::string::String, ::std::string::String>,
+            id: ::std::result::Result<::uuid::Uuid, ::std::string::String>,
+            progress: ::std::result::Result<super::ExportJobProgress, ::std::string::String>,
+            sessions_revoked: ::std::result::Result<bool, ::std::string::String>,
+            status: ::std::result::Result<super::ErasureJobStatus, ::std::string::String>,
+        }
+        impl ::std::default::Default for ErasureJob {
+            fn default() -> Self {
+                Self {
+                    created_at: Err("no value supplied for created_at".to_string()),
+                    id: Err("no value supplied for id".to_string()),
+                    progress: Err("no value supplied for progress".to_string()),
+                    sessions_revoked: Err("no value supplied for sessions_revoked".to_string()),
+                    status: Err("no value supplied for status".to_string()),
+                }
+            }
+        }
+        impl ErasureJob {
+            pub fn created_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.created_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for created_at: {e}"));
+                self
+            }
+            pub fn id<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::uuid::Uuid>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.id = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for id: {e}"));
+                self
+            }
+            pub fn progress<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::ExportJobProgress>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.progress = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for progress: {e}"));
+                self
+            }
+            pub fn sessions_revoked<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<bool>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.sessions_revoked = value.try_into().map_err(|e| {
+                    format!("error converting supplied value for sessions_revoked: {e}")
+                });
+                self
+            }
+            pub fn status<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::ErasureJobStatus>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.status = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for status: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<ErasureJob> for super::ErasureJob {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: ErasureJob,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    created_at: value.created_at?,
+                    id: value.id?,
+                    progress: value.progress?,
+                    sessions_revoked: value.sessions_revoked?,
+                    status: value.status?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::ErasureJob> for ErasureJob {
+            fn from(value: super::ErasureJob) -> Self {
+                Self {
+                    created_at: Ok(value.created_at),
+                    id: Ok(value.id),
+                    progress: Ok(value.progress),
+                    sessions_revoked: Ok(value.sessions_revoked),
+                    status: Ok(value.status),
                 }
             }
         }
@@ -26355,6 +26998,10 @@ pub mod types {
         }
         #[derive(Clone, Debug)]
         pub struct UserDetailResponse {
+            erasure_job: ::std::result::Result<
+                ::std::option::Option<super::AdminErasureJob>,
+                ::std::string::String,
+            >,
             permissions:
                 ::std::result::Result<::std::vec::Vec<super::GrantRow>, ::std::string::String>,
             user: ::std::result::Result<super::UserDetail, ::std::string::String>,
@@ -26362,12 +27009,23 @@ pub mod types {
         impl ::std::default::Default for UserDetailResponse {
             fn default() -> Self {
                 Self {
+                    erasure_job: Ok(Default::default()),
                     permissions: Err("no value supplied for permissions".to_string()),
                     user: Err("no value supplied for user".to_string()),
                 }
             }
         }
         impl UserDetailResponse {
+            pub fn erasure_job<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<super::AdminErasureJob>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.erasure_job = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for erasure_job: {e}"));
+                self
+            }
             pub fn permissions<T>(mut self, value: T) -> Self
             where
                 T: ::std::convert::TryInto<::std::vec::Vec<super::GrantRow>>,
@@ -26395,6 +27053,7 @@ pub mod types {
                 value: UserDetailResponse,
             ) -> ::std::result::Result<Self, super::error::ConversionError> {
                 Ok(Self {
+                    erasure_job: value.erasure_job?,
                     permissions: value.permissions?,
                     user: value.user?,
                 })
@@ -26403,6 +27062,7 @@ pub mod types {
         impl ::std::convert::From<super::UserDetailResponse> for UserDetailResponse {
             fn from(value: super::UserDetailResponse) -> Self {
                 Self {
+                    erasure_job: Ok(value.erasure_job),
                     permissions: Ok(value.permissions),
                     user: Ok(value.user),
                 }
@@ -28556,6 +29216,18 @@ impl Client {
     pub fn permission_catalogue(&self) -> builder::PermissionCatalogue<'_> {
         builder::PermissionCatalogue::new(self)
     }
+    #[doc = "List erasure jobs\n\nThe background erasure jobs, newest first, each with its progress and, for one that fulfils\na request, the request's deadline and whether it has passed.\n\nSends a `GET` request to `/v1/admin/privacy/jobs`\n\nArguments:\n- `overdue`: Only jobs past their request's deadline and not completed.\n- `status`: Only jobs in this status.\n```ignore\nlet response = client.list_erasure_jobs()\n    .overdue(overdue)\n    .status(status)\n    .send()\n    .await;\n```"]
+    pub fn list_erasure_jobs(&self) -> builder::ListErasureJobs<'_> {
+        builder::ListErasureJobs::new(self)
+    }
+    #[doc = "Read an erasure job\n\nOne erasure job with every step: the plan, each section's erasure by level, the\nverification and the finalise.\n\nSends a `GET` request to `/v1/admin/privacy/jobs/{id}`\n\nArguments:\n- `id`: Job id\n```ignore\nlet response = client.get_erasure_job()\n    .id(id)\n    .send()\n    .await;\n```"]
+    pub fn get_erasure_job(&self) -> builder::GetErasureJob<'_> {
+        builder::GetErasureJob::new(self)
+    }
+    #[doc = "Retry a failed erasure job\n\nRuns a failed erasure again from the steps that did not finish. The account stays frozen\nwhile it waits; an erasure is never rolled back to an active account.\n\nRequires [`Permission::UsersDelete`] as well as [`Permission::PrivacyWrite`], like starting an\nerasure from the queue.\n\nSends a `POST` request to `/v1/admin/privacy/jobs/{id}/retry`\n\nArguments:\n- `id`: Job id\n```ignore\nlet response = client.retry_erasure_job()\n    .id(id)\n    .send()\n    .await;\n```"]
+    pub fn retry_erasure_job(&self) -> builder::RetryErasureJob<'_> {
+        builder::RetryErasureJob::new(self)
+    }
     #[doc = "List data-subject requests\n\nThe privacy queue, most urgent first: open requests ordered by their Art. 12(3) deadline,\neach flagged if that deadline has passed.\n\nSends a `GET` request to `/v1/admin/privacy/requests`\n\nArguments:\n- `include_resolved`: Show only unresolved requests. Defaults to `true`: the queue's job is the work\noutstanding, and resolved requests are the compliance record behind it.\n```ignore\nlet response = client.list_privacy_queue()\n    .include_resolved(include_resolved)\n    .send()\n    .await;\n```"]
     pub fn list_privacy_queue(&self) -> builder::ListPrivacyQueue<'_> {
         builder::ListPrivacyQueue::new(self)
@@ -28576,7 +29248,7 @@ impl Client {
     pub fn extend_privacy_request(&self) -> builder::ExtendPrivacyRequest<'_> {
         builder::ExtendPrivacyRequest::new(self)
     }
-    #[doc = "Carry out an erasure request\n\nErases the subject's account and everything it owns, then resolves the request as completed\nin the same call, so the compliance record cannot end up saying an erasure was done when it\nwas not, or the reverse.\n\nRequires [`Permission::UsersDelete`] as well as [`Permission::PrivacyWrite`]: working the\nprivacy queue and being able to destroy an account are separate authorities, and this is the\none action that needs both.\n\nRefuses the deployment's super user and the last administrator, as administrative erasure does.\n\nSends a `POST` request to `/v1/admin/privacy/requests/{id}/fulfil-erasure`\n\nArguments:\n- `id`: Request id\n- `body`\n```ignore\nlet response = client.fulfil_erasure()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
+    #[doc = "Carry out an erasure request\n\nErases the subject's account and everything it owns, then resolves the request as completed\nin the same call, so the compliance record cannot end up saying an erasure was done when it\nwas not, or the reverse.\n\nRequires [`Permission::UsersDelete`] as well as [`Permission::PrivacyWrite`]: working the\nprivacy queue and being able to destroy an account are separate authorities, and this is the\none action that needs both.\n\nRefuses the deployment's super user and the last administrator, as administrative erasure does.\n\nWith `privacy.async_erasure` on, the account is frozen at once and erased by a background\njob, and the answer is `202` with that job. The request stays open until the job finalises,\nwhich resolves it in the transaction that deletes the account.\n\nSends a `POST` request to `/v1/admin/privacy/requests/{id}/fulfil-erasure`\n\nArguments:\n- `id`: Request id\n- `body`\n```ignore\nlet response = client.fulfil_erasure()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
     pub fn fulfil_erasure(&self) -> builder::FulfilErasure<'_> {
         builder::FulfilErasure::new(self)
     }
@@ -28784,7 +29456,7 @@ impl Client {
     pub fn get_user(&self) -> builder::GetUser<'_> {
         builder::GetUser::new(self)
     }
-    #[doc = "Erase a user\n\nDeletes the account and every row it owns, using the same cascade as self-service erasure\n(GDPR Art. 17) so there is one implementation, not two that can diverge. The\naccount's audit records survive in pseudonymised form; see\n`tankovault_db::repo::privacy::erase_user`.\n\nIrreversible. Requires the username back, refuses the caller's own account, the deployment's\nsuper user, and the last active administrator.\n\nSends a `DELETE` request to `/v1/admin/users/{id}`\n\nArguments:\n- `id`: User id\n- `body`\n```ignore\nlet response = client.delete_user()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
+    #[doc = "Erase a user\n\nDeletes the account and every row it owns, using the same cascade as self-service erasure\n(GDPR Art. 17) so there is one implementation, not two that can diverge. The\naccount's audit records survive in pseudonymised form; see\n`tankovault_db::repo::privacy::erase_user`.\n\nIrreversible. Requires the username back, refuses the caller's own account, the deployment's\nsuper user, and the last active administrator.\n\nWith `privacy.async_erasure` on, the account is frozen at once and erased by a background\njob: the answer is `202` with that job.\n\nSends a `DELETE` request to `/v1/admin/users/{id}`\n\nArguments:\n- `id`: User id\n- `body`\n```ignore\nlet response = client.delete_user()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
     pub fn delete_user(&self) -> builder::DeleteUser<'_> {
         builder::DeleteUser::new(self)
     }
@@ -28872,7 +29544,7 @@ impl Client {
     pub fn legal_document(&self) -> builder::LegalDocument<'_> {
         builder::LegalDocument::new(self)
     }
-    #[doc = "Delete my account\n\nErases the account and every row owned by it (GDPR Art. 17, right to erasure).\n\nAudit records of privileged actions the user performed are **retained in pseudonymised\nform**: the actor reference is nulled, so the record of what happened survives while\nthe link to a person does not. Documented on\n`tankovault_db::repo::privacy::erase_user`.\n\nAny of the user's own open data-subject requests are resolved as completed *before* the\ncascade, so the compliance record shows the erasure was carried out instead of leaving a\nrequest that appears abandoned.\n\nSends a `DELETE` request to `/v1/me`\n\n```ignore\nlet response = client.delete_account()\n    .body(body)\n    .send()\n    .await;\n```"]
+    #[doc = "Delete my account\n\nErases the account and every row owned by it (GDPR Art. 17, right to erasure).\n\nAudit records of privileged actions the user performed are **retained in pseudonymised\nform**: the actor reference is nulled, so the record of what happened survives while\nthe link to a person does not. Documented on\n`tankovault_db::repo::privacy::erase_user`.\n\nAny of the user's own open data-subject requests are resolved as completed *before* the\ncascade, so the compliance record shows the erasure was carried out instead of leaving a\nrequest that appears abandoned.\n\nWith `privacy.async_erasure` on, the account is frozen at once and erased by a background job:\nthe answer is `202` with that job, every session of the account, the caller's own included,\nis already revoked, and the requests are resolved when the job finalises.\n\nSends a `DELETE` request to `/v1/me`\n\n```ignore\nlet response = client.delete_account()\n    .body(body)\n    .send()\n    .await;\n```"]
     pub fn delete_account(&self) -> builder::DeleteAccount<'_> {
         builder::DeleteAccount::new(self)
     }
@@ -31277,6 +31949,237 @@ pub mod builder {
             }
         }
     }
+    #[doc = "Builder for [`Client::list_erasure_jobs`]\n\n[`Client::list_erasure_jobs`]: super::Client::list_erasure_jobs"]
+    #[derive(Debug, Clone)]
+    pub struct ListErasureJobs<'a> {
+        client: &'a super::Client,
+        overdue: Result<Option<bool>, String>,
+        status: Result<Option<::std::string::String>, String>,
+    }
+    impl<'a> ListErasureJobs<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                overdue: Ok(None),
+                status: Ok(None),
+            }
+        }
+        pub fn overdue<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<bool>,
+        {
+            self.overdue = value
+                .try_into()
+                .map(Some)
+                .map_err(|_| "conversion to `bool` for overdue failed".to_string());
+            self
+        }
+        pub fn status<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::std::string::String>,
+        {
+            self.status = value.try_into().map(Some).map_err(|_| {
+                "conversion to `:: std :: string :: String` for status failed".to_string()
+            });
+            self
+        }
+        #[doc = "Sends a `GET` request to `/v1/admin/privacy/jobs`"]
+        pub async fn send(
+            self,
+        ) -> Result<
+            ResponseValue<::std::vec::Vec<types::AdminErasureJob>>,
+            Error<types::ProblemDetails>,
+        > {
+            let Self {
+                client,
+                overdue,
+                status,
+            } = self;
+            let overdue = overdue.map_err(Error::InvalidRequest)?;
+            let status = status.map_err(Error::InvalidRequest)?;
+            let url = format!("{}/v1/admin/privacy/jobs", client.baseurl,);
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .get(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .query(&QueryParam::new("overdue", &overdue))
+                .query(&QueryParam::new("status", &status))
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "list_erasure_jobs",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::get_erasure_job`]\n\n[`Client::get_erasure_job`]: super::Client::get_erasure_job"]
+    #[derive(Debug, Clone)]
+    pub struct GetErasureJob<'a> {
+        client: &'a super::Client,
+        id: Result<::uuid::Uuid, String>,
+    }
+    impl<'a> GetErasureJob<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                id: Err("id was not initialized".to_string()),
+            }
+        }
+        pub fn id<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::uuid::Uuid>,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|_| "conversion to `:: uuid :: Uuid` for id failed".to_string());
+            self
+        }
+        #[doc = "Sends a `GET` request to `/v1/admin/privacy/jobs/{id}`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<types::AdminErasureJob>, Error<types::ProblemDetails>> {
+            let Self { client, id } = self;
+            let id = id.map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/admin/privacy/jobs/{}",
+                client.baseurl,
+                encode_path(&id.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .get(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "get_erasure_job",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::retry_erasure_job`]\n\n[`Client::retry_erasure_job`]: super::Client::retry_erasure_job"]
+    #[derive(Debug, Clone)]
+    pub struct RetryErasureJob<'a> {
+        client: &'a super::Client,
+        id: Result<::uuid::Uuid, String>,
+    }
+    impl<'a> RetryErasureJob<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                id: Err("id was not initialized".to_string()),
+            }
+        }
+        pub fn id<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::uuid::Uuid>,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|_| "conversion to `:: uuid :: Uuid` for id failed".to_string());
+            self
+        }
+        #[doc = "Sends a `POST` request to `/v1/admin/privacy/jobs/{id}/retry`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<types::AdminErasureJob>, Error<types::ProblemDetails>> {
+            let Self { client, id } = self;
+            let id = id.map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/admin/privacy/jobs/{}/retry",
+                client.baseurl,
+                encode_path(&id.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .post(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "retry_erasure_job",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                409u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
     #[doc = "Builder for [`Client::list_privacy_queue`]\n\n[`Client::list_privacy_queue`]: super::Client::list_privacy_queue"]
     #[derive(Debug, Clone)]
     pub struct ListPrivacyQueue<'a> {
@@ -31761,6 +32664,9 @@ pub mod builder {
                     ResponseValue::from_response(response).await?,
                 )),
                 404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                409u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),
                 _ => Err(Error::UnexpectedResponse(response)),
@@ -35921,6 +36827,9 @@ pub mod builder {
                 404u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),
+                409u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
                 _ => Err(Error::UnexpectedResponse(response)),
             }
         }
@@ -37456,6 +38365,7 @@ pub mod builder {
                 401u16 => Err(Error::ErrorResponse(ResponseValue::empty(response))),
                 403u16 => Err(Error::ErrorResponse(ResponseValue::empty(response))),
                 404u16 => Err(Error::ErrorResponse(ResponseValue::empty(response))),
+                409u16 => Err(Error::ErrorResponse(ResponseValue::empty(response))),
                 _ => Err(Error::UnexpectedResponse(response)),
             }
         }

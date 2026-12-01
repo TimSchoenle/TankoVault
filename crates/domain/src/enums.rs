@@ -267,6 +267,9 @@ str_enum! {
         Active => "active",
         /// May not act at all, its own data included. Checked before authorization runs.
         Suspended => "suspended",
+        /// Frozen by an erasure that is removing its data. Refused like a suspended account, and
+        /// never active again: the account row goes when the erasure finalises.
+        Erasing => "erasing",
     }
     default = Active,
     sql_type = "account_status"

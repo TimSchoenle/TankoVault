@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM sync_decisions WHERE id IN (SELECT id FROM sync_decisions WHERE user_id = $1 ORDER BY id LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "37264b1ed7eea5b0508ee479d906219ad14fa11fe77e41734ad2558e6c4211ee"
+}

@@ -160,3 +160,40 @@ async fn the_wall_is_absent_by_default() {
         "with the flag off nothing may answer `account_required`"
     );
 }
+
+/// An account an erasure froze is refused everywhere a suspended one is, with its own problem
+/// type: the client shows "being erased" rather than "contact an administrator", and the
+/// refusal cannot be lifted by one.
+#[tokio::test]
+async fn an_erasing_account_is_refused_with_its_own_problem_type() {
+    let app = walled().await;
+    let erasing = app.seed_user("leaving", &[], AccountStatus::Active).await;
+    sqlx::query("UPDATE users SET status = 'erasing' WHERE id = $1")
+        .bind(erasing.as_uuid())
+        .execute(&app.db.pool)
+        .await
+        .expect("freeze");
+    let suspended = app.seed_user("held", &[], AccountStatus::Suspended).await;
+
+    let (status, body) = app
+        .call(
+            "GET",
+            "/v1/me/capabilities",
+            Some(&app.bearer(erasing)),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["title"], "account_erasing");
+
+    let (status, body) = app
+        .call(
+            "GET",
+            "/v1/me/capabilities",
+            Some(&app.bearer(suspended)),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["title"], "account_suspended");
+}

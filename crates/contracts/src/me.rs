@@ -156,6 +156,40 @@ pub struct ExportJobView {
     pub volumes: Vec<ExportVolumeView>,
 }
 
+/// Where an account erasure job is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = ErasureJobStatus)]
+pub enum ErasureJobStatus {
+    /// Frozen, waiting for a worker.
+    Queued,
+    /// Erasing.
+    Running,
+    /// Erased: the account is gone.
+    Completed,
+    /// Stopped by an error and waiting for an operator to retry it. The account stays frozen.
+    Failed,
+}
+
+/// An account erasure, as an erasure path answers it: the account is frozen and the job queued.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = ErasureJob)]
+pub struct ErasureJobView {
+    /// The job.
+    pub id: Uuid,
+    /// Where it is.
+    pub status: ErasureJobStatus,
+    /// How far it has got.
+    pub progress: ExportJobProgress,
+    /// When it was started, which is when the account was frozen.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String)]
+    pub created_at: OffsetDateTime,
+    /// Whether every session of the account was revoked by the freeze. Always `true`: after
+    /// `DELETE /v1/me` the caller's own session has ended, and nothing authenticated answers it.
+    pub sessions_revoked: bool,
+}
+
 /// One archive of a completed export. Each opens on its own.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = ExportVolume)]

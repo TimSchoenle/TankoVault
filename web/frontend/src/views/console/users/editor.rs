@@ -35,6 +35,8 @@ pub(super) struct Rights {
     pub(super) delete: bool,
     /// Act on the account's external tracker links.
     pub(super) sync: bool,
+    /// Retry a failed erasure: both authorities starting one from the privacy queue needs.
+    pub(super) retry_erasure: bool,
     /// The account is the operator's own. The server refuses an administrator acting on their
     /// own account, so the inspector says so instead of looking broken.
     pub(super) is_self: bool,
@@ -51,6 +53,7 @@ impl Rights {
             sessions: caps.can(Permission::UsersSessions),
             delete: caps.can(Permission::UsersDelete),
             sync: caps.can(Permission::SyncAdminWrite),
+            retry_erasure: caps.can(Permission::PrivacyWrite) && caps.can(Permission::UsersDelete),
             is_self: session.username().is_some_and(|name| name == user.username),
         }
     }
@@ -284,6 +287,12 @@ impl Editor {
             match client.delete_user().id(user_id).body(body).send().await {
                 Ok(_) => {
                     on_erased.call(());
+                    reload.bump();
+                }
+                // Frozen and queued: the account stays listed, as being erased, until its job
+                // finalises.
+                Err(e) if api::accepted(&e) => {
+                    outcome.set(Some(Ok(i18n.t("console.erasure.started"))));
                     reload.bump();
                 }
                 Err(e) => {

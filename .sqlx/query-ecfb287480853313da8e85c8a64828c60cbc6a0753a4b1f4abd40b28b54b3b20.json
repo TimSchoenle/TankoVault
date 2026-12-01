@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM watchlist_import_pending WHERE id IN (SELECT id FROM watchlist_import_pending WHERE user_id = $1 ORDER BY id LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ecfb287480853313da8e85c8a64828c60cbc6a0753a4b1f4abd40b28b54b3b20"
+}

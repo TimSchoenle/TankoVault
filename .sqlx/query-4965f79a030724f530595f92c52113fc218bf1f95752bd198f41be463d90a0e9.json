@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM watchlist_entries WHERE user_id = $1 AND series_id IN (SELECT series_id FROM watchlist_entries WHERE user_id = $1 ORDER BY series_id LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4965f79a030724f530595f92c52113fc218bf1f95752bd198f41be463d90a0e9"
+}

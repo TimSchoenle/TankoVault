@@ -75,7 +75,7 @@ impl Delivery {
         Self { pool, store, bus }
     }
 
-    /// Whether the task's subject still has an account.
+    /// Whether the task's subject still has an account that is not being erased.
     ///
     /// # Errors
     /// As [`Self::notify`].
@@ -87,7 +87,7 @@ impl Delivery {
                 tracing::warn!(error = %e, "could not look up an export's subject");
                 SectionError::transient("the account could not be looked up")
             })?
-            .is_some())
+            .is_some_and(|p| p.status != tankovault_domain::AccountStatus::Erasing))
     }
 
     /// Notifies the task's subject once, however often the task is retried. Does nothing when the

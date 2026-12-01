@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM read_progress WHERE user_id = $1 AND series_id IN (SELECT series_id FROM read_progress WHERE user_id = $1 ORDER BY series_id LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dd61586903595f9766bf22ec287e93abd5f3d9a7a688164edac8b95462db8089"
+}

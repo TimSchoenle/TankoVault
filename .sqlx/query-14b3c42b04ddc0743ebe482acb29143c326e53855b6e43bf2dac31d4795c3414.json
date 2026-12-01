@@ -12,7 +12,8 @@
             "kind": {
               "Enum": [
                 "active",
-                "suspended"
+                "suspended",
+                "erasing"
               ]
             }
           }

@@ -10,21 +10,21 @@
 use serde::{Deserialize, Serialize};
 
 pub(crate) use crate::wire::types::{
-    AccountStatus, AdapterKind, AssignRemoteEntry, BrandingView, ChapterDto, ChapterRead,
-    ConflictPolicy, ConflictRow, ContentType, ContinueItem, CreateProvider, DismissRequest,
-    ExportJobStatus, FeedEntry, FeedbackBody, ForgotPasswordRequest, LegalDocumentView,
-    LegalIndexEntry, LegalKind, LoginRequest, MarkRead, MarkReadTo, MergeRequest,
-    NotificationsView, PasskeyLoginRequest, PermissionPreset, PolitenessInput, PreferredProvider,
-    ProblemDetails, ProfileUpdate, ProgressDto, ProgressUpdate, Provider, ProviderId, ProviderInfo,
-    ProviderStat, ProviderState, PublicProvider, Recommendation, RegisterRequest, RequestKind,
-    RequestStatus, ResendVerificationRequest, ResetPasswordRequest, ResolveConflict, RunState,
-    ScanMode, ScanRun, SeriesDetail, SeriesId, SeriesSourceId, SeriesStatus, SeriesSummary,
-    SetProviderState as SetProviderStateBody, SimilarSeries, SourceDto, SourcePin,
-    SourcePreferencesUpdate, SuggestedMatch, SyncExcluded, SyncOpts, SyncSettingsPatch,
-    SystemStats, TagFacet, TasteFeature, TasteView, TestAdapterRequest, TriggerScan,
-    UpdateProvider, UpsertMapping, UserId, VerifyEmailRequest, WatchStatus, WatchlistBulkIds,
-    WatchlistBulkUpdate, WatchlistCounts, WatchlistGroup, WatchlistItem, WatchlistSource,
-    WatchlistUpsert, WatchlistView,
+    AccountStatus, AdapterKind, AdminErasureStepStatus, AssignRemoteEntry, BrandingView,
+    ChapterDto, ChapterRead, ConflictPolicy, ConflictRow, ContentType, ContinueItem,
+    CreateProvider, DismissRequest, ErasureJobStatus, ExportJobStatus, FeedEntry, FeedbackBody,
+    ForgotPasswordRequest, LegalDocumentView, LegalIndexEntry, LegalKind, LoginRequest, MarkRead,
+    MarkReadTo, MergeRequest, NotificationsView, PasskeyLoginRequest, PermissionPreset,
+    PolitenessInput, PreferredProvider, ProblemDetails, ProfileUpdate, ProgressDto, ProgressUpdate,
+    Provider, ProviderId, ProviderInfo, ProviderStat, ProviderState, PublicProvider,
+    Recommendation, RegisterRequest, RequestKind, RequestStatus, ResendVerificationRequest,
+    ResetPasswordRequest, ResolveConflict, RunState, ScanMode, ScanRun, SeriesDetail, SeriesId,
+    SeriesSourceId, SeriesStatus, SeriesSummary, SetProviderState as SetProviderStateBody,
+    SimilarSeries, SourceDto, SourcePin, SourcePreferencesUpdate, SuggestedMatch, SyncExcluded,
+    SyncOpts, SyncSettingsPatch, SystemStats, TagFacet, TasteFeature, TasteView,
+    TestAdapterRequest, TriggerScan, UpdateProvider, UpsertMapping, UserId, VerifyEmailRequest,
+    WatchStatus, WatchlistBulkIds, WatchlistBulkUpdate, WatchlistCounts, WatchlistGroup,
+    WatchlistItem, WatchlistSource, WatchlistUpsert, WatchlistView,
 };
 
 // `BulkResult` says nothing about what it is a result *of*; only the watchlist bulk bar and
@@ -303,6 +303,40 @@ impl ExportJobStatusExt for ExportJobStatus {
     }
 }
 
+pub(crate) trait ErasureJobStatusExt {
+    /// The catalogue key of this variant's display name (see [`crate::i18n`]).
+    fn label_key(self) -> &'static str;
+}
+
+impl ErasureJobStatusExt for ErasureJobStatus {
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::Queued => "console.erasure.status.queued",
+            Self::Running => "console.erasure.status.running",
+            Self::Completed => "console.erasure.status.completed",
+            Self::Failed => "console.erasure.status.failed",
+        }
+    }
+}
+
+pub(crate) trait ErasureStepStatusExt {
+    /// The catalogue key of this variant's display name (see [`crate::i18n`]).
+    fn label_key(self) -> &'static str;
+}
+
+impl ErasureStepStatusExt for AdminErasureStepStatus {
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::Held => "console.erasure.step.held",
+            Self::Queued => "console.erasure.step.queued",
+            Self::Running => "console.erasure.step.running",
+            Self::Done => "console.erasure.step.done",
+            Self::Failed => "console.erasure.step.failed",
+            Self::Cancelled => "console.erasure.step.cancelled",
+        }
+    }
+}
+
 pub(crate) trait RequestStatusExt {
     /// The catalogue key of this variant's display name (see [`crate::i18n`]).
     fn label_key(self) -> &'static str;
@@ -338,6 +372,7 @@ impl AccountStatusExt for AccountStatus {
         match self {
             Self::Active => "enum.accountStatus.active",
             Self::Suspended => "enum.accountStatus.suspended",
+            Self::Erasing => "enum.accountStatus.erasing",
         }
     }
     fn pill_class(self) -> &'static str {
@@ -345,6 +380,8 @@ impl AccountStatusExt for AccountStatus {
             Self::Active => "ik-pill jade",
             // Amber, not vermilion: a suspension is reversible, not a failure.
             Self::Suspended => "ik-pill star",
+            // Vermilion: final, unlike a suspension.
+            Self::Erasing => "ik-pill vermilion",
         }
     }
 }

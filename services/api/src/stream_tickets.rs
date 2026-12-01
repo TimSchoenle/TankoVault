@@ -23,7 +23,7 @@ pub const TICKET_TTL: Duration = Duration::from_secs(30);
 
 /// Namespace prefix, so ticket keys cannot collide with the rate limiter's buckets or the
 /// control-plane's scheduler lease in a shared Redis.
-const KEY_PREFIX: &str = "tankovault:stream-ticket:";
+const KEY_PREFIX: &str = tankovault_service::redis::STREAM_TICKET_PREFIX;
 
 /// Where stream tickets live.
 ///
@@ -48,6 +48,14 @@ pub trait StreamTicketStore: Send + Sync + 'static {
     /// # Errors
     /// Returns a message describing the store failure, for the caller to log.
     async fn consume(&self, ticket: &str) -> Result<Option<UserId>, String>;
+
+    /// Deletes everything this store's backend holds for `user`, for an erasure's freeze: its
+    /// tickets, and in Redis also its rate-limit buckets, which share the connection. Returns the
+    /// keys deleted.
+    ///
+    /// # Errors
+    /// Returns a message describing the store failure, for the caller to log.
+    async fn erase_user(&self, user: UserId) -> Result<u64, String>;
 }
 
 /// Generates a ticket and the key it is stored under.
@@ -130,6 +138,12 @@ impl StreamTicketStore for RedisStreamTickets {
             .and_then(|raw| Uuid::parse_str(&raw).ok())
             .map(UserId::from_uuid))
     }
+
+    async fn erase_user(&self, user: UserId) -> Result<u64, String> {
+        tankovault_service::redis::delete_user_keys(&self.client, &user.as_uuid().to_string())
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// Tickets in this process only.
@@ -172,6 +186,13 @@ impl StreamTicketStore for MemoryStreamTickets {
             return Ok(None);
         };
         Ok((expires_at > Instant::now()).then_some(user))
+    }
+
+    async fn erase_user(&self, user: UserId) -> Result<u64, String> {
+        let mut live = self.live.lock().map_err(|_| "ticket mutex poisoned")?;
+        let before = live.len();
+        live.retain(|_, (owner, _)| *owner != user);
+        Ok(u64::try_from(before - live.len()).unwrap_or(u64::MAX))
     }
 }
 

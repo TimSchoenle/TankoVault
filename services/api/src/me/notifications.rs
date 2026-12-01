@@ -426,7 +426,7 @@ pub async fn stream(
         .await?
         .ok_or(ApiError::Unauthorized)?;
     if !principal.status.may_authenticate() {
-        return Err(ApiError::Suspended);
+        return Err(ApiError::refused_status(principal.status));
     }
 
     let bus = state.bus.clone().ok_or(ApiError::Unavailable)?;

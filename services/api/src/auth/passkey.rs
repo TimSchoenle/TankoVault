@@ -243,7 +243,7 @@ async fn ensure_may_sign_in(
             AuditOutcome::Denied,
         )
         .await;
-        return Err(ApiError::Suspended);
+        return Err(ApiError::refused_status(user.status));
     }
 
     // Skipped when the operator has switched confirmation off, matching `super::login`: leaving

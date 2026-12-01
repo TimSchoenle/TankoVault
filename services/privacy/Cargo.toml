@@ -21,7 +21,16 @@ path = "src/lib.rs"
 tankovault-config = { workspace = true }
 # The `Describe` derive on this service's own config root; see the note in `services/notifier`.
 terrace-config = { workspace = true, features = ["schema"] }
-tankovault-service = { workspace = true, features = ["db"] }
+tankovault-service = { workspace = true, features = ["db", "redis"] }
+# The erasure ledger's keyed digest.
+tankovault-auth = { workspace = true }
+# The Redis eraser deletes the API's per-user keys.
+fred = { workspace = true }
+# The finalise writes host tables in the store's transaction.
+sqlx = { workspace = true }
+secrecy = { workspace = true }
+futures = { workspace = true }
+bytes = { workspace = true }
 tankovault-db = { workspace = true }
 dsr-core = { path = "../../crates/dsr/core" }
 dsr-runtime = { path = "../../crates/dsr/runtime" }
@@ -41,8 +50,12 @@ serde_json = { workspace = true }
 time = { workspace = true }
 uuid = { workspace = true }
 
+[features]
+# Opt-in: the erasure suites need Docker (an ephemeral Postgres via the harness).
+integration = []
+
 [dev-dependencies]
-secrecy = { workspace = true }
+tankovault-test-support = { path = "../../crates/test-support" }
 
 [lints]
 workspace = true

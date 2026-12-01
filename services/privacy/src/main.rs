@@ -73,7 +73,8 @@ async fn serve_once(
     } else {
         Arc::new(NoopAuditSink)
     };
-    let engine = Engine::new(&cfg.privacy, &pool, bus, audit)?;
+    let redis = connect_redis(cfg.redis.as_ref()).await?;
+    let engine = Engine::new(&cfg.privacy, &pool, bus, redis.as_ref(), audit)?;
 
     let stop = shutdown.child_token();
     Box::pin(tankovault_privacy::supervise::run(
@@ -96,4 +97,25 @@ fn live_bus(
     };
     nats.validate()?;
     Ok(Some(LiveBus::new(nats.clone(), tls)))
+}
+
+/// The API's Redis, when one is configured, for the erasure's Redis eraser. Unreachable at boot is
+/// not fatal: the client reconnects, and an eraser that cannot reach it fails its task, which retries.
+async fn connect_redis(
+    redis: Option<&tankovault_config::RedisConfig>,
+) -> anyhow::Result<Option<fred::clients::Client>> {
+    use secrecy::ExposeSecret as _;
+
+    let Some(redis) = redis else {
+        tracing::info!(
+            "no redis configured; erasures have no rate-limit buckets or stream tickets to delete"
+        );
+        return Ok(None);
+    };
+    let config = fred::prelude::Config::from_url(redis.url.expose_secret())?;
+    let client = tankovault_service::redis::client(config)?;
+    if let Err(error) = fred::prelude::ClientLike::init(&client).await {
+        tracing::warn!(%error, "redis unreachable at start; erasures retry until it answers");
+    }
+    Ok(Some(client))
 }

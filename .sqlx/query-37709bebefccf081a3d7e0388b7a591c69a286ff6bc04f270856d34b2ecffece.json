@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE gdpr_requests SET status = 'completed', resolved_at = now(), resolution_note = $2\n         WHERE user_id = $1 AND status IN ('pending','in_progress')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "37709bebefccf081a3d7e0388b7a591c69a286ff6bc04f270856d34b2ecffece"
+}

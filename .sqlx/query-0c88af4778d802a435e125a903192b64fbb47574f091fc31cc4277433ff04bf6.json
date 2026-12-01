@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM step_up_grants WHERE id IN (SELECT id FROM step_up_grants WHERE user_id = $1 ORDER BY id LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0c88af4778d802a435e125a903192b64fbb47574f091fc31cc4277433ff04bf6"
+}

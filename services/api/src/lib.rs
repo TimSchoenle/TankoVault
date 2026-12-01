@@ -19,6 +19,7 @@ mod branding;
 mod cache;
 mod client;
 mod content_gate;
+mod erasure_jobs;
 mod error;
 mod export_jobs;
 mod legal;
@@ -133,6 +134,7 @@ pub fn route_classifier() -> RouteClassifier {
         // Written out: the rule above covers it only because one path spells the other.
         .expensive("/v1/admin/privacy/requests/{id}/export-job")
         .expensive("/v1/admin/privacy/requests/{id}/fulfil-erasure")
+        .expensive_write("/v1/admin/privacy/jobs")
         .expensive("/v1/admin/users/{id}")
 }
 
@@ -190,6 +192,7 @@ pub fn route_features() -> RouteFeatures {
             "/v1/admin/privacy/requests/{id}/export-job",
             Feature::PrivacyAsyncExport,
         )
+        .gate("/v1/admin/privacy/jobs", Feature::PrivacyAsyncErasure)
         // --- tracking ---
         .gate("/v1/me/watchlist", Feature::TrackingWatchlist)
         // One rule covers the whole progress family, including the bulk mark-read-to write.
@@ -630,6 +633,9 @@ fn admin_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::export_subject_data))
         .routes(routes!(admin::start_subject_export_job))
         .routes(routes!(admin::fulfil_erasure))
+        .routes(routes!(admin::list_erasure_jobs))
+        .routes(routes!(admin::get_erasure_job))
+        .routes(routes!(admin::retry_erasure_job))
         .routes(routes!(admin::audit_actions))
         .routes(routes!(admin::list_scans, admin::trigger_scan))
         .routes(routes!(admin::scan_failures))

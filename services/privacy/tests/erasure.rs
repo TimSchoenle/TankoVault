@@ -1,0 +1,747 @@
+//! Account erasure end to end: freeze, batched erase, verify, the atomic finalise, the ledger and
+//! its re-application after a restore. Needs Docker (Postgres, and Redis for the key checks).
+#![cfg(feature = "integration")]
+
+use std::num::{NonZeroU32, NonZeroU64};
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use dsr_blob::FsBlobStore;
+use dsr_core::{
+    BlobKey, BlobStore, Clock, ErasePolicy, JobId, JobKind, JobStatus, JobStore, NewJob,
+    SectionEraser, SectionRegistry, SubjectRef, TaskClass, WorkerProfile,
+};
+use dsr_runtime::{RuntimeConfig, SystemClock, Worker};
+use dsr_store_pg::{PgJobStore, PgStoreConfig};
+use fred::interfaces::KeysInterface as _;
+use secrecy::SecretSlice;
+use tankovault_db::PgPool;
+use tankovault_db::repo::privacy::erasure::{self, Freeze, FreezeOutcome, Origin};
+use tankovault_db::repo::privacy::sections::{
+    self, EraseSettings, HEAVY_CLASS, LIGHT_CLASS, SINGLETON_CLASS, SectionSettings,
+};
+use tankovault_domain::{AccountStatus, Permission, UserId};
+use tankovault_privacy::erasure::{
+    EraseFinalizer, FinalizeStep, JobBlobsEraser, LinkedAccountsEraser, RedisEraser,
+};
+use tankovault_privacy::ledger::{BlobLedger, Reconciler, object_for};
+use tankovault_service::CancellationToken;
+use tankovault_service::audit::NoopAuditSink;
+use tankovault_test_support::{TestDb, privacy_fixture};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+fn ledger_key() -> Arc<SecretSlice<u8>> {
+    Arc::new((1..=32).collect::<Vec<u8>>().into())
+}
+
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A Redis for the key checks, one container reused across runs.
+async fn redis() -> fred::clients::Client {
+    const NAME: &str = "tankovault-test-redis";
+    let _ = std::process::Command::new("docker")
+        .args(["start", NAME])
+        .output();
+    let running = std::process::Command::new("docker")
+        .args(["port", NAME, "6379/tcp"])
+        .output()
+        .expect("docker port");
+    if !running.status.success() || running.stdout.is_empty() {
+        let started = std::process::Command::new("docker")
+            .args([
+                "run",
+                "-d",
+                "--name",
+                NAME,
+                "-p",
+                "127.0.0.1::6379",
+                "redis:8-alpine",
+            ])
+            .output()
+            .expect("docker run redis");
+        assert!(started.status.success(), "start redis: {started:?}");
+    }
+    let port = std::process::Command::new("docker")
+        .args(["port", NAME, "6379/tcp"])
+        .output()
+        .expect("docker port");
+    let addr = String::from_utf8_lossy(&port.stdout)
+        .lines()
+        .next()
+        .expect("a mapped port")
+        .trim()
+        .to_owned();
+    let config = fred::prelude::Config::from_url(&format!("redis://{addr}")).expect("redis url");
+    let client = tankovault_service::redis::client(config).expect("client");
+    for _ in 0..50 {
+        if fred::prelude::ClientLike::init(&client).await.is_ok() {
+            return client;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("redis did not answer");
+}
+
+struct Harness {
+    db: TestDb,
+    store: Arc<PgJobStore>,
+    blobs: Arc<dyn BlobStore>,
+    redis: Option<fred::clients::Client>,
+    _root: Scratch,
+}
+
+impl Harness {
+    async fn new(redis: Option<fred::clients::Client>) -> Self {
+        let db = TestDb::spawn().await;
+        let root = Scratch(std::env::temp_dir().join(format!("tv-erasure-{}", Uuid::new_v4())));
+        let blobs: Arc<dyn BlobStore> = Arc::new(FsBlobStore::new(&root.0).expect("blob root"));
+        let store = Arc::new(PgJobStore::new(db.pool.clone(), PgStoreConfig::default()));
+        Self {
+            db,
+            store,
+            blobs,
+            redis,
+            _root: root,
+        }
+    }
+
+    fn pool(&self) -> &PgPool {
+        &self.db.pool
+    }
+
+    fn erase_settings() -> EraseSettings {
+        EraseSettings {
+            batch_rows: NonZeroU64::new(2).expect("nonzero"),
+            lock_timeout: Duration::from_secs(2),
+        }
+    }
+
+    fn registry(&self) -> SectionRegistry {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let external: Vec<Arc<dyn SectionEraser>> = vec![
+            Arc::new(
+                LinkedAccountsEraser::new(self.pool(), Self::erase_settings()).expect("eraser"),
+            ),
+            Arc::new(RedisEraser::new(self.redis.clone())),
+            Arc::new(JobBlobsEraser::new(
+                Arc::clone(&self.store),
+                Arc::clone(&self.blobs),
+                clock,
+            )),
+        ];
+        sections::registry_with_erasers(
+            self.pool(),
+            SectionSettings {
+                part_rows: NonZeroU64::new(2).expect("nonzero"),
+                part_bytes: NonZeroU64::MAX,
+            },
+            Self::erase_settings(),
+            external,
+        )
+        .expect("registry builds")
+    }
+
+    fn ledger(&self) -> BlobLedger {
+        BlobLedger::new(Arc::clone(&self.blobs))
+    }
+
+    fn finalizer(&self, fail_after: Option<FinalizeStep>) -> EraseFinalizer {
+        EraseFinalizer {
+            ledger_key: ledger_key(),
+            ledger: self.ledger(),
+            audit: Arc::new(NoopAuditSink),
+            clock: Arc::new(SystemClock),
+            fail_after,
+        }
+    }
+
+    async fn freeze(&self, subject: UserId, request: Option<Uuid>, max_attempts: u32) -> JobId {
+        let freeze = Freeze {
+            subject,
+            actor: None,
+            refuse_self: false,
+            request,
+            origin: Origin::Request,
+            deadline: None,
+            max_attempts,
+            singleton_class: TaskClass::new(SINGLETON_CLASS).expect("class"),
+        };
+        let mut tx = tankovault_db::begin(self.pool()).await.expect("begin");
+        let outcome = erasure::freeze(&mut tx, &freeze, OffsetDateTime::now_utc())
+            .await
+            .expect("freeze");
+        tankovault_db::commit(tx).await.expect("commit");
+        match outcome {
+            FreezeOutcome::Frozen(job) => job,
+            other => panic!("not frozen: {other:?}"),
+        }
+    }
+
+    /// Runs a worker until every job in `jobs` has ended.
+    async fn run(&self, jobs: &[JobId], finalizer: EraseFinalizer) {
+        let profile = WorkerProfile {
+            classes: [SINGLETON_CLASS, LIGHT_CLASS, HEAVY_CLASS]
+                .into_iter()
+                .map(|c| TaskClass::new(c).expect("class"))
+                .collect(),
+            concurrency: NonZeroU32::new(4).expect("nonzero"),
+            max_task_cost: u64::MAX >> 1,
+            lease: Duration::from_secs(10),
+        };
+        let config = RuntimeConfig {
+            poll_min: Duration::from_millis(10),
+            poll_max: Duration::from_millis(50),
+            ..RuntimeConfig::new(
+                TaskClass::new(LIGHT_CLASS).expect("class"),
+                TaskClass::new(HEAVY_CLASS).expect("class"),
+                50_000,
+            )
+        };
+        let worker = Worker::new(
+            Arc::clone(&self.store) as Arc<dyn JobStore>,
+            Arc::clone(&self.blobs),
+            self.registry(),
+            profile,
+            Arc::new(SystemClock),
+            config,
+        )
+        .with_finalizer(Arc::new(finalizer));
+        let stop = CancellationToken::new();
+        let run = tokio::spawn({
+            let stop = stop.clone();
+            async move { worker.run(stop).await.expect("worker runs") }
+        });
+        let ended = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let mut all = true;
+                for job in jobs {
+                    let record = self.store.job(*job).await.expect("read").expect("job");
+                    all &= record.status.is_terminal();
+                }
+                if all {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        stop.cancel();
+        run.await.expect("worker stops");
+        assert!(ended.is_ok(), "jobs did not end in time");
+    }
+
+    async fn status(&self, job: JobId) -> JobStatus {
+        self.store
+            .job(job)
+            .await
+            .expect("read")
+            .expect("job")
+            .status
+    }
+
+    async fn user_status(&self, user: UserId) -> Option<String> {
+        sqlx::query_scalar("SELECT status::text FROM users WHERE id = $1")
+            .bind(user.as_uuid())
+            .fetch_optional(self.pool())
+            .await
+            .expect("read")
+    }
+
+    async fn ledger_rows(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM privacy_erasure_ledger")
+            .fetch_one(self.pool())
+            .await
+            .expect("count")
+    }
+
+    async fn request_status(&self, request: Uuid) -> (String, Option<String>) {
+        sqlx::query_as("SELECT status::text, resolution_note FROM gdpr_requests WHERE id = $1")
+            .bind(request)
+            .fetch_one(self.pool())
+            .await
+            .expect("read")
+    }
+
+    async fn erasure_request(&self, user: UserId) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO gdpr_requests (user_id, kind) VALUES ($1, 'erasure') RETURNING id",
+        )
+        .bind(user.as_uuid())
+        .fetch_one(self.pool())
+        .await
+        .expect("request")
+    }
+}
+
+/// Pins the erasure recorded as done when it was not: the request used to be resolved in one
+/// statement and the account deleted in another, so a failure between them, or an `erase_user`
+/// that never ran, left a request saying "erasure carried out" over an account that still
+/// existed. The finalise is one transaction: a failure at any of its steps leaves the account,
+/// the open request, no ledger entry and an unfinished job; only a whole run changes all four.
+#[tokio::test]
+async fn the_finalise_commits_all_of_its_writes_or_none() {
+    for step in [
+        FinalizeStep::Lock,
+        FinalizeStep::Requests,
+        FinalizeStep::Ledger,
+        FinalizeStep::Forget,
+        FinalizeStep::Complete,
+        FinalizeStep::Delete,
+    ] {
+        let h = Harness::new(None).await;
+        let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
+        let request = h.erasure_request(user).await;
+        let job = h.freeze(user, Some(request), 1).await;
+        h.run(&[job], h.finalizer(Some(step))).await;
+
+        assert_eq!(h.status(job).await, JobStatus::Failed, "after {step:?}");
+        assert_eq!(
+            h.user_status(user).await.as_deref(),
+            Some("erasing"),
+            "after {step:?}: the account must stay, and frozen"
+        );
+        assert_eq!(
+            h.request_status(request).await.0,
+            "pending",
+            "after {step:?}"
+        );
+        assert_eq!(h.ledger_rows().await, 0, "after {step:?}");
+        let subject = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT subject_ref FROM dsr.jobs WHERE id = $1",
+        )
+        .bind(job.as_uuid())
+        .fetch_one(h.pool())
+        .await
+        .expect("read");
+        assert!(
+            subject.is_some(),
+            "after {step:?}: the subject was forgotten"
+        );
+    }
+
+    let h = Harness::new(None).await;
+    let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
+    let request = h.erasure_request(user).await;
+    let other = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO gdpr_requests (user_id, kind) VALUES ($1, 'access') RETURNING id",
+    )
+    .bind(user.as_uuid())
+    .fetch_one(h.pool())
+    .await
+    .expect("request");
+    let job = h.freeze(user, Some(request), 1).await;
+    h.run(&[job], h.finalizer(None)).await;
+    assert_eq!(h.status(job).await, JobStatus::Succeeded);
+    assert_eq!(h.user_status(user).await, None);
+    assert_eq!(
+        h.request_status(request).await,
+        (
+            "completed".to_owned(),
+            Some(erasure::ERASURE_CARRIED_OUT.to_owned())
+        )
+    );
+    assert_eq!(
+        h.request_status(other).await,
+        (
+            "completed".to_owned(),
+            Some(erasure::CLOSED_BY_ERASURE.to_owned())
+        )
+    );
+    assert_eq!(h.ledger_rows().await, 1);
+}
+
+/// Pins a failed erasure that reopened the account: a job that runs out of attempts leaves the
+/// account frozen, never active, until an operator retries it; the retry then finishes it.
+#[tokio::test]
+async fn a_failed_erasure_keeps_the_account_frozen_until_retried() {
+    let h = Harness::new(None).await;
+    let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
+    let job = h.freeze(user, None, 1).await;
+    h.run(&[job], h.finalizer(Some(FinalizeStep::Delete))).await;
+    assert_eq!(h.status(job).await, JobStatus::Failed);
+    assert_eq!(h.user_status(user).await.as_deref(), Some("erasing"));
+    let reinstated =
+        tankovault_db::repo::user_admin::set_status(h.pool(), user, AccountStatus::Active, None)
+            .await;
+    assert!(reinstated.is_err(), "an erasing account was made active");
+
+    assert!(
+        h.store
+            .retry_job(job, OffsetDateTime::now_utc())
+            .await
+            .expect("retry")
+    );
+    h.run(&[job], h.finalizer(None)).await;
+    assert_eq!(h.status(job).await, JobStatus::Succeeded);
+    assert_eq!(h.user_status(user).await, None);
+}
+
+/// Two erasures of the last two administrators racing past their freezes must not both finish:
+/// the deployment would be left with nobody able to grant a permission.
+#[tokio::test]
+async fn the_last_two_administrators_cannot_both_be_erased() {
+    let h = Harness::new(None).await;
+    let a =
+        h.db.seed_user(
+            "admin-a",
+            &[Permission::UsersPermissions],
+            AccountStatus::Active,
+        )
+        .await;
+    let b =
+        h.db.seed_user(
+            "admin-b",
+            &[Permission::UsersPermissions],
+            AccountStatus::Active,
+        )
+        .await;
+    let job_a = h.freeze(a, None, 1).await;
+    // The second freeze is refused now that `a` is frozen; simulate one that raced past it.
+    let refused = {
+        let freeze = Freeze {
+            subject: b,
+            actor: None,
+            refuse_self: false,
+            request: None,
+            origin: Origin::Administrator,
+            deadline: None,
+            max_attempts: 1,
+            singleton_class: TaskClass::new(SINGLETON_CLASS).expect("class"),
+        };
+        let mut tx = tankovault_db::begin(h.pool()).await.expect("begin");
+        erasure::freeze(&mut tx, &freeze, OffsetDateTime::now_utc())
+            .await
+            .expect("freeze")
+    };
+    assert!(matches!(refused, FreezeOutcome::Refused(_)), "{refused:?}");
+    sqlx::query("UPDATE users SET status = 'erasing' WHERE id = $1")
+        .bind(b.as_uuid())
+        .execute(h.pool())
+        .await
+        .expect("freeze b by hand");
+    let job_b = JobId::new();
+    h.store
+        .create_job(
+            NewJob {
+                id: job_b,
+                kind: JobKind::Erase,
+                subject: Some(SubjectRef::new(b.as_uuid().to_string()).expect("subject")),
+                external_ref: String::new(),
+                priority: 0,
+                deadline: None,
+                as_of: OffsetDateTime::now_utc(),
+                options: serde_json::json!({
+                    "origin": "administrator", "actor": null, "request": null,
+                    "administrator": true
+                }),
+                max_attempts: 1,
+                singleton_class: TaskClass::new(SINGLETON_CLASS).expect("class"),
+            },
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .expect("job b");
+
+    h.run(&[job_a, job_b], h.finalizer(None)).await;
+    let succeeded = [h.status(job_a).await, h.status(job_b).await]
+        .into_iter()
+        .filter(|s| *s == JobStatus::Succeeded)
+        .count();
+    assert!(succeeded < 2, "both administrators were erased");
+    let left = [h.user_status(a).await, h.user_status(b).await]
+        .into_iter()
+        .flatten()
+        .count();
+    assert!(left >= 1);
+}
+
+async fn put(blobs: &dyn BlobStore, key: &str) {
+    let key = BlobKey::new(key).expect("key");
+    let body = futures::stream::once(async { Ok(Bytes::from_static(b"x")) });
+    blobs.put_stream(&key, Box::pin(body)).await.expect("put");
+}
+
+async fn exists(blobs: &dyn BlobStore, key: &str) -> bool {
+    blobs
+        .head(&BlobKey::new(key).expect("key"))
+        .await
+        .expect("head")
+        .is_some()
+}
+
+/// The freeze revokes every way back in, and the job ends the subject's running export and its
+/// files before it erases anything.
+#[tokio::test]
+async fn the_freeze_revokes_sessions_and_the_job_cancels_exports() {
+    let h = Harness::new(None).await;
+    let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
+    let u = user.as_uuid();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO refresh_tokens (user_id, family_id, token_hash, expires_at) \
+           VALUES ('{u}', gen_random_uuid(), 'a', now() + interval '1 day'), \
+                  ('{u}', gen_random_uuid(), 'b', now() + interval '1 day'); \
+         INSERT INTO step_up_grants (user_id, token_hash, method, expires_at) \
+           VALUES ('{u}', 'g', 'totp', now() + interval '1 hour');"
+    )))
+    .execute(h.pool())
+    .await
+    .expect("seed sessions");
+    let export = JobId::new();
+    h.store
+        .create_job(
+            NewJob {
+                id: export,
+                kind: JobKind::Export,
+                subject: Some(SubjectRef::new(u.to_string()).expect("subject")),
+                external_ref: String::new(),
+                priority: 10,
+                deadline: None,
+                as_of: OffsetDateTime::now_utc(),
+                options: serde_json::json!({}),
+                max_attempts: 3,
+                singleton_class: TaskClass::new("privacy.parked").expect("class"),
+            },
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .expect("export");
+    let part = format!("jobs/{export}/sections/profile/part-00000.ndjson");
+    put(h.blobs.as_ref(), &part).await;
+
+    let job = h.freeze(user, None, 3).await;
+    let live: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL) \
+              + (SELECT count(*) FROM step_up_grants WHERE user_id = $1 AND revoked_at IS NULL)",
+    )
+    .bind(u)
+    .fetch_one(h.pool())
+    .await
+    .expect("count");
+    assert_eq!(live, 0, "a session or step-up survived the freeze");
+
+    h.run(&[job], h.finalizer(None)).await;
+    assert_eq!(h.status(job).await, JobStatus::Succeeded);
+    assert_eq!(h.status(export).await, JobStatus::Cancelled);
+    assert!(
+        !exists(h.blobs.as_ref(), &part).await,
+        "the export's part survived"
+    );
+}
+
+/// No registered table, eraser, Redis key or job names `s` any more.
+async fn assert_nothing_left(h: &Harness, client: &fred::clients::Client, s: Uuid) {
+    for (table, column) in sections::claims() {
+        let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {table} WHERE {column} = $1"
+        )))
+        .bind(s)
+        .fetch_one(h.pool())
+        .await
+        .expect("count");
+        assert_eq!(left, 0, "{table}.{column} still names the subject");
+    }
+    let subject_ref = SubjectRef::new(s.to_string()).expect("subject");
+    let registry = h.registry();
+    for section in registry.iter() {
+        if matches!(
+            section.erase_policy(),
+            ErasePolicy::Explicit | ErasePolicy::External { .. }
+        ) {
+            let eraser = registry.eraser(section.name()).expect("an eraser");
+            assert!(
+                eraser.verify_erased(&subject_ref).await.expect("verify"),
+                "section {} still holds the subject's data",
+                section.name()
+            );
+        }
+    }
+    let keys = tankovault_service::redis::user_keys(client, &s.to_string())
+        .await
+        .expect("keys");
+    assert!(keys.is_empty(), "redis still holds {keys:?}");
+    let refs: i64 = sqlx::query_scalar("SELECT count(*) FROM dsr.jobs WHERE subject_ref = $1")
+        .bind(s.to_string())
+        .fetch_one(h.pool())
+        .await
+        .expect("count");
+    assert_eq!(refs, 0, "a job still names the subject");
+}
+
+/// Everything about the subject is gone after the job, everywhere it was held, while the
+/// retained audit trail survives pseudonymised and a bystander's data is untouched.
+#[tokio::test]
+async fn an_erasure_leaves_nothing_of_the_subject() {
+    let client = redis().await;
+    let h = Harness::new(Some(client.clone())).await;
+    let fixture = privacy_fixture::seed(&h.db).await;
+    let (subject, other) = (fixture.subject, fixture.other);
+    let before = tankovault_db::repo::privacy::export_user_data(h.pool(), other)
+        .await
+        .expect("export");
+
+    let s = subject.as_uuid();
+    let _: () = client
+        .set(
+            format!("tankovault:ratelimit:global:u:{s}"),
+            "1",
+            None,
+            None,
+            false,
+        )
+        .await
+        .expect("bucket");
+    let _: () = client
+        .set(
+            format!("tankovault:stream-ticket:test-{s}"),
+            s.to_string(),
+            None,
+            None,
+            false,
+        )
+        .await
+        .expect("ticket");
+    let _: () = client
+        .set(
+            format!("tankovault:ratelimit:global:u:{}", other.as_uuid()),
+            "1",
+            None,
+            None,
+            false,
+        )
+        .await
+        .expect("bystander bucket");
+
+    let job = h.freeze(subject, None, 3).await;
+    h.run(&[job], h.finalizer(None)).await;
+    assert_eq!(h.status(job).await, JobStatus::Succeeded);
+
+    assert_nothing_left(&h, &client, s).await;
+
+    // Kept, pseudonymised: the actor is nulled; the target id, which no longer resolves to
+    // anyone, stays so operators can follow the erasure's own audit trail by it.
+    let audit: Vec<(Option<Uuid>, Option<String>)> = sqlx::query_as(
+        "SELECT actor_id, target FROM audit_log WHERE action = 'test.self' AND target = $1",
+    )
+    .bind(s.to_string())
+    .fetch_all(h.pool())
+    .await
+    .expect("audit");
+    assert_eq!(audit, vec![(None, Some(s.to_string()))]);
+
+    let after = tankovault_db::repo::privacy::export_user_data(h.pool(), other)
+        .await
+        .expect("export");
+    let strip = |v: &serde_json::Value| {
+        let mut v = v.clone();
+        if let Some(o) = v.as_object_mut() {
+            o.remove("exported_at");
+            // The bystander's audit rows name the subject as a target; the export omits a
+            // target that does not name its own subject either way.
+        }
+        privacy_fixture::normalise(&v)
+    };
+    assert_eq!(
+        strip(&before),
+        strip(&after),
+        "the bystander's data changed"
+    );
+    let bystander = tankovault_service::redis::user_keys(&client, &other.as_uuid().to_string())
+        .await
+        .expect("keys");
+    assert_eq!(bystander.len(), 1, "the bystander's bucket was deleted");
+}
+
+/// The blob-store ledger receives each finalised erasure, and the reconciler restores an entry
+/// that is missing from it.
+#[tokio::test]
+async fn the_reconciler_restores_a_missing_ledger_entry() {
+    let h = Harness::new(None).await;
+    let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
+    let job = h.freeze(user, None, 3).await;
+    h.run(&[job], h.finalizer(None)).await;
+    let digest = tankovault_auth::ledger::subject_digest(&ledger_key(), user.as_uuid());
+    let present = |entries: Vec<tankovault_privacy::ledger::LedgerLine>| {
+        entries.iter().any(|e| e.subject_hmac == digest)
+    };
+    assert!(present(h.ledger().entries().await.expect("entries")));
+
+    h.blobs
+        .delete(&object_for(OffsetDateTime::now_utc()).expect("key"))
+        .await
+        .expect("delete");
+    assert!(!present(h.ledger().entries().await.expect("entries")));
+    let reconciler = Reconciler {
+        pool: h.pool().clone(),
+        store: Arc::clone(&h.store),
+        ledger: h.ledger(),
+        audit: Arc::new(NoopAuditSink),
+        retention: Duration::from_hours(400 * 24),
+        interval: Duration::from_mins(1),
+    };
+    let report = reconciler
+        .pass(OffsetDateTime::now_utc())
+        .await
+        .expect("pass");
+    assert_eq!(report.copied, 1);
+    assert!(present(h.ledger().entries().await.expect("entries")));
+}
+
+/// Pins the backup-restore resurrection: restoring a database backup taken before an erasure
+/// brought the erased account back, with its ledger row gone too. The blob-store ledger is not
+/// in the backup, and `reapply-erasures` erases the account again from it; a second run does
+/// nothing more.
+#[tokio::test]
+async fn reapplying_the_ledger_erases_an_account_a_restore_brought_back() {
+    let h = Harness::new(None).await;
+    let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
+    let job = h.freeze(user, None, 3).await;
+    h.run(&[job], h.finalizer(None)).await;
+    assert_eq!(h.user_status(user).await, None);
+
+    // The restore: the account is back, and the ledger table is as old as the backup.
+    sqlx::query("INSERT INTO users (id, email, username, password_hash) VALUES ($1, 'back@example.test', 'back', 'x')")
+        .bind(user.as_uuid())
+        .execute(h.pool())
+        .await
+        .expect("restore the account");
+    sqlx::query("DELETE FROM privacy_erasure_ledger")
+        .execute(h.pool())
+        .await
+        .expect("restore the ledger table");
+    let bystander =
+        h.db.seed_user("bystander", &[], AccountStatus::Active)
+            .await;
+
+    let report =
+        tankovault_privacy::reapply::reapply_erasures(h.pool(), &h.ledger(), &ledger_key(), 3)
+            .await
+            .expect("reapply");
+    assert_eq!(report.queued.len(), 1);
+    let again =
+        tankovault_privacy::reapply::reapply_erasures(h.pool(), &h.ledger(), &ledger_key(), 3)
+            .await
+            .expect("reapply twice");
+    assert!(
+        again.queued.is_empty(),
+        "a second run queued {:?}",
+        again.queued
+    );
+    assert_eq!(again.already_erasing, 1);
+
+    h.run(&report.queued, h.finalizer(None)).await;
+    assert_eq!(
+        h.user_status(user).await,
+        None,
+        "the restored account survived"
+    );
+    assert_eq!(h.user_status(bystander).await.as_deref(), Some("active"));
+    assert_eq!(h.ledger_rows().await, 1);
+}

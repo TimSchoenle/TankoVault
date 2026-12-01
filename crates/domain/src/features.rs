@@ -97,6 +97,13 @@ pub enum Feature {
     /// at verified parts, with packaging and delivery still to come.
     #[serde(rename = "privacy.async_export")]
     PrivacyAsyncExport,
+    /// Account erasure as a background job run by the `privacy` service: the account is frozen
+    /// at once and erased section by section, then deleted together with its compliance record.
+    ///
+    /// Ships off: the job needs the `privacy` service deployed. Off, every erasure path deletes
+    /// the account in the request, as before.
+    #[serde(rename = "privacy.async_erasure")]
+    PrivacyAsyncErasure,
 
     /// The watchlist.
     #[serde(rename = "tracking.watchlist")]
@@ -219,6 +226,7 @@ impl Feature {
             Self::PrivacySelfErasure,
             Self::PrivacyRequests,
             Self::PrivacyAsyncExport,
+            Self::PrivacyAsyncErasure,
             Self::TrackingWatchlist,
             Self::TrackingProgress,
             Self::TrackingFeed,
@@ -273,6 +281,7 @@ impl Feature {
             Self::PrivacySelfErasure => "privacy.self_erasure",
             Self::PrivacyRequests => "privacy.requests",
             Self::PrivacyAsyncExport => "privacy.async_export",
+            Self::PrivacyAsyncErasure => "privacy.async_erasure",
             Self::TrackingWatchlist => "tracking.watchlist",
             Self::TrackingProgress => "tracking.progress",
             Self::TrackingFeed => "tracking.feed",
@@ -335,6 +344,9 @@ impl Feature {
                 // Ships off until a deployment runs the `privacy` service: on without it,
                 // export jobs would queue and never start.
                 | Self::PrivacyAsyncExport
+                // Ships off for the same reason: on without the service, an erasure would
+                // freeze the account and nothing would finish it.
+                | Self::PrivacyAsyncErasure
         )
     }
 
@@ -369,7 +381,8 @@ impl Feature {
             Self::PrivacySelfExport
             | Self::PrivacySelfErasure
             | Self::PrivacyRequests
-            | Self::PrivacyAsyncExport => FeatureGroup::Privacy,
+            | Self::PrivacyAsyncExport
+            | Self::PrivacyAsyncErasure => FeatureGroup::Privacy,
             Self::TrackingWatchlist
             | Self::TrackingProgress
             | Self::TrackingFeed
@@ -423,6 +436,7 @@ impl Feature {
             Self::PrivacySelfErasure => "Self-service account deletion",
             Self::PrivacyRequests => "Data-subject requests",
             Self::PrivacyAsyncExport => "Background export jobs",
+            Self::PrivacyAsyncErasure => "Background erasure jobs",
             Self::TrackingWatchlist => "Watchlist",
             Self::TrackingProgress => "Reading progress",
             Self::TrackingFeed => "Reading feed",
@@ -534,6 +548,11 @@ impl Feature {
                 "Off (the default): no export job can be started, by a user or an operator. \
                  Jobs already queued still run if the privacy service is deployed. The \
                  immediate download and the operator export are unaffected."
+            }
+            Self::PrivacyAsyncErasure => {
+                "Off (the default): every erasure deletes the account in the request. On: the \
+                 account is frozen at once and the privacy service erases it in the background; \
+                 deploy that service before switching this on."
             }
             Self::TrackingWatchlist => "Off: watchlist reads and writes are rejected.",
             Self::TrackingProgress => {
@@ -704,7 +723,7 @@ mod tests {
 
     #[test]
     fn all_lists_every_variant() {
-        assert_eq!(Feature::all().len(), 46);
+        assert_eq!(Feature::all().len(), 47);
     }
 
     #[test]
@@ -739,6 +758,7 @@ mod tests {
                     | Feature::AccountsMfaRequired
                     | Feature::AccountsRequired
                     | Feature::PrivacyAsyncExport
+                    | Feature::PrivacyAsyncErasure
             );
             assert_eq!(!f.default_enabled(), expected_off, "{f} default");
         }

@@ -297,7 +297,8 @@ pub async fn mark_profile_stale<'e, E: PgExecutor<'e>>(exec: E, user_id: UserId)
     Ok(())
 }
 
-/// Marks every profile that tracks any of these series as stale.
+/// Marks every profile that tracks any of these series as stale. A profile whose user is being
+/// erased is left alone: its rows are on their way out, and a rebuild must not touch them.
 ///
 /// Called by the incremental build after re-extracting a set, since those readers' profiles are
 /// weighted against feature ids the series may have lost. The merge and undo paths do this
@@ -314,7 +315,9 @@ pub async fn mark_profiles_stale_for_series<'e, E: PgExecutor<'e>>(
     sqlx::query!(
         "UPDATE user_taste_profile p SET stale = true \
           WHERE EXISTS (SELECT 1 FROM watchlist_entries w \
-                        WHERE w.user_id = p.user_id AND w.series_id = ANY($1))",
+                        WHERE w.user_id = p.user_id AND w.series_id = ANY($1)) \
+            AND NOT EXISTS (SELECT 1 FROM users u \
+                            WHERE u.id = p.user_id AND u.status = 'erasing')",
         &ids,
     )
     .execute(exec)

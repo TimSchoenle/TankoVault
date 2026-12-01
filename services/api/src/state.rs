@@ -342,7 +342,7 @@ async fn resolve_principal(
     }
     .ok_or(ApiError::Unauthorized)?;
     if !principal.status.may_authenticate() {
-        return Err(ApiError::Suspended);
+        return Err(ApiError::refused_status(principal.status));
     }
     Ok(principal)
 }

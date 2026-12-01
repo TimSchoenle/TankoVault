@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE user_taste_profile p SET stale = true WHERE EXISTS (SELECT 1 FROM watchlist_entries w WHERE w.user_id = p.user_id AND w.series_id = ANY($1)) AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = p.user_id AND u.status = 'erasing')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5f6eabf923fa836884c7bc1f5c2b2e11f6a2aa67004483aa8df2a105f76912c0"
+}

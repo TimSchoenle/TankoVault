@@ -7,15 +7,17 @@
 //! score, a feedback timestamp) are paged by primary key instead: a moving sort key would let a
 //! row cross a fixed boundary and be read twice or not at all.
 
+mod erase;
 mod queries;
 
 use std::num::NonZeroU64;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use dsr_core::{
-    ErasePolicy, ExportPolicy, Partition, RegistryError, RowSink, Section, SectionError,
-    SectionInfo, SectionRegistry, SubjectRef,
+    ErasePolicy, ExportPolicy, Partition, RegistryError, RowSink, Section, SectionEraser,
+    SectionError, SectionInfo, SectionRegistry, SubjectRef,
 };
 use futures::TryStreamExt;
 use serde_json::{Value as Json, json};
@@ -78,6 +80,9 @@ const TRACKER_SYNC: &str = "Linked trackers: to keep your reading progress in st
                             trackers you chose to link";
 const TRACKER_BASIS: &str = "performance of a contract at your request, Art. 6(1)(b)";
 const TRACKER_KEPT: &str = "until you unlink the account or delete your account";
+const TRACKER_KEPT_EXTERNAL: &str = "until you unlink the account or delete your account; the \
+                                     tracker keeps its access token valid until it expires \
+                                     unless you also revoke this app at the tracker";
 const AUDIT: &str = "Audit trail: to detect misuse and to account for privileged actions";
 const AUDIT_BASIS: &str = "legitimate interest in security and accountability, Art. 6(1)(f)";
 const AUDIT_KEPT: &str = "for the operator's configured retention window; no longer naming \
@@ -109,6 +114,7 @@ enum Erase {
     Cascade,
     Explicit,
     Retained(&'static str),
+    External(&'static str),
 }
 
 /// One section: what it reads, its policies, and the `(table, column)` user references it owns.
@@ -153,6 +159,44 @@ const fn left_out(
         claims,
     }
 }
+
+/// A section held outside Postgres, whose eraser the privacy service registers.
+const fn external(
+    name: &'static str,
+    info: [&'static str; 4],
+    export: Export,
+    reason: &'static str,
+) -> Spec {
+    Spec {
+        name,
+        source: Source::None,
+        info,
+        export,
+        erase: Erase::External(reason),
+        claims: &[],
+    }
+}
+
+/// Name of the section whose eraser removes linked tracker accounts and their tokens.
+pub const LINKED_ACCOUNTS: &str = "linked_accounts";
+/// Name of the section whose eraser removes the subject's keys from Redis.
+pub const REDIS_STATE: &str = "redis_state";
+/// Name of the section whose eraser removes the subject's working files from the blob store.
+pub const JOB_BLOBS: &str = "job_blobs";
+
+const LINKED_EXTERNAL: &str = "the stored tracker tokens are deleted here; AniList documents no \
+                               endpoint to revoke a token, which stays valid at AniList until it \
+                               expires a year after issue unless you revoke the app in your \
+                               AniList account settings";
+const REDIS_EXTERNAL: &str = "rate-limit buckets and stream tickets in Redis, keyed by the \
+                              account id, deleted by the privacy service";
+const BLOBS_EXTERNAL: &str = "export working files and archives in the privacy service's blob \
+                              store, deleted by the privacy service";
+const CACHE_STATE: &str = "Short-lived request state: rate-limit counters and live-stream \
+                           tickets";
+const EXPORT_FILES: &str = "Export files: the parts and archives of an export you requested";
+const EXPORT_KEPT: &str = "until the export expires, is downloaded as often as it allows, or \
+                           your account is deleted";
 
 const AUDIT_RETAINED: &str = "the audit trail is kept for the operator's retention window under \
                               legitimate interest; the actor reference is nulled";
@@ -271,10 +315,10 @@ static SPECS: &[Spec] = &[
         &[("user_recommendations", "user_id")],
     ),
     exported(
-        "linked_accounts",
+        LINKED_ACCOUNTS,
         Source::Whole(Whole::LinkedAccounts),
-        [TRACKER_SYNC, TRACKER_BASIS, TRACKER_KEPT, TRACKER],
-        Erase::Cascade,
+        [TRACKER_SYNC, TRACKER_BASIS, TRACKER_KEPT_EXTERNAL, TRACKER],
+        Erase::External(LINKED_EXTERNAL),
         &[("external_accounts", "user_id")],
     ),
     exported(
@@ -387,7 +431,57 @@ static SPECS: &[Spec] = &[
         Export::Derived("unread counts computed from the watchlist and the catalogue"),
         &[("watchlist_unread", "user_id")],
     ),
+    external(
+        REDIS_STATE,
+        [CACHE_STATE, SECURITY_BASIS, SHORT_LIVED_KEPT, NONE],
+        Export::Excluded("abuse-control counters and single-use tickets that expire"),
+        REDIS_EXTERNAL,
+    ),
+    external(
+        JOB_BLOBS,
+        [EXPORT_FILES, CONTRACT, EXPORT_KEPT, NONE],
+        Export::Excluded("the files are the export itself, delivered on request"),
+        BLOBS_EXTERNAL,
+    ),
 ];
+
+/// Sections that must be erased before others: `(section, sections erased first)`.
+///
+/// Sync records describe the linked account, so they go before it; the unread projection before
+/// the watchlist it is computed from; and the profile is scrubbed last, after the sign-in state
+/// and the permissions that gate what the account may do.
+static ERASE_AFTER: &[(&str, &[&str])] = &[
+    (
+        LINKED_ACCOUNTS,
+        &[
+            "sync_remote_entries",
+            "sync_overrides",
+            "sync_conflicts",
+            "sync_history",
+            "sync_decisions",
+        ],
+    ),
+    ("watchlist", &["watchlist_unread"]),
+    ("profile", &["sessions", "permissions", "two_factor"]),
+];
+
+/// The sections `name` is erased after.
+#[must_use]
+pub fn erase_after(name: &str) -> &'static [&'static str] {
+    ERASE_AFTER
+        .iter()
+        .find(|(section, _)| *section == name)
+        .map_or(&[], |(_, after)| after)
+}
+
+/// How each batch of an erasure runs.
+#[derive(Clone, Copy, Debug)]
+pub struct EraseSettings {
+    /// Most rows one batch deletes.
+    pub batch_rows: NonZeroU64,
+    /// Longest a batch waits for a lock before it gives up and its task retries.
+    pub lock_timeout: Duration,
+}
 
 struct SpecSection {
     spec: &'static Spec,
@@ -415,6 +509,50 @@ pub fn registry(
             })
             .collect(),
     )
+}
+
+/// Every section with its erasers: this crate's for the data in Postgres, plus `external`, the
+/// erasers of the sections held elsewhere ([`LINKED_ACCOUNTS`], [`REDIS_STATE`], [`JOB_BLOBS`]).
+///
+/// # Errors
+/// [`RegistryError`] when an eraser is missing a section, is duplicated, or the erase order is
+/// unknown or cyclic.
+pub fn registry_with_erasers(
+    pool: &PgPool,
+    settings: SectionSettings,
+    erase: EraseSettings,
+    external: Vec<Arc<dyn SectionEraser>>,
+) -> Result<SectionRegistry, RegistryError> {
+    let mut all = erasers(pool, erase);
+    all.extend(external);
+    registry(pool, settings)?.with_erasers(all)
+}
+
+/// This crate's erasers: every section whose data is in Postgres and erased (`Cascade`,
+/// `Explicit`). Retained sections have nothing to pseudonymise beyond the final delete's
+/// `SET NULL`, so they get none.
+#[must_use]
+pub fn erasers(pool: &PgPool, settings: EraseSettings) -> Vec<Arc<dyn SectionEraser>> {
+    SPECS
+        .iter()
+        .filter(|spec| matches!(spec.erase, Erase::Cascade | Erase::Explicit))
+        .map(|spec| Arc::new(SpecEraser::new(spec, pool, settings)) as Arc<dyn SectionEraser>)
+        .collect()
+}
+
+/// The Postgres half of an external section's erasure: its claimed tables, deleted in batches.
+/// The privacy service wraps it with what it does outside the database. `None` for a name that
+/// is not a section.
+#[must_use]
+pub fn table_eraser(
+    pool: &PgPool,
+    settings: EraseSettings,
+    name: &str,
+) -> Option<Arc<dyn SectionEraser>> {
+    SPECS
+        .iter()
+        .find(|spec| spec.name == name)
+        .map(|spec| Arc::new(SpecEraser::new(spec, pool, settings)) as Arc<dyn SectionEraser>)
 }
 
 /// The `(table, column)` pairs referencing a user that the registry's sections claim.
@@ -528,6 +666,9 @@ impl Section for SpecSection {
             Erase::Retained(reason) => ErasePolicy::RetainedPseudonymised {
                 reason: reason.to_owned(),
             },
+            Erase::External(reason) => ErasePolicy::External {
+                reason: reason.to_owned(),
+            },
         }
     }
 
@@ -612,6 +753,100 @@ impl Section for SpecSection {
     }
 }
 
+/// Erases one section's claimed tables, or scrubs the profile.
+struct SpecEraser {
+    spec: &'static Spec,
+    tables: Vec<erase::Table>,
+    pool: PgPool,
+    settings: EraseSettings,
+}
+
+impl SpecEraser {
+    fn new(spec: &'static Spec, pool: &PgPool, settings: EraseSettings) -> Self {
+        Self {
+            spec,
+            tables: spec
+                .claims
+                .iter()
+                .filter_map(|(table, column)| erase::Table::of(table, column))
+                .collect(),
+            pool: pool.clone(),
+            settings,
+        }
+    }
+
+    fn is_profile(&self) -> bool {
+        matches!(self.spec.source, Source::Whole(Whole::Profile))
+    }
+
+    /// One batch in its own transaction, under the configured lock timeout.
+    async fn batch(&self, user: Uuid) -> Result<u64, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let timeout = format!("{}ms", self.settings.lock_timeout.as_millis().max(1));
+        sqlx::query_scalar!(
+            r#"SELECT set_config('lock_timeout', $1, true) AS "set!""#,
+            timeout
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let limit = i64::try_from(self.settings.batch_rows.get()).unwrap_or(i64::MAX);
+        let mut removed = 0;
+        if self.is_profile() {
+            removed = crate::repo::privacy::erasure::scrub_profile(&mut tx, user).await?;
+        } else {
+            for table in &self.tables {
+                removed = erase::delete_batch(&mut tx, *table, user, limit).await?;
+                if removed > 0 {
+                    break;
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(removed)
+    }
+}
+
+#[async_trait]
+impl SectionEraser for SpecEraser {
+    fn name(&self) -> &str {
+        self.spec.name
+    }
+
+    fn after(&self) -> &[&str] {
+        erase_after(self.spec.name)
+    }
+
+    async fn erase(&self, subject: &SubjectRef, _batch: &Partition) -> Result<u64, SectionError> {
+        let user = subject_id(subject)?;
+        self.batch(user)
+            .await
+            .map_err(|e| db_error(self.spec.name, &e))
+    }
+
+    async fn verify_erased(&self, subject: &SubjectRef) -> Result<bool, SectionError> {
+        let user = subject_id(subject)?;
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| db_error(self.spec.name, &e))?;
+        if self.is_profile() {
+            return crate::repo::privacy::erasure::profile_scrubbed(&mut conn, user)
+                .await
+                .map_err(|e| db_error(self.spec.name, &e));
+        }
+        for table in &self.tables {
+            if erase::remains(&mut conn, *table, user)
+                .await
+                .map_err(|e| db_error(self.spec.name, &e))?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,6 +906,37 @@ mod tests {
                     "{} does not name section `{}`",
                     path.display(),
                     spec.name
+                );
+            }
+        }
+    }
+
+    /// A claimed table the erasers cannot reach would be left to the final delete, or never
+    /// erased at all if it has no foreign key: every claim of an erased section must map to a
+    /// batched statement.
+    #[test]
+    fn every_erased_claim_has_a_batched_statement() {
+        for spec in SPECS
+            .iter()
+            .filter(|s| matches!(s.erase, Erase::Cascade | Erase::External(_)))
+        {
+            for (table, column) in spec.claims {
+                assert!(
+                    erase::Table::of(table, column).is_some(),
+                    "section {} claims {table}.{column}, which no erase statement covers",
+                    spec.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_erase_order_names_only_sections() {
+        for (section, after) in ERASE_AFTER {
+            for name in std::iter::once(section).chain(after.iter()) {
+                assert!(
+                    SPECS.iter().any(|s| s.name == *name),
+                    "{name} is not a section"
                 );
             }
         }

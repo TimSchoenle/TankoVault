@@ -9,6 +9,7 @@
 
 mod crypto;
 mod error;
+pub mod ledger;
 mod opaque;
 mod password;
 pub mod recovery;

@@ -102,6 +102,34 @@ pub struct PrivacyWorkerConfig {
     #[serde(default = "PrivacyWorkerConfig::default_orphan_grace_secs")]
     #[config(range(min = 3600))]
     pub orphan_grace_secs: u64,
+    /// Base64 (standard alphabet) key, at least 32 bytes, the erasure ledger digests account ids
+    /// under. Required: the service refuses to start without a usable one. Never reuse the
+    /// password pepper; losing it stops `reapply-erasures` from recognising erased accounts.
+    #[config(secret)]
+    #[serde(default, skip_serializing)]
+    pub ledger_key: SecretString,
+    /// Days an erasure ledger entry is kept. At least `backup_retention_days`, so no backup that
+    /// could bring an erased account back outlives the entry that erases it again.
+    #[serde(default = "PrivacyWorkerConfig::default_ledger_retention_days")]
+    #[config(range(min = 1))]
+    pub ledger_retention_days: u64,
+    /// Days the operator keeps database backups. Required, with no default: only the operator
+    /// knows it, and the ledger's retention is checked against it.
+    #[serde(default)]
+    pub backup_retention_days: Option<u64>,
+    /// Most rows one erase batch deletes; each batch is its own short transaction.
+    #[serde(default = "PrivacyWorkerConfig::default_erase_batch_rows")]
+    #[config(range(min = 1))]
+    pub erase_batch_rows: u64,
+    /// Milliseconds an erase batch waits for a lock before it gives up and its task retries.
+    #[serde(default = "PrivacyWorkerConfig::default_erase_lock_timeout_ms")]
+    #[config(range(min = 1))]
+    pub erase_lock_timeout_ms: u64,
+    /// Seconds between passes that copy erasure ledger rows missing from the blob-store ledger,
+    /// sweep expired entries and audit failed erasures.
+    #[serde(default = "PrivacyWorkerConfig::default_reconcile_interval_secs")]
+    #[config(range(min = 1))]
+    pub reconcile_interval_secs: u64,
 }
 
 impl PrivacyWorkerConfig {
@@ -145,6 +173,18 @@ impl PrivacyWorkerConfig {
     fn default_orphan_grace_secs() -> u64 {
         24 * 60 * 60
     }
+    fn default_ledger_retention_days() -> u64 {
+        400
+    }
+    fn default_erase_batch_rows() -> u64 {
+        1_000
+    }
+    fn default_erase_lock_timeout_ms() -> u64 {
+        2_000
+    }
+    fn default_reconcile_interval_secs() -> u64 {
+        300
+    }
 
     /// Every default, around the key set, which has none.
     #[must_use]
@@ -165,7 +205,48 @@ impl PrivacyWorkerConfig {
             max_downloads: Self::default_max_downloads(),
             sweeper_interval_secs: Self::default_sweeper_interval_secs(),
             orphan_grace_secs: Self::default_orphan_grace_secs(),
+            ledger_key: SecretString::default(),
+            ledger_retention_days: Self::default_ledger_retention_days(),
+            backup_retention_days: None,
+            erase_batch_rows: Self::default_erase_batch_rows(),
+            erase_lock_timeout_ms: Self::default_erase_lock_timeout_ms(),
+            reconcile_interval_secs: Self::default_reconcile_interval_secs(),
         }
+    }
+
+    /// Refuses a ledger retention shorter than the stated backup retention, or no stated backup
+    /// retention at all.
+    ///
+    /// # Errors
+    /// [`ConfigError::Invalid`] naming the key.
+    pub fn validate_erasure(&self) -> Result<(), ConfigError> {
+        let Some(backups) = self.backup_retention_days else {
+            return Err(ConfigError::Invalid(
+                "privacy.backup_retention_days is required: set it to the number of days your \
+                 database backups are kept"
+                    .to_owned(),
+            ));
+        };
+        if self.ledger_retention_days < backups {
+            return Err(ConfigError::Invalid(format!(
+                "privacy.ledger_retention_days ({}) must be at least \
+                 privacy.backup_retention_days ({backups}): a restored backup older than the \
+                 ledger would bring erased accounts back with nothing to erase them again",
+                self.ledger_retention_days
+            )));
+        }
+        if self.erase_batch_rows == 0 || self.erase_lock_timeout_ms == 0 {
+            return Err(ConfigError::Invalid(
+                "privacy.erase_batch_rows and privacy.erase_lock_timeout_ms must be at least 1"
+                    .to_owned(),
+            ));
+        }
+        if self.reconcile_interval_secs == 0 {
+            return Err(ConfigError::Invalid(
+                "privacy.reconcile_interval_secs must be at least 1".to_owned(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -225,5 +306,34 @@ impl PrivacyJobsConfig {
         Err(ConfigError::Invalid(
             "privacy.ticket_ttl_secs must be between 1 and 3600".to_owned(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn worker() -> PrivacyWorkerConfig {
+        PrivacyWorkerConfig::with_kek(KekConfig {
+            current: "k1".to_owned(),
+            keys: BTreeMap::new(),
+        })
+    }
+
+    /// Pins a ledger swept before the backups that could resurrect what it records: a restore of
+    /// such a backup would bring erased accounts back with no entry left to erase them again.
+    #[test]
+    fn the_ledger_must_outlive_the_backups() {
+        let mut cfg = worker();
+        assert!(
+            cfg.validate_erasure().is_err(),
+            "no stated backup retention"
+        );
+        cfg.backup_retention_days = Some(cfg.ledger_retention_days + 1);
+        assert!(cfg.validate_erasure().is_err());
+        cfg.backup_retention_days = Some(cfg.ledger_retention_days);
+        assert!(cfg.validate_erasure().is_ok());
+        cfg.erase_batch_rows = 0;
+        assert!(cfg.validate_erasure().is_err());
     }
 }

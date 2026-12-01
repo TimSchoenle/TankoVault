@@ -21,6 +21,12 @@ pub struct Config {
     #[serde(default)]
     #[config(nested)]
     pub nats: Option<tankovault_config::NatsConfig>,
+    /// Where the API keeps rate-limit buckets and stream tickets, so an erasure can delete the
+    /// subject's. Point it at the API's Redis; absent, there is nothing to delete, since every
+    /// API replica then keeps them in its own memory, where they expire within minutes.
+    #[serde(default)]
+    #[config(nested)]
+    pub redis: Option<tankovault_config::RedisConfig>,
     /// Internal-tier identity, read only for the broker's certificate material under
     /// `identity = "mtls"`: this service serves no internal route and calls no peer.
     #[serde(default)]

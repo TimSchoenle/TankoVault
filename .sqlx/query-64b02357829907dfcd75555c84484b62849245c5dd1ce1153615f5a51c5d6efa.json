@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users\n         SET username = 'erased-' || replace(id::text, '-', ''),\n             email = 'erased-' || replace(id::text, '-', '') || '@erased.invalid',\n             password_hash = '!', notification_prefs = '{}'::jsonb, suspension_reason = NULL,\n             last_login_at = NULL, adult_opt_in = false, age_attested_at = NULL\n         WHERE id = $1 AND status = 'erasing'\n           AND username <> 'erased-' || replace(id::text, '-', '')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "64b02357829907dfcd75555c84484b62849245c5dd1ce1153615f5a51c5d6efa"
+}

@@ -34,7 +34,8 @@
         "description": "Whether an account may authenticate.\n\nSuspension is deliberately *not* a permission: permissions answer \"what may this\nprincipal do\", and a suspended account is one that may not act at all, including on\nits own data. Modelling it as the absence of every permission would still let the\naccount read its watchlist and refresh its session, which is not what suspension\nmeans. It is therefore an identity-level state checked before authorization runs.",
         "enum": [
           "active",
-          "suspended"
+          "suspended",
+          "erasing"
         ],
         "type": "string"
       },
@@ -115,6 +116,140 @@
           "created_at"
         ],
         "type": "object"
+      },
+      "AdminErasureJob": {
+        "description": "An erasure job as the console follows it.",
+        "properties": {
+          "created_at": {
+            "description": "When it was started.",
+            "type": "string"
+          },
+          "due_at": {
+            "description": "The request's deadline, if one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "Why it failed, `null` unless `status` is `failed`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "description": "When it ended, `null` while it runs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The job.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "overdue": {
+            "description": "Whether the deadline has passed with the job not completed.",
+            "type": "boolean"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ExportJobProgress",
+            "description": "How far it has got."
+          },
+          "request_id": {
+            "description": "The request it fulfils, if one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ErasureJobStatus",
+            "description": "Where it is."
+          },
+          "steps": {
+            "description": "Its steps in order, each section's erasure among them. Empty in a listing.",
+            "items": {
+              "$ref": "#/components/schemas/AdminErasureStep"
+            },
+            "type": "array"
+          },
+          "subject_id": {
+            "description": "The account being erased, `null` once it is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "progress",
+          "overdue",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "AdminErasureStep": {
+        "description": "One step of an erasure: planning, a section's erasure, the verification or the finalise.",
+        "properties": {
+          "attempts": {
+            "description": "Attempts made so far.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "error": {
+            "description": "Its last failure, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "level": {
+            "description": "Its erase level: a level starts once every step of the levels below is done.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "phase": {
+            "description": "`plan`, `erase`, `verify` or `finalize`.",
+            "type": "string"
+          },
+          "section": {
+            "description": "The section an `erase` step works on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/AdminErasureStepStatus",
+            "description": "Where it is."
+          }
+        },
+        "required": [
+          "phase",
+          "level",
+          "status",
+          "attempts"
+        ],
+        "type": "object"
+      },
+      "AdminErasureStepStatus": {
+        "description": "Where one step of an erasure is.",
+        "enum": [
+          "held",
+          "queued",
+          "running",
+          "done",
+          "failed",
+          "cancelled"
+        ],
+        "type": "string"
       },
       "AdminExportJob": {
         "description": "A request's background export as the operator sees it: how far it is and whether the subject\nwas told and has fetched it, never what is in it.",
@@ -239,6 +374,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "erasure_job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdminErasureJob",
+                "description": "The newest erasure job started for this request, `null` when there is none."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "export_job": {
@@ -1388,6 +1534,50 @@
         ],
         "type": "object"
       },
+      "ErasureJob": {
+        "description": "An account erasure, as an erasure path answers it: the account is frozen and the job queued.",
+        "properties": {
+          "created_at": {
+            "description": "When it was started, which is when the account was frozen.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The job.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ExportJobProgress",
+            "description": "How far it has got."
+          },
+          "sessions_revoked": {
+            "description": "Whether every session of the account was revoked by the freeze. Always `true`: after\n`DELETE /v1/me` the caller's own session has ended, and nothing authenticated answers it.",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ErasureJobStatus",
+            "description": "Where it is."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "progress",
+          "created_at",
+          "sessions_revoked"
+        ],
+        "type": "object"
+      },
+      "ErasureJobStatus": {
+        "description": "Where an account erasure job is.",
+        "enum": [
+          "queued",
+          "running",
+          "completed",
+          "failed"
+        ],
+        "type": "string"
+      },
       "ExportDownloadTicket": {
         "description": "A single-use credential for one download of one export volume.",
         "properties": {
@@ -1706,6 +1896,7 @@
           "privacy.self_erasure",
           "privacy.requests",
           "privacy.async_export",
+          "privacy.async_erasure",
           "tracking.watchlist",
           "tracking.progress",
           "tracking.feed",
@@ -4073,6 +4264,7 @@
           "forbidden",
           "email_not_verified",
           "account_suspended",
+          "account_erasing",
           "step_up_required",
           "mfa_enrolment_required",
           "feature_disabled",
@@ -7493,6 +7685,17 @@
       "UserDetailResponse": {
         "description": "One account's administrative detail, together with its grants.",
         "properties": {
+          "erasure_job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdminErasureJob",
+                "description": "The account's newest erasure job, `null` when it has none. Present only while the account\nexists: once the job finalises, the account and its link to the job are gone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "permissions": {
             "description": "The account's permission grants, with provenance.",
             "items": {
@@ -10136,6 +10339,237 @@
         ]
       }
     },
+    "/v1/admin/privacy/jobs": {
+      "get": {
+        "description": "The background erasure jobs, newest first, each with its progress and, for one that fulfils\na request, the request's deadline and whether it has passed.",
+        "operationId": "list_erasure_jobs",
+        "parameters": [
+          {
+            "description": "Only jobs in this status.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Only jobs past their request's deadline and not completed.",
+            "in": "query",
+            "name": "overdue",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AdminErasureJob"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The erasure jobs"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, or the caller does not hold the required permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "background erasure jobs are switched off"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "List erasure jobs",
+        "tags": [
+          "admin-privacy"
+        ]
+      }
+    },
+    "/v1/admin/privacy/jobs/{id}": {
+      "get": {
+        "description": "One erasure job with every step: the plan, each section's erasure by level, the\nverification and the finalise.",
+        "operationId": "get_erasure_job",
+        "parameters": [
+          {
+            "description": "Job id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErasureJob"
+                }
+              }
+            },
+            "description": "The job"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, or the caller does not hold the required permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no such erasure job, or background erasure jobs are switched off"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Read an erasure job",
+        "tags": [
+          "admin-privacy"
+        ]
+      }
+    },
+    "/v1/admin/privacy/jobs/{id}/retry": {
+      "post": {
+        "description": "Runs a failed erasure again from the steps that did not finish. The account stays frozen\nwhile it waits; an erasure is never rolled back to an active account.\n\nRequires [`Permission::UsersDelete`] as well as [`Permission::PrivacyWrite`], like starting an\nerasure from the queue.",
+        "operationId": "retry_erasure_job",
+        "parameters": [
+          {
+            "description": "Job id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminErasureJob"
+                }
+              }
+            },
+            "description": "The job, queued again"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no such erasure job, or background erasure jobs are switched off"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "the job has not failed"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Retry a failed erasure job",
+        "tags": [
+          "admin-privacy"
+        ]
+      }
+    },
     "/v1/admin/privacy/requests": {
       "get": {
         "description": "The privacy queue, most urgent first: open requests ordered by their Art. 12(3) deadline,\neach flagged if that deadline has passed.",
@@ -10543,7 +10977,7 @@
     },
     "/v1/admin/privacy/requests/{id}/fulfil-erasure": {
       "post": {
-        "description": "Erases the subject's account and everything it owns, then resolves the request as completed\nin the same call, so the compliance record cannot end up saying an erasure was done when it\nwas not, or the reverse.\n\nRequires [`Permission::UsersDelete`] as well as [`Permission::PrivacyWrite`]: working the\nprivacy queue and being able to destroy an account are separate authorities, and this is the\none action that needs both.\n\nRefuses the deployment's super user and the last administrator, as administrative erasure does.",
+        "description": "Erases the subject's account and everything it owns, then resolves the request as completed\nin the same call, so the compliance record cannot end up saying an erasure was done when it\nwas not, or the reverse.\n\nRequires [`Permission::UsersDelete`] as well as [`Permission::PrivacyWrite`]: working the\nprivacy queue and being able to destroy an account are separate authorities, and this is the\none action that needs both.\n\nRefuses the deployment's super user and the last administrator, as administrative erasure does.\n\nWith `privacy.async_erasure` on, the account is frozen at once and erased by a background\njob, and the answer is `202` with that job. The request stays open until the job finalises,\nwhich resolves it in the transaction that deletes the account.",
         "operationId": "fulfil_erasure",
         "parameters": [
           {
@@ -10576,7 +11010,17 @@
                 }
               }
             },
-            "description": "The completed request"
+            "description": "The completed request (`privacy.async_erasure` off)"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasureJob"
+                }
+              }
+            },
+            "description": "Account frozen and its erasure queued (`privacy.async_erasure` on)"
           },
           "400": {
             "content": {
@@ -10617,6 +11061,16 @@
               }
             },
             "description": "no such request, or its subject no longer exists"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "the request was already resolved, or the account is frozen with no erasure running"
           }
         },
         "security": [
@@ -14213,7 +14667,7 @@
     },
     "/v1/admin/users/{id}": {
       "delete": {
-        "description": "Deletes the account and every row it owns, using the same cascade as self-service erasure\n(GDPR Art. 17) so there is one implementation, not two that can diverge. The\naccount's audit records survive in pseudonymised form; see\n`tankovault_db::repo::privacy::erase_user`.\n\nIrreversible. Requires the username back, refuses the caller's own account, the deployment's\nsuper user, and the last active administrator.",
+        "description": "Deletes the account and every row it owns, using the same cascade as self-service erasure\n(GDPR Art. 17) so there is one implementation, not two that can diverge. The\naccount's audit records survive in pseudonymised form; see\n`tankovault_db::repo::privacy::erase_user`.\n\nIrreversible. Requires the username back, refuses the caller's own account, the deployment's\nsuper user, and the last active administrator.\n\nWith `privacy.async_erasure` on, the account is frozen at once and erased by a background\njob: the answer is `202` with that job.",
         "operationId": "delete_user",
         "parameters": [
           {
@@ -14238,8 +14692,18 @@
           "required": true
         },
         "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasureJob"
+                }
+              }
+            },
+            "description": "Account frozen and its erasure queued (`privacy.async_erasure` on)"
+          },
           "204": {
-            "description": "Account and all owned data erased"
+            "description": "Account and all owned data erased (`privacy.async_erasure` off)"
           },
           "400": {
             "content": {
@@ -14280,6 +14744,16 @@
               }
             },
             "description": "no such user"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "the account is already frozen with no erasure running"
           }
         },
         "security": [
@@ -15437,7 +15911,7 @@
     },
     "/v1/me": {
       "delete": {
-        "description": "Erases the account and every row owned by it (GDPR Art. 17, right to erasure).\n\nAudit records of privileged actions the user performed are **retained in pseudonymised\nform**: the actor reference is nulled, so the record of what happened survives while\nthe link to a person does not. Documented on\n`tankovault_db::repo::privacy::erase_user`.\n\nAny of the user's own open data-subject requests are resolved as completed *before* the\ncascade, so the compliance record shows the erasure was carried out instead of leaving a\nrequest that appears abandoned.",
+        "description": "Erases the account and every row owned by it (GDPR Art. 17, right to erasure).\n\nAudit records of privileged actions the user performed are **retained in pseudonymised\nform**: the actor reference is nulled, so the record of what happened survives while\nthe link to a person does not. Documented on\n`tankovault_db::repo::privacy::erase_user`.\n\nAny of the user's own open data-subject requests are resolved as completed *before* the\ncascade, so the compliance record shows the erasure was carried out instead of leaving a\nrequest that appears abandoned.\n\nWith `privacy.async_erasure` on, the account is frozen at once and erased by a background job:\nthe answer is `202` with that job, every session of the account, the caller's own included,\nis already revoked, and the requests are resolved when the job finalises.",
         "operationId": "delete_account",
         "requestBody": {
           "content": {
@@ -15450,8 +15924,18 @@
           "required": true
         },
         "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasureJob"
+                }
+              }
+            },
+            "description": "Account frozen and its erasure queued (`privacy.async_erasure` on); this session has ended"
+          },
           "204": {
-            "description": "Account and all owned data erased"
+            "description": "Account and all owned data erased (`privacy.async_erasure` off)"
           },
           "400": {
             "description": "Confirmation did not match"
@@ -15464,6 +15948,9 @@
           },
           "404": {
             "description": "self-service deletion is switched off; file an erasure request instead"
+          },
+          "409": {
+            "description": "the account is already frozen with no erasure running"
           }
         },
         "security": [

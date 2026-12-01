@@ -18,7 +18,10 @@ pub use merges::{
     MergeRevertBatchItemView, MergeRevertBatchOutcomeView, MergeRevertBatchView, MergeRevertedView,
     MergeSweepView, UndoSegmentView,
 };
-pub use privacy::{AdminExportJobView, AdminPrivacyRequestView};
+pub use privacy::{
+    AdminErasureJobView, AdminErasureStepStatus, AdminErasureStepView, AdminExportJobView,
+    AdminPrivacyRequestView,
+};
 pub use recsys::{RecsysBuildMode, RecsysBuildView};
 pub use scans::{
     CancelScansBody, ClearFailuresBody, FailedTaskView, FailureGroupView, FailuresClearedView,

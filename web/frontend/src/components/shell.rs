@@ -115,6 +115,8 @@ fn is_reachable_signed_out(route: &Route) -> bool {
             // Registering is the act of accepting the Terms, so the documents behind that link
             // have to open for someone who has not registered yet.
             | Route::Legal { .. }
+            // Static, and where an erased reader is sent after their session ends.
+            | Route::ErasureInProgress {}
     )
 }
 

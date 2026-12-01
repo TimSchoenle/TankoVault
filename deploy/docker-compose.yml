@@ -494,6 +494,12 @@ services:
       TANKOVAULT_DATABASE__URL: *db-url
       TANKOVAULT_NATS__URL: "nats://privacy:${TANKOVAULT_NATS_PASSWORD_PRIVACY:?set it in deploy/local.env — see deploy/local.env.example}@nats:4222"
       TANKOVAULT_PRIVACY__BLOB_ROOT: /var/lib/tankovault/privacy
+      # Digests erased account ids for the erasure ledger. Required, and never the pepper.
+      TANKOVAULT_PRIVACY__LEDGER_KEY: "${TANKOVAULT_PRIVACY__LEDGER_KEY:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -base64 32`}"
+      # How long this deployment keeps database backups; the erasure ledger must outlive them.
+      TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS: "${TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS:-30}"
+      # The API's Redis, so an erasure deletes the subject's rate-limit buckets and stream tickets.
+      TANKOVAULT_REDIS__URL: redis://redis:6379
     volumes:
       - privacy-blobs:/var/lib/tankovault/privacy
     depends_on:

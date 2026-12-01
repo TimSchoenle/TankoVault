@@ -3,6 +3,7 @@
 //! The export is the explicit section list in [`sections`], not a walk over the schema, so a table
 //! added later forces a visible change there; `privacy_coverage` fails until it does.
 
+pub mod erasure;
 pub mod sections;
 
 use crate::error::DbResult;

@@ -18,9 +18,9 @@ use crate::state::Session;
 use crate::title::PageTitle;
 use crate::views::{
     Account, AccountPanel, AccountSection, AnilistCallback, Console, ConsoleEntity, ConsoleQuery,
-    ConsoleSection, Discover, DiscoverQuery, ForgotPassword, Home, Legal, Licenses, Login,
-    NotFound, Notifications, NotificationsQuery, Recommendations, ResetPassword, Search,
-    SearchQuery, Series, VerifyEmail, Watchlist, WatchlistQuery,
+    ConsoleSection, Discover, DiscoverQuery, ErasureInProgress, ForgotPassword, Home, Legal,
+    Licenses, Login, NotFound, Notifications, NotificationsQuery, Recommendations, ResetPassword,
+    Search, SearchQuery, Series, VerifyEmail, Watchlist, WatchlistQuery,
 };
 use dioxus::prelude::*;
 
@@ -96,6 +96,10 @@ pub(crate) enum Route {
         // free string and an unconfigured one is the API's 404, not a routing miss.
         #[route("/legal/:slug")]
         Legal { slug: String },
+        // Where a reader lands once their account is frozen for erasure. Static: the session is
+        // already revoked, so nothing on it may call an authenticated endpoint.
+        #[route("/erasure-in-progress")]
+        ErasureInProgress {},
         // The third-party notices, rendered. `/third-party-notices` stays the plain-text
         // document `services/frontend` publishes; this is the screen that reads it.
         #[route("/licenses")]

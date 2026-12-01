@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.jobs SET subject_ref = NULL WHERE subject_ref = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "827cec1910dac71aa141bf942bf88d77e26f25a4dc0bffcae4a6b0ae889f8713"
+}

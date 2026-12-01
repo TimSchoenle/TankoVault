@@ -32,3 +32,54 @@ pub fn client(config: Config) -> Result<Client, fred::error::Error> {
         });
     builder.build()
 }
+
+/// Prefix of every stream ticket key; the value stored under one is the user id it was minted for.
+pub const STREAM_TICKET_PREFIX: &str = "tankovault:stream-ticket:";
+
+/// Prefix of every rate-limit bucket; a signed-in caller's bucket ends in `:u:<user id>`.
+pub const RATELIMIT_PREFIX: &str = "tankovault:ratelimit:";
+
+/// Every key that belongs to `user`: its rate-limit buckets, and the stream tickets minted for
+/// it. A ticket's key is a digest of the ticket, so tickets are found by value.
+///
+/// Scans the keyspace, which is acceptable only because erasure is rare.
+///
+/// # Errors
+/// The first Redis error.
+/// `user` is the account id in its hyphenated form, as the access token carries it.
+pub async fn user_keys(client: &Client, user: &str) -> Result<Vec<String>, fred::error::Error> {
+    use fred::interfaces::KeysInterface as _;
+    use futures::TryStreamExt as _;
+
+    let mut keys: Vec<String> = client
+        .scan_buffered(format!("{RATELIMIT_PREFIX}*:u:{user}"), Some(500), None)
+        .map_ok(|key| key.as_str_lossy().into_owned())
+        .try_collect()
+        .await?;
+    let tickets: Vec<String> = client
+        .scan_buffered(format!("{STREAM_TICKET_PREFIX}*"), Some(500), None)
+        .map_ok(|key| key.as_str_lossy().into_owned())
+        .try_collect()
+        .await?;
+    for ticket in tickets {
+        let value: Option<String> = client.get(&ticket).await?;
+        if value.as_deref() == Some(user) {
+            keys.push(ticket);
+        }
+    }
+    Ok(keys)
+}
+
+/// Deletes every key [`user_keys`] finds, returning how many were deleted.
+///
+/// # Errors
+/// The first Redis error.
+pub async fn delete_user_keys(client: &Client, user: &str) -> Result<u64, fred::error::Error> {
+    use fred::interfaces::KeysInterface as _;
+
+    let keys = user_keys(client, user).await?;
+    if keys.is_empty() {
+        return Ok(0);
+    }
+    client.del(keys).await
+}

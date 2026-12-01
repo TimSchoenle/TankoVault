@@ -12,6 +12,7 @@ mod audit;
 mod catalogue;
 mod controls;
 mod decisions;
+mod erasure;
 mod flags;
 mod live;
 mod merge;

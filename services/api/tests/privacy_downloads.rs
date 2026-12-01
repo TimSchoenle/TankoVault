@@ -182,6 +182,43 @@ impl Setup {
         (parts.status, parts.headers, bytes.map(|b| b.to_vec()))
     }
 
+    /// Redeems `ticket` with a `Range` header.
+    async fn redeem_range(
+        &self,
+        ticket: &str,
+        range: &str,
+    ) -> (StatusCode, HeaderMap, Result<Vec<u8>, axum::Error>) {
+        let request = Request::get(format!("/v1/privacy/downloads/{ticket}"))
+            .header("accept-encoding", "identity")
+            .header("range", range)
+            .body(Body::empty())
+            .expect("request");
+        let response = self.app.request(request).await;
+        let (parts, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX).await;
+        (parts.status, parts.headers, bytes.map(|b| b.to_vec()))
+    }
+
+    /// Downloads remaining on volume 1 of `job`.
+    async fn remaining(&self, caller: &Caller, job: &str) -> u64 {
+        self.view(caller, job).await["volumes"][0]["downloads_remaining"]
+            .as_u64()
+            .expect("downloads")
+    }
+
+    /// Where volume 1 of `job` is stored on disk.
+    async fn volume_path(&self, job: &str) -> PathBuf {
+        let key: String = sqlx::query_scalar(
+            "SELECT blob_key FROM dsr.artifacts WHERE job_id = $1 AND volume = 1",
+        )
+        .bind(Uuid::parse_str(job).expect("job id"))
+        .fetch_one(&self.app.db.pool)
+        .await
+        .expect("read the blob key");
+        key.split('/')
+            .fold(self.root.clone(), |path, s| path.join(s))
+    }
+
     /// The stored status, which outlives the account that could read it.
     async fn job_status(&self, job: &str) -> String {
         sqlx::query_scalar("SELECT status FROM dsr.jobs WHERE id = $1")
@@ -1106,4 +1143,138 @@ async fn an_operators_export_is_delivered_to_the_subject() {
     let ticket = setup.ticket(&subject, &job, 1).await;
     assert_eq!(setup.redeem(&ticket).await.0, StatusCode::OK);
     assert!(!queue_job().await["first_download_at"].is_null());
+}
+
+fn header<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+/// Every `206` body is exactly the matching slice of the whole archive, with `Content-Range`,
+/// `Content-Length` and `Accept-Ranges` to match, and the whole archive's digest as
+/// `Repr-Digest`, never as `Content-Digest`, which would describe this part.
+#[tokio::test]
+async fn a_range_is_served_as_the_matching_slice_of_the_archive() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("ranges").await;
+    let ticket = setup.ticket(&owner, &job, 1).await;
+    let (status, headers, whole) = setup.redeem(&ticket).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header(&headers, "accept-ranges"), Some("bytes"));
+    let whole = whole.expect("the whole body");
+    let size = whole.len();
+    assert!(size > 40, "the fixture archive is {size} bytes");
+    let digest = header(&headers, "content-digest")
+        .expect("digest")
+        .to_owned();
+
+    for (range, start, end) in [
+        ("bytes=0-0".to_owned(), 0, 1),
+        ("bytes=10-29".to_owned(), 10, 30),
+        (format!("bytes={}-", size - 7), size - 7, size),
+        ("bytes=-12".to_owned(), size - 12, size),
+        (format!("bytes=5-{}", size + 1_000), 5, size),
+    ] {
+        // Each ticket counts a download; this test is about the bytes, not the allowance.
+        setup.sql("UPDATE dsr.artifacts SET downloads = 0").await;
+        let ticket = setup.ticket(&owner, &job, 1).await;
+        let (status, headers, body) = setup.redeem_range(&ticket, &range).await;
+        assert_eq!(status, StatusCode::PARTIAL_CONTENT, "{range}");
+        assert_eq!(body.expect("the range"), whole[start..end], "{range}");
+        assert_eq!(
+            header(&headers, "content-range"),
+            Some(format!("bytes {start}-{}/{size}", end - 1).as_str()),
+            "{range}"
+        );
+        assert_eq!(
+            header(&headers, "content-length"),
+            Some((end - start).to_string().as_str())
+        );
+        assert_eq!(header(&headers, "accept-ranges"), Some("bytes"));
+        assert_eq!(header(&headers, "repr-digest"), Some(digest.as_str()));
+        assert_eq!(header(&headers, "content-digest"), None);
+        assert_eq!(header(&headers, "cache-control"), Some("no-store"));
+    }
+}
+
+/// Pins the download counter: a ticket counts one download of its volume whatever range it asks
+/// for, so resuming with ranges spends one per resume, never one per range read.
+#[tokio::test]
+async fn each_ticket_counts_one_download_whatever_its_range() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("counted").await;
+    let before = setup.remaining(&owner, &job).await;
+    let ticket = setup.ticket(&owner, &job, 1).await;
+    assert_eq!(
+        setup.redeem_range(&ticket, "bytes=0-9").await.0,
+        StatusCode::PARTIAL_CONTENT
+    );
+    assert_eq!(setup.remaining(&owner, &job).await, before - 1);
+    // Spent: a second range with the same ticket finds nothing and counts nothing.
+    assert_eq!(
+        setup.redeem_range(&ticket, "bytes=10-19").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(setup.remaining(&owner, &job).await, before - 1);
+    let resumed = setup.ticket(&owner, &job, 1).await;
+    assert_eq!(
+        setup.redeem_range(&resumed, "bytes=10-").await.0,
+        StatusCode::PARTIAL_CONTENT
+    );
+    assert_eq!(setup.remaining(&owner, &job).await, before - 2);
+}
+
+/// A range that starts past the end answers `416` with the size, sends nothing, and so costs no
+/// download; the ticket is still spent.
+#[tokio::test]
+async fn an_unsatisfiable_range_answers_416_and_costs_no_download() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("unsatisfiable").await;
+    let before = setup.remaining(&owner, &job).await;
+    let ticket = setup.ticket(&owner, &job, 1).await;
+    let (status, headers, body) = setup.redeem_range(&ticket, "bytes=999999-").await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    let range = header(&headers, "content-range").expect("content-range");
+    assert!(range.starts_with("bytes */"), "{range}");
+    let problem: Value = serde_json::from_slice(&body.expect("body")).expect("a problem document");
+    assert_eq!(problem["status"], 416);
+    assert_eq!(setup.remaining(&owner, &job).await, before);
+    assert_eq!(setup.redeem(&ticket).await.0, StatusCode::NOT_FOUND);
+}
+
+/// Several ranges in one header are answered with the whole archive as a `200`, as RFC 9110
+/// allows; a multipart response is not offered.
+#[tokio::test]
+async fn several_ranges_are_answered_with_the_whole_archive() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("multirange").await;
+    let ticket = setup.ticket(&owner, &job, 1).await;
+    let (status, headers, body) = setup.redeem_range(&ticket, "bytes=0-1,5-9").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header(&headers, "content-range"), None);
+    unzip(body.expect("the whole body"));
+}
+
+/// Pins a range read that skips authentication: ciphertext altered inside the requested range
+/// must abort the response instead of serving bytes that were never verified.
+#[tokio::test]
+async fn tampering_inside_the_range_aborts_the_response() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("tampered").await;
+    let path = setup.volume_path(&job).await;
+    let mut sealed = std::fs::read(&path).expect("read the volume");
+    // Past the 7-byte nonce prefix, inside the first chunk, which every range here reads.
+    sealed[20] ^= 1;
+    std::fs::write(&path, &sealed).expect("write the volume");
+    let before = setup.remaining(&owner, &job).await;
+    let ticket = setup.ticket(&owner, &job, 1).await;
+    let (status, _, body) = setup.redeem_range(&ticket, "bytes=10-19").await;
+    assert!(
+        status == StatusCode::INTERNAL_SERVER_ERROR || body.is_err(),
+        "a tampered range was served: {status}"
+    );
+    assert_eq!(
+        setup.remaining(&owner, &job).await,
+        before,
+        "it cost a download"
+    );
 }

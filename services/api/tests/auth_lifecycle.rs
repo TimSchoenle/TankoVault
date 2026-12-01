@@ -1486,3 +1486,41 @@ async fn a_new_password_voids_the_other_reset_links() {
         );
     }
 }
+
+/// The bug: registration committed the account before storing its link, so a resend could confirm
+/// it and the address change before the link arrived, behind the voiding, to confirm the new one.
+#[tokio::test]
+async fn a_registration_is_invisible_until_its_link_is_stored() {
+    use tankovault_db::repo::users;
+
+    let (app, _mailer) = app_with_mail().await;
+    let app = Arc::new(app);
+    let mut stall = app.db.pool.begin().await.expect("begin");
+    sqlx::query("LOCK TABLE email_verification_tokens IN SHARE MODE")
+        .execute(&mut *stall)
+        .await
+        .expect("lock");
+    let registration = {
+        let app = Arc::clone(&app);
+        tokio::spawn(async move { register(&app, "early").await.status() })
+    };
+    backends(
+        &app,
+        "wait_event_type = 'Lock' AND query LIKE 'INSERT INTO email_verification_tokens%'",
+        1,
+    )
+    .await;
+    let early = users::find_credentials(&app.db.pool, "early")
+        .await
+        .expect("query");
+    assert!(
+        early.is_none(),
+        "the account must not exist without its link"
+    );
+    stall.commit().await.expect("release");
+    assert_eq!(registration.await.expect("join"), StatusCode::OK);
+    let late = users::find_credentials(&app.db.pool, "early")
+        .await
+        .expect("query");
+    assert!(late.is_some());
+}

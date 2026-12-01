@@ -162,15 +162,6 @@ async fn deliver_verification_resend(state: AppState, email: String) {
     }
 }
 
-/// Issues and emails a fresh single-use confirmation link for `user`, off the request path.
-///
-/// For [`super::register`], where a slow relay must not show up in the response.
-pub(crate) async fn send_verification_email(state: &AppState, user: &User) -> ApiResult<()> {
-    let link = issue_verification_link(&state.pool, state, user).await?;
-    mail_verification_link(state, user, &link);
-    Ok(())
-}
-
 /// Emails `link` to `user`, off the request path.
 pub(crate) fn mail_verification_link(state: &AppState, user: &User, link: &SecretString) {
     mailer::send_in_background(
@@ -203,11 +194,10 @@ async fn issue_resend_link(state: &AppState, user: &User) -> ApiResult<Option<Se
 
 /// Mints a confirmation token for `user`, stores its hash, and returns the link to send.
 ///
-/// Split from [`send_verification_email`] so the delivery decision belongs to the caller; the
-/// resend path is already detached and awaits the send itself.
+/// Delivery is the caller's: the resend path is already detached and awaits the send itself.
 ///
-/// An address change passes its own transaction, so the link is stored before anyone else can
-/// change the address again and void it.
+/// Registration and an address change pass their own transaction, so the link is stored before
+/// anyone else can change the address and void it.
 ///
 /// Reuses the high-entropy opaque-token generator; only the SHA-256 hash is stored.
 pub(crate) async fn issue_verification_link<'e, E: tankovault_db::PgExecutor<'e>>(

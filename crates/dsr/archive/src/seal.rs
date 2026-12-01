@@ -44,6 +44,13 @@ pub(crate) fn sealed_len(plaintext: u64) -> u64 {
         .saturating_add(prefix)
 }
 
+/// Whether a chunk ends its volume, the last byte of its nonce.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Position {
+    Inner,
+    Last,
+}
+
 /// The STREAM state shared by both directions.
 struct Framing {
     cipher: Aes256Gcm,
@@ -54,16 +61,15 @@ struct Framing {
 }
 
 impl Framing {
-    fn next_nonce(&mut self, last: bool) -> io::Result<Nonce<Aes256Gcm>> {
+    fn next_nonce(&mut self, position: Position) -> io::Result<Nonce<Aes256Gcm>> {
         let counter = self
             .counter
             .ok_or_else(|| io::Error::other("the volume has too many chunks"))?;
         self.counter = counter.checked_add(1);
-        let mut nonce = [0u8; 12];
-        nonce[..PREFIX].copy_from_slice(&self.prefix);
-        nonce[PREFIX..PREFIX + 4].copy_from_slice(&counter.to_be_bytes());
-        nonce[11] = u8::from(last);
-        Ok(nonce.into())
+        let [p0, p1, p2, p3, p4, p5, p6] = self.prefix;
+        let [c0, c1, c2, c3] = counter.to_be_bytes();
+        let last = u8::from(position == Position::Last);
+        Ok([p0, p1, p2, p3, p4, p5, p6, c0, c1, c2, c3, last].into())
     }
 }
 
@@ -98,7 +104,7 @@ impl Sealer {
         // Strictly more than a chunk: a full chunk may turn out to be the last one.
         while self.buf.len() > CHUNK {
             let chunk = self.buf.split_to(CHUNK);
-            self.seal(&chunk, false, out)?;
+            self.seal(&chunk, Position::Inner, out)?;
         }
         Ok(())
     }
@@ -106,15 +112,15 @@ impl Sealer {
     /// Seals what is left as the last chunk.
     pub(crate) fn finish(mut self, out: &mut Vec<u8>) -> io::Result<()> {
         let chunk = std::mem::take(&mut self.buf);
-        self.seal(&chunk, true, out)
+        self.seal(&chunk, Position::Last, out)
     }
 
-    fn seal(&mut self, chunk: &[u8], last: bool, out: &mut Vec<u8>) -> io::Result<()> {
+    fn seal(&mut self, chunk: &[u8], position: Position, out: &mut Vec<u8>) -> io::Result<()> {
         if !self.started {
             out.extend_from_slice(&self.framing.prefix);
             self.started = true;
         }
-        let nonce = self.framing.next_nonce(last)?;
+        let nonce = self.framing.next_nonce(position)?;
         let payload = Payload {
             msg: chunk,
             aad: &self.framing.aad,
@@ -255,14 +261,13 @@ impl Opener {
         }
         // One byte past the chunk tells whether another follows.
         self.fill(SEALED_CHUNK + 1).await?;
-        let last = self.buf.len() <= SEALED_CHUNK;
-        let chunk = if last {
+        let (chunk, position) = if self.buf.len() <= SEALED_CHUNK {
             self.done = true;
-            std::mem::take(&mut self.buf)
+            (std::mem::take(&mut self.buf), Position::Last)
         } else {
-            self.buf.split_to(SEALED_CHUNK)
+            (self.buf.split_to(SEALED_CHUNK), Position::Inner)
         };
-        let nonce = self.framing.next_nonce(last)?;
+        let nonce = self.framing.next_nonce(position)?;
         let payload = Payload {
             msg: &chunk,
             aad: &self.framing.aad,
@@ -416,6 +421,21 @@ mod tests {
         assert!(plain.next().await.is_none());
     }
 
+    /// Pins the nonce layout: a volume sealed before a change to it must still open afterwards.
+    #[test]
+    fn the_nonce_is_prefix_counter_and_flag() {
+        let mut framing = Framing {
+            cipher: cipher_for(&generate_data_key()).expect("cipher"),
+            aad: [0; 20],
+            prefix: [1, 2, 3, 4, 5, 6, 7],
+            counter: Some(0x0809_0a0b),
+        };
+        let inner = framing.next_nonce(Position::Inner).expect("nonce");
+        assert_eq!(inner[..], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0]);
+        let last = framing.next_nonce(Position::Last).expect("nonce");
+        assert_eq!(last[..], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 1]);
+    }
+
     /// Pins nonce reuse: the counter must run out instead of wrapping to a nonce already used.
     #[test]
     fn the_counter_never_wraps() {
@@ -425,7 +445,7 @@ mod tests {
             prefix: [0; PREFIX],
             counter: Some(u32::MAX),
         };
-        assert!(framing.next_nonce(false).is_ok());
-        assert!(framing.next_nonce(false).is_err());
+        assert!(framing.next_nonce(Position::Inner).is_ok());
+        assert!(framing.next_nonce(Position::Inner).is_err());
     }
 }

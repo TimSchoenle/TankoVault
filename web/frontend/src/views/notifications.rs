@@ -144,6 +144,7 @@ enum Kind {
     SourceAdded,
     Completed,
     Sync,
+    ExportReady,
     Unknown,
 }
 
@@ -157,6 +158,7 @@ impl Kind {
             "source_added" => Self::SourceAdded,
             "series_completed" => Self::Completed,
             "sync_conflict" => Self::Sync,
+            "privacy_export_ready" => Self::ExportReady,
             _ if notification.last_number.is_some() => Self::NewChapter,
             _ => Self::Unknown,
         }
@@ -168,6 +170,7 @@ impl Kind {
             Self::SourceAdded => Icon::ArrowForward,
             Self::Completed => Icon::Check,
             Self::Sync => Icon::CloudDone,
+            Self::ExportReady => Icon::Download,
             Self::Unknown => Icon::Circle,
         }
     }
@@ -179,7 +182,9 @@ impl Kind {
     /// that is not content type.
     fn color(self) -> &'static str {
         match self {
-            Self::NewChapter | Self::SourceAdded | Self::Completed => "var(--acc)",
+            Self::NewChapter | Self::SourceAdded | Self::Completed | Self::ExportReady => {
+                "var(--acc)"
+            }
             Self::Sync => "var(--color-health-warn)",
             Self::Unknown => "var(--muted)",
         }
@@ -483,6 +488,8 @@ enum Line {
     Single { title: String, number: f64 },
     /// Some other update to a series we know the title of.
     Update { title: String },
+    /// A personal-data export is ready.
+    ExportReady,
     /// No title resolved: shown as the server's kind token with its underscores spaced out,
     /// which is still readable. The catalogue cannot enumerate kinds the notifier has not
     /// shipped yet.
@@ -491,6 +498,9 @@ enum Line {
 
 impl Line {
     fn of(notification: &Notification) -> Self {
+        if Kind::of(notification) == Kind::ExportReady {
+            return Self::ExportReady;
+        }
         let Some(title) = notification.series_title.clone() else {
             return Self::Kind(notification.kind.replace('_', " "));
         };
@@ -516,6 +526,7 @@ impl Line {
                 &[("title", title), ("number", &chapter_number(*number))],
             ),
             Self::Update { title } => i18n.args("notifications.line.update", &[("title", title)]),
+            Self::ExportReady => i18n.t("notifications.line.exportReady"),
             Self::Kind(kind) => kind.clone(),
         }
     }
@@ -578,6 +589,11 @@ mod tests {
             chapter_url: None,
             payload: serde_json::Value::Null,
         }
+    }
+
+    #[test]
+    fn a_ready_export_has_its_own_line() {
+        assert_eq!(Line::of(&row("privacy_export_ready")), Line::ExportReady);
     }
 
     /// The bug: tab and page were `use_signal` against a bare `/notifications`, so opening a

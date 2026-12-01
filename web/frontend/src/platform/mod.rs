@@ -239,6 +239,31 @@ pub(crate) async fn save_text_file(
     imp::save_text_file(filename, mime, contents).await
 }
 
+/// Where [`download_url`] puts a file.
+pub(crate) use imp::DownloadTarget;
+
+/// Settles where a download named `suggested_name` goes, asking where the platform has to ask.
+///
+/// Called before the download's credential is minted, so the credential does not age, or go to
+/// waste, while the reader is in a dialog.
+///
+/// # Errors
+/// A **catalogue key**, as for [`save_text_file`].
+pub(crate) async fn choose_download(suggested_name: &str) -> Result<DownloadTarget, &'static str> {
+    imp::choose_download(suggested_name).await
+}
+
+/// Downloads `url`, whose path carries its own single-use credential, to `target`.
+///
+/// Never through this app's memory: what it points at can be gigabytes. `Ok` means the download
+/// was handed to the browser (web) or is complete on disk (desktop).
+///
+/// # Errors
+/// A **catalogue key**, as for [`save_text_file`].
+pub(crate) async fn download_url(url: &str, target: &DownloadTarget) -> Result<(), &'static str> {
+    imp::download_url(url, target).await
+}
+
 // ---------------------------------------------------------------------------------------------
 // Server-sent events
 // ---------------------------------------------------------------------------------------------

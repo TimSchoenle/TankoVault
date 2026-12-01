@@ -1281,6 +1281,98 @@ pub(crate) async fn save_text_file(
         .map_err(|_| "common.downloadRefused")
 }
 
+/// The file the reader chose.
+pub(crate) struct DownloadTarget(std::path::PathBuf);
+
+/// Asks for a destination.
+pub(crate) async fn choose_download(suggested_name: &str) -> Result<DownloadTarget, &'static str> {
+    rfd::AsyncFileDialog::new()
+        .set_file_name(suggested_name)
+        .save_file()
+        .await
+        .map(|handle| DownloadTarget(handle.path().to_owned()))
+        .ok_or("common.downloadCancelled")
+}
+
+/// Streams `url` to the chosen destination.
+///
+/// Written beside the destination and renamed over it once whole, so a broken connection never
+/// leaves something that looks like the archive.
+pub(crate) async fn download_url(url: &str, target: &DownloadTarget) -> Result<(), &'static str> {
+    let (partial, file) = create_partial(&target.0).map_err(|error| {
+        tracing::warn!(%error, "could not create the download");
+        "common.downloadRefused"
+    })?;
+    let result = match stream_to(url, file).await {
+        Ok(()) => std::fs::rename(&partial, &target.0).map_err(|error| {
+            tracing::warn!(%error, "could not move the download into place");
+            "common.downloadRefused"
+        }),
+        Err(key) => Err(key),
+    };
+    if result.is_err() {
+        // Best effort, and only ever the file this call created.
+        let _ = std::fs::remove_file(&partial);
+    }
+    result
+}
+
+/// Creates a new file beside `destination`. Never one that exists: the reader agreed to replace
+/// `destination` only, and a second download to the same name must not share a file with this one.
+fn create_partial(
+    destination: &std::path::Path,
+) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+    let mut attempt = 0_u32;
+    loop {
+        let mut name = destination.as_os_str().to_owned();
+        name.push(format!(".{attempt}.part"));
+        let path = std::path::PathBuf::from(name);
+        match std::fs::File::create_new(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Streams `url` into `file`. Never logs the URL: its path is the credential.
+async fn stream_to(url: &str, mut file: std::fs::File) -> Result<(), &'static str> {
+    use futures_util::StreamExt as _;
+    use std::io::Write as _;
+
+    let network = |error: reqwest::Error| {
+        tracing::warn!(error = %error.without_url(), "download failed");
+        "account.privacy.archive.expired"
+    };
+    let disk = |error: std::io::Error| {
+        tracing::warn!(%error, "could not write the download");
+        "common.downloadRefused"
+    };
+    let response = reqwest::Client::new()
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(network)?;
+    let expected = response.content_length();
+
+    let mut written: u64 = 0;
+    let mut chunks = response.bytes_stream();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(network)?;
+        file.write_all(&chunk).map_err(disk)?;
+        written = written.saturating_add(chunk.len() as u64);
+    }
+    file.sync_all().map_err(disk)?;
+    if expected.is_some_and(|expected| expected != written) {
+        tracing::warn!(written, "the download ended early");
+        return Err("account.privacy.archive.expired");
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Server-sent events
 // ---------------------------------------------------------------------------------------------

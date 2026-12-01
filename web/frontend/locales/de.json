@@ -125,6 +125,37 @@
         "submit": "Anfrage stellen",
         "title": "Datenschutzanfragen",
         "withdraw": "Zurückziehen"
+      },
+      "archive": {
+        "title": "Deine Daten als Archiv herunterladen",
+        "intro": "Wir stellen alles, was dieser Dienst über dich speichert, im Hintergrund zusammen und benachrichtigen dich, sobald es bereit ist. Das Archiv liegt verschlüsselt bereit und wird nach Ablauf gelöscht.",
+        "cta": "Archiv vorbereiten",
+        "started": "Gestartet. Du wirst benachrichtigt, sobald es bereit ist.",
+        "empty": "Du hast noch kein Archiv vorbereitet.",
+        "mine": "Deine Archive",
+        "startedOn": "Gestartet am {date}",
+        "progress": "{done} von {total} Schritten",
+        "cancel": "Abbrechen",
+        "delete": "Jetzt löschen",
+        "volume": "Teil {number}",
+        "expires": "Verfügbar bis {date}",
+        "left": {
+          "one": "noch {count} Download",
+          "other": "noch {count} Downloads"
+        },
+        "purged": "Gelöscht",
+        "checksum": "Prüfsumme (SHA-256) {sha256}",
+        "download": "Herunterladen",
+        "downloadStarted": "Download gestartet.",
+        "expired": "Der Download konnte nicht abgeschlossen werden. Versuche es für einen neuen Link erneut.",
+        "status": {
+          "queued": "Wartet",
+          "running": "In Arbeit",
+          "packaging": "Wird gepackt",
+          "completed": "Bereit",
+          "failed": "Fehlgeschlagen",
+          "cancelled": "Abgebrochen"
+        }
       }
     },
     "profile": {
@@ -1033,7 +1064,14 @@
       "intro": "Datenschutzanfragen, dringendste zuerst. Eine Anfrage muss innerhalb eines Monats nach Eingang beantwortet werden.",
       "overdue": "Überfällig",
       "reject": "Ablehnen",
-      "subjectErased": "(Konto gelöscht)"
+      "subjectErased": "(Konto gelöscht)",
+      "archive": {
+        "start": "Export an Person senden",
+        "started": "Gestartet. Der Export wird im Konto der betroffenen Person bereitgestellt.",
+        "line": "Exportauftrag: {status}",
+        "delivered": "zugestellt am {date}",
+        "downloaded": "erstmals heruntergeladen am {date}"
+      }
     },
     "providerState": {
       "active": "aktiv",
@@ -2007,7 +2045,8 @@
     "line": {
       "chapterRange": "{title} — Kap. {first}–{last}",
       "newChapter": "{title} — Kap. {number}",
-      "update": "Update für {title}"
+      "update": "Update für {title}",
+      "exportReady": "Dein Datenarchiv steht zum Download bereit"
     },
     "markAllRead": "Alle als gelesen markieren",
     "new": "Neu",

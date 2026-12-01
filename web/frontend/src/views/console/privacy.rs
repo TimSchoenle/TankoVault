@@ -11,16 +11,27 @@ use crate::api;
 use crate::components::{async_list, use_step_up_gate, ConsolePanel, StepUpGate, StepUpGuard};
 use crate::hooks::{use_busy, use_outcome, use_reload, Busy, Reload};
 use crate::i18n::use_i18n;
-use crate::models::{RequestKindExt as _, RequestStatusExt as _};
+use crate::models::{ExportJobStatusExt as _, RequestKindExt as _, RequestStatusExt as _};
 use crate::state::capabilities::use_capabilities;
 use crate::util::iso_date;
 use crate::views::console::{use_console_nav, ConsoleQuery, RefreshTick};
 use crate::wire::types::{
-    AdminRequestRow, FulfilErasure, Permission, RequestKind, RequestStatus, ResolveRequest,
+    AdminExportJob, AdminRequestRow, Feature, FulfilErasure, Permission, RequestKind,
+    RequestStatus, ResolveRequest,
 };
 use dioxus::prelude::*;
 use inkstone_ui::{Button, Chip, Gap, Hint, Pill, Row, Size, Tone};
 use progenitor_client::ResponseValue;
+/// What this reader may do with a subject's export.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ExportPermit {
+    Refused,
+    /// Download it, to answer the request by hand.
+    Download,
+    /// Also start one that is delivered to the subject's own account.
+    DownloadAndDeliver,
+}
+
 /// What this reader is allowed to do to the queue at all.
 ///
 /// `erase` is deliberately the conjunction of two permissions: answering an erasure request
@@ -29,7 +40,7 @@ use progenitor_client::ResponseValue;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct QueuePermits {
     write: bool,
-    export: bool,
+    export: ExportPermit,
     erase: bool,
 }
 
@@ -38,7 +49,14 @@ impl QueuePermits {
         let write = caps.can(Permission::PrivacyWrite);
         Self {
             write,
-            export: caps.can(Permission::PrivacyExport),
+            export: match (
+                caps.can(Permission::PrivacyExport),
+                caps.has_feature(Feature::PrivacyAsyncExport),
+            ) {
+                (false, _) => ExportPermit::Refused,
+                (true, false) => ExportPermit::Download,
+                (true, true) => ExportPermit::DownloadAndDeliver,
+            },
             erase: write && caps.can(Permission::UsersDelete),
         }
     }
@@ -51,6 +69,8 @@ pub(super) enum RowAction {
     Claim,
     /// Release the subject's data export.
     Export,
+    /// Start an export that is delivered to the subject's own account.
+    Deliver,
     /// Carry out the erasure.
     Erase,
     /// Records how the request was answered.
@@ -70,7 +90,19 @@ pub(super) fn offers(row: &AdminRequestRow, permits: QueuePermits, action: RowAc
     let subject_present = row.user_id.is_some();
     match action {
         RowAction::Claim => permits.write && row.request.status == RequestStatus::Pending,
-        RowAction::Export => permits.export && row.needs_export && subject_present,
+        RowAction::Export => {
+            permits.export != ExportPermit::Refused && row.needs_export && subject_present
+        }
+        RowAction::Deliver => {
+            permits.export == ExportPermit::DownloadAndDeliver
+                && open
+                && row.needs_export
+                && subject_present
+                && !row
+                    .export_job
+                    .as_ref()
+                    .is_some_and(|job| job.status.is_active())
+        }
         RowAction::Erase => {
             permits.erase && open && row.request.kind == RequestKind::Erasure && subject_present
         }
@@ -212,6 +244,9 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                         {i18n.args("console.privacy.claimedBy", &[("user", &by)])}
                     }
                 }
+                if let Some(job) = row.export_job.clone() {
+                    ExportJobLine { job }
+                }
                 StepUpGuard { gate, intro: Some(i18n.t("console.stepUp.intro")) }
                 crate::components::OutcomeLine { outcome: outcome.read().clone() }
 
@@ -263,6 +298,9 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                 }
                 if offers(&row, permits, RowAction::Export) {
                     ExportButton { id, busy, outcome, gate }
+                }
+                if offers(&row, permits, RowAction::Deliver) {
+                    DeliverButton { id, busy, reload, outcome, gate }
                 }
                 if can_erase && !*confirm_erase.read() {
                     Button {
@@ -441,6 +479,77 @@ fn ExportButton(
     }
 }
 
+/// Where the request's background export is, when its subject was told, and when they fetched it.
+#[component]
+fn ExportJobLine(job: AdminExportJob) -> Element {
+    let i18n = use_i18n();
+    let status = i18n.t(job.status.label_key());
+    let delivered = iso_date(job.delivered_at.as_deref()).to_owned();
+    let downloaded = iso_date(job.first_download_at.as_deref()).to_owned();
+    rsx! {
+        div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;",
+            {i18n.args("console.privacy.archive.line", &[("status", &status)])}
+            if job.delivered_at.is_some() {
+                " · "
+                {i18n.args("console.privacy.archive.delivered", &[("date", &delivered)])}
+            }
+            if job.first_download_at.is_some() {
+                " · "
+                {i18n.args("console.privacy.archive.downloaded", &[("date", &downloaded)])}
+            }
+            if let Some(error) = job.error {
+                " · {error}"
+            }
+        }
+    }
+}
+
+/// Starts a background export for the subject, delivered to their own account.
+#[component]
+fn DeliverButton(
+    id: uuid::Uuid,
+    busy: Busy,
+    reload: Reload,
+    outcome: Signal<crate::hooks::Outcome>,
+    gate: StepUpGate,
+) -> Element {
+    let api = api::use_api();
+    let i18n = use_i18n();
+    let mut outcome = outcome;
+
+    let click = move |_| {
+        gate.attempt(move || {
+            if !busy.claim() {
+                return;
+            }
+            outcome.set(None);
+            let client = gate.client(api);
+            spawn(async move {
+                match client.start_subject_export_job().id(id).send().await {
+                    Ok(_) => {
+                        outcome.set(Some(Ok(i18n.t("console.privacy.archive.started"))));
+                        reload.bump();
+                    }
+                    Err(e) => {
+                        if !gate.refused(api::Refusal::of(&e)) {
+                            outcome.set(Some(Err(api::guarded_error(i18n, e))));
+                        }
+                    }
+                }
+                busy.release();
+            });
+        });
+    };
+
+    rsx! {
+        Button {
+            disabled: busy.is_busy(),
+            on_click: click,
+            {i18n.t("console.privacy.archive.start")}
+        }
+    }
+}
+
 /// Carries out an erasure request. Disabled until the subject's username has been typed back.
 #[component]
 fn EraseButton(
@@ -496,11 +605,11 @@ fn EraseButton(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::types::RequestRow;
+    use crate::wire::types::{ExportJobProgress, ExportJobStatus, RequestRow};
 
     const ALL: QueuePermits = QueuePermits {
         write: true,
-        export: true,
+        export: ExportPermit::DownloadAndDeliver,
         erase: true,
     };
 
@@ -508,6 +617,7 @@ mod tests {
         AdminRequestRow {
             claimed_by: None,
             email: None,
+            export_job: None,
             // The server's answer; the console must not re-derive it from `kind`.
             needs_export: kind != RequestKind::Erasure,
             overdue: false,
@@ -604,6 +714,40 @@ mod tests {
         assert!(offers(&request, ALL, RowAction::Export));
         request.needs_export = false;
         assert!(!offers(&request, ALL, RowAction::Export));
+    }
+
+    /// One background export at a time: the server refuses a second with `409`.
+    #[test]
+    fn a_running_export_job_withdraws_the_deliver_control() {
+        let mut request = row(RequestKind::Access, RequestStatus::Pending, Some("kaori"));
+        assert!(offers(&request, ALL, RowAction::Deliver));
+        for (status, offered) in [
+            (ExportJobStatus::Queued, false),
+            (ExportJobStatus::Running, false),
+            (ExportJobStatus::Completed, true),
+            (ExportJobStatus::Failed, true),
+        ] {
+            request.export_job = Some(AdminExportJob {
+                created_at: "2026-07-29T00:00:00Z".to_owned(),
+                delivered_at: None,
+                error: None,
+                finished_at: None,
+                first_download_at: None,
+                id: uuid::Uuid::from_u128(2),
+                progress: ExportJobProgress { done: 0, total: 1 },
+                status,
+            });
+            assert_eq!(
+                offers(&request, ALL, RowAction::Deliver),
+                offered,
+                "{status}"
+            );
+        }
+        let off = QueuePermits {
+            export: ExportPermit::Download,
+            ..ALL
+        };
+        assert!(!offers(&request, off, RowAction::Deliver));
     }
 
     /// The typed confirmation must match the subject exactly, and an already-erased subject can

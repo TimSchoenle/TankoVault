@@ -13,6 +13,7 @@ mod mfa;
 mod notifications;
 mod passkeys;
 mod privacy;
+mod privacy_archive;
 mod profile;
 mod security;
 mod sources;
@@ -131,6 +132,7 @@ impl AccountPanel {
             Self::Backup => caps.has_feature(Feature::TrackingWatchlist),
             Self::Privacy => {
                 caps.has_feature(Feature::PrivacySelfExport)
+                    || caps.has_feature(Feature::PrivacyAsyncExport)
                     || caps.has_feature(Feature::PrivacySelfErasure)
                     || caps.has_feature(Feature::PrivacyRequests)
             }

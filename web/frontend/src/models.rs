@@ -12,13 +12,13 @@ use serde::{Deserialize, Serialize};
 pub(crate) use crate::wire::types::{
     AccountStatus, AdapterKind, AssignRemoteEntry, BrandingView, ChapterDto, ChapterRead,
     ConflictPolicy, ConflictRow, ContentType, ContinueItem, CreateProvider, DismissRequest,
-    FeedEntry, FeedbackBody, ForgotPasswordRequest, LegalDocumentView, LegalIndexEntry, LegalKind,
-    LoginRequest, MarkRead, MarkReadTo, MergeRequest, NotificationsView, PasskeyLoginRequest,
-    PermissionPreset, PolitenessInput, PreferredProvider, ProblemDetails, ProfileUpdate,
-    ProgressDto, ProgressUpdate, Provider, ProviderId, ProviderInfo, ProviderStat, ProviderState,
-    PublicProvider, Recommendation, RegisterRequest, RequestKind, RequestStatus,
-    ResendVerificationRequest, ResetPasswordRequest, ResolveConflict, RunState, ScanMode, ScanRun,
-    SeriesDetail, SeriesId, SeriesSourceId, SeriesStatus, SeriesSummary,
+    ExportJobStatus, FeedEntry, FeedbackBody, ForgotPasswordRequest, LegalDocumentView,
+    LegalIndexEntry, LegalKind, LoginRequest, MarkRead, MarkReadTo, MergeRequest,
+    NotificationsView, PasskeyLoginRequest, PermissionPreset, PolitenessInput, PreferredProvider,
+    ProblemDetails, ProfileUpdate, ProgressDto, ProgressUpdate, Provider, ProviderId, ProviderInfo,
+    ProviderStat, ProviderState, PublicProvider, Recommendation, RegisterRequest, RequestKind,
+    RequestStatus, ResendVerificationRequest, ResetPasswordRequest, ResolveConflict, RunState,
+    ScanMode, ScanRun, SeriesDetail, SeriesId, SeriesSourceId, SeriesStatus, SeriesSummary,
     SetProviderState as SetProviderStateBody, SimilarSeries, SourceDto, SourcePin,
     SourcePreferencesUpdate, SuggestedMatch, SyncExcluded, SyncOpts, SyncSettingsPatch,
     SystemStats, TagFacet, TasteFeature, TasteView, TestAdapterRequest, TriggerScan,
@@ -277,6 +277,29 @@ impl RequestKindExt for RequestKind {
             RequestKind::Restriction,
             RequestKind::Objection,
         ]
+    }
+}
+
+pub(crate) trait ExportJobStatusExt {
+    /// The catalogue key of this variant's display name (see [`crate::i18n`]).
+    fn label_key(self) -> &'static str;
+    /// Whether the job still has work to do: it can be cancelled, and is worth polling.
+    fn is_active(&self) -> bool;
+}
+
+impl ExportJobStatusExt for ExportJobStatus {
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::Queued => "account.privacy.archive.status.queued",
+            Self::Running => "account.privacy.archive.status.running",
+            Self::PartsReady => "account.privacy.archive.status.packaging",
+            Self::Completed => "account.privacy.archive.status.completed",
+            Self::Failed => "account.privacy.archive.status.failed",
+            Self::Cancelled => "account.privacy.archive.status.cancelled",
+        }
+    }
+    fn is_active(&self) -> bool {
+        matches!(self, Self::Queued | Self::Running)
     }
 }
 

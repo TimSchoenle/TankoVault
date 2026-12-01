@@ -124,6 +124,39 @@ pub type ByteStream = Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>
 /// Keys produced by [`BlobStore::list_before`].
 pub type KeyStream = Pin<Box<dyn Stream<Item = std::io::Result<BlobKey>> + Send>>;
 
+/// Keeps only bytes `start..end` of `body`, counting from its first byte.
+pub fn slice_stream(body: ByteStream, start: u64, end: u64) -> ByteStream {
+    use futures::StreamExt as _;
+
+    if end <= start {
+        return Box::pin(futures::stream::empty());
+    }
+    let sliced = body
+        .scan(0u64, move |offset, chunk| {
+            let item = chunk.map(|chunk| {
+                let len = u64::try_from(chunk.len()).unwrap_or(u64::MAX);
+                let (from, to) = (*offset, offset.saturating_add(len));
+                *offset = to;
+                let lo = start.clamp(from, to) - from;
+                let hi = end.clamp(from, to) - from;
+                // Both bounds are within `0..=len`, which came from a `usize`.
+                chunk.slice(usize::try_from(lo).unwrap_or(0)..usize::try_from(hi).unwrap_or(0))
+            });
+            let past_end = item.is_ok() && *offset >= end;
+            futures::future::ready(Some((item, past_end)))
+        })
+        // Emits the chunk that reaches `end`, then stops reading.
+        .scan(false, |done, (item, past_end)| {
+            if *done {
+                return futures::future::ready(None);
+            }
+            *done = past_end || item.is_err();
+            futures::future::ready(Some(item))
+        })
+        .filter(|item| futures::future::ready(!matches!(item, Ok(chunk) if chunk.is_empty())));
+    Box::pin(sliced)
+}
+
 /// Metadata of a stored blob.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -161,6 +194,24 @@ pub trait BlobStore: Send + Sync {
     /// Returns [`BlobError::NotFound`] when no blob exists under `key`.
     async fn get_stream(&self, key: &BlobKey) -> Result<ByteStream, BlobError>;
 
+    /// Opens bytes `start..end` of the blob under `key`; `end` past the blob's size is clamped
+    /// to it, and an empty or inverted range yields an empty stream.
+    ///
+    /// The provided implementation reads and discards the bytes before `start`; a backend that
+    /// can seek or ask for a range overrides it.
+    ///
+    /// # Errors
+    /// Returns [`BlobError::NotFound`] when no blob exists under `key`.
+    async fn get_range(
+        &self,
+        key: &BlobKey,
+        start: u64,
+        end: u64,
+    ) -> Result<ByteStream, BlobError> {
+        let body = self.get_stream(key).await?;
+        Ok(slice_stream(body, start, end))
+    }
+
     /// Reads a blob's metadata, or `None` when no blob exists under `key`.
     async fn head(&self, key: &BlobKey) -> Result<Option<BlobMeta>, BlobError>;
 
@@ -181,4 +232,42 @@ pub trait BlobStore: Send + Sync {
     /// The first failure, after every other blob under the prefix was still attempted; a retry
     /// deletes what is left.
     async fn delete_prefix(&self, prefix: &BlobKey) -> Result<u64, BlobError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::{StreamExt as _, executor::block_on, stream};
+
+    use super::*;
+
+    fn chunks(parts: &[&'static [u8]]) -> ByteStream {
+        let items: Vec<std::io::Result<Bytes>> =
+            parts.iter().map(|p| Ok(Bytes::from_static(p))).collect();
+        Box::pin(stream::iter(items))
+    }
+
+    fn collect(body: ByteStream) -> Vec<u8> {
+        block_on(body.map(|c| c.expect("chunk").to_vec()).concat())
+    }
+
+    #[test]
+    fn a_slice_cuts_across_chunk_boundaries_and_clamps_the_end() {
+        let parts: &[&'static [u8]] = &[b"abc", b"defg", b"hi"];
+        assert_eq!(collect(slice_stream(chunks(parts), 2, 5)), b"cde");
+        assert_eq!(collect(slice_stream(chunks(parts), 0, 9)), b"abcdefghi");
+        assert_eq!(collect(slice_stream(chunks(parts), 7, 100)), b"hi");
+        assert_eq!(collect(slice_stream(chunks(parts), 9, 12)), b"");
+        assert_eq!(collect(slice_stream(chunks(parts), 4, 4)), b"");
+    }
+
+    /// Pins the early stop: once the range is served the source is not read further, so a
+    /// failure after the range does not fail a read that never needed those bytes.
+    #[test]
+    fn a_slice_stops_reading_once_the_range_is_served() {
+        let failing: ByteStream = Box::pin(stream::iter(vec![
+            Ok(Bytes::from_static(b"abcd")),
+            Err(std::io::Error::other("past the range")),
+        ]));
+        assert_eq!(collect(slice_stream(failing, 1, 3)), b"bc");
+    }
 }

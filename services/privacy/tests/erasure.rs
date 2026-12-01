@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use dsr_blob::FsBlobStore;
+use dsr_blob::{FsBlobStore, S3BlobStore, S3Settings};
 use dsr_core::{
     BlobKey, BlobStore, Clock, ErasePolicy, JobId, JobKind, JobStatus, JobStore, NewJob,
     SectionEraser, SectionRegistry, SubjectRef, TaskClass, WorkerProfile,
@@ -25,7 +25,9 @@ use tankovault_domain::{AccountStatus, Permission, UserId};
 use tankovault_privacy::erasure::{
     EraseFinalizer, FinalizeStep, JobBlobsEraser, LinkedAccountsEraser, RedisEraser,
 };
-use tankovault_privacy::ledger::{BlobLedger, Reconciler, object_for};
+use tankovault_privacy::ledger::{
+    BlobLedger, MigrationReport, Reconciler, legacy_object_for, object_for,
+};
 use tankovault_service::CancellationToken;
 use tankovault_service::audit::NoopAuditSink;
 use tankovault_test_support::{TestDb, privacy_fixture};
@@ -90,6 +92,89 @@ async fn redis() -> fred::clients::Client {
     panic!("redis did not answer");
 }
 
+/// `RustFS`, pinned like `deploy/docker-compose.yml`'s, one container reused across runs.
+const RUSTFS: &str =
+    "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c";
+const RUSTFS_ACCESS: &str = "tankovaulttest";
+const RUSTFS_SECRET: &str = "tankovault-test-secret-0123456789";
+
+/// A fresh bucket on a reused `RustFS` container, as a blob store.
+async fn s3_blobs() -> Arc<dyn BlobStore> {
+    const NAME: &str = "tankovault-test-rustfs";
+    let docker = |args: &[&str]| {
+        std::process::Command::new("docker")
+            .args(args)
+            .output()
+            .expect("docker")
+    };
+    let _ = docker(&["start", NAME]);
+    let mut port = docker(&["port", NAME, "9000/tcp"]);
+    if !port.status.success() || port.stdout.is_empty() {
+        let access = format!("RUSTFS_ACCESS_KEY={RUSTFS_ACCESS}");
+        let secret = format!("RUSTFS_SECRET_KEY={RUSTFS_SECRET}");
+        let started = docker(&[
+            "run",
+            "-d",
+            "--name",
+            NAME,
+            "-p",
+            "127.0.0.1::9000",
+            "-e",
+            &access,
+            "-e",
+            &secret,
+            RUSTFS,
+        ]);
+        assert!(started.status.success(), "start rustfs: {started:?}");
+        port = docker(&["port", NAME, "9000/tcp"]);
+    }
+    let addr = String::from_utf8_lossy(&port.stdout)
+        .lines()
+        .next()
+        .expect("a mapped port")
+        .trim()
+        .to_owned();
+    let bucket = format!("t-{}", Uuid::new_v4().simple());
+    let user = format!("{RUSTFS_ACCESS}:{RUSTFS_SECRET}");
+    let url = format!("http://127.0.0.1:9000/{bucket}");
+    // The engine's client has no bucket administration; `RustFS` ships `curl` with `SigV4`.
+    let mut created = false;
+    for _ in 0..60 {
+        let out = docker(&[
+            "exec",
+            NAME,
+            "curl",
+            "-sS",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "--aws-sigv4",
+            "aws:amz:us-east-1:s3",
+            "--user",
+            &user,
+            "-X",
+            "PUT",
+            &url,
+        ]);
+        if String::from_utf8_lossy(&out.stdout).trim() == "200" {
+            created = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(created, "bucket {bucket} was never created");
+    let settings = S3Settings::new(
+        "us-east-1",
+        bucket,
+        secrecy::SecretString::from(RUSTFS_ACCESS),
+        secrecy::SecretString::from(RUSTFS_SECRET),
+    )
+    .with_endpoint(format!("http://{addr}"))
+    .with_path_style(true);
+    Arc::new(S3BlobStore::new(&settings).expect("s3 client"))
+}
+
 struct Harness {
     db: TestDb,
     store: Arc<PgJobStore>,
@@ -100,9 +185,23 @@ struct Harness {
 
 impl Harness {
     async fn new(redis: Option<fred::clients::Client>) -> Self {
-        let db = TestDb::spawn().await;
         let root = Scratch(std::env::temp_dir().join(format!("tv-erasure-{}", Uuid::new_v4())));
         let blobs: Arc<dyn BlobStore> = Arc::new(FsBlobStore::new(&root.0).expect("blob root"));
+        Self::with_blobs(redis, blobs, root).await
+    }
+
+    /// The harness over an S3-compatible bucket instead of a directory.
+    async fn on_s3() -> Self {
+        let unused = Scratch(std::env::temp_dir().join(format!("tv-erasure-{}", Uuid::new_v4())));
+        Self::with_blobs(None, s3_blobs().await, unused).await
+    }
+
+    async fn with_blobs(
+        redis: Option<fred::clients::Client>,
+        blobs: Arc<dyn BlobStore>,
+        root: Scratch,
+    ) -> Self {
+        let db = TestDb::spawn().await;
         let store = Arc::new(PgJobStore::new(db.pool.clone(), PgStoreConfig::default()));
         Self {
             db,
@@ -674,7 +773,7 @@ async fn the_reconciler_restores_a_missing_ledger_entry() {
     assert!(present(h.ledger().entries().await.expect("entries")));
 
     h.blobs
-        .delete(&object_for(OffsetDateTime::now_utc()).expect("key"))
+        .delete(&object_for(OffsetDateTime::now_utc(), &digest).expect("key"))
         .await
         .expect("delete");
     assert!(!present(h.ledger().entries().await.expect("entries")));
@@ -700,7 +799,17 @@ async fn the_reconciler_restores_a_missing_ledger_entry() {
 /// nothing more.
 #[tokio::test]
 async fn reapplying_the_ledger_erases_an_account_a_restore_brought_back() {
-    let h = Harness::new(None).await;
+    reapply_after_restore(Harness::new(None).await).await;
+}
+
+/// The same restore, with the ledger in an S3-compatible bucket: `reapply-erasures` reads the
+/// per-entry objects there as it reads them from a directory.
+#[tokio::test]
+async fn reapplying_an_s3_ledger_erases_an_account_a_restore_brought_back() {
+    reapply_after_restore(Harness::on_s3().await).await;
+}
+
+async fn reapply_after_restore(h: Harness) {
     let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
     let job = h.freeze(user, None, 3).await;
     h.run(&[job], h.finalizer(None)).await;
@@ -744,4 +853,99 @@ async fn reapplying_the_ledger_erases_an_account_a_restore_brought_back() {
     );
     assert_eq!(h.user_status(bystander).await.as_deref(), Some("active"));
     assert_eq!(h.ledger_rows().await, 1);
+}
+
+fn legacy_body(lines: &[String]) -> dsr_core::ByteStream {
+    let body = Bytes::from(lines.join("\n") + "\n");
+    Box::pin(futures::stream::once(async move { Ok(body) }))
+}
+
+/// Pins the one-time ledger migration: the monthly NDJSON objects earlier releases wrote are
+/// split into one object per entry, each source deleted only after its entries read back, and
+/// a second run changes nothing.
+async fn legacy_ledger_migrates_once(blobs: Arc<dyn BlobStore>) {
+    let ledger = BlobLedger::new(Arc::clone(&blobs));
+    let march = time::macros::datetime!(2026-03-05 12:00 UTC);
+    let april = time::macros::datetime!(2026-04-30 23:59 UTC);
+    let entry = |digest: &str, at: OffsetDateTime| {
+        format!(
+            r#"{{"subject_hmac":"{digest}","erased_at":"{}"}}"#,
+            at.format(&time::format_description::well_known::Rfc3339)
+                .expect("format")
+        )
+    };
+    let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    blobs
+        .put_stream(
+            &legacy_object_for(march).expect("key"),
+            legacy_body(&[entry(&a, march), entry(&b, march)]),
+        )
+        .await
+        .expect("legacy march");
+    blobs
+        .put_stream(
+            &legacy_object_for(april).expect("key"),
+            legacy_body(&[entry(&c, april)]),
+        )
+        .await
+        .expect("legacy april");
+    let before = ledger.digests().await.expect("digests");
+    assert_eq!(before.len(), 3, "legacy entries are read before migrating");
+
+    let report = ledger.migrate_legacy().await.expect("migrate");
+    assert_eq!(
+        report,
+        MigrationReport {
+            objects: 2,
+            entries: 3
+        }
+    );
+    for (digest, at) in [(&a, march), (&b, march), (&c, april)] {
+        assert!(
+            blobs
+                .head(&object_for(at, digest).expect("key"))
+                .await
+                .expect("head")
+                .is_some(),
+            "entry {digest} missing"
+        );
+    }
+    for at in [march, april] {
+        assert_eq!(
+            blobs
+                .head(&legacy_object_for(at).expect("key"))
+                .await
+                .expect("head"),
+            None,
+            "the legacy object was not deleted"
+        );
+    }
+    assert_eq!(ledger.digests().await.expect("digests"), before);
+    assert_eq!(
+        ledger.migrate_legacy().await.expect("again"),
+        MigrationReport::default()
+    );
+    assert_eq!(ledger.digests().await.expect("digests"), before);
+
+    // A line that cannot be read keeps its whole source, so no entry is ever lost.
+    let may = time::macros::datetime!(2026-05-01 0:00 UTC);
+    let bad = legacy_object_for(may).expect("key");
+    blobs
+        .put_stream(&bad, legacy_body(&[entry(&a, may), "{not json".to_owned()]))
+        .await
+        .expect("bad legacy");
+    assert!(ledger.migrate_legacy().await.is_err());
+    assert!(blobs.head(&bad).await.expect("head").is_some());
+}
+
+#[tokio::test]
+async fn the_legacy_ledger_migrates_once_on_a_filesystem_store() {
+    let root = Scratch(std::env::temp_dir().join(format!("tv-ledger-{}", Uuid::new_v4())));
+    let blobs: Arc<dyn BlobStore> = Arc::new(FsBlobStore::new(&root.0).expect("blob root"));
+    legacy_ledger_migrates_once(blobs).await;
+}
+
+#[tokio::test]
+async fn the_legacy_ledger_migrates_once_on_an_s3_store() {
+    legacy_ledger_migrates_once(s3_blobs().await).await;
 }

@@ -35,7 +35,7 @@ tankovault-db = { workspace = true }
 dsr-core = { path = "../../crates/dsr/core" }
 dsr-runtime = { path = "../../crates/dsr/runtime" }
 dsr-store-pg = { path = "../../crates/dsr/store-pg" }
-dsr-blob = { path = "../../crates/dsr/blob" }
+dsr-blob = { path = "../../crates/dsr/blob", features = ["s3"] }
 dsr-archive = { path = "../../crates/dsr/archive" }
 tankovault-bus = { workspace = true }
 tankovault-contracts = { workspace = true }

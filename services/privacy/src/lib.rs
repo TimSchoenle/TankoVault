@@ -5,6 +5,7 @@
 //! In a library so `config-contract` can reach [`config::Config`] and the tests can run an engine
 //! without the binary.
 
+pub mod blobs;
 pub mod config;
 pub mod delivery;
 pub mod engine;

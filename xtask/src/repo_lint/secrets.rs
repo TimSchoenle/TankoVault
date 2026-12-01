@@ -14,10 +14,27 @@ use super::text::{is_comment, rust_sources};
 /// `tankovault_service::internal_auth::KNOWN_PLACEHOLDERS`): one half of the fix without the
 /// other still boots with the published value.
 pub(super) fn published_secrets_are_refused(root: &Path) -> anyhow::Result<Vec<Finding>> {
-    let compose = root.join("deploy/docker-compose.yml");
-    let Ok(yaml) = std::fs::read_to_string(&compose) else {
-        anyhow::bail!("repo-lint: cannot read {}", compose.display());
-    };
+    let base = root.join("deploy/docker-compose.yml");
+    if !base.is_file() {
+        anyhow::bail!("repo-lint: cannot read {}", base.display());
+    }
+    // Every compose file under `deploy/`: an override such as `docker-compose.s3.yml` publishes
+    // its defaults exactly as the base file does.
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("deploy"))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let is_yaml = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("yml"));
+            is_yaml
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("docker-compose"))
+        })
+        .collect();
+    files.sort();
 
     let sources = rust_sources(root, &["services", "crates"]);
     let mut haystack = String::new();
@@ -27,6 +44,16 @@ pub(super) fn published_secrets_are_refused(root: &Path) -> anyhow::Result<Vec<F
         }
     }
 
+    let mut findings = Vec::new();
+    for compose in files {
+        let yaml = std::fs::read_to_string(&compose)?;
+        findings.extend(published_in(&compose, &yaml, &haystack));
+    }
+    Ok(findings)
+}
+
+/// The credential-shaped defaults in one compose file that `haystack` never refuses.
+fn published_in(compose: &Path, yaml: &str, haystack: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (number, line) in yaml.lines().enumerate() {
         if is_comment(line) {
@@ -41,7 +68,7 @@ pub(super) fn published_secrets_are_refused(root: &Path) -> anyhow::Result<Vec<F
         if !haystack.contains(&default) {
             findings.push(Finding {
                 rule: "published-secrets-are-refused",
-                file: compose.clone(),
+                file: compose.to_path_buf(),
                 line: number + 1,
                 detail: format!(
                     "`{name}` defaults to `{default}`, which is published here and refused \
@@ -51,7 +78,7 @@ pub(super) fn published_secrets_are_refused(root: &Path) -> anyhow::Result<Vec<F
             });
         }
     }
-    Ok(findings)
+    findings
 }
 
 /// The variable name and literal default of a `${NAME:-default}` compose interpolation.
@@ -97,6 +124,16 @@ mod tests {
             Some(("TANKOVAULT_A__PEPPER".to_owned(), String::new()))
         );
         assert_eq!(compose_default("  X: \"literal\""), None);
+    }
+
+    /// Pins the override file the rule once skipped: a credential default published in
+    /// `docker-compose.s3.yml` is as public as one in the base file.
+    #[test]
+    fn a_default_in_any_compose_file_is_reported_unless_refused() {
+        let yaml = "  X: \"${TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY:-minioadmin}\"\n";
+        let path = Path::new("deploy/docker-compose.s3.yml");
+        assert_eq!(published_in(path, yaml, "").len(), 1);
+        assert!(published_in(path, yaml, "\"minioadmin\"").is_empty());
     }
 
     #[test]

@@ -3054,6 +3054,205 @@
         "reserved": false
       },
       {
+        "path": "privacy.blob.backend",
+        "env": "TANKOVAULT_PRIVACY__BLOB__BACKEND",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__BACKEND_FILE",
+        "secrets_file": "privacy__blob__backend",
+        "docs": "`filesystem` keeps blobs under `privacy.blob_root`; `s3` keeps them in the bucket below.",
+        "ty": "BlobBackend",
+        "values": [
+          "filesystem",
+          "s3"
+        ],
+        "constraint": {
+          "enum": [
+            "filesystem",
+            "s3"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(filesystem|s3)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "filesystem",
+        "default_value": "filesystem",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.endpoint",
+        "env": "TANKOVAULT_PRIVACY__BLOB__ENDPOINT",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__ENDPOINT_FILE",
+        "secrets_file": "privacy__blob__endpoint",
+        "docs": "Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`. Empty uses AWS's endpoint for the region. `http://` only on a\nprivate network: the bucket holds subject data.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.region",
+        "env": "TANKOVAULT_PRIVACY__BLOB__REGION",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__REGION_FILE",
+        "secrets_file": "privacy__blob__region",
+        "docs": "Signing region.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "\"\"",
+        "default_value": "",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.bucket",
+        "env": "TANKOVAULT_PRIVACY__BLOB__BUCKET",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__BUCKET_FILE",
+        "secrets_file": "privacy__blob__bucket",
+        "docs": "Bucket the blobs go into. It must exist. Required with `backend = \"s3\"`.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "\"\"",
+        "default_value": "",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.path_style",
+        "env": "TANKOVAULT_PRIVACY__BLOB__PATH_STYLE",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__PATH_STYLE_FILE",
+        "secrets_file": "privacy__blob__path_style",
+        "docs": "Address the bucket in the path instead of the host name. Most self-hosted servers need\nit.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.access_key_id",
+        "env": "TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID_FILE",
+        "secrets_file": "privacy__blob__access_key_id",
+        "docs": "Access key id. Required with `backend = \"s3\"`.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.secret_access_key",
+        "env": "TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY_FILE",
+        "secrets_file": "privacy__blob__secret_access_key",
+        "docs": "Secret access key. Required with `backend = \"s3\"`.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.prefix",
+        "env": "TANKOVAULT_PRIVACY__BLOB__PREFIX",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__PREFIX_FILE",
+        "secrets_file": "privacy__blob__prefix",
+        "docs": "Key prefix every blob is stored under, so one bucket can serve several deployments:\nlowercase letters, digits, `.`, `_`, `-` and `/`.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
         "path": "privacy.kek.current",
         "env": "TANKOVAULT_PRIVACY__KEK__CURRENT",
         "env_file": "TANKOVAULT_PRIVACY__KEK__CURRENT_FILE",
@@ -3608,6 +3807,54 @@
       "privacy": {
         "additionalProperties": false,
         "properties": {
+          "blob": {
+            "additionalProperties": false,
+            "properties": {
+              "access_key_id": {
+                "description": "Access key id. Required with `backend = \"s3\"`.",
+                "type": "string",
+                "writeOnly": true
+              },
+              "backend": {
+                "default": "filesystem",
+                "description": "`filesystem` keeps blobs under `privacy.blob_root`; `s3` keeps them in the bucket below.",
+                "enum": [
+                  "filesystem",
+                  "s3"
+                ],
+                "type": "string"
+              },
+              "bucket": {
+                "default": "",
+                "description": "Bucket the blobs go into. It must exist. Required with `backend = \"s3\"`.",
+                "type": "string"
+              },
+              "endpoint": {
+                "description": "Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`. Empty uses AWS's endpoint for the region. `http://` only on a\nprivate network: the bucket holds subject data.",
+                "type": "string"
+              },
+              "path_style": {
+                "default": false,
+                "description": "Address the bucket in the path instead of the host name. Most self-hosted servers need\nit.",
+                "type": "boolean"
+              },
+              "prefix": {
+                "description": "Key prefix every blob is stored under, so one bucket can serve several deployments:\nlowercase letters, digits, `.`, `_`, `-` and `/`.",
+                "type": "string"
+              },
+              "region": {
+                "default": "",
+                "description": "Signing region.",
+                "type": "string"
+              },
+              "secret_access_key": {
+                "description": "Secret access key. Required with `backend = \"s3\"`.",
+                "type": "string",
+                "writeOnly": true
+              }
+            },
+            "type": "object"
+          },
           "blob_root": {
             "default": "/var/lib/tankovault/privacy",
             "description": "Directory the `privacy` service writes sealed volumes to. Read only.",

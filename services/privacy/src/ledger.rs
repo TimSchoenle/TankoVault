@@ -1,10 +1,15 @@
 //! Owns the blob-store copy of the erasure ledger, the one a database restore cannot roll back,
 //! and the reconciler that keeps it complete.
 //!
-//! One append-only object per month, `ledger/erasures-<yyyy-mm>.ndjson`, one entry per line. An
-//! append is a read-modify-write, so two workers appending at once can lose a line; the
-//! reconciler copies every table row missing from the objects, which heals that and any append
-//! that failed after its finalise committed.
+//! One object per entry, `ledger/<yyyy-mm>/<subject_hmac>.json`, written by an idempotent put:
+//! object storage has no append, and an object per entry means two workers never race on one
+//! object. The reconciler copies every table row missing from the objects, which heals a put that
+//! failed after its finalise committed.
+//!
+//! Earlier releases kept one read-modify-write NDJSON object per month,
+//! `ledger/erasures-<yyyy-mm>.ndjson`. [`BlobLedger::migrate_legacy`] splits those into entry
+//! objects and deletes each source only once every one of its entries reads back; until then the
+//! legacy objects are still read, so nothing they hold is ever invisible.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -20,7 +25,6 @@ use tankovault_service::CancellationToken;
 use tankovault_service::audit::{AuditEvent, AuditSink};
 use time::format_description::well_known::Rfc3339;
 use time::{Month, OffsetDateTime};
-use tokio::sync::Mutex;
 
 /// Prefix of every ledger object.
 pub const LEDGER_PREFIX: &str = "ledger";
@@ -28,7 +32,7 @@ pub const LEDGER_PREFIX: &str = "ledger";
 /// Most failed erasures one pass audits.
 const AUDIT_BATCH: u32 = 100;
 
-/// One ledger entry, as a line of an object.
+/// One ledger entry: the body of an entry object, or a line of a legacy object.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerLine {
     /// Keyed digest of the erased account id.
@@ -41,28 +45,81 @@ pub struct LedgerLine {
 #[derive(Clone)]
 pub struct BlobLedger {
     blobs: Arc<dyn BlobStore>,
-    lock: Arc<Mutex<()>>,
 }
 
-/// The object holding the entries of `at`'s month.
+/// What [`BlobLedger::migrate_legacy`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MigrationReport {
+    /// Legacy objects split and deleted.
+    pub objects: usize,
+    /// Entries written as their own objects.
+    pub entries: usize,
+}
+
+/// The `yyyy-mm` of `at`, in UTC.
+fn month_of(at: OffsetDateTime) -> String {
+    let at = at.to_offset(time::UtcOffset::UTC);
+    format!("{:04}-{:02}", at.year(), u8::from(at.month()))
+}
+
+/// The object holding the entry for `subject_hmac`, erased at `at`.
 ///
 /// # Errors
-/// [`BlobError::Key`], which a date cannot cause.
-pub fn object_for(at: OffsetDateTime) -> Result<BlobKey, BlobError> {
-    let at = at.to_offset(time::UtcOffset::UTC);
+/// [`BlobError::Io`] with `InvalidInput` for a digest that is not lowercase hex.
+pub fn object_for(at: OffsetDateTime, subject_hmac: &str) -> Result<BlobKey, BlobError> {
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    if subject_hmac.is_empty() || !subject_hmac.bytes().all(hex) {
+        return Err(BlobError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a ledger digest is lowercase hex",
+        )));
+    }
     Ok(BlobKey::new(format!(
-        "{LEDGER_PREFIX}/erasures-{:04}-{:02}.ndjson",
-        at.year(),
-        u8::from(at.month())
+        "{LEDGER_PREFIX}/{}/{subject_hmac}.json",
+        month_of(at)
     ))?)
 }
 
-/// The first instant after the month an object holds, or `None` for a key that is not one.
-fn month_end(key: &str) -> Option<OffsetDateTime> {
-    let stem = key
-        .strip_prefix(&format!("{LEDGER_PREFIX}/erasures-"))?
-        .strip_suffix(".ndjson")?;
-    let (year, month) = stem.split_once('-')?;
+/// The legacy monthly object for `at`'s month.
+///
+/// # Errors
+/// [`BlobError::Key`], which a date cannot cause.
+pub fn legacy_object_for(at: OffsetDateTime) -> Result<BlobKey, BlobError> {
+    Ok(BlobKey::new(format!(
+        "{LEDGER_PREFIX}/erasures-{}.ndjson",
+        month_of(at)
+    ))?)
+}
+
+/// Where a ledger key sits in the layout.
+#[derive(Debug, PartialEq, Eq)]
+enum Layout<'a> {
+    /// `ledger/<yyyy-mm>/<digest>.json`.
+    Entry { month: &'a str, digest: &'a str },
+    /// `ledger/erasures-<yyyy-mm>.ndjson`.
+    Legacy { month: &'a str },
+}
+
+fn layout(key: &str) -> Option<Layout<'_>> {
+    let rest = key.strip_prefix(LEDGER_PREFIX)?.strip_prefix('/')?;
+    if let Some(month) = rest
+        .strip_prefix("erasures-")
+        .and_then(|r| r.strip_suffix(".ndjson"))
+    {
+        return month_end(month).map(|_| Layout::Legacy { month });
+    }
+    let (month, file) = rest.split_once('/')?;
+    let digest = file.strip_suffix(".json")?;
+    (month_end(month).is_some() && !digest.is_empty() && !digest.contains('/'))
+        .then_some(Layout::Entry { month, digest })
+}
+
+/// The first instant after `yyyy-mm`, or `None` for text that is not one.
+fn month_end(month: &str) -> Option<OffsetDateTime> {
+    let (year, month) = month.split_once('-')?;
+    if year.len() != 4 || month.len() != 2 {
+        return None;
+    }
     let year: i32 = year.parse().ok()?;
     let month = Month::try_from(month.parse::<u8>().ok()?).ok()?;
     let (year, month) = if month == Month::December {
@@ -74,17 +131,18 @@ fn month_end(key: &str) -> Option<OffsetDateTime> {
     Some(date.midnight().assume_utc())
 }
 
+fn json_error(error: serde_json::Error) -> BlobError {
+    BlobError::Io(std::io::Error::other(error))
+}
+
 impl BlobLedger {
     /// The ledger in `blobs`.
     #[must_use]
     pub fn new(blobs: Arc<dyn BlobStore>) -> Self {
-        Self {
-            blobs,
-            lock: Arc::new(Mutex::new(())),
-        }
+        Self { blobs }
     }
 
-    /// Every object's key.
+    /// Every ledger object's key, entry and legacy alike.
     ///
     /// # Errors
     /// The blob store's.
@@ -97,36 +155,44 @@ impl BlobLedger {
             .await?
             .try_collect()
             .await?;
+        keys.retain(|key| layout(key.as_str()).is_some());
         keys.sort();
         Ok(keys)
     }
 
-    /// The entries of one object. A line that does not parse is skipped and logged.
+    async fn read_body(&self, key: &BlobKey) -> Result<Option<String>, BlobError> {
+        let body = match self.blobs.get_stream(key).await {
+            Ok(body) => body,
+            Err(BlobError::NotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let chunks: Vec<Bytes> = body.try_collect().await?;
+        Ok(Some(String::from_utf8_lossy(&chunks.concat()).into_owned()))
+    }
+
+    /// The entries of one object: one for an entry object, every line of a legacy one. A body
+    /// that does not parse is skipped and logged.
     ///
     /// # Errors
     /// The blob store's, other than a missing object, which has no entries.
     pub async fn read(&self, key: &BlobKey) -> Result<Vec<LedgerLine>, BlobError> {
-        let body = match self.blobs.get_stream(key).await {
-            Ok(body) => body,
-            Err(BlobError::NotFound(_)) => return Ok(Vec::new()),
-            Err(error) => return Err(error),
+        let Some(text) = self.read_body(key).await? else {
+            return Ok(Vec::new());
         };
-        let chunks: Vec<Bytes> = body.try_collect().await?;
-        let text = String::from_utf8_lossy(&chunks.concat()).into_owned();
         Ok(text
             .lines()
             .filter(|line| !line.trim().is_empty())
             .filter_map(|line| match serde_json::from_str::<LedgerLine>(line) {
                 Ok(entry) => Some(entry),
                 Err(error) => {
-                    tracing::warn!(%error, object = %key, "skipping an unreadable ledger line");
+                    tracing::warn!(%error, object = %key, "skipping an unreadable ledger entry");
                     None
                 }
             })
             .collect())
     }
 
-    /// Every entry of every object.
+    /// Every entry of every object, legacy objects included until they are migrated.
     ///
     /// # Errors
     /// The blob store's.
@@ -138,65 +204,123 @@ impl BlobLedger {
         Ok(all)
     }
 
-    /// Appends one entry to its month's object, unless the object already holds the digest.
+    /// Every recorded digest. Entry objects are named by theirs, so only legacy objects are read.
     ///
     /// # Errors
     /// The blob store's.
+    pub async fn digests(&self) -> Result<BTreeSet<String>, BlobError> {
+        let mut digests = BTreeSet::new();
+        for key in self.objects().await? {
+            match layout(key.as_str()) {
+                Some(Layout::Entry { digest, .. }) => {
+                    digests.insert(digest.to_owned());
+                }
+                Some(Layout::Legacy { .. }) => {
+                    digests.extend(self.read(&key).await?.into_iter().map(|l| l.subject_hmac));
+                }
+                None => {}
+            }
+        }
+        Ok(digests)
+    }
+
+    /// Records one entry. Writing it again writes the same object, so a retry is harmless.
+    ///
+    /// # Errors
+    /// The blob store's, or [`BlobError::Io`] for a digest that is not lowercase hex.
     pub async fn append(
         &self,
         subject_hmac: &str,
         erased_at: OffsetDateTime,
     ) -> Result<(), BlobError> {
-        self.append_all(&[(subject_hmac.to_owned(), erased_at)])
+        let entry = LedgerLine {
+            subject_hmac: subject_hmac.to_owned(),
+            erased_at: erased_at
+                .format(&Rfc3339)
+                .map_err(|e| BlobError::Io(std::io::Error::other(e)))?,
+        };
+        self.put_entry(&object_for(erased_at, subject_hmac)?, &entry)
             .await
     }
 
-    async fn append_all(&self, entries: &[(String, OffsetDateTime)]) -> Result<(), BlobError> {
-        let _guard = self.lock.lock().await;
-        let mut by_object: std::collections::BTreeMap<BlobKey, Vec<LedgerLine>> =
-            std::collections::BTreeMap::new();
-        for (digest, at) in entries {
-            let line = LedgerLine {
-                subject_hmac: digest.clone(),
-                erased_at: at
-                    .format(&Rfc3339)
-                    .map_err(|e| BlobError::Io(std::io::Error::other(e)))?,
-            };
-            by_object.entry(object_for(*at)?).or_default().push(line);
-        }
-        for (key, new) in by_object {
-            let mut lines = self.read(&key).await?;
-            let known: BTreeSet<String> = lines.iter().map(|l| l.subject_hmac.clone()).collect();
-            let before = lines.len();
-            lines.extend(new.into_iter().filter(|l| !known.contains(&l.subject_hmac)));
-            if lines.len() == before {
-                continue;
-            }
-            let mut body = String::new();
-            for line in &lines {
-                body.push_str(
-                    &serde_json::to_string(line)
-                        .map_err(|e| BlobError::Io(std::io::Error::other(e)))?,
-                );
-                body.push('\n');
-            }
-            let stream = futures::stream::once(async move { Ok(Bytes::from(body)) });
-            self.blobs.put_stream(&key, Box::pin(stream)).await?;
-        }
+    async fn put_entry(&self, key: &BlobKey, entry: &LedgerLine) -> Result<(), BlobError> {
+        let body = Bytes::from(serde_json::to_vec(entry).map_err(json_error)?);
+        let stream = futures::stream::once(async move { Ok(body) });
+        self.blobs.put_stream(key, Box::pin(stream)).await?;
         Ok(())
     }
 
-    /// Deletes every object whose month ended before `cutoff`, returning how many.
+    /// Splits every legacy monthly object into entry objects, then deletes it once each of its
+    /// entries reads back unchanged. Safe to run again at any point: a source is deleted last,
+    /// and an entry already written is written again with the same content.
+    ///
+    /// # Errors
+    /// The blob store's, or [`BlobError::Io`] when an entry does not read back; the source then
+    /// stays, and the next run retries it.
+    pub async fn migrate_legacy(&self) -> Result<MigrationReport, BlobError> {
+        let mut report = MigrationReport::default();
+        for key in self.objects().await? {
+            let Some(Layout::Legacy { month }) = layout(key.as_str()) else {
+                continue;
+            };
+            let Some(text) = self.read_body(&key).await? else {
+                continue;
+            };
+            let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+            let mut written = Vec::with_capacity(lines.len());
+            for line in lines {
+                // A line that does not parse cannot be migrated, and deleting the source would
+                // lose it: leave the whole object for an operator.
+                let entry: LedgerLine = serde_json::from_str(line).map_err(|error| {
+                    BlobError::Io(std::io::Error::other(format!(
+                        "legacy ledger object {key} has an unreadable line, left in place: {error}"
+                    )))
+                })?;
+                let at = OffsetDateTime::parse(&entry.erased_at, &Rfc3339)
+                    .map_err(|e| BlobError::Io(std::io::Error::other(e)))?;
+                debug_assert_eq!(month_of(at), month);
+                let target = object_for(at, &entry.subject_hmac)?;
+                self.put_entry(&target, &entry).await?;
+                written.push((target, entry));
+            }
+            for (target, entry) in &written {
+                if self.read(target).await?.as_slice() != std::slice::from_ref(entry) {
+                    return Err(BlobError::Io(std::io::Error::other(format!(
+                        "ledger entry {target} did not read back; legacy object {key} left in place"
+                    ))));
+                }
+            }
+            self.blobs.delete(&key).await?;
+            report.objects += 1;
+            report.entries += written.len();
+        }
+        Ok(report)
+    }
+
+    /// Deletes every entry and legacy object whose month ended before `cutoff`, returning how
+    /// many objects went.
     ///
     /// # Errors
     /// The blob store's.
     pub async fn sweep(&self, cutoff: OffsetDateTime) -> Result<u64, BlobError> {
-        let _guard = self.lock.lock().await;
+        let mut months = BTreeSet::new();
         let mut deleted = 0;
         for key in self.objects().await? {
-            if month_end(key.as_str()).is_some_and(|end| end <= cutoff) {
-                self.blobs.delete(&key).await?;
-                deleted += 1;
+            match layout(key.as_str()) {
+                Some(Layout::Entry { month, .. }) => {
+                    months.insert(month.to_owned());
+                }
+                Some(Layout::Legacy { month }) if month_end(month).is_some_and(|e| e <= cutoff) => {
+                    self.blobs.delete(&key).await?;
+                    deleted += 1;
+                }
+                _ => {}
+            }
+        }
+        for month in &months {
+            if month_end(month).is_some_and(|end| end <= cutoff) {
+                let prefix = BlobKey::new(format!("{LEDGER_PREFIX}/{month}"))?;
+                deleted += self.blobs.delete_prefix(&prefix).await?;
             }
         }
         Ok(deleted)
@@ -206,6 +330,8 @@ impl BlobLedger {
 /// What one reconcile pass changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReconcileReport {
+    /// Entries moved out of legacy monthly objects.
+    pub migrated: usize,
     /// Table rows copied into the objects.
     pub copied: usize,
     /// Expired table rows deleted.
@@ -241,25 +367,26 @@ impl Reconciler {
     pub async fn pass(&self, now: OffsetDateTime) -> anyhow::Result<ReconcileReport> {
         let mut report = ReconcileReport::default();
         let cutoff = now - self.retention;
+        // First, so a store that still holds the legacy monthly objects is migrated by the first
+        // pass after start, and retried by every pass until it succeeds.
+        let migrated = self.ledger.migrate_legacy().await?;
+        if migrated != MigrationReport::default() {
+            tracing::info!(
+                objects = migrated.objects,
+                entries = migrated.entries,
+                "legacy erasure ledger objects migrated to one object per entry"
+            );
+        }
+        report.migrated = migrated.entries;
         report.swept_rows = erasure::sweep_ledger(&self.pool, cutoff).await?;
         report.swept_objects = self.ledger.sweep(cutoff).await?;
 
-        let present: BTreeSet<String> = self
-            .ledger
-            .entries()
-            .await?
-            .into_iter()
-            .map(|l| l.subject_hmac)
-            .collect();
-        let missing: Vec<(String, OffsetDateTime)> = erasure::ledger(&self.pool)
-            .await?
-            .into_iter()
-            .filter(|row| !present.contains(&row.subject_hmac))
-            .map(|row| (row.subject_hmac, row.erased_at))
-            .collect();
-        report.copied = missing.len();
-        if !missing.is_empty() {
-            self.ledger.append_all(&missing).await?;
+        let present = self.ledger.digests().await?;
+        for row in erasure::ledger(&self.pool).await? {
+            if !present.contains(&row.subject_hmac) {
+                self.ledger.append(&row.subject_hmac, row.erased_at).await?;
+                report.copied += 1;
+            }
         }
 
         // Failures older than the retention were audited long ago or have aged out with it.
@@ -294,6 +421,7 @@ impl Reconciler {
         while !stop.is_cancelled() {
             match self.pass(OffsetDateTime::now_utc()).await {
                 Ok(report) if report != ReconcileReport::default() => tracing::info!(
+                    migrated = report.migrated,
                     copied = report.copied,
                     swept_rows = report.swept_rows,
                     swept_objects = report.swept_objects,
@@ -315,15 +443,43 @@ impl Reconciler {
 mod tests {
     use super::*;
 
+    const DIGEST: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
     #[test]
-    fn an_object_is_named_by_its_month_and_ends_with_it() {
+    fn an_entry_is_named_by_its_month_and_digest() {
         let at = time::macros::datetime!(2026-12-31 23:59 UTC);
-        let key = object_for(at).expect("key");
-        assert_eq!(key.as_str(), "ledger/erasures-2026-12.ndjson");
+        let key = object_for(at, DIGEST).expect("key");
+        assert_eq!(key.as_str(), format!("ledger/2026-12/{DIGEST}.json"));
         assert_eq!(
-            month_end(key.as_str()),
+            layout(key.as_str()),
+            Some(Layout::Entry {
+                month: "2026-12",
+                digest: DIGEST
+            })
+        );
+        assert_eq!(
+            month_end("2026-12"),
             Some(time::macros::datetime!(2027-01-01 0:00 UTC))
         );
-        assert_eq!(month_end("ledger/other.ndjson"), None);
+        assert!(object_for(at, "../x").is_err());
+        assert!(object_for(at, "ABCDEF").is_err());
+    }
+
+    #[test]
+    fn legacy_objects_are_recognised_and_strays_are_not() {
+        let at = time::macros::datetime!(2026-03-05 12:00 UTC);
+        let legacy = legacy_object_for(at).expect("key");
+        assert_eq!(legacy.as_str(), "ledger/erasures-2026-03.ndjson");
+        assert_eq!(
+            layout(legacy.as_str()),
+            Some(Layout::Legacy { month: "2026-03" })
+        );
+        for stray in [
+            "ledger/other.ndjson",
+            "ledger/2026-13/x.json",
+            "ledger/x/y.json",
+        ] {
+            assert_eq!(layout(stray), None, "{stray}");
+        }
     }
 }

@@ -55,7 +55,10 @@ pub use metadata::{
     TermBlocklistConfig,
 };
 pub use metrics::MetricsConfig;
-pub use privacy::{KekConfig, PrivacyArchiveConfig, PrivacyJobsConfig, PrivacyWorkerConfig};
+pub use privacy::{
+    BlobBackend, KekConfig, PrivacyArchiveConfig, PrivacyBlobConfig, PrivacyJobsConfig,
+    PrivacyWorkerConfig,
+};
 pub use ratelimit::{RateLimitBackend, RateLimitConfig, RateLimitPolicy};
 pub use security::SecurityConfig;
 pub use sentry::{SentryConfig, SentryLevel};

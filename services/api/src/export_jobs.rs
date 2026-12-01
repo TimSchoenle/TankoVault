@@ -7,8 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dsr_archive::{AesKeyRing, SealedVolume, volume_file_name};
-use dsr_blob::FsBlobStore;
-use dsr_core::{ByteStream, JobId, JobKind, JobStatus, NewJob, SubjectRef, TaskClass};
+use dsr_blob::{FsBlobStore, S3BlobStore, S3Settings};
+use dsr_core::{
+    BlobKey, BlobStore, ByteStream, JobId, JobKind, JobStatus, NewJob, SubjectRef, TaskClass,
+};
 use dsr_store_pg::{
     ArtifactSummary, CreateOutcome, JobSummary, MintOutcome, PgJobStore, PgStoreConfig,
 };
@@ -36,8 +38,18 @@ pub struct ExportJobs {
     pub(crate) store: Arc<PgJobStore>,
     pub(crate) max_attempts: u32,
     ticket_ttl: Duration,
-    blob_root: Arc<Path>,
+    blobs: BlobSource,
     keys: Arc<AesKeyRing>,
+}
+
+/// Where volumes are read from.
+#[derive(Clone)]
+enum BlobSource {
+    /// The `privacy` service's directory, opened per download, so a deployment that never turns
+    /// the feature on does not need it mounted.
+    Filesystem(Arc<Path>),
+    /// The `privacy` service's bucket, through one client.
+    S3(Arc<S3BlobStore>),
 }
 
 /// One opened volume, about to be sent.
@@ -77,7 +89,7 @@ impl ExportJobs {
             store: Arc::new(PgJobStore::new(pool, PgStoreConfig::default())),
             max_attempts: config.max_attempts,
             ticket_ttl: config.ticket_ttl(),
-            blob_root: Path::new(&config.blob_root).into(),
+            blobs: blob_source(config)?,
             keys: Arc::new(keys),
         })
     }
@@ -266,16 +278,22 @@ impl ExportJobs {
     /// does not cost the caller a download.
     ///
     /// # Errors
-    /// `ApiError::Internal` when the root is not there.
-    pub(crate) fn blobs(&self) -> Result<FsBlobStore, ApiError> {
-        FsBlobStore::open_read_only(&*self.blob_root).map_err(|e| {
-            tracing::error!(
-                error = %e,
-                root = %self.blob_root.display(),
-                "the export blob root cannot be opened; mount the privacy service's volume"
-            );
-            ApiError::Internal
-        })
+    /// `ApiError::Internal` when the filesystem root is not there.
+    pub(crate) fn blobs(&self) -> Result<Arc<dyn BlobStore>, ApiError> {
+        match &self.blobs {
+            BlobSource::S3(store) => Ok(Arc::clone(store) as Arc<dyn BlobStore>),
+            BlobSource::Filesystem(root) => match FsBlobStore::open_read_only(&**root) {
+                Ok(store) => Ok(Arc::new(store)),
+                Err(e) => {
+                    tracing::error!(
+                        error = %e,
+                        root = %root.display(),
+                        "the export blob root cannot be opened; mount the privacy service's volume"
+                    );
+                    Err(ApiError::Internal)
+                }
+            },
+        }
     }
 
     /// The plaintext of `download`. Its first chunk is already authenticated.
@@ -284,7 +302,7 @@ impl ExportJobs {
     /// `ApiError::Internal` when the volume is missing, altered, or sealed under an unknown key.
     pub(crate) async fn open(
         &self,
-        blobs: &FsBlobStore,
+        blobs: &dyn BlobStore,
         download: &Download,
     ) -> Result<ByteStream, ApiError> {
         dsr_archive::open_volume(blobs, self.keys.as_ref(), &download.sealed)
@@ -467,6 +485,33 @@ fn admin_view(job: &JobSummary, artifacts: &[ArtifactSummary]) -> AdminExportJob
         delivered_at: job.delivered_at,
         first_download_at: artifacts.iter().filter_map(|a| a.first_download_at).min(),
     }
+}
+
+/// The volume store `config.blob` selects. The S3 client is built once and makes no request
+/// until the first download.
+fn blob_source(config: &PrivacyJobsConfig) -> anyhow::Result<BlobSource> {
+    use tankovault_config::BlobBackend;
+
+    let blob = &config.blob;
+    if blob.backend == BlobBackend::Filesystem {
+        return Ok(BlobSource::Filesystem(Path::new(&config.blob_root).into()));
+    }
+    let mut settings = S3Settings::new(
+        blob.region.clone(),
+        blob.bucket.clone(),
+        blob.access_key_id.clone(),
+        blob.secret_access_key.clone(),
+    )
+    .with_path_style(blob.path_style);
+    if let Some(endpoint) = blob.endpoint.as_deref().filter(|e| !e.trim().is_empty()) {
+        settings = settings.with_endpoint(endpoint.trim());
+    }
+    if let Some(prefix) = blob.prefix.as_deref().filter(|p| !p.is_empty()) {
+        let prefix = BlobKey::new(prefix.trim_matches('/'))
+            .map_err(|e| anyhow::anyhow!("privacy.blob.prefix: {e}"))?;
+        settings = settings.with_prefix(prefix);
+    }
+    Ok(BlobSource::S3(Arc::new(S3BlobStore::new(&settings)?)))
 }
 
 #[cfg(test)]

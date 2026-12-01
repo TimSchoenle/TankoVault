@@ -63,7 +63,7 @@ pub async fn download_export_volume(
         return Err(ApiError::NotFound);
     }
 
-    let body = match state.export_jobs.open(&blobs, &download).await {
+    let body = match state.export_jobs.open(blobs.as_ref(), &download).await {
         Ok(body) => body,
         Err(error) => {
             // Nothing was sent: our failure must not use up the subject's downloads.

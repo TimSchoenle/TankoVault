@@ -31,7 +31,7 @@ dsr-core = { path = "../../crates/dsr/core" }
 dsr-store-pg = { path = "../../crates/dsr/store-pg" }
 # Opening a finished export for download: the sealed volumes, and the directory they are in.
 dsr-archive = { path = "../../crates/dsr/archive" }
-dsr-blob = { path = "../../crates/dsr/blob" }
+dsr-blob = { path = "../../crates/dsr/blob", features = ["s3"] }
 tankovault-recsys = { workspace = true }
 # `dns` supplies `ssrf::validate_and_resolve`, which `admin/providers.rs` needs before it
 # stores an operator-supplied `base_url`. `tankovault-adapters`, `tankovault-fetch` and

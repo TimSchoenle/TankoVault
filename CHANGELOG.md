@@ -12,6 +12,45 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [12.0.0](https://github.com/TimSchoenle/TankoVault/compare/v11.3.0...v12.0.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **privacy:** api and privacy refuse to start without TANKOVAULT_PRIVACY__KEK__CURRENT and its key, and compose also requires TANKOVAULT_NATS_PASSWORD_PRIVACY.
+
+### Features
+
+* **dsr:** add data-subject-request engine crates ([#748](https://github.com/TimSchoenle/TankoVault/issues/748)) ([56df515](https://github.com/TimSchoenle/TankoVault/commit/56df5154008ef1f77d78150ed520dd1912dcc8c6))
+* **privacy:** deliver personal-data exports as encrypted zip volumes ([#753](https://github.com/TimSchoenle/TankoVault/issues/753)) ([77ed6b2](https://github.com/TimSchoenle/TankoVault/commit/77ed6b238ad317067b6646ac5f06d101651aa0cd))
+* **privacy:** run personal-data export on the DSR engine ([#749](https://github.com/TimSchoenle/TankoVault/issues/749)) ([e511d13](https://github.com/TimSchoenle/TankoVault/commit/e511d13a44376b1b83872ec7d6af43786d95408d))
+* run account erasure as a DSR job ([#755](https://github.com/TimSchoenle/TankoVault/issues/755)) ([3c18fd3](https://github.com/TimSchoenle/TankoVault/commit/3c18fd3d7655bf7c87f4a1a2e6e7369d14debeea))
+
+
+### Bug Fixes
+
+* **api:** protect accounts, sessions and erasure records ([#754](https://github.com/TimSchoenle/TankoVault/issues/754)) ([f7202a7](https://github.com/TimSchoenle/TankoVault/commit/f7202a72a2d3da96764d0ff6911edce8b923f20d))
+* **desktop:** reuse a verified staged installer instead of re-downloading it ([#730](https://github.com/TimSchoenle/TankoVault/issues/730)) ([8047769](https://github.com/TimSchoenle/TankoVault/commit/8047769b5043a84ea4ad982b8c7240d9b918f1be))
+
+
+### Code Refactoring
+
+* **contracts:** type internal service bodies and route paths ([#743](https://github.com/TimSchoenle/TankoVault/issues/743)) ([fd6fd6a](https://github.com/TimSchoenle/TankoVault/commit/fd6fd6a1853ae3ed60ff836e4b2a42920dc9e339))
+
+
+### Dependencies
+
+* **deps:** pin dependencies ([#751](https://github.com/TimSchoenle/TankoVault/issues/751)) ([c2bf31e](https://github.com/TimSchoenle/TankoVault/commit/c2bf31e61b4cc6ced22bbb495c639a9c40f86496))
+* **deps:** update debian:13-slim docker digest to 8aa5a7b ([#737](https://github.com/TimSchoenle/TankoVault/issues/737)) ([0059ba5](https://github.com/TimSchoenle/TankoVault/commit/0059ba58ad31db70150a8b2618c25a7031eb9b1b))
+* **deps:** update docker/dockerfile:1 docker digest to 572cebb ([#731](https://github.com/TimSchoenle/TankoVault/issues/731)) ([707bfea](https://github.com/TimSchoenle/TankoVault/commit/707bfea106e0835507f9456cde94c310fcfcd853))
+* **deps:** update redis:8-alpine docker digest to 5af8010 ([#738](https://github.com/TimSchoenle/TankoVault/issues/738)) ([4845a55](https://github.com/TimSchoenle/TankoVault/commit/4845a55cdade7b9c242beb951dba1b5c3bd44578))
+* **deps:** update rust crate anyhow to v1.0.105 ([#736](https://github.com/TimSchoenle/TankoVault/issues/736)) ([34bab70](https://github.com/TimSchoenle/TankoVault/commit/34bab705d59b92b3b0f256b38a3316979881b80c))
+* **deps:** update rust crate progenitor-impl to 0.17.0 ([#689](https://github.com/TimSchoenle/TankoVault/issues/689)) ([9893bf6](https://github.com/TimSchoenle/TankoVault/commit/9893bf6ea97c575f0d6be01e9dfafd115f8930c0))
+* **deps:** update rust crate sha2 to v0.11.2 ([#742](https://github.com/TimSchoenle/TankoVault/issues/742)) ([b75f99d](https://github.com/TimSchoenle/TankoVault/commit/b75f99d3e6e585f04fe94b75f4e91df92f997797))
+* **deps:** update rust to v1.100.1 ([#740](https://github.com/TimSchoenle/TankoVault/issues/740)) ([811a87f](https://github.com/TimSchoenle/TankoVault/commit/811a87f8f20841feeadcb41a904051e19a979305))
+* **deps:** update rust:1.100.0-trixie docker digest to e840680 ([#732](https://github.com/TimSchoenle/TankoVault/issues/732)) ([9ea709c](https://github.com/TimSchoenle/TankoVault/commit/9ea709c2df3a8d425375c08b3d45cb41b91e123e))
+* **deps:** update terrace-config to v0.19.0 and terrace-legal to v0.4.0 ([#744](https://github.com/TimSchoenle/TankoVault/issues/744)) ([01fe845](https://github.com/TimSchoenle/TankoVault/commit/01fe8451f51d5ded8c2e0a9b56db8d11587d2f39))
+
 ## [11.3.0](https://github.com/TimSchoenle/TankoVault/compare/v11.2.2...v11.3.0) (2026-11-24)
 
 

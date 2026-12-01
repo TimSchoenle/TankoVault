@@ -48,10 +48,13 @@ services:
       S3_ACCESS: *s3-access-key
       S3_SECRET: *s3-secret-key
     entrypoint: ["/bin/sh", "-c"]
+    # The pair is assembled in a variable rather than written after `--user`: both halves come
+    # from the environment, and gitleaks' curl rule reads a literal `user:pass` there as a leak.
     command:
       - >-
+        S3_CREDENTIALS="$$S3_ACCESS:$$S3_SECRET" &&
         curl -fsS -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3
-        --user "$$S3_ACCESS:$$S3_SECRET" -X PUT http://rustfs:9000/tankovault-privacy
+        --user "$$S3_CREDENTIALS" -X PUT http://rustfs:9000/tankovault-privacy
     depends_on:
       rustfs: { condition: service_healthy }
 

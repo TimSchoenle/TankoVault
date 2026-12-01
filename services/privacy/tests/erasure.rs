@@ -132,7 +132,15 @@ async fn s3_blobs() -> Arc<dyn BlobStore> {
             started.status.success() || raced,
             "start rustfs: {started:?}"
         );
-        port = docker(&["port", NAME, "9000/tcp"]);
+        // The racing `docker run` reserves the name before it publishes the port, so the
+        // mapping can lag behind the conflict.
+        for _ in 0..60 {
+            port = docker(&["port", NAME, "9000/tcp"]);
+            if port.status.success() && !port.stdout.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
     }
     let addr = String::from_utf8_lossy(&port.stdout)
         .lines()
@@ -797,6 +805,63 @@ async fn the_reconciler_restores_a_missing_ledger_entry() {
         .expect("pass");
     assert_eq!(report.copied, 1);
     assert!(present(h.ledger().entries().await.expect("entries")));
+}
+
+/// Pins a reconcile pass that stopped at the legacy migration: one unreadable legacy object made
+/// every pass return before sweeping, copying missing entries and auditing failed erasures, and
+/// every retry stopped at the same line. The pass now carries on, and keeps the source.
+#[tokio::test]
+async fn an_unreadable_legacy_object_does_not_stop_the_reconcile_pass() {
+    let h = Harness::new(None).await;
+    let erased = h.db.seed_user("erased", &[], AccountStatus::Active).await;
+    let job = h.freeze(erased, None, 3).await;
+    h.run(&[job], h.finalizer(None)).await;
+    let digest = tankovault_auth::ledger::subject_digest(&ledger_key(), erased.as_uuid());
+    let now = OffsetDateTime::now_utc();
+    h.blobs
+        .delete(&object_for(now, &digest).expect("key"))
+        .await
+        .expect("delete");
+
+    let failing = h.db.seed_user("failing", &[], AccountStatus::Active).await;
+    let failed = h.freeze(failing, None, 1).await;
+    h.run(&[failed], h.finalizer(Some(FinalizeStep::Delete)))
+        .await;
+    assert_eq!(h.status(failed).await, JobStatus::Failed);
+
+    let expired = object_for(
+        time::macros::datetime!(2020-01-15 12:00 UTC),
+        &"d".repeat(64),
+    )
+    .expect("key");
+    h.blobs
+        .put_stream(&expired, legacy_body(&["{}".to_owned()]))
+        .await
+        .expect("expired entry");
+    let unreadable = legacy_object_for(now).expect("key");
+    h.blobs
+        .put_stream(&unreadable, legacy_body(&["{not json".to_owned()]))
+        .await
+        .expect("unreadable legacy");
+
+    let reconciler = Reconciler {
+        pool: h.pool().clone(),
+        store: Arc::clone(&h.store),
+        ledger: h.ledger(),
+        audit: Arc::new(NoopAuditSink),
+        retention: Duration::from_hours(400 * 24),
+        interval: Duration::from_mins(1),
+    };
+    let report = reconciler.pass(now).await.expect("pass");
+    assert_eq!(report.migrated, 0);
+    assert_eq!(report.copied, 1, "the missing entry was not copied");
+    assert_eq!(report.swept_objects, 1, "the expired entry was not swept");
+    assert_eq!(report.audited, 1, "the failed erasure was not audited");
+    assert!(
+        h.blobs.head(&unreadable).await.expect("head").is_some(),
+        "the unreadable source was deleted"
+    );
+    assert!(h.blobs.head(&expired).await.expect("head").is_none());
 }
 
 /// Pins the backup-restore resurrection: restoring a database backup taken before an erasure

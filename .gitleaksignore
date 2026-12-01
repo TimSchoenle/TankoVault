@@ -33,3 +33,8 @@
 #
 # Not a credential: `blob_key` is a storage path in a unit test, `jobs/x/sections/s/part`.
 e511d13a44376b1b83872ec7d6af43786d95408d:services/privacy/src/finisher.rs:generic-api-key:91
+
+# The S3 override's bucket job wrote `--user "$$S3_ACCESS:$$S3_SECRET"` in a2cddee: both halves
+# are compose references to environment variables, not credentials, and 1789a7f rewrote the line
+# so no later commit matches. Only this one commit of the S3 backend PR carries it.
+a2cddee1c42eab36fb398c6f6ed5ec6a4fcf9b88:deploy/docker-compose.s3.yml:curl-auth-user:53

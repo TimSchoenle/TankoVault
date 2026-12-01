@@ -243,19 +243,24 @@ impl BlobStore for S3BlobStore {
         let writer = guard.0.take().ok_or_else(|| {
             BlobError::Io(std::io::Error::other("multipart upload already finished"))
         })?;
-        match outcome {
-            Ok(()) => {
-                writer.finish().await.map_err(backend)?;
-                Ok(BlobMeta::new(total))
-            }
-            Err(error) => {
-                // The write error wins; a failed abort is left to the lifecycle rule.
-                if let Err(abort) = writer.abort().await {
-                    tracing_abort_failed(&abort);
+        // Detached and awaited: dropping this future (a lost lease, a timeout) must not cancel
+        // the completion or the abort halfway and strand the uploaded parts.
+        let settled = tokio::spawn(async move {
+            match outcome {
+                Ok(()) => writer.finish().await.map(|_| ()).map_err(backend),
+                Err(error) => {
+                    // The write error wins; a failed abort is left to the lifecycle rule.
+                    if let Err(abort) = writer.abort().await {
+                        tracing_abort_failed(&abort);
+                    }
+                    Err(error)
                 }
-                Err(error)
             }
-        }
+        });
+        settled
+            .await
+            .map_err(|e| BlobError::Io(std::io::Error::other(e)))??;
+        Ok(BlobMeta::new(total))
     }
 
     async fn get_stream(&self, key: &BlobKey) -> Result<ByteStream, BlobError> {

@@ -237,6 +237,28 @@ async fn traversal(store: &dyn BlobStore) {
     );
 }
 
+/// `list_before` is what the sweeps key on: a blob is listed only once it is older than the cutoff.
+async fn listing_honours_the_cutoff(store: &dyn BlobStore) {
+    let k = key("cutoff/blob");
+    store.put_stream(&k, body(b"1")).await.expect("put");
+    let list = |cutoff: OffsetDateTime| async move {
+        let keys: Vec<BlobKey> = store
+            .list_before(&key("cutoff"), cutoff)
+            .await
+            .expect("list")
+            .try_collect()
+            .await
+            .expect("keys");
+        keys
+    };
+    let now = OffsetDateTime::now_utc();
+    assert_eq!(
+        list(now - time::Duration::hours(1)).await,
+        Vec::<BlobKey>::new()
+    );
+    assert_eq!(list(now + time::Duration::hours(1)).await, vec![k]);
+}
+
 async fn failed_upload(store: &dyn BlobStore, len: usize) {
     let k = key(&format!("jobs/failed/{len}"));
     let failing: ByteStream = Box::pin(
@@ -252,6 +274,7 @@ async fn conformance(store: &dyn BlobStore) {
     range_read(store).await;
     prefix_delete(store).await;
     traversal(store).await;
+    listing_honours_the_cutoff(store).await;
     failed_upload(store, 10).await;
     failed_upload(store, MULTIPART_BYTES).await;
 }

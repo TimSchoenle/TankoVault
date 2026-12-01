@@ -125,36 +125,44 @@ pub type ByteStream = Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>
 pub type KeyStream = Pin<Box<dyn Stream<Item = std::io::Result<BlobKey>> + Send>>;
 
 /// Keeps only bytes `start..end` of `body`, counting from its first byte.
+///
+/// The source is not polled again once `end` is reached, so a source that stays pending after
+/// the range, or fails after it, does not hold up or fail a read that never needed those bytes.
 pub fn slice_stream(body: ByteStream, start: u64, end: u64) -> ByteStream {
     use futures::StreamExt as _;
 
     if end <= start {
         return Box::pin(futures::stream::empty());
     }
-    let sliced = body
-        .scan(0u64, move |offset, chunk| {
-            let item = chunk.map(|chunk| {
-                let len = u64::try_from(chunk.len()).unwrap_or(u64::MAX);
-                let (from, to) = (*offset, offset.saturating_add(len));
-                *offset = to;
-                let lo = start.clamp(from, to) - from;
-                let hi = end.clamp(from, to) - from;
-                // Both bounds are within `0..=len`, which came from a `usize`.
-                chunk.slice(usize::try_from(lo).unwrap_or(0)..usize::try_from(hi).unwrap_or(0))
-            });
-            let past_end = item.is_ok() && *offset >= end;
-            futures::future::ready(Some((item, past_end)))
-        })
-        // Emits the chunk that reaches `end`, then stops reading.
-        .scan(false, |done, (item, past_end)| {
-            if *done {
-                return futures::future::ready(None);
+    Box::pin(futures::stream::unfold(
+        (body, 0u64, false),
+        move |(mut body, mut offset, failed)| async move {
+            loop {
+                // Checked before polling, which is the whole point of this shape.
+                if failed || offset >= end {
+                    return None;
+                }
+                match body.next().await {
+                    None => return None,
+                    Some(Err(error)) => return Some((Err(error), (body, offset, true))),
+                    Some(Ok(chunk)) => {
+                        let len = u64::try_from(chunk.len()).unwrap_or(u64::MAX);
+                        let (from, to) = (offset, offset.saturating_add(len));
+                        offset = to;
+                        let lo = start.clamp(from, to) - from;
+                        let hi = end.clamp(from, to) - from;
+                        if hi > lo {
+                            // Both bounds are within `0..=len`, which came from a `usize`.
+                            let piece = chunk.slice(
+                                usize::try_from(lo).unwrap_or(0)..usize::try_from(hi).unwrap_or(0),
+                            );
+                            return Some((Ok(piece), (body, offset, false)));
+                        }
+                    }
+                }
             }
-            *done = past_end || item.is_err();
-            futures::future::ready(Some(item))
-        })
-        .filter(|item| futures::future::ready(!matches!(item, Ok(chunk) if chunk.is_empty())));
-    Box::pin(sliced)
+        },
+    ))
 }
 
 /// Metadata of a stored blob.
@@ -258,6 +266,15 @@ mod tests {
         assert_eq!(collect(slice_stream(chunks(parts), 7, 100)), b"hi");
         assert_eq!(collect(slice_stream(chunks(parts), 9, 12)), b"");
         assert_eq!(collect(slice_stream(chunks(parts), 4, 4)), b"");
+    }
+
+    /// Pins the end of a slice whose source then stays pending: the slice must report its end
+    /// instead of waiting forever on bytes past the range.
+    #[test]
+    fn a_slice_ends_even_if_the_source_then_stays_pending() {
+        let pending: ByteStream =
+            Box::pin(stream::iter(vec![Ok(Bytes::from_static(b"abcd"))]).chain(stream::pending()));
+        assert_eq!(collect(slice_stream(pending, 1, 3)), b"bc");
     }
 
     /// Pins the early stop: once the range is served the source is not read further, so a

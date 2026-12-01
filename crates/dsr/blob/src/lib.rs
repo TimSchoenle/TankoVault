@@ -1,5 +1,5 @@
 //! Blob stores for the engine: the filesystem store here, and with the `s3` feature an
-//! S3-compatible one in [`s3`].
+//! S3-compatible one in `s3`.
 //!
 //! The filesystem store writes atomically and never reaches through a symlink or outside its root.
 //! The root must be owned by the engine alone. Paths are checked for symlinks before each
@@ -252,8 +252,15 @@ impl BlobStore for FsBlobStore {
             .await
             .map_err(|e| not_found(key, e))?;
         let mut file = file;
-        if !file.metadata().await?.is_file() {
+        let meta = file.metadata().await?;
+        if !meta.is_file() {
             return Err(BlobError::NotFound(key.as_str().to_owned()));
+        }
+        // Before seeking: an offset past `i64::MAX` is an error to `lseek`, and the contract for
+        // an empty or out-of-range span is an empty stream.
+        if end <= start || start >= meta.len() {
+            let empty: ByteStream = Box::pin(stream::empty());
+            return Ok(empty);
         }
         if start > 0 {
             file.seek(io::SeekFrom::Start(start)).await?;
@@ -694,6 +701,33 @@ mod tests {
             store.head(&key("jobs/j1/part.ndjson")).await.expect("head"),
             Some(BlobMeta::new(11))
         );
+    }
+
+    /// Pins the range bounds the filesystem store once seeked to before checking: an empty
+    /// span, one starting at or past the end, and `u64::MAX` (an `lseek` error) are all empty.
+    #[tokio::test]
+    async fn an_empty_or_out_of_range_span_is_an_empty_stream() {
+        let scratch = Scratch::new();
+        let store = FsBlobStore::new(&scratch.0).expect("store");
+        let k = key("jobs/j1/range");
+        store
+            .put_stream(&k, body(vec![b"0123456789"]))
+            .await
+            .expect("put");
+        for (start, end) in [
+            (5, 5),
+            (7, 3),
+            (10, 20),
+            (u64::MAX, u64::MAX),
+            (u64::MAX - 1, u64::MAX),
+        ] {
+            let mut read = store.get_range(&k, start, end).await.expect("range");
+            assert!(read.next().await.is_none(), "{start}..{end}");
+        }
+        assert!(matches!(
+            store.get_range(&key("jobs/none"), u64::MAX, u64::MAX).await,
+            Err(BlobError::NotFound(_))
+        ));
     }
 
     #[tokio::test]

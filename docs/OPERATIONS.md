@@ -736,6 +736,13 @@ The bucket:
   ledger in a bucket of its own (a second deployment-wide prefix is not enough: a lifecycle rule
   is the only scope versioning has).
 
+  Neither keeps an entry *visible*: `reapply-erasures` reads current objects only, and a delete
+  on a versioned or locked bucket still adds a delete marker that hides the entry from it. So
+  either deny deletes on `ledger/` (a bucket policy allowing `DeleteObject` there only to the
+  privacy service's own key, which deletes only entries past retention), or, before running
+  `reapply-erasures` after a restore, check `ledger/` for delete markers newer than the backup and
+  remove them to bring those entries back. Which of the two is the operator's choice.
+
 Switching, on a running deployment:
 
 1. Stop `privacy`. Finished exports in the volume are not moved: subjects with one open lose the

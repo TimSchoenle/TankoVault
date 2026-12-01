@@ -19,7 +19,8 @@ uuid = { workspace = true }
 # The S3 backend. Only `aws`: no default `fs` (this crate has its own), no other cloud. Chosen
 # over a hand-written SigV4 client because it adds five crates to the tree (reqwest 0.13,
 # aws-lc-rs, chrono and base64 are already here) and keeps request signing out of this repo.
-object_store = { version = "0.14", default-features = false, features = ["aws"], optional = true }
+# 0.14.2 at least: earlier 0.14 releases skip the abort when a part fails during `finish`.
+object_store = { version = "0.14.2", default-features = false, features = ["aws"], optional = true }
 secrecy = { workspace = true, optional = true }
 
 [features]

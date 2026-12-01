@@ -77,6 +77,11 @@ x-internal-from-worker: &internal-from-worker
 # Required: a published database password is a credential to every table. URL-safe characters
 # only (`openssl rand -hex 32`), since it is spliced into the DSN unescaped.
 x-db-url: &db-url "postgres://tankovault:${POSTGRES_PASSWORD:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}@postgres:5432/tankovault"
+# The privacy service's own role, `tankovault_privacy`: created by deploy/postgres/initdb, granted
+# only what `tankovault_grant_privacy_role()` lists. URL-safe characters only.
+x-privacy-db-password: &privacy-db-password
+  "${TANKOVAULT_PRIVACY_DB_PASSWORD:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
+x-privacy-db-url: &privacy-db-url "postgres://tankovault_privacy:${TANKOVAULT_PRIVACY_DB_PASSWORD:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}@postgres:5432/tankovault"
 
 # Broker credentials, one per service; the users and their subject permissions are
 # deploy/nats/nats.conf. URL-safe characters only (`openssl rand -hex 32`): each is spliced into
@@ -190,7 +195,11 @@ services:
       POSTGRES_USER: tankovault
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
       POSTGRES_DB: tankovault
-    volumes: ["pgdata:/var/lib/postgresql"]
+      # Read by deploy/postgres/initdb, which creates the privacy service's role on a fresh volume.
+      TANKOVAULT_PRIVACY_DB_PASSWORD: *privacy-db-password
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U tankovault -d tankovault"]
       interval: 5s
@@ -491,7 +500,7 @@ services:
     environment:
       <<: [*telemetry, *privacy-kek]
       TANKOVAULT_TELEMETRY__SERVICE_NAME: privacy
-      TANKOVAULT_DATABASE__URL: *db-url
+      TANKOVAULT_DATABASE__URL: *privacy-db-url
       TANKOVAULT_NATS__URL: "nats://privacy:${TANKOVAULT_NATS_PASSWORD_PRIVACY:?set it in deploy/local.env — see deploy/local.env.example}@nats:4222"
       TANKOVAULT_PRIVACY__BLOB_ROOT: /var/lib/tankovault/privacy
       # Digests erased account ids for the erasure ledger. Required, and never the pepper.

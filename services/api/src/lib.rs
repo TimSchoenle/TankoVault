@@ -547,6 +547,7 @@ fn reader_routes() -> OpenApiRouter<AppState> {
             me::create_privacy_request
         ))
         .routes(routes!(me::cancel_privacy_request))
+        .routes(routes!(me::list_processing_restrictions))
         .routes(routes!(me::list_export_jobs, me::start_export_job))
         .routes(routes!(me::get_export_job, me::delete_export_job))
         .routes(routes!(me::export_download_ticket))
@@ -630,6 +631,7 @@ fn admin_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::claim_privacy_request))
         .routes(routes!(admin::resolve_privacy_request))
         .routes(routes!(admin::extend_privacy_request))
+        .routes(routes!(admin::lift_restriction))
         .routes(routes!(admin::export_subject_data))
         .routes(routes!(admin::start_subject_export_job))
         .routes(routes!(admin::fulfil_erasure))

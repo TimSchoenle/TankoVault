@@ -43,6 +43,7 @@ pub(super) enum Whole {
     LinkedAccounts,
     Permissions,
     PrivacyRequests,
+    ProcessingRestrictions,
 }
 
 macro_rules! keys {
@@ -456,6 +457,22 @@ pub(super) async fn whole(
             user,
             "SELECT to_jsonb(q) - 'user_id' AS \"row!\" \
                FROM gdpr_requests q WHERE q.user_id = $1 ORDER BY q.requested_at, q.id"
+        ),
+        // The engine's table: the subject is its text reference, and the request it answers is
+        // already in `privacy_requests`.
+        Whole::ProcessingRestrictions => whole!(
+            conn,
+            user,
+            "SELECT jsonb_build_object( \
+                      'purpose', r.purpose, \
+                      'basis', r.basis, \
+                      'since', r.since, \
+                      'lift_due_at', r.lift_due_at, \
+                      'lifted_at', r.lifted_at, \
+                      'lift_note', r.lift_note) AS \"row!\" \
+               FROM dsr.processing_restrictions r \
+              WHERE r.subject_ref = ($1::uuid)::text \
+              ORDER BY r.since, r.id"
         ),
     })
 }

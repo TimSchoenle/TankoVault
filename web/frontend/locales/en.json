@@ -158,6 +158,19 @@
                     "failed": "Failed",
                     "cancelled": "Cancelled"
                 }
+            },
+            "restrictions": {
+                "title": "Restricted uses of your data",
+                "intro": "Uses of your data that were stopped at your request (a restriction or an objection). Before a restriction is lifted, you are told why and when.",
+                "empty": "No use of your data is restricted.",
+                "basis": {
+                    "restriction": "Restriction",
+                    "objection": "Objection"
+                },
+                "since": "since {date}",
+                "inForce": "in force",
+                "liftDue": "to be lifted on {date}",
+                "lifted": "lifted on {date}"
             }
         },
         "profile": {
@@ -630,6 +643,10 @@
                     },
                     "subject": {
                         "export": "Subject data exported"
+                    },
+                    "restriction": {
+                        "lift": "Restriction lift announced",
+                        "lifted": "Restriction lifted"
                     }
                 },
                 "provider": {
@@ -1073,7 +1090,21 @@
                 "line": "Export: {status}",
                 "delivered": "delivered {date}",
                 "downloaded": "first downloaded {date}"
-            }
+            },
+            "purposesLabel": "Completing this request stops:",
+            "purpose": {
+                "recsysProfiling": "Personalised recommendations",
+                "notifyInApp": "In-app chapter notifications",
+                "notifyPush": "Live chapter notifications",
+                "notifyEmail": "Notification email",
+                "syncAnilistPush": "Sending progress to AniList",
+                "syncAnilistPull": "Importing from AniList"
+            },
+            "restrictionInForce": "in force",
+            "restrictionLiftDue": "lift due {date}",
+            "restrictionLifted": "lifted {date}",
+            "liftReason": "Why it is lifted (shown to the subject)",
+            "lift": "Lift"
         },
         "providerState": {
             "active": "active",

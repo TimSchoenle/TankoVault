@@ -341,6 +341,13 @@ fn admin_gates() -> Vec<Gate> {
         },
         Gate {
             method: "POST",
+            template: "/v1/admin/privacy/restrictions/{id}/lift",
+            path: "/v1/admin/privacy/restrictions/00000000-0000-7000-8000-00000000000a/lift",
+            required: &[Permission::PrivacyWrite],
+            body: || Some(json!({ "note": "matrix" })),
+        },
+        Gate {
+            method: "POST",
             template: "/v1/admin/privacy/requests/{id}/extend",
             path: "/v1/admin/privacy/requests/00000000-0000-7000-8000-00000000000a/extend",
             required: &[Permission::PrivacyWrite],

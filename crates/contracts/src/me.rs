@@ -67,6 +67,44 @@ pub enum PrivacyRequestStatus {
     Cancelled,
 }
 
+/// Which right a processing restriction rests on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RestrictionBasis {
+    /// Art. 18: the data is kept but not used.
+    Restriction,
+    /// Art. 21: the subject objected, and processing for the purpose stopped.
+    Objection,
+}
+
+/// One restriction of processing, as the subject and the operator see it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProcessingRestrictionView {
+    /// The restriction, which is what a lift names.
+    pub id: Uuid,
+    /// The processing it stops.
+    pub purpose: tankovault_domain::ProcessingPurpose,
+    /// A sentence describing that processing.
+    pub description: String,
+    /// The right it rests on.
+    pub basis: RestrictionBasis,
+    /// When it took effect.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String)]
+    pub since: OffsetDateTime,
+    /// When an announced lift takes effect; `null` unless one is scheduled. Still in force
+    /// until then.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>)]
+    pub lift_due_at: Option<OffsetDateTime>,
+    /// When it was lifted, `null` while in force.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>)]
+    pub lifted_at: Option<OffsetDateTime>,
+    /// Why it was, or will be, lifted.
+    pub lift_note: Option<String>,
+}
+
 /// A request as the subject sees it, and the shape the operator queue extends.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = RequestRow)]

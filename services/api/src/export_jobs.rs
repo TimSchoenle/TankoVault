@@ -38,6 +38,8 @@ pub struct ExportJobs {
     pub(crate) store: Arc<PgJobStore>,
     pub(crate) max_attempts: u32,
     ticket_ttl: Duration,
+    /// How long a subject is told in advance that a restriction will be lifted.
+    pub(crate) lift_notice: Duration,
     blobs: BlobSource,
     keys: Arc<AesKeyRing>,
 }
@@ -89,6 +91,7 @@ impl ExportJobs {
             store: Arc::new(PgJobStore::new(pool, PgStoreConfig::default())),
             max_attempts: config.max_attempts,
             ticket_ttl: config.ticket_ttl(),
+            lift_notice: config.restriction_lift_notice(),
             blobs: blob_source(config)?,
             keys: Arc::new(keys),
         })

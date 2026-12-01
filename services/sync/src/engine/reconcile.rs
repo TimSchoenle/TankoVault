@@ -15,6 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use tankovault_db::PgPool;
+use tankovault_db::repo::privacy::restrictions;
 use tankovault_db::repo::sync::NewSyncDecision;
 use tankovault_db::repo::{sync, tracking};
 use tankovault_domain::{SeriesId, UserId, WatchStatus};
@@ -22,7 +23,7 @@ use tankovault_domain::{SeriesId, UserId, WatchStatus};
 use super::accounts::AccountService;
 use super::linked::{GroupSide, LinkedMember, LinkedSeries, plan_group, plan_mirror};
 use super::metadata::MetadataWriter;
-use super::plan::{Ancestor, MergePlan, SeriesPlan, plan_merge, plan_series};
+use super::plan::{Ancestor, Directions, MergePlan, SeriesPlan, plan_merge, plan_series};
 use super::registry::ProviderRegistry;
 use super::resolve::{MatchOutcome, SeriesResolver};
 use super::tokens::TokenVault;
@@ -143,6 +144,24 @@ struct RunContext<'a> {
     run_id: Uuid,
     /// The (external id, series) matches an operator has judged wrong for this provider.
     blocked: HashSet<(String, SeriesId)>,
+    /// What the user's restrictions leave this run allowed to do.
+    directions: Directions,
+}
+
+/// The directions `user_id`'s restrictions leave for a sync with `slug`. One account, so one
+/// lookup; the scheduled sweep reads the same with its account list instead.
+async fn directions_for(
+    pool: &tankovault_db::PgPool,
+    slug: &str,
+    user_id: UserId,
+) -> anyhow::Result<Directions> {
+    let Some((push, pull)) = tankovault_domain::ProcessingPurpose::sync_purposes(slug) else {
+        return Ok(Directions::BOTH);
+    };
+    Ok(Directions {
+        push: !restrictions::is_restricted(pool, user_id, push).await?,
+        pull: !restrictions::is_restricted(pool, user_id, pull).await?,
+    })
 }
 
 /// Collapse a fetched remote list to at most one entry per `external_id`, keeping the most
@@ -239,24 +258,52 @@ impl Reconciler {
                 return;
             }
         };
-        for (user_id, slug) in accounts {
-            if self.registry.try_get(&slug).is_none() {
+        for account in accounts {
+            let (user_id, slug) = (account.user_id, account.provider.as_str());
+            if self.registry.try_get(slug).is_none() {
                 continue;
             }
-            if let Err(e) = self.reconcile_account_guarded(&slug, user_id, None).await {
+            // Read with the account list, in one statement: never a lookup per account.
+            let directions = Directions {
+                push: !account.push_restricted,
+                pull: !account.pull_restricted,
+            };
+            if let Err(e) = self
+                .reconcile_account_in(slug, user_id, None, directions)
+                .await
+            {
                 tracing::warn!(error = %e, provider = %slug, %user_id,
                     "scheduled reconciliation failed for account");
             }
         }
     }
 
+    /// A reconciliation the user asked for, in the directions their restrictions leave.
     async fn reconcile_account_guarded(
         &self,
         slug: &str,
         user_id: UserId,
         policy: Option<ConflictPolicy>,
     ) -> anyhow::Result<ReconcileCounts> {
-        match self.reconcile_account(slug, user_id, policy).await {
+        let directions = directions_for(&self.pool, slug, user_id).await?;
+        self.reconcile_account_in(slug, user_id, policy, directions)
+            .await
+    }
+
+    async fn reconcile_account_in(
+        &self,
+        slug: &str,
+        user_id: UserId,
+        policy: Option<ConflictPolicy>,
+        directions: Directions,
+    ) -> anyhow::Result<ReconcileCounts> {
+        if !directions.push && !directions.pull {
+            return Ok(ReconcileCounts::default());
+        }
+        match self
+            .reconcile_account(slug, user_id, policy, directions)
+            .await
+        {
             Ok(c) => Ok(c),
             Err(e) => {
                 let _ = sync::record_sync_error(&self.pool, user_id, slug, &e.to_string()).await;
@@ -276,6 +323,7 @@ impl Reconciler {
         slug: &str,
         user_id: UserId,
         override_policy: Option<ConflictPolicy>,
+        directions: Directions,
     ) -> anyhow::Result<ReconcileCounts> {
         let provider = self.registry.get(slug)?;
         let policy = self
@@ -294,6 +342,7 @@ impl Reconciler {
             policy,
             run_id: Uuid::now_v7(),
             blocked: self.resolver.blocklist(slug).await?,
+            directions,
         };
 
         let mut state = RunState {
@@ -321,7 +370,10 @@ impl Reconciler {
         // it if they were only written once.
         self.flush(&run, &mut state).await;
 
-        self.persist_fetched(&run, &resolved).await?;
+        // The provider's copy of the list is pull-side data: not kept while pull is restricted.
+        if run.directions.pull {
+            self.persist_fetched(&run, &resolved).await?;
+        }
         self.enrich_matched(&run, &resolved, &mut state).await;
         let mut handled_ids = self
             .reconcile_fetched(&run, &resolved, &local, &mut state)
@@ -593,6 +645,12 @@ impl Reconciler {
                 decision.series_id = Some(primary);
                 decision.external_id = Some(external_id.to_owned());
             }
+            SeriesPlan::CreateRemote { .. } if !run.directions.push => {
+                state.counts.skipped += 1;
+                let decision = state.note(run, "series", "skipped", "push_restricted");
+                decision.series_id = Some(primary);
+                decision.external_id = Some(external_id.to_owned());
+            }
             SeriesPlan::CreateRemote { status, progress } => {
                 self.apply_create_remote(
                     run,
@@ -608,7 +666,8 @@ impl Reconciler {
             SeriesPlan::Merge => {
                 let remote = remote.expect("plan_series only asks for a merge when remote is set");
                 let ancestor = self.load_ancestor(external_id, run.slug).await?;
-                let plan = plan_merge(&side, remote, &ancestor, run.policy);
+                let plan =
+                    plan_merge(&side, remote, &ancestor, run.policy).restricted_to(run.directions);
                 self.apply_merge(run, primary, external_id, &plan, &members, state)
                     .await?;
             }

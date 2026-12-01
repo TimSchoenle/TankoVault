@@ -144,7 +144,7 @@ const STALE_DB_AFTER: StdDuration = StdDuration::from_hours(1);
 ///
 /// The name deliberately does not match the `tv_test_%` pattern [`sweep_stale_dbs`] drops: it is
 /// meant to outlive a run.
-const CATALOGUE_TEMPLATE: &str = "tv_catalogue_template_v30";
+const CATALOGUE_TEMPLATE: &str = "tv_catalogue_template_v32";
 
 /// Advisory-lock key serialising catalogue-template creation and cloning across test binaries.
 ///
@@ -423,6 +423,11 @@ async fn build_catalogue_template(base_url: &str, admin: &mut PgConnection) {
     tankovault_db::migrate(&pool)
         .await
         .expect("run migrations against the catalogue template");
+    // Both migrators, as a deployment and `TestDb::spawn` run them: host queries join the
+    // engine's tables, and `repo_query_plans` plans every cached query against this template.
+    dsr_store_pg::migrate(&pool)
+        .await
+        .expect("run the dsr migrations against the catalogue template");
     catalogue::seed(&pool).await;
     // Awaited, not dropped: the rename below needs every session gone, and `close` is what
     // waits for that.

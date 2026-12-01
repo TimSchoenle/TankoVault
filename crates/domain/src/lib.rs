@@ -18,6 +18,7 @@ pub mod notifications;
 pub mod pacing;
 pub mod permissions;
 pub mod politeness;
+pub mod processing;
 pub mod scan_stage;
 pub mod ssrf;
 pub mod term_filter;
@@ -54,6 +55,7 @@ pub use permissions::{
     ParsePermissionError, Permission, PermissionGroup, PermissionPreset, PermissionSet,
 };
 pub use politeness::{BrowserEmulation, MAX_RPS, MIN_RPS, Politeness, PolitenessInput};
+pub use processing::{ProcessingPurpose, UnknownPurpose};
 pub use scan_stage::{ParseStageError, ScanStage, StageTimings};
 pub use term_filter::{DEFAULT_BLOCKED_TERMS, TermBlocklist, slugify};
 pub use tunables::{Applies, ParseTunableError, Tunable, TunableGroup, TunableKind, TunableSpec};

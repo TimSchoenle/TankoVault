@@ -122,7 +122,11 @@ pub async fn prior_inputs_for<'e, E: PgExecutor<'e>>(
          FROM series s \
          LEFT JOIN series_features f ON f.series_id = s.id \
          LEFT JOIN LATERAL ( \
-           SELECT count(*) AS n FROM watchlist_entries w WHERE w.series_id = s.id \
+           SELECT count(*) AS n FROM watchlist_entries w \
+           WHERE w.series_id = s.id \
+             AND NOT EXISTS (SELECT 1 FROM dsr.processing_restrictions r \
+                             WHERE r.purpose = $2 AND r.subject_ref = w.user_id::text \
+                               AND r.lifted_at IS NULL) \
          ) w ON true \
          LEFT JOIN LATERAL ( \
            SELECT count(*) AS n, bool_or(ss.state = 'active') AS active \
@@ -135,6 +139,9 @@ pub async fn prior_inputs_for<'e, E: PgExecutor<'e>>(
          ) ch ON true \
          WHERE s.id = ANY($1)",
         &ids,
+        // A reader who restricted or objected to profiling is not counted as a watcher: the
+        // prior is built from readers' lists, and theirs may no longer be used for it.
+        tankovault_domain::ProcessingPurpose::RecsysProfiling.as_str(),
     )
     .fetch_all(exec)
     .await?;

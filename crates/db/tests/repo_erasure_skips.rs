@@ -76,6 +76,7 @@ async fn the_sync_service_skips_accounts_being_erased() {
     freeze(&db, leaving).await;
 
     let due = sync::list_auto_sync_accounts(&db.pool).await.expect("due");
+    let due: Vec<_> = due.into_iter().map(|a| (a.user_id, a.provider)).collect();
     assert_eq!(due, vec![(staying, "anilist".to_owned())]);
     assert!(
         sync::get_account(&db.pool, leaving, "anilist")

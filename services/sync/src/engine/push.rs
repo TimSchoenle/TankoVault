@@ -9,6 +9,7 @@ use serde_json::json;
 use time::OffsetDateTime;
 
 use tankovault_db::PgPool;
+use tankovault_db::repo::privacy::restrictions;
 use tankovault_db::repo::{sync, tracking};
 use tankovault_domain::{SeriesId, UserId, WatchStatus};
 
@@ -81,6 +82,29 @@ impl TargetedPush {
         user_id: UserId,
         series_id: SeriesId,
     ) -> ProviderPushOutcome {
+        // Art. 18/21: nothing is written to a provider whose push direction the user restricted.
+        // One user and their linked providers, so a lookup each.
+        if let Some((push, _)) = tankovault_domain::ProcessingPurpose::sync_purposes(slug) {
+            match restrictions::is_restricted(&self.pool, user_id, push).await {
+                Ok(false) => {}
+                Ok(true) => {
+                    return ProviderPushOutcome {
+                        provider: slug.to_owned(),
+                        ok: false,
+                        error: Some("you restricted sending progress to this tracker".to_owned()),
+                    };
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, provider = slug, %user_id,
+                        "could not read sync restrictions; not pushing");
+                    return ProviderPushOutcome {
+                        provider: slug.to_owned(),
+                        ok: false,
+                        error: Some("restrictions could not be read".to_owned()),
+                    };
+                }
+            }
+        }
         match self.push_inner(provider, slug, user_id, series_id).await {
             Ok(()) => {
                 let _ =

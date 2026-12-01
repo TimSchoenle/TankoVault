@@ -12,8 +12,9 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use tankovault_db::repo::privacy::restrictions;
 use tankovault_db::repo::recsys;
-use tankovault_domain::{SeriesId, Tunable, UserId};
+use tankovault_domain::{ProcessingPurpose, SeriesId, Tunable, UserId};
 use tankovault_recsys::{AffinityParams, Candidate, Path as RetrievalPath, PathWeights};
 use tankovault_service::TunableSet;
 use utoipa::{IntoParams, ToSchema};
@@ -150,8 +151,9 @@ pub struct ShelfParams {
 /// A personalised shelf: content-similar to what the reader has finished or is deep into,
 /// filtered against what they already track or have refused, diversified, and explained.
 ///
-/// Falls back to the catalogue's popularity prior for a reader with no history, and returns an
-/// empty array when the recommendation model has never been built.
+/// Falls back to the catalogue's popularity prior for a reader with no history, and for one who
+/// restricted or objected to profiling; returns an empty array when the recommendation model has
+/// never been built.
 #[utoipa::path(
     get,
     path = "/v1/me/recommendations",
@@ -175,6 +177,19 @@ pub async fn recommendations(
         .limit
         .unwrap_or(tuning.shelf_size)
         .clamp(1, tuning.shelf_size);
+    // A reader who restricted or objected to profiling gets the catalogue's popularity shelf:
+    // nothing of theirs is read, built or cached.
+    if restrictions::is_restricted(
+        &state.pool,
+        user.user_id,
+        ProcessingPurpose::RecsysProfiling,
+    )
+    .await?
+    {
+        let items = non_personalised_shelf(&state, limit, &tuning, adult).await?;
+        record_serve(started, "restricted", items.len());
+        return Ok(Json(items));
+    }
     let profile = ensure_profile(&state, user.user_id, &tuning).await?;
 
     // Served from cache only when it was built from *this* profile: a rebuild must invalidate the
@@ -378,6 +393,32 @@ async fn compute_shelf(
     // a global budget would silently make that path's own knob mean something else.
     candidates.truncate(tuning.candidate_cap);
     rank_and_render(state, profile, candidates, limit, tuning).await
+}
+
+/// The shelf for a reader whose reading may not be used: the popularity prior alone, ranked
+/// against an empty profile and filtered by no feedback of theirs.
+async fn non_personalised_shelf(
+    state: &AppState,
+    limit: i64,
+    tuning: &ShelfTuning,
+    adult: AdultVisibility,
+) -> ApiResult<Vec<Recommendation>> {
+    let empty = recsys::TasteProfile {
+        feature_ids: Vec::new(),
+        weights: Vec::new(),
+        neg_feature_ids: Vec::new(),
+        neg_weights: Vec::new(),
+        seeds: Vec::new(),
+        embedding: None,
+        stale: false,
+        built_at: time::OffsetDateTime::UNIX_EPOCH,
+    };
+    let mut candidates = retrieve(state, &empty, &[], tuning, adult).await?;
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    candidates.truncate(tuning.candidate_cap);
+    rank_and_render(state, &empty, candidates, limit, tuning).await
 }
 
 /// The four retrieval paths, each bounded and none growing with the catalogue.

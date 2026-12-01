@@ -50,6 +50,8 @@ pub enum NotificationKind {
     Announcement,
     /// A personal-data export of the reader's account is ready to download.
     PrivacyExportReady,
+    /// A restriction of processing the reader obtained is about to be lifted (GDPR Art. 18(3)).
+    PrivacyRestrictionLift,
 }
 
 impl NotificationKind {
@@ -63,6 +65,7 @@ impl NotificationKind {
             Self::SyncConflict => "sync_conflict",
             Self::Announcement => "announcement",
             Self::PrivacyExportReady => "privacy_export_ready",
+            Self::PrivacyRestrictionLift => "privacy_restriction_lift",
         }
     }
 
@@ -76,6 +79,7 @@ impl NotificationKind {
             Self::SyncConflict,
             Self::Announcement,
             Self::PrivacyExportReady,
+            Self::PrivacyRestrictionLift,
         ]
     }
 }
@@ -97,6 +101,7 @@ impl FromStr for NotificationKind {
             "sync_conflict" => Ok(Self::SyncConflict),
             "announcement" => Ok(Self::Announcement),
             "privacy_export_ready" => Ok(Self::PrivacyExportReady),
+            "privacy_restriction_lift" => Ok(Self::PrivacyRestrictionLift),
             other => Err(ParseEnumError {
                 kind: "NotificationKind",
                 value: other.to_owned(),
@@ -243,8 +248,9 @@ impl KindPrefs {
             NotificationKind::SourceAdded => self.source_added,
             NotificationKind::SyncConflict => self.sync_conflict,
             NotificationKind::Announcement => self.announcement,
-            // The answer to a request, and it expires: no switch may suppress it.
-            NotificationKind::PrivacyExportReady => true,
+            // The answer to a request, and it expires; the other is required by Art. 18(3) before
+            // a lift. No switch may suppress either.
+            NotificationKind::PrivacyExportReady | NotificationKind::PrivacyRestrictionLift => true,
         }
     }
 }

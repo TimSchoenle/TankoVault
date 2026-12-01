@@ -241,10 +241,7 @@ async fn fan_out(
         .iter()
         .filter(|w| claimed.contains(&w.user_id))
         .filter(|w| announceable(event.access, &opted_in, w.user_id))
-        .filter(|w| {
-            w.prefs
-                .allows(tankovault_domain::NotificationKind::NewChapter, w.status)
-        })
+        .filter(|w| inbox_allows(w))
         .map(|w| w.user_id)
         .collect();
 
@@ -278,7 +275,7 @@ async fn fan_out(
                     watchers
                         .iter()
                         .find(|w| w.user_id == c.user_id)
-                        .is_some_and(|w| w.prefs.allows_live(OffsetDateTime::now_utc()))
+                        .is_some_and(|w| live_allows(w, OffsetDateTime::now_utc()))
                 })
                 .collect();
             push_live(pool, bus, &live).await;
@@ -302,6 +299,25 @@ async fn fan_out(
         dispatch_external(channels, features, &alert).await;
     }
     Ok(())
+}
+
+/// Whether `watcher` may get an inbox row for a new chapter, once it is news to them.
+///
+/// Art. 18/21: a reader who restricted `notify.in_app` gets no inbox row, and so no live push
+/// either, since the push carries the row. Applied after the claim like the preferences, so a
+/// lift does not replay what was released meanwhile.
+fn inbox_allows(watcher: &tankovault_db::repo::tracking::Watcher) -> bool {
+    !watcher.in_app_restricted
+        && watcher.prefs.allows(
+            tankovault_domain::NotificationKind::NewChapter,
+            watcher.status,
+        )
+}
+
+/// Whether `watcher`'s new inbox row may also be pushed live at `now`; `notify.push` restricted
+/// keeps the row and drops only the push.
+fn live_allows(watcher: &tankovault_db::repo::tracking::Watcher, now: OffsetDateTime) -> bool {
+    !watcher.push_restricted && watcher.prefs.allows_live(now)
 }
 
 /// Whether this chapter is news to `user`.
@@ -453,8 +469,37 @@ fn delivered(channel: &'static str, result: &'static str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{announceable, broadcastable};
+    use super::{announceable, broadcastable, inbox_allows, live_allows};
     use tankovault_domain::{ChapterAccess, UserId};
+    use time::OffsetDateTime;
+
+    fn watcher(
+        in_app_restricted: bool,
+        push_restricted: bool,
+    ) -> tankovault_db::repo::tracking::Watcher {
+        tankovault_db::repo::tracking::Watcher {
+            user_id: UserId::new(),
+            status: tankovault_domain::WatchStatus::Reading,
+            prefs: tankovault_domain::NotificationPrefs::default(),
+            progress: None,
+            in_app_restricted,
+            push_restricted,
+        }
+    }
+
+    /// Pins the two notification purposes as independent: restricting `notify.push` keeps the
+    /// inbox row and drops only the live push, and restricting `notify.in_app` drops the row.
+    #[test]
+    fn each_notification_purpose_is_honoured_on_its_own() {
+        let now = OffsetDateTime::now_utc();
+        let free = watcher(false, false);
+        assert!(inbox_allows(&free) && live_allows(&free, now));
+        let push = watcher(false, true);
+        assert!(inbox_allows(&push));
+        assert!(!live_allows(&push, now));
+        let in_app = watcher(true, false);
+        assert!(!inbox_allows(&in_app));
+    }
 
     /// The bug: the fan-out never looked at `access`, so a chapter the provider had published
     /// behind a paywall fired a "new chapter" notification at every watcher, the exact failure

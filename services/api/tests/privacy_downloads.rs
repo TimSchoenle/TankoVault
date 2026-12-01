@@ -1031,7 +1031,12 @@ async fn an_export_arrives_complete_and_matches_the_former_one() {
     let other = fixture.other.as_uuid().to_string();
     let former = former.as_object().expect("an object");
     for (name, records) in &exported {
-        assert!(former.contains_key(name), "{name} is new");
+        if SINCE_FORMER.contains(&name.as_str()) {
+            assert!(!former.contains_key(name), "{name} is in the former export");
+            assert_eq!(records.len(), 0, "{name}: the fixture seeds none");
+        } else {
+            assert!(former.contains_key(name), "{name} is new");
+        }
         assert!(!records.iter().any(|r| r.contains(&other)), "{name}");
         for secret in &fixture.secrets {
             assert!(!records.iter().any(|r| r.contains(secret)), "{name}");
@@ -1144,6 +1149,10 @@ async fn an_operators_export_is_delivered_to_the_subject() {
     assert_eq!(setup.redeem(&ticket).await.0, StatusCode::OK);
     assert!(!queue_job().await["first_download_at"].is_null());
 }
+
+/// Sections added after the former export: the oracle has no key for them, and the fixture
+/// seeds none of their rows. Held to the same leak checks; the oracle itself is never edited.
+const SINCE_FORMER: &[&str] = &["processing_restrictions"];
 
 fn header<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers.get(name).and_then(|v| v.to_str().ok())

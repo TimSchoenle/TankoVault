@@ -92,6 +92,10 @@ const REQUESTS: &str = "Privacy requests: to answer your request and to show tha
 const REQUESTS_BASIS: &str = "legal obligation, Art. 6(1)(c), with Art. 12 and Art. 5(2)";
 const REQUESTS_KEPT: &str = "after the account is deleted, with the reference to you removed";
 const PERMS: &str = "Permissions: to decide what your account may do";
+const RESTRICTIONS: &str = "Restrictions and objections: which uses of your data you stopped, \
+                            so every part of the service can honour them";
+const RESTRICTIONS_KEPT: &str = "until you delete your account; a lifted one is kept as the \
+                                 record that it was honoured";
 const PERMS_KEPT: &str = "until revoked or until you delete your account";
 
 #[derive(Clone, Copy)]
@@ -183,6 +187,8 @@ pub const LINKED_ACCOUNTS: &str = "linked_accounts";
 pub const REDIS_STATE: &str = "redis_state";
 /// Name of the section whose eraser removes the subject's working files from the blob store.
 pub const JOB_BLOBS: &str = "job_blobs";
+/// Name of the section holding the subject's restrictions of processing and objections.
+pub const PROCESSING_RESTRICTIONS: &str = "processing_restrictions";
 
 const LINKED_EXTERNAL: &str = "the stored tracker tokens are deleted here; AniList documents no \
                                endpoint to revoke a token, which stays valid at AniList until it \
@@ -376,6 +382,15 @@ static SPECS: &[Spec] = &[
         [REQUESTS, REQUESTS_BASIS, REQUESTS_KEPT, NONE],
         Erase::Retained(REQUEST_RETAINED),
         &[("gdpr_requests", "user_id")],
+    ),
+    // Not a claim: the engine keys it by text subject reference, so it has no user column the
+    // coverage scan could find. Erased by its own batch delete, like the profile's scrub.
+    exported(
+        PROCESSING_RESTRICTIONS,
+        Source::Whole(Whole::ProcessingRestrictions),
+        [RESTRICTIONS, REQUESTS_BASIS, RESTRICTIONS_KEPT, NONE],
+        Erase::Explicit,
+        &[],
     ),
     left_out(
         "password_reset_tokens",
@@ -779,6 +794,13 @@ impl SpecEraser {
         matches!(self.spec.source, Source::Whole(Whole::Profile))
     }
 
+    fn is_restrictions(&self) -> bool {
+        matches!(
+            self.spec.source,
+            Source::Whole(Whole::ProcessingRestrictions)
+        )
+    }
+
     /// One batch in its own transaction, under the configured lock timeout.
     async fn batch(&self, user: Uuid) -> Result<u64, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
@@ -793,6 +815,9 @@ impl SpecEraser {
         let mut removed = 0;
         if self.is_profile() {
             removed = crate::repo::privacy::erasure::scrub_profile(&mut tx, user).await?;
+        } else if self.is_restrictions() {
+            removed =
+                crate::repo::privacy::restrictions::delete_batch(&mut tx, user, limit).await?;
         } else {
             for table in &self.tables {
                 removed = erase::delete_batch(&mut tx, *table, user, limit).await?;
@@ -832,6 +857,11 @@ impl SectionEraser for SpecEraser {
             .map_err(|e| db_error(self.spec.name, &e))?;
         if self.is_profile() {
             return crate::repo::privacy::erasure::profile_scrubbed(&mut conn, user)
+                .await
+                .map_err(|e| db_error(self.spec.name, &e));
+        }
+        if self.is_restrictions() {
+            return crate::repo::privacy::restrictions::none_left(&mut conn, user)
                 .await
                 .map_err(|e| db_error(self.spec.name, &e));
         }

@@ -671,6 +671,7 @@ that can disagree.
 | `TANKOVAULT_WORKER_URL` | `http://worker:8085` | The worker's ops listener, which also serves the internally-authenticated adapter dry-run behind `POST /v1/admin/providers/{id}/test`. The API does not reach the challenge solver: running the dry-run in-process would make the API binary link the whole `wreq`/BoringSSL crawl stack. Only the **worker** talks to the challenge solver. |
 | `TANKOVAULT_PRIVACY__MAX_ATTEMPTS` | `5` | Attempts each task of a background export job gets before the job fails. Read when the job is created, so a change applies to new jobs only. |
 | `TANKOVAULT_PRIVACY__TICKET_TTL_SECS` | `60` | How long a download ticket can be redeemed for. 1 to 3600. |
+| `TANKOVAULT_PRIVACY__RESTRICTION_LIFT_NOTICE_DAYS` | `14` | Days between telling a subject that a restriction of processing will be lifted and the lift taking effect (GDPR Art. 18(3) requires telling them first). 1 to 90. The `privacy` service applies due lifts on its reconcile pass. |
 | `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Where the `privacy` service writes sealed volumes. Mount it read-only. Opened per download, so it may be missing while `privacy.async_export` is off. |
 | `TANKOVAULT_PRIVACY__BLOB__*` | `BACKEND=filesystem` | The same blob store settings the `privacy` service has. With `s3`, `BLOB_ROOT` is unused and no volume is mounted. See [`privacy`](#privacy). |
 | `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | *(required)* | The same set the `privacy` service has. See [`privacy`](#privacy). |

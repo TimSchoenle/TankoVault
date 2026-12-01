@@ -345,6 +345,7 @@ fn me_gates() -> Vec<Gate> {
         get("/v1/me/stats", "/v1/me/stats"),
         // --- privacy (GDPR self-service) ---
         get("/v1/me/privacy/requests", "/v1/me/privacy/requests"),
+        get("/v1/me/privacy/restrictions", "/v1/me/privacy/restrictions"),
         Gate {
             body: || Some(json!({ "kind": "access" })),
             ..elevated("POST", "/v1/me/privacy/requests", "/v1/me/privacy/requests")

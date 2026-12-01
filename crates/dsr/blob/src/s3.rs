@@ -199,6 +199,27 @@ fn tracing_abort_failed(error: &object_store::Error) {
     eprintln!("dsr-blob: aborting a multipart upload failed: {error}");
 }
 
+/// Completes the upload if the write succeeded, aborts it otherwise.
+///
+/// Detached and awaited: dropping the returned future (a lost lease, a timeout) must not cancel
+/// the completion or the abort halfway and strand the uploaded parts, which hold subject data.
+async fn settle(writer: WriteMultipart, outcome: Result<(), BlobError>) -> Result<(), BlobError> {
+    tokio::spawn(async move {
+        match outcome {
+            Ok(()) => writer.finish().await.map(|_| ()).map_err(backend),
+            Err(error) => {
+                // The write error wins; a failed abort is left to the lifecycle rule.
+                if let Err(abort) = writer.abort().await {
+                    tracing_abort_failed(&abort);
+                }
+                Err(error)
+            }
+        }
+    })
+    .await
+    .map_err(|e| BlobError::Io(std::io::Error::other(e)))?
+}
+
 #[async_trait]
 impl BlobStore for S3BlobStore {
     async fn put_stream(&self, key: &BlobKey, mut body: ByteStream) -> Result<BlobMeta, BlobError> {
@@ -243,23 +264,7 @@ impl BlobStore for S3BlobStore {
         let writer = guard.0.take().ok_or_else(|| {
             BlobError::Io(std::io::Error::other("multipart upload already finished"))
         })?;
-        // Detached and awaited: dropping this future (a lost lease, a timeout) must not cancel
-        // the completion or the abort halfway and strand the uploaded parts.
-        let settled = tokio::spawn(async move {
-            match outcome {
-                Ok(()) => writer.finish().await.map(|_| ()).map_err(backend),
-                Err(error) => {
-                    // The write error wins; a failed abort is left to the lifecycle rule.
-                    if let Err(abort) = writer.abort().await {
-                        tracing_abort_failed(&abort);
-                    }
-                    Err(error)
-                }
-            }
-        });
-        settled
-            .await
-            .map_err(|e| BlobError::Io(std::io::Error::other(e)))??;
+        settle(writer, outcome).await?;
         Ok(BlobMeta::new(total))
     }
 
@@ -364,7 +369,89 @@ impl BlobStore for S3BlobStore {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use object_store::{MultipartUpload, PutResult, UploadPart};
+    use tokio::sync::Notify;
+
     use super::*;
+
+    /// An upload whose `complete` and `abort` wait for `release`, and record that they finished.
+    #[derive(Debug, Default)]
+    struct Gated {
+        entered: Notify,
+        release: Notify,
+        completed: AtomicBool,
+        aborted: AtomicBool,
+    }
+
+    #[derive(Debug)]
+    struct GatedUpload(Arc<Gated>);
+
+    #[async_trait]
+    impl MultipartUpload for GatedUpload {
+        fn put_part(&mut self, _data: PutPayload) -> UploadPart {
+            Box::pin(async { Ok(()) })
+        }
+
+        async fn complete(&mut self) -> object_store::Result<PutResult> {
+            self.0.entered.notify_one();
+            self.0.release.notified().await;
+            self.0.completed.store(true, Ordering::SeqCst);
+            Ok(PutResult {
+                e_tag: None,
+                version: None,
+                extensions: object_store::Extensions::default(),
+            })
+        }
+
+        async fn abort(&mut self) -> object_store::Result<()> {
+            self.0.entered.notify_one();
+            self.0.release.notified().await;
+            self.0.aborted.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// Drops `settle` while the upload is inside `complete` or `abort`, then lets it finish.
+    async fn settle_dropped_midway(outcome: Result<(), BlobError>) -> Arc<Gated> {
+        let gated = Arc::new(Gated::default());
+        let writer = WriteMultipart::new(Box::new(GatedUpload(Arc::clone(&gated))));
+        let caller = tokio::spawn(settle(writer, outcome));
+        gated.entered.notified().await;
+        caller.abort();
+        assert!(caller.await.is_err_and(|e| e.is_cancelled()));
+        gated.release.notify_one();
+        for _ in 0..100 {
+            if gated.completed.load(Ordering::SeqCst) || gated.aborted.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        gated
+    }
+
+    /// Pins a completion cancelled halfway: dropping `put_stream` (a lost lease, a timeout) while
+    /// it awaited `finish` cancelled the request, and the uploaded parts stayed in the bucket.
+    #[tokio::test]
+    async fn a_dropped_write_still_completes_its_upload() {
+        let gated = settle_dropped_midway(Ok(())).await;
+        assert!(
+            gated.completed.load(Ordering::SeqCst),
+            "the completion was cancelled"
+        );
+    }
+
+    /// Pins an abort cancelled halfway: dropping `put_stream` while it awaited `abort` after a
+    /// failed write left the uploaded parts, which hold subject data, in the bucket.
+    #[tokio::test]
+    async fn a_dropped_failed_write_still_aborts_its_upload() {
+        let gated = settle_dropped_midway(Err(BlobError::Io(std::io::Error::other("cut")))).await;
+        assert!(
+            gated.aborted.load(Ordering::SeqCst),
+            "the abort was cancelled"
+        );
+    }
 
     fn key(value: &str) -> BlobKey {
         BlobKey::new(value).expect("test key is valid")

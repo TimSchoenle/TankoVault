@@ -255,46 +255,69 @@ impl BlobLedger {
     /// and an entry already written is written again with the same content.
     ///
     /// # Errors
-    /// The blob store's, or [`BlobError::Io`] when an entry does not read back; the source then
-    /// stays, and the next run retries it.
+    /// Listing the store, or the first source that failed; every other source is still tried,
+    /// and a failed one stays for the next run.
     pub async fn migrate_legacy(&self) -> Result<MigrationReport, BlobError> {
         let mut report = MigrationReport::default();
+        let mut failed = Vec::new();
         for key in self.objects().await? {
             let Some(Layout::Legacy { month }) = layout(key.as_str()) else {
                 continue;
             };
-            let Some(text) = self.read_body(&key).await? else {
-                continue;
-            };
-            let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-            let mut written = Vec::with_capacity(lines.len());
-            for line in lines {
-                // A line that does not parse cannot be migrated, and deleting the source would
-                // lose it: leave the whole object for an operator.
-                let entry: LedgerLine = serde_json::from_str(line).map_err(|error| {
-                    BlobError::Io(std::io::Error::other(format!(
-                        "legacy ledger object {key} has an unreadable line, left in place: {error}"
-                    )))
-                })?;
-                let at = OffsetDateTime::parse(&entry.erased_at, &Rfc3339)
-                    .map_err(|e| BlobError::Io(std::io::Error::other(e)))?;
-                debug_assert_eq!(month_of(at), month);
-                let target = object_for(at, &entry.subject_hmac)?;
-                self.put_entry(&target, &entry).await?;
-                written.push((target, entry));
-            }
-            for (target, entry) in &written {
-                if self.read(target).await?.as_slice() != std::slice::from_ref(entry) {
-                    return Err(BlobError::Io(std::io::Error::other(format!(
-                        "ledger entry {target} did not read back; legacy object {key} left in place"
-                    ))));
+            // Sources are independent: one unreadable month must not hold back the others.
+            match self.migrate_source(&key, month).await {
+                Ok(Some(entries)) => {
+                    report.objects += 1;
+                    report.entries += entries;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, source = %key, "legacy erasure ledger object not migrated");
+                    failed.push(error);
                 }
             }
-            self.blobs.delete(&key).await?;
-            report.objects += 1;
-            report.entries += written.len();
         }
-        Ok(report)
+        let count = failed.len();
+        match failed.into_iter().next() {
+            None => Ok(report),
+            Some(first) => Err(BlobError::Io(std::io::Error::other(format!(
+                "{count} legacy ledger object(s) left in place ({} migrated); first: {first}",
+                report.objects
+            )))),
+        }
+    }
+
+    /// Migrates one legacy object, returning how many entries it held, or `None` if it is gone.
+    async fn migrate_source(&self, key: &BlobKey, month: &str) -> Result<Option<usize>, BlobError> {
+        let Some(text) = self.read_body(key).await? else {
+            return Ok(None);
+        };
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        let mut written = Vec::with_capacity(lines.len());
+        for line in lines {
+            // A line that does not parse cannot be migrated, and deleting the source would
+            // lose it: leave the whole object for an operator.
+            let entry: LedgerLine = serde_json::from_str(line).map_err(|error| {
+                BlobError::Io(std::io::Error::other(format!(
+                    "legacy ledger object {key} has an unreadable line, left in place: {error}"
+                )))
+            })?;
+            let at = OffsetDateTime::parse(&entry.erased_at, &Rfc3339)
+                .map_err(|e| BlobError::Io(std::io::Error::other(e)))?;
+            debug_assert_eq!(month_of(at), month);
+            let target = object_for(at, &entry.subject_hmac)?;
+            self.put_entry(&target, &entry).await?;
+            written.push((target, entry));
+        }
+        for (target, entry) in &written {
+            if self.read(target).await?.as_slice() != std::slice::from_ref(entry) {
+                return Err(BlobError::Io(std::io::Error::other(format!(
+                    "ledger entry {target} did not read back; legacy object {key} left in place"
+                ))));
+            }
+        }
+        self.blobs.delete(key).await?;
+        Ok(Some(written.len()))
     }
 
     /// Deletes every entry and legacy object whose month ended before `cutoff`, returning how

@@ -43,5 +43,9 @@ tower-http = { workspace = true, features = ["fs", "compression-full"] }
 # `TANKOVAULT_FRONTEND__CLOUDFLARE__SCRIPT_NONCE`.
 csp-shell = { workspace = true }
 
+[dev-dependencies]
+# `tests.rs` captures what the proxy logs, to prove a download ticket is not in it.
+tracing-subscriber = { workspace = true }
+
 [lints]
 workspace = true

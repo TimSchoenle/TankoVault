@@ -14,7 +14,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
 use tankovault_contracts::me::{ExportJobView, PrivacyRequestKind, PrivacyRequestView};
 use tankovault_db::repo::gdpr::RequestStatus;
 use utoipa::ToSchema;
@@ -134,6 +135,8 @@ pub async fn delete_account(
         ));
     }
 
+    state.export_jobs.end_all(user.user_id).await?;
+
     // Record before deleting: afterwards the actor no longer exists and `actor_id` would be
     // rejected or nulled, losing the record of why the account is gone.
     audit(
@@ -148,6 +151,7 @@ pub async fn delete_account(
     close_open_requests_for_self_erasure(&state, user.user_id).await;
 
     tankovault_db::repo::privacy::erase_user(&state.pool, user.user_id).await?;
+    state.export_jobs.end_all_after_erasure(user.user_id).await;
     tracing::info!(user_id = %user.user_id.as_uuid(), "account erased on user request");
 
     Ok(StatusCode::NO_CONTENT)
@@ -185,8 +189,8 @@ async fn close_open_requests_for_self_erasure(
 /// Start an export job
 ///
 /// Starts a background export of everything the system holds about the authenticated user. One
-/// export job per account runs at a time. This release stops once every part is written and
-/// verified (`parts_ready`); packaging and download come later.
+/// export job per account runs at a time. Once it has completed, a notification says so and its
+/// volumes can be downloaded until they expire.
 ///
 /// Behind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.
 #[utoipa::path(
@@ -268,6 +272,104 @@ pub async fn get_export_job(
         Some((Some(subject), job)) if subject == user.user_id.as_uuid() => Ok(Json(job)),
         _ => Err(ApiError::NotFound),
     }
+}
+
+/// Cancel an export job, or delete what it produced
+///
+/// Cancels a job that has not finished. For one that has, deletes its volumes now: they can no
+/// longer be downloaded, whatever tickets are outstanding. Repeating it changes nothing.
+#[utoipa::path(
+    delete,
+    path = "/v1/me/privacy/exports/{id}",
+    tag = ME_ACCOUNT_TAG,
+    params(("id" = Uuid, Path, description = "Export job id")),
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 204, description = "Cancelled, or deleted"),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "a step-up is required", body = crate::error::ProblemDetails),
+        (status = 404, description = "no such export job for this caller", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn delete_export_job(
+    State(state): State<AppState>,
+    // Deleting it is how an attacker would keep the answer to an access request from its subject.
+    Elevated(user): Elevated,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let (running, purged) = state.export_jobs.cancel_or_purge(user.user_id, id).await?;
+    let action = if running {
+        "account.export.cancelled"
+    } else {
+        "account.export.purged"
+    };
+    audit(
+        &state,
+        &user,
+        action,
+        &id.to_string(),
+        &serde_json::json!({ "volumes": purged }),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A single-use credential for one download of one export volume.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ExportDownloadTicket {
+    /// Spend it at `GET /v1/privacy/downloads/{ticket}`.
+    // A `SecretString` because it downloads the caller's entire record without any other
+    // credential.
+    #[serde(serialize_with = "crate::secret::expose_onto_wire")]
+    #[schema(value_type = String)]
+    pub ticket: SecretString,
+    /// Seconds it can be spent for.
+    pub expires_in: u64,
+}
+
+/// Mint a download ticket
+///
+/// A single-use credential for one download of one volume, spent at `GET
+/// /v1/privacy/downloads/{ticket}`. A browser download cannot carry the access token, which the
+/// client keeps in memory; this stands in for it.
+///
+/// Behind a step-up for the reason [`export_data`] is.
+#[utoipa::path(
+    post,
+    path = "/v1/me/privacy/exports/{id}/volumes/{n}/ticket",
+    tag = ME_ACCOUNT_TAG,
+    params(
+        ("id" = Uuid, Path, description = "Export job id"),
+        ("n" = u32, Path, description = "Volume number, from 1"),
+    ),
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The ticket", body = ExportDownloadTicket),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "a step-up is required", body = crate::error::ProblemDetails),
+        (status = 404, description = "no such export job or volume for this caller", body = crate::error::ProblemDetails),
+        (status = 409, description = "the volume has expired, was deleted, or has no downloads left", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn export_download_ticket(
+    State(state): State<AppState>,
+    Elevated(user): Elevated,
+    Path((id, volume)): Path<(Uuid, u32)>,
+) -> ApiResult<Response> {
+    let (ticket, expires_in) = state
+        .export_jobs
+        .mint_ticket(user.user_id, id, volume)
+        .await?;
+    audit(
+        &state,
+        &user,
+        "account.export.ticket",
+        &id.to_string(),
+        &serde_json::json!({ "volume": volume }),
+    )
+    .await;
+    let no_store = [(header::CACHE_CONTROL, "no-store")];
+    Ok((no_store, Json(ExportDownloadTicket { ticket, expires_in })).into_response())
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

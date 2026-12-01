@@ -1,6 +1,7 @@
 //! Privacy requests as the console reviews them.
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -38,4 +39,38 @@ pub struct AdminPrivacyRequestView {
     /// disclose an export lives in one place and the button the operator sees matches what the
     /// server accepts.
     pub needs_export: bool,
+    /// The newest background export started for this request, `null` when there is none.
+    #[serde(default)]
+    pub export_job: Option<AdminExportJobView>,
+}
+
+/// A request's background export as the operator sees it: how far it is and whether the subject
+/// was told and has fetched it, never what is in it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = AdminExportJob)]
+pub struct AdminExportJobView {
+    /// The job.
+    pub id: Uuid,
+    /// Where it is.
+    pub status: crate::me::ExportJobStatus,
+    /// How far it has got.
+    pub progress: crate::me::ExportJobProgress,
+    /// When it was started.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String)]
+    pub created_at: OffsetDateTime,
+    /// When it ended, `null` while it runs.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>)]
+    pub finished_at: Option<OffsetDateTime>,
+    /// Why it failed, `null` unless `status` is `failed`.
+    pub error: Option<String>,
+    /// When the subject was told it is ready, `null` until then.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>)]
+    pub delivered_at: Option<OffsetDateTime>,
+    /// When the subject first downloaded any of it, `null` until then.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>)]
+    pub first_download_at: Option<OffsetDateTime>,
 }

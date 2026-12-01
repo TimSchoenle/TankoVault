@@ -168,6 +168,8 @@ impl Modify for SecurityAddon {
     tankovault_contracts::me::ExportJobStatus,
     tankovault_contracts::me::ExportJobProgress,
     tankovault_contracts::me::ExportJobView,
+    tankovault_contracts::me::ExportVolumeView,
+    tankovault_contracts::admin::AdminExportJobView,
     tankovault_contracts::admin::AdminPrivacyRequestView,
     tankovault_contracts::admin::FailedTaskView,
     tankovault_contracts::admin::SystemStatsView,

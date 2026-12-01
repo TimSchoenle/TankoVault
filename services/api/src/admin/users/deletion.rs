@@ -77,6 +77,8 @@ pub async fn delete_user(
         ));
     }
 
+    state.export_jobs.end_all(target).await?;
+
     // Recorded before deletion: afterward the username (the only human-readable handle on
     // what was erased) is gone. The id is kept though it no longer identifies anything.
     audit(
@@ -92,6 +94,7 @@ pub async fn delete_user(
     .await;
 
     let erased = tankovault_db::repo::privacy::erase_user(&state.pool, target).await?;
+    state.export_jobs.end_all_after_erasure(target).await;
     if !erased {
         return Err(ApiError::NotFound);
     }

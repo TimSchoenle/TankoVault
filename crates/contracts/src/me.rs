@@ -105,7 +105,7 @@ pub enum ExportJobStatus {
     Queued,
     /// Reading data.
     Running,
-    /// Every part is written and verified; packaging them into a download is not available yet.
+    /// Every part is written and verified, and waits for the privacy service to package it.
     PartsReady,
     /// Packaged and ready.
     Completed,
@@ -151,4 +151,27 @@ pub struct ExportJobView {
     pub finished_at: Option<OffsetDateTime>,
     /// Why it failed, `null` unless `status` is `failed`.
     pub error: Option<String>,
+    /// The archives to download, in order. Empty until the job has completed.
+    #[serde(default)]
+    pub volumes: Vec<ExportVolumeView>,
+}
+
+/// One archive of a completed export. Each opens on its own.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = ExportVolume)]
+pub struct ExportVolumeView {
+    /// Position among the export's volumes, from 1.
+    pub number: u32,
+    /// Size of the download in bytes.
+    pub bytes: u64,
+    /// Lowercase hex sha256 of the download.
+    pub sha256: String,
+    /// When it stops being downloadable.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String)]
+    pub expires_at: OffsetDateTime,
+    /// Downloads it still allows.
+    pub downloads_remaining: u32,
+    /// Whether it has been deleted.
+    pub purged: bool,
 }

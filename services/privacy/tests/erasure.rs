@@ -933,7 +933,8 @@ fn legacy_body(lines: &[String]) -> dsr_core::ByteStream {
 
 /// Pins the one-time ledger migration: the monthly NDJSON objects earlier releases wrote are
 /// split into one object per entry, each source deleted only after its entries read back, and
-/// a second run changes nothing.
+/// a second run changes nothing. Also pins an unreadable source that stopped the migration, so
+/// every later source stayed unmigrated until an operator repaired it.
 async fn legacy_ledger_migrates_once(blobs: Arc<dyn BlobStore>) {
     let ledger = BlobLedger::new(Arc::clone(&blobs));
     let march = time::macros::datetime!(2026-03-05 12:00 UTC);
@@ -1005,7 +1006,7 @@ async fn legacy_ledger_migrates_once(blobs: Arc<dyn BlobStore>) {
         .put_stream(&bad, legacy_body(&[entry(&a, may), "{not json".to_owned()]))
         .await
         .expect("bad legacy");
-    // Pins one unreadable month holding back every later one: the next source still migrates.
+    // A later source still migrates past the unreadable one.
     let june = time::macros::datetime!(2026-06-10 8:00 UTC);
     let later = legacy_object_for(june).expect("key");
     blobs

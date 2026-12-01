@@ -541,7 +541,7 @@ is merely sign-in-walled.
 | `POST/GET /v1/me/privacy/exports`, `GET/DELETE …/{id}` | Art. 15/20 | `privacy.async_export` (ships off) | Starts and follows a background export job run by the `privacy` service. One active job per account (`409` otherwise); another account's job id answers `404`. A finished job lists its volumes; `DELETE` cancels a running one or deletes a finished one's volumes at once (step-up). |
 | `POST …/exports/{id}/volumes/{n}/ticket` | Art. 15/20 | `privacy.async_export` | Step-up. Mints a single-use, 60-second ticket for one volume. Only its digest is stored. |
 | `GET /v1/privacy/downloads/{ticket}` | Art. 15/20 | `privacy.async_export` | No bearer token: the ticket is the credential. Streams the decrypted ZIP. Unknown, spent and expired tickets all answer `404`. |
-| `DELETE /v1/me` | Art. 17, erasure | `privacy.self_erasure` | Requires the caller's own username echoed back in `{"confirm_username": "..."}`. Closes the caller's own open requests first, so the compliance record shows the erasure was carried out. |
+| `DELETE /v1/me` | Art. 17, erasure | `privacy.self_erasure` | Requires the caller's own username echoed back in `{"confirm_username": "..."}`. Closes the caller's own open requests first, so the compliance record shows the erasure was carried out. With `privacy.async_erasure` on, answers `202` with an erasure job instead; see [Erasure as a job](#erasure-as-a-job). |
 
 All of them act only on the authenticated principal; there is no operator override on these
 paths. The export, the erasure and starting an export job draw from the `expensive` rate-limit
@@ -570,7 +570,9 @@ the rest of Chapter III, so a tracked queue sits alongside them (`gdpr_requests`
 | `POST …/{id}/extend` | `privacy.write` | Art. 12(3) extension; only ever moves the deadline later |
 | `GET …/{id}/export` | `privacy.export` | Disclose the subject's record to fulfil an access request |
 | `POST …/{id}/export-job` | `privacy.export` | Start a background export job for the subject (feature `privacy.async_export`). The operator receives the job, never the data: it is delivered to the subject's own account. The queue shows when it was delivered and first downloaded; resolving the request stays manual |
-| `POST …/{id}/fulfil-erasure` | `privacy.write` **+** `users.delete` | Carry out an erasure and complete the request in one call |
+| `POST …/{id}/fulfil-erasure` | `privacy.write` **+** `users.delete` | Carry out an erasure and complete the request in one call; with `privacy.async_erasure` on, freeze the account and queue the job (`202`), whose finalise completes the request |
+| `GET /v1/admin/privacy/jobs`, `GET …/jobs/{id}` | `privacy.read` | Erasure jobs (feature `privacy.async_erasure`): status, overdue against the request's deadline, and each step by level |
+| `POST /v1/admin/privacy/jobs/{id}/retry` | `privacy.write` **+** `users.delete` | Run a failed erasure again from the steps that did not finish |
 
 Recording an outcome and performing it are **separate endpoints with separate permissions**, so
 the trail distinguishes *we said we did it* from *we did it*. `privacy.export` is split out from
@@ -611,6 +613,75 @@ of *what privileged actions occurred* survive in pseudonymised form while the id
 linking them to a person is destroyed. Retaining an unlinkable record of an administrative
 action rests on legitimate interest (Art. 6(1)(f)), and once the actor reference is gone the
 record is no longer personal data.
+
+### Erasure as a job
+
+With `privacy.async_erasure` on, the three erasure paths (`DELETE /v1/me`,
+`DELETE /v1/admin/users/{id}`, `POST …/fulfil-erasure`) run their usual checks, then **freeze** the
+account in one transaction: the guards are checked again, the account becomes `erasing` (refused
+everywhere with `account_erasing`), every session and step-up is revoked, and an erasure job is
+queued for the `privacy` service. The subject's Redis keys and download tickets are deleted right
+after. The job then:
+
+1. cancels the subject's exports and deletes their files;
+2. erases each section in small batches, a level at a time (sync records before the linked
+   account, the profile last);
+3. removes data outside Postgres: linked-account tokens, Redis keys, export files;
+4. verifies that the sections no cascade reaches hold nothing of the subject;
+5. **finalises** in one transaction: the guards once more, the linked request resolved
+   ("erasure carried out") and every other open request closed, the ledger row, the job's own
+   reference to the subject cleared, the job marked succeeded, and the account deleted. All of it
+   commits or none of it does.
+
+A failed job leaves the account frozen, never active again: fix the cause (its steps name the
+error) and retry it from the console or with `POST /v1/admin/privacy/jobs/{id}/retry`. An
+erasure cannot be cancelled once frozen. Failures are audited as `privacy.erasure.failed`.
+
+**Linked accounts.** AniList documents no endpoint that revokes an access token (tokens are valid
+for a year and there are no refresh tokens), so the erasure deletes the stored token but cannot
+end it at AniList. The subject is told to revoke the app in their AniList account settings.
+
+**`audit_log.target`.** The erasure nulls `actor_id` and leaves `target` as it is, including a
+target that is the subject's id. That id resolves to nothing once the account row is gone, and the
+console's audit filter matches on `target`, which is how an operator follows an erasure's own
+trail (`user.delete`, `privacy.erasure.started` to `privacy.erasure.finalized`). The subject's
+export never shows a target that does not name the subject.
+
+### The erasure ledger, and restoring a backup
+
+A restored backup brings back every account erased after it was taken. To erase them again, every
+finalised erasure is recorded twice, under a keyed digest of the account id
+(`privacy.ledger_key`), never the id:
+
+- in `privacy_erasure_ledger`, in the transaction that deletes the account; and
+- appended to `ledger/erasures-<yyyy-mm>.ndjson` in the `privacy` service's blob store, **which is
+  not in the database backup**. The reconciler copies any row missing from these objects every
+  `privacy.reconcile_interval_secs`, so a failed append heals by itself.
+
+Entries are kept `privacy.ledger_retention_days`, which must be at least
+`privacy.backup_retention_days`. Back the blob store's `ledger/` directory up on its own schedule,
+never restored together with an older database.
+
+**After restoring a database backup**, before switching traffic back on:
+
+1. Restore the database dump as in [§9](#9-schema-migrations), and start the `privacy` service
+   (with its blob store as it is now, not as it was at the backup).
+2. Run, with `DATABASE_URL` pointing at the restored database and the service's ledger key:
+
+   ```bash
+   TANKOVAULT_PRIVACY__LEDGER_KEY=… cargo run -p xtask -- privacy reapply-erasures --blob-root /var/lib/tankovault/privacy
+   ```
+
+   It freezes every account the ledger names and queues a normal erasure job for each, printing
+   what it queued. It is safe to run twice: an account already frozen is skipped.
+3. Wait for the jobs in the console's erasure list to complete; a refused one (the super user, the
+   last administrator) is printed and needs a decision before running the command again.
+
+**Residual data outside the deployment.** Erasure does not reach third-party log and telemetry
+systems: Sentry events (see [`telemetry.sentry`](#telemetrysentry) for what reaches it) and logs or
+traces shipped to a collector can carry request paths and account ids. They age out under those
+systems' own retention, which the operator sets there and should keep no longer than the audit
+retention.
 
 **Retention** (Art. 5(1)(e), storage limitation) is the `audit.retention_days` sweep. It
 deletes in bounded batches so a first sweep over a long-neglected table cannot hold locks

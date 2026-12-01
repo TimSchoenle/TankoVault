@@ -279,7 +279,7 @@ async fn verify_credentials(
             login,
             "account_suspended",
             AuditOutcome::Denied,
-            ApiError::Suspended,
+            ApiError::refused_status(creds.user.status),
         )
         .await);
     }

@@ -234,7 +234,7 @@ pub async fn mfa_verify(
             user.id,
             &serde_json::json!({ "reason": "account_suspended" }),
             AuditOutcome::Denied,
-            ApiError::Suspended,
+            ApiError::refused_status(user.status),
         )
         .await);
     }

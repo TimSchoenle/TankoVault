@@ -42,6 +42,9 @@ pub struct AdminPrivacyRequestView {
     /// The newest background export started for this request, `null` when there is none.
     #[serde(default)]
     pub export_job: Option<AdminExportJobView>,
+    /// The newest erasure job started for this request, `null` when there is none.
+    #[serde(default)]
+    pub erasure_job: Option<AdminErasureJobView>,
 }
 
 /// A request's background export as the operator sees it: how far it is and whether the subject
@@ -73,4 +76,78 @@ pub struct AdminExportJobView {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>)]
     pub first_download_at: Option<OffsetDateTime>,
+}
+
+/// An erasure job as the console follows it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = AdminErasureJob)]
+pub struct AdminErasureJobView {
+    /// The job.
+    pub id: Uuid,
+    /// Where it is.
+    pub status: crate::me::ErasureJobStatus,
+    /// How far it has got.
+    pub progress: crate::me::ExportJobProgress,
+    /// The account being erased, `null` once it is gone.
+    #[schema(value_type = Option<String>)]
+    pub subject_id: Option<Uuid>,
+    /// The request it fulfils, if one.
+    #[schema(value_type = Option<String>)]
+    pub request_id: Option<Uuid>,
+    /// The request's deadline, if one.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>)]
+    pub due_at: Option<OffsetDateTime>,
+    /// Whether the deadline has passed with the job not completed.
+    pub overdue: bool,
+    /// When it was started.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String)]
+    pub created_at: OffsetDateTime,
+    /// When it ended, `null` while it runs.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>)]
+    pub finished_at: Option<OffsetDateTime>,
+    /// Why it failed, `null` unless `status` is `failed`.
+    pub error: Option<String>,
+    /// Its steps in order, each section's erasure among them. Empty in a listing.
+    #[serde(default)]
+    pub steps: Vec<AdminErasureStepView>,
+}
+
+/// Where one step of an erasure is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = AdminErasureStepStatus)]
+pub enum AdminErasureStepStatus {
+    /// Waits for the steps it is ordered after.
+    Held,
+    /// Ready for a worker.
+    Queued,
+    /// A worker holds it.
+    Running,
+    /// Finished.
+    Done,
+    /// Ran out of attempts.
+    Failed,
+    /// Stopped because another step failed.
+    Cancelled,
+}
+
+/// One step of an erasure: planning, a section's erasure, the verification or the finalise.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = AdminErasureStep)]
+pub struct AdminErasureStepView {
+    /// `plan`, `erase`, `verify` or `finalize`.
+    pub phase: String,
+    /// The section an `erase` step works on.
+    pub section: Option<String>,
+    /// Its erase level: a level starts once every step of the levels below is done.
+    pub level: u32,
+    /// Where it is.
+    pub status: AdminErasureStepStatus,
+    /// Attempts made so far.
+    pub attempts: u32,
+    /// Its last failure, if any.
+    pub error: Option<String>,
 }

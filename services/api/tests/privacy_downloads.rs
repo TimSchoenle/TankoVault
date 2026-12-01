@@ -57,13 +57,17 @@ impl Setup {
         cfg.part_rows = 1;
         cfg.part_bytes = 64;
         cfg.archive.volume_max_bytes = 256;
+        // Base64 of the bytes 1 to 32; the worker refuses to start without a ledger key.
+        cfg.ledger_key =
+            secrecy::SecretString::from("AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=".to_owned());
+        cfg.backup_retention_days = Some(30);
         cfg
     }
 
     /// Runs a worker until `job` is neither queued nor running, and its delivery is done.
     async fn run_worker(&self, cfg: &PrivacyWorkerConfig, owner: &Caller, job: &str) -> Value {
-        let engine =
-            Engine::new(cfg, &self.app.db.pool, None, self.app.audit.clone()).expect("the engine");
+        let engine = Engine::new(cfg, &self.app.db.pool, None, None, self.app.audit.clone())
+            .expect("the engine");
         let stop = CancellationToken::new();
         let running = tokio::spawn(Box::pin(engine.run(stop.clone())));
         let view = tokio::time::timeout(Duration::from_secs(90), async {
@@ -665,6 +669,7 @@ async fn an_export_is_not_sealed_for_an_erased_account() {
         &setup.worker(),
         &setup.app.db.pool,
         None,
+        None,
         setup.app.audit.clone(),
     )
     .expect("engine");
@@ -1051,6 +1056,7 @@ async fn an_operators_export_is_delivered_to_the_subject() {
     let engine = Engine::new(
         &setup.worker(),
         &setup.app.db.pool,
+        None,
         None,
         setup.app.audit.clone(),
     )

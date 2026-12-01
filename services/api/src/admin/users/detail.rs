@@ -20,6 +20,9 @@ pub struct UserDetailResponse {
     pub user: UserDetailView,
     /// The account's permission grants, with provenance.
     pub permissions: Vec<GrantView>,
+    /// The account's newest erasure job, `null` when it has none. Present only while the account
+    /// exists: once the job finalises, the account and its link to the job are gone.
+    pub erasure_job: Option<tankovault_contracts::admin::AdminErasureJobView>,
 }
 
 /// Re-reads the account row and its grants from the database.
@@ -29,9 +32,11 @@ pub(crate) async fn user_detail_response(
 ) -> ApiResult<Json<UserDetailResponse>> {
     let user = tankovault_db::repo::user_admin::detail(&state.pool, target).await?;
     let permissions = tankovault_db::repo::permissions::list_for_user(&state.pool, target).await?;
+    let erasure_job = crate::erasure_jobs::for_subject(state, target).await?;
     Ok(Json(UserDetailResponse {
         user: user.into_view(),
         permissions: permissions.into_view(),
+        erasure_job,
     }))
 }
 

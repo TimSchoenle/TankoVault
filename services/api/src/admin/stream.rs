@@ -194,7 +194,7 @@ async fn redeem(state: &AppState, ticket: &str) -> ApiResult<Principal> {
         .await?
         .ok_or(ApiError::Unauthorized)?;
     if !principal.status.may_authenticate() {
-        return Err(ApiError::Suspended);
+        return Err(ApiError::refused_status(principal.status));
     }
     // The same rule `AuthUser::require_all` applies to every privileged route: no permission is
     // honoured for an account without a second factor. This route skips that extractor, so it

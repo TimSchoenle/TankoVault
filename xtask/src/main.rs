@@ -172,10 +172,22 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
             };
             repair_series::run(&pool, apply, split).await?;
         }
+        "privacy" => {
+            let sub = std::env::args().nth(2);
+            if sub.as_deref() != Some("reapply-erasures") {
+                anyhow::bail!(
+                    "usage: xtask privacy reapply-erasures --blob-root <dir> \
+                     (with TANKOVAULT_PRIVACY__LEDGER_KEY set)"
+                );
+            }
+            let args: Vec<String> = std::env::args().skip(3).collect();
+            reapply_erasures(&pool, &args).await?;
+        }
         other => {
             eprintln!(
                 "unknown command {other:?}; usage: xtask \
                  <migrate|reset|seed|prune-chapters [--apply]|\
+                 privacy reapply-erasures --blob-root <dir>|\
                  repair-series [--split <series-id>] [--apply]|\
                  matching-replay --input <jsonl> [--out <jsonl>]|\
                  openapi [--check]|\
@@ -185,6 +197,47 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
             );
             std::process::exit(2);
         }
+    }
+    Ok(())
+}
+
+/// Applies recorded erasures again after a database restore: every account named by the
+/// blob-store erasure ledger under `--blob-root` is frozen and queued for erasure, which the
+/// privacy service then runs. Safe to run twice.
+#[cfg(feature = "full")]
+async fn reapply_erasures(pool: &tankovault_db::PgPool, args: &[String]) -> anyhow::Result<()> {
+    let root = args
+        .iter()
+        .position(|a| a == "--blob-root")
+        .and_then(|i| args.get(i + 1))
+        .ok_or_else(|| {
+            anyhow::anyhow!("--blob-root <dir> is required: the privacy service's blob root")
+        })?;
+    // Wrapped straight out of the environment: it is the key the ledger digests ids under.
+    let key = SecretString::from(std::env::var("TANKOVAULT_PRIVACY__LEDGER_KEY").map_err(
+        |_| {
+            anyhow::anyhow!(
+                "TANKOVAULT_PRIVACY__LEDGER_KEY must be set to the privacy service's ledger key"
+            )
+        },
+    )?);
+    let key = tankovault_auth::ledger::decode_ledger_key(&key)?;
+    let blobs = dsr_blob::FsBlobStore::open_read_only(root)
+        .map_err(|e| anyhow::anyhow!("opening the blob root {root:?}: {e}"))?;
+    let ledger = tankovault_privacy::ledger::BlobLedger::new(std::sync::Arc::new(blobs));
+    let report = tankovault_privacy::reapply::reapply_erasures(pool, &ledger, &key, 5).await?;
+    println!("ledger entries read: {}", report.ledger_entries);
+    for job in &report.queued {
+        println!("queued erasure job {job} for a restored account");
+    }
+    println!(
+        "queued {}; already being erased {}; refused {}",
+        report.queued.len(),
+        report.already_erasing,
+        report.refused.len()
+    );
+    for refusal in &report.refused {
+        println!("refused: {refusal:?}; resolve it, then run this again");
     }
     Ok(())
 }
@@ -527,6 +580,7 @@ fn openapi(check: bool) -> anyhow::Result<()> {
     let mut spec_json = spec_value.clone();
     downgrade_to_3_0(&mut spec_json);
     inject_rust_types(&mut spec_json);
+    drop_alternative_accepted(&mut spec_json);
 
     let spec: openapiv3::OpenAPI = serde_json::from_value(spec_json)
         .map_err(|e| anyhow::anyhow!("Failed to parse OpenAPI for progenitor: {e}"))?;
@@ -738,6 +792,42 @@ fn wrap_annotated_reference(map: &mut serde_json::Map<String, serde_json::Value>
             "allOf".to_owned(),
             serde_json::json!([{ "$ref": reference }]),
         );
+    }
+}
+
+/// Drops a `202` from every operation that documents another success status too, in the copy
+/// the client is generated from; `openapi.json` keeps both.
+///
+/// progenitor generates one success type per operation and panics on two. The operations that
+/// document both answer `202` only behind a feature flag (an erasure run as a background job), so
+/// the client keeps the status the flag-off path answers, and the frontend reads a `202` body
+/// from the unexpected-response error.
+#[cfg(feature = "full")]
+fn drop_alternative_accepted(spec: &mut serde_json::Value) {
+    let Some(paths) = spec
+        .get_mut("paths")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    for item in paths.values_mut() {
+        let Some(item) = item.as_object_mut() else {
+            continue;
+        };
+        for operation in item.values_mut() {
+            let Some(responses) = operation
+                .get_mut("responses")
+                .and_then(serde_json::Value::as_object_mut)
+            else {
+                continue;
+            };
+            let other_success = responses
+                .keys()
+                .any(|code| code.starts_with('2') && code != "202");
+            if other_success {
+                responses.remove("202");
+            }
+        }
     }
 }
 

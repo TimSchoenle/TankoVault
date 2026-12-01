@@ -30,6 +30,9 @@ full = [
     "dep:tankovault-matcher",
     "dep:tankovault-bootstrap",
     "dep:tankovault-api",
+    "dep:tankovault-privacy",
+    "dep:tankovault-auth",
+    "dep:dsr-blob",
     "dep:secrecy",
     "dep:tokio",
     "dep:sqlx",
@@ -60,6 +63,11 @@ tankovault-bootstrap = { workspace = true, optional = true }
 # `connect` takes a wrapped DSN, and the seed hands the hasher a wrapped password and pepper.
 secrecy = { workspace = true, optional = true }
 tankovault-api = { path = "../services/api", optional = true }
+# `privacy reapply-erasures` reads the blob-store erasure ledger and freezes what it names, with
+# the same code the privacy service runs.
+tankovault-privacy = { path = "../services/privacy", optional = true }
+tankovault-auth = { workspace = true, optional = true }
+dsr-blob = { path = "../crates/dsr/blob", optional = true }
 tokio = { workspace = true, optional = true }
 # `prune-chapters` re-judges stored chapter numbers, which is a query no repository exposes:
 # it is a one-off maintenance sweep, not part of any service's contract.

@@ -4,6 +4,7 @@
 
 use super::users::{guard_not_last_administrator, guard_not_super_user};
 use crate::audit::{audit, audit_erased_actor, audit_failure};
+use crate::erasure_jobs::{self, Erasure, Filter};
 use crate::error::{ApiError, ApiResult};
 use crate::openapi::ADMIN_PRIVACY_TAG;
 use crate::state::{AppState, AuthUser};
@@ -13,9 +14,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use tankovault_contracts::admin::AdminPrivacyRequestView;
-use tankovault_contracts::me::{ExportJobView, PrivacyRequestStatus};
-use tankovault_domain::{Permission, UserId};
+use tankovault_contracts::admin::{AdminErasureJobView, AdminPrivacyRequestView};
+use tankovault_contracts::me::{
+    ErasureJobStatus, ErasureJobView, ExportJobView, PrivacyRequestStatus,
+};
+use tankovault_db::repo::privacy::erasure::Origin;
+use tankovault_domain::{Feature, Permission, UserId};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -40,15 +44,17 @@ async fn request_view(state: &AppState, id: Uuid) -> ApiResult<AdminPrivacyReque
     Ok(view)
 }
 
-/// Adds each request's newest export job.
+/// Adds each request's newest export job and erasure job.
 async fn attach_export_jobs(
     state: &AppState,
     views: &mut [AdminPrivacyRequestView],
 ) -> ApiResult<()> {
     let ids: Vec<Uuid> = views.iter().map(|view| view.request.id).collect();
     let mut jobs = state.export_jobs.for_requests(&ids).await?;
+    let mut erasures = erasure_jobs::for_requests(state, &ids).await?;
     for view in views {
         view.export_job = jobs.remove(&view.request.id);
+        view.erasure_job = erasures.remove(&view.request.id);
     }
     Ok(())
 }
@@ -446,6 +452,10 @@ pub struct FulfilErasure {
 /// one action that needs both.
 ///
 /// Refuses the deployment's super user and the last administrator, as administrative erasure does.
+///
+/// With `privacy.async_erasure` on, the account is frozen at once and erased by a background
+/// job, and the answer is `202` with that job. The request stays open until the job finalises,
+/// which resolves it in the transaction that deletes the account.
 #[utoipa::path(
     post,
     path = "/v1/admin/privacy/requests/{id}/fulfil-erasure",
@@ -454,7 +464,9 @@ pub struct FulfilErasure {
     request_body = FulfilErasure,
     security(("bearer_auth" = [])),
     responses(
-        (status = 200, description = "The completed request", body = AdminPrivacyRequestView),
+        (status = 200, description = "The completed request (`privacy.async_erasure` off)", body = AdminPrivacyRequestView),
+        (status = 202, description = "Account frozen and its erasure queued (`privacy.async_erasure` on)", body = ErasureJobView),
+        (status = 409, description = "the request was already resolved, or the account is frozen with no erasure running", body = crate::error::ProblemDetails),
         (status = 400, description = "not an erasure request, the confirmation did not match, or the subject is the super user or the last administrator", body = crate::error::ProblemDetails),
         (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
         (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
@@ -466,7 +478,7 @@ pub async fn fulfil_erasure(
     user: AuthUser,
     Path(id): Path<Uuid>,
     Json(body): Json<FulfilErasure>,
-) -> ApiResult<Json<AdminPrivacyRequestView>> {
+) -> ApiResult<Response> {
     user.require_all(&[Permission::PrivacyWrite, Permission::UsersDelete])
         .await?;
 
@@ -504,6 +516,24 @@ pub async fn fulfil_erasure(
     let action = "privacy.request.fulfil_erasure";
     let attempt = "privacy.request.fulfil_erasure.attempt";
     audit(&state, &user, attempt, &id.to_string(), &detail).await;
+    if state.features.is_enabled(Feature::PrivacyAsyncErasure) {
+        let erasure = Erasure {
+            subject,
+            refuse_self: false,
+            request: Some(id),
+            deadline: Some(request.request.due_at),
+            origin: Origin::Request,
+            reauthorize: false,
+        };
+        let job = erasure_jobs::freeze(&state, &user, erasure).await?;
+        tracing::info!(
+            request_id = %id,
+            actor = %user.user_id.as_uuid(),
+            job = %job.id,
+            "account frozen for erasure to fulfil a data-subject request"
+        );
+        return Ok((StatusCode::ACCEPTED, Json(job)).into_response());
+    }
     if let Err(error) = resolve_and_erase(&state, id, subject, user.user_id).await {
         let detail = serde_json::json!({ "reason": "erasure_failed" });
         audit_failure(&state, &user, action, &id.to_string(), &detail).await;
@@ -521,7 +551,124 @@ pub async fn fulfil_erasure(
         "account erased to fulfil a data-subject request"
     );
 
-    Ok(Json(request_view(&state, id).await?))
+    Ok(Json(request_view(&state, id).await?).into_response())
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct ErasureJobsQuery {
+    /// Only jobs in this status.
+    #[serde(default)]
+    #[param(value_type = Option<String>)]
+    pub status: Option<ErasureJobStatus>,
+    /// Only jobs past their request's deadline and not completed.
+    #[serde(default)]
+    pub overdue: bool,
+}
+
+/// List erasure jobs
+///
+/// The background erasure jobs, newest first, each with its progress and, for one that fulfils
+/// a request, the request's deadline and whether it has passed.
+#[utoipa::path(
+    get,
+    path = "/v1/admin/privacy/jobs",
+    tag = ADMIN_PRIVACY_TAG,
+    params(ErasureJobsQuery),
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The erasure jobs", body = Vec<AdminErasureJobView>),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "no second factor is enrolled, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
+        (status = 404, description = "background erasure jobs are switched off", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn list_erasure_jobs(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<ErasureJobsQuery>,
+) -> ApiResult<Json<Vec<AdminErasureJobView>>> {
+    user.require(Permission::PrivacyRead).await?;
+    let filter = Filter {
+        status: q.status,
+        overdue: q.overdue,
+    };
+    Ok(Json(erasure_jobs::list(&state, filter).await?))
+}
+
+/// Read an erasure job
+///
+/// One erasure job with every step: the plan, each section's erasure by level, the
+/// verification and the finalise.
+#[utoipa::path(
+    get,
+    path = "/v1/admin/privacy/jobs/{id}",
+    tag = ADMIN_PRIVACY_TAG,
+    params(("id" = Uuid, Path, description = "Job id")),
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The job", body = AdminErasureJobView),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "no second factor is enrolled, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
+        (status = 404, description = "no such erasure job, or background erasure jobs are switched off", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn get_erasure_job(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<AdminErasureJobView>> {
+    user.require(Permission::PrivacyRead).await?;
+    erasure_jobs::detail(&state, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
+}
+
+/// Retry a failed erasure job
+///
+/// Runs a failed erasure again from the steps that did not finish. The account stays frozen
+/// while it waits; an erasure is never rolled back to an active account.
+///
+/// Requires [`Permission::UsersDelete`] as well as [`Permission::PrivacyWrite`], like starting an
+/// erasure from the queue.
+#[utoipa::path(
+    post,
+    path = "/v1/admin/privacy/jobs/{id}/retry",
+    tag = ADMIN_PRIVACY_TAG,
+    params(("id" = Uuid, Path, description = "Job id")),
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The job, queued again", body = AdminErasureJobView),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
+        (status = 404, description = "no such erasure job, or background erasure jobs are switched off", body = crate::error::ProblemDetails),
+        (status = 409, description = "the job has not failed", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn retry_erasure_job(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<AdminErasureJobView>> {
+    user.require_all(&[Permission::PrivacyWrite, Permission::UsersDelete])
+        .await?;
+    if !erasure_jobs::retry(&state, id).await? {
+        return Err(ApiError::Conflict(
+            "only a failed job can be retried".to_owned(),
+        ));
+    }
+    audit(
+        &state,
+        &user,
+        "privacy.erasure.retried",
+        &id.to_string(),
+        &serde_json::json!({}),
+    )
+    .await;
+    erasure_jobs::detail(&state, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
 }
 
 /// One transaction, so a failed erasure leaves the request open. Locks the account first, as the

@@ -17,7 +17,7 @@ use tankovault_domain::{AccountStatus, Feature, Permission};
 fn matrix_config() -> TestConfig {
     TestConfig::new()
         .without_rate_limiting()
-        .with_features_enabled(&[Feature::PrivacyAsyncExport])
+        .with_features_enabled(&[Feature::PrivacyAsyncExport, Feature::PrivacyAsyncErasure])
 }
 
 /// A syntactically valid UUID that names nothing, so the leg-3 outcome is a clean `404`, not a
@@ -374,6 +374,30 @@ fn admin_gates() -> Vec<Gate> {
             // The one action needing two authorities; leg 2 runs once per withheld capability.
             required: &[Permission::PrivacyWrite, Permission::UsersDelete],
             body: || Some(json!({ "confirm_username": "nobody" })),
+        },
+        // --- erasure jobs ---
+        Gate {
+            method: "GET",
+            template: "/v1/admin/privacy/jobs",
+            path: "/v1/admin/privacy/jobs",
+            required: &[Permission::PrivacyRead],
+            body: empty,
+        },
+        Gate {
+            method: "GET",
+            template: "/v1/admin/privacy/jobs/{id}",
+            path: "/v1/admin/privacy/jobs/00000000-0000-7000-8000-00000000000a",
+            required: &[Permission::PrivacyRead],
+            body: empty,
+        },
+        Gate {
+            method: "POST",
+            template: "/v1/admin/privacy/jobs/{id}/retry",
+            path: "/v1/admin/privacy/jobs/00000000-0000-7000-8000-00000000000a/retry",
+            // Re-running an erasure destroys an account, so it needs both authorities, like
+            // starting one from the queue.
+            required: &[Permission::PrivacyWrite, Permission::UsersDelete],
+            body: empty,
         },
         // --- providers ---
         Gate {

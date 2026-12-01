@@ -3,14 +3,18 @@
 //! load-bearing here.
 
 use crate::audit::{audit, audit_failure};
+use crate::erasure_jobs::{self, Erasure};
 use crate::error::{ApiError, ApiResult};
 use crate::openapi::ADMIN_USERS_TAG;
 use crate::state::{AppState, AuthUser};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse as _, Response};
 use serde::Deserialize;
-use tankovault_domain::{Permission, UserId};
+use tankovault_contracts::me::ErasureJobView;
+use tankovault_db::repo::privacy::erasure::Origin;
+use tankovault_domain::{Feature, Permission, UserId};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -35,6 +39,9 @@ pub struct DeleteUser {
 ///
 /// Irreversible. Requires the username back, refuses the caller's own account, the deployment's
 /// super user, and the last active administrator.
+///
+/// With `privacy.async_erasure` on, the account is frozen at once and erased by a background
+/// job: the answer is `202` with that job.
 #[utoipa::path(
     delete,
     path = "/v1/admin/users/{id}",
@@ -43,7 +50,9 @@ pub struct DeleteUser {
     request_body = DeleteUser,
     security(("bearer_auth" = [])),
     responses(
-        (status = 204, description = "Account and all owned data erased"),
+        (status = 202, description = "Account frozen and its erasure queued (`privacy.async_erasure` on)", body = ErasureJobView),
+        (status = 204, description = "Account and all owned data erased (`privacy.async_erasure` off)"),
+        (status = 409, description = "the account is already frozen with no erasure running", body = crate::error::ProblemDetails),
         (status = 400, description = "confirmation mismatch, own account, the super user, or the last administrator", body = crate::error::ProblemDetails),
         (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
         (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
@@ -55,7 +64,7 @@ pub async fn delete_user(
     user: AuthUser,
     Path(id): Path<Uuid>,
     Json(body): Json<DeleteUser>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Response> {
     user.require(Permission::UsersDelete).await?;
     let target = UserId::from_uuid(id);
     guard_not_self(&state, &user, target, "user.delete").await?;
@@ -93,6 +102,25 @@ pub async fn delete_user(
     )
     .await;
 
+    if state.features.is_enabled(Feature::PrivacyAsyncErasure) {
+        let erasure = Erasure {
+            subject: target,
+            refuse_self: true,
+            request: None,
+            deadline: None,
+            origin: Origin::Administrator,
+            reauthorize: false,
+        };
+        let job = erasure_jobs::freeze(&state, &user, erasure).await?;
+        tracing::info!(
+            user_id = %id,
+            actor = %user.user_id.as_uuid(),
+            job = %job.id,
+            "account frozen for erasure by an administrator"
+        );
+        return Ok((StatusCode::ACCEPTED, Json(job)).into_response());
+    }
+
     let erased = tankovault_db::repo::privacy::erase_user(&state.pool, target).await?;
     state.export_jobs.end_all_after_erasure(target).await;
     if !erased {
@@ -103,5 +131,5 @@ pub async fn delete_user(
         actor = %user.user_id.as_uuid(),
         "account erased by an administrator"
     );
-    Ok(StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT.into_response())
 }

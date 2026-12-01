@@ -256,3 +256,224 @@ async fn every_gated_prefix_still_matches_a_published_route() {
         );
     }
 }
+
+async fn account_status(app: &TestApp, user: tankovault_domain::UserId) -> Option<String> {
+    sqlx::query_scalar("SELECT status::text FROM users WHERE id = $1")
+        .bind(user.as_uuid())
+        .fetch_optional(&app.db.pool)
+        .await
+        .expect("read status")
+}
+
+fn erasure_flag(on: bool) -> TestConfig {
+    let cfg = TestConfig::new().without_rate_limiting();
+    if on {
+        cfg.with_features_enabled(&[Feature::PrivacyAsyncErasure])
+    } else {
+        cfg
+    }
+}
+
+/// `privacy.async_erasure` decides what `DELETE /v1/me` does: off, the account is deleted in the
+/// request (`204`); on, it is frozen and queued (`202` with the job), and the caller's own token
+/// is refused at once with the erasing problem type.
+#[tokio::test]
+async fn self_erasure_follows_the_async_erasure_flag() {
+    for on in [false, true] {
+        let app = TestApp::spawn_with(erasure_flag(on)).await;
+        let user = app.seed_user("leaver", &[], AccountStatus::Active).await;
+        let token = app.bearer(user);
+        let grant = app.enrolled_and_elevated(user).await;
+        let (status, body) = app
+            .call_elevated(
+                "DELETE",
+                "/v1/me",
+                Some(&token),
+                Some(&grant),
+                Some(serde_json::json!({ "confirm_username": "leaver" })),
+            )
+            .await;
+        if on {
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            assert_eq!(body["status"], "queued");
+            assert_eq!(body["sessions_revoked"], true);
+            assert_eq!(account_status(&app, user).await.as_deref(), Some("erasing"));
+            let (status, body) = app
+                .call("GET", "/v1/me/capabilities", Some(&token), None)
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(body["title"], "account_erasing");
+        } else {
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+            assert_eq!(account_status(&app, user).await, None);
+        }
+    }
+}
+
+/// Administrative erasure: `204` with the flag off, `202` with the job with it on, and the
+/// caller's own account refused before anything is frozen.
+#[tokio::test]
+async fn administrative_erasure_follows_the_async_erasure_flag() {
+    use tankovault_domain::Permission;
+    for on in [false, true] {
+        let app = TestApp::spawn_with(erasure_flag(on)).await;
+        let admin = app
+            .seed_user(
+                "eraser",
+                &[Permission::UsersDelete, Permission::UsersRead],
+                AccountStatus::Active,
+            )
+            .await;
+        let token = app.bearer(admin);
+        let grant = app.enrolled_and_elevated(admin).await;
+        let target = app.seed_user("target", &[], AccountStatus::Active).await;
+
+        let own = format!("/v1/admin/users/{}", admin.as_uuid());
+        let (status, _) = app
+            .call_elevated(
+                "DELETE",
+                &own,
+                Some(&token),
+                Some(&grant),
+                Some(serde_json::json!({ "confirm_username": "eraser" })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "own account, flag {on}");
+        assert_eq!(account_status(&app, admin).await.as_deref(), Some("active"));
+
+        let path = format!("/v1/admin/users/{}", target.as_uuid());
+        let (status, body) = app
+            .call_elevated(
+                "DELETE",
+                &path,
+                Some(&token),
+                Some(&grant),
+                Some(serde_json::json!({ "confirm_username": "target" })),
+            )
+            .await;
+        if on {
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            assert_eq!(body["status"], "queued");
+            assert_eq!(
+                account_status(&app, target).await.as_deref(),
+                Some("erasing")
+            );
+        } else {
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+            assert_eq!(account_status(&app, target).await, None);
+        }
+    }
+}
+
+/// Fulfilling an erasure request: off, the request is resolved and the account deleted in one
+/// call (`200`); on, the account is frozen (`202`) and the request stays open for the job's
+/// finalise to resolve. The super user is refused before any freeze either way.
+#[tokio::test]
+async fn fulfilling_an_erasure_request_follows_the_async_erasure_flag() {
+    use tankovault_domain::Permission;
+    for on in [false, true] {
+        let app = TestApp::spawn_with(erasure_flag(on)).await;
+        let operator = app
+            .seed_user(
+                "operator",
+                &[Permission::PrivacyWrite, Permission::UsersDelete],
+                AccountStatus::Active,
+            )
+            .await;
+        let token = app.bearer(operator);
+        let grant = app.enrolled_and_elevated(operator).await;
+        let subject = app.seed_user("subject", &[], AccountStatus::Active).await;
+        let owner = app
+            .seed_user("owner", &[Permission::SuperUser], AccountStatus::Active)
+            .await;
+        let request = |user: tankovault_domain::UserId| {
+            let pool = app.db.pool.clone();
+            async move {
+                sqlx::query_scalar::<_, uuid::Uuid>(
+                    "INSERT INTO gdpr_requests (user_id, kind) VALUES ($1, 'erasure') RETURNING id",
+                )
+                .bind(user.as_uuid())
+                .fetch_one(&pool)
+                .await
+                .expect("request")
+            }
+        };
+
+        let refused = request(owner).await;
+        let (status, _) = app
+            .call_elevated(
+                "POST",
+                &format!("/v1/admin/privacy/requests/{refused}/fulfil-erasure"),
+                Some(&token),
+                Some(&grant),
+                Some(serde_json::json!({ "confirm_username": "owner" })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "super user, flag {on}");
+        assert_eq!(account_status(&app, owner).await.as_deref(), Some("active"));
+
+        let id = request(subject).await;
+        let (status, body) = app
+            .call_elevated(
+                "POST",
+                &format!("/v1/admin/privacy/requests/{id}/fulfil-erasure"),
+                Some(&token),
+                Some(&grant),
+                Some(serde_json::json!({ "confirm_username": "subject" })),
+            )
+            .await;
+        let resolved: String =
+            sqlx::query_scalar("SELECT status::text FROM gdpr_requests WHERE id = $1")
+                .bind(id)
+                .fetch_one(&app.db.pool)
+                .await
+                .expect("read");
+        if on {
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            assert_eq!(body["status"], "queued");
+            assert_eq!(
+                resolved, "pending",
+                "the job's finalise resolves it, not this call"
+            );
+            assert_eq!(
+                account_status(&app, subject).await.as_deref(),
+                Some("erasing")
+            );
+        } else {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(resolved, "completed");
+            assert_eq!(account_status(&app, subject).await, None);
+        }
+    }
+}
+
+/// The operator's erasure-job routes are withdrawn with the flag off and answer with it on.
+#[tokio::test]
+async fn the_erasure_job_routes_follow_the_async_erasure_flag() {
+    use tankovault_domain::Permission;
+    for on in [false, true] {
+        let app = TestApp::spawn_with(erasure_flag(on)).await;
+        let operator = app
+            .seed_user(
+                "operator",
+                &[Permission::PrivacyRead],
+                AccountStatus::Active,
+            )
+            .await;
+        app.seed_totp(operator).await;
+        let (status, body) = app
+            .call(
+                "GET",
+                "/v1/admin/privacy/jobs",
+                Some(&app.bearer(operator)),
+                None,
+            )
+            .await;
+        if on {
+            assert_eq!(status, StatusCode::OK, "{body}");
+        } else {
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(body["feature"], "privacy.async_erasure");
+        }
+    }
+}

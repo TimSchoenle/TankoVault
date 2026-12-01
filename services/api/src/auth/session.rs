@@ -157,7 +157,7 @@ pub async fn refresh(
             AuditOutcome::Denied,
         )
         .await;
-        return Err(ApiError::Suspended);
+        return Err(ApiError::refused_status(user.status));
     }
 
     let (jar, resp) =

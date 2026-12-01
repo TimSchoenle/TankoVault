@@ -31,6 +31,9 @@ pub enum ProblemKind {
     Forbidden,
     EmailNotVerified,
     AccountSuspended,
+    /// Distinct from [`Self::AccountSuspended`]: the account is being erased and will not come
+    /// back, so the client shows that instead of telling the user to contact an administrator.
+    AccountErasing,
     StepUpRequired,
     MfaEnrolmentRequired,
     /// Also emitted by `tankovault_service::flags::enforce`, which never builds an [`ApiError`].
@@ -48,7 +51,7 @@ impl ProblemKind {
     /// Every published token, for the tests reconciling this list against what is emitted. An
     /// omission here fails those tests; the enum itself is what `openapi.json` is built from.
     #[cfg(test)]
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::NotFound,
         Self::Conflict,
         Self::Unauthorized,
@@ -56,6 +59,7 @@ impl ProblemKind {
         Self::Forbidden,
         Self::EmailNotVerified,
         Self::AccountSuspended,
+        Self::AccountErasing,
         Self::StepUpRequired,
         Self::MfaEnrolmentRequired,
         Self::FeatureDisabled,
@@ -78,6 +82,7 @@ impl ProblemKind {
             Self::Forbidden => "forbidden",
             Self::EmailNotVerified => "email_not_verified",
             Self::AccountSuspended => "account_suspended",
+            Self::AccountErasing => "account_erasing",
             Self::StepUpRequired => "step_up_required",
             Self::MfaEnrolmentRequired => "mfa_enrolment_required",
             Self::FeatureDisabled => "feature_disabled",
@@ -135,6 +140,10 @@ pub enum ApiError {
     /// suspension means the account may not act at all, not that it lacks a grantable permission.
     #[error("account suspended")]
     Suspended,
+    /// The account is frozen by an erasure that is removing its data. Refused exactly where
+    /// [`Self::Suspended`] is, with its own type: it is final, not an administrator's decision.
+    #[error("account being erased")]
+    Erasing,
     /// The route needs a fresh second-factor presentation and the request carried none.
     ///
     /// `403`, not `401`, and the distinction is load-bearing: the caller *is* authenticated, and
@@ -174,6 +183,17 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// The refusal for an account whose `status` may not authenticate: its erasure, or its
+    /// suspension.
+    #[must_use]
+    pub fn refused_status(status: tankovault_domain::AccountStatus) -> Self {
+        if status == tankovault_domain::AccountStatus::Erasing {
+            Self::Erasing
+        } else {
+            Self::Suspended
+        }
+    }
+
     fn parts(&self) -> (StatusCode, ProblemKind, String) {
         match self {
             Self::NotFound => (
@@ -206,6 +226,11 @@ impl ApiError {
                 StatusCode::FORBIDDEN,
                 ProblemKind::AccountSuspended,
                 "this account has been suspended; contact an administrator".into(),
+            ),
+            Self::Erasing => (
+                StatusCode::FORBIDDEN,
+                ProblemKind::AccountErasing,
+                "this account is being erased".into(),
             ),
             Self::StepUpRequired => (
                 StatusCode::FORBIDDEN,
@@ -322,6 +347,7 @@ mod tests {
             ApiError::Forbidden,
             ApiError::EmailNotVerified,
             ApiError::Suspended,
+            ApiError::Erasing,
             ApiError::StepUpRequired,
             ApiError::MfaEnrolmentRequired,
             ApiError::FeatureDisabled(Feature::AccountsMfa),
@@ -340,6 +366,7 @@ mod tests {
                 | ApiError::Forbidden
                 | ApiError::EmailNotVerified
                 | ApiError::Suspended
+                | ApiError::Erasing
                 | ApiError::StepUpRequired
                 | ApiError::MfaEnrolmentRequired
                 | ApiError::FeatureDisabled(_)

@@ -3126,8 +3126,8 @@
         "env_aliases": [],
         "env_file_aliases": [],
         "secrets_file_aliases": [],
-        "default": "\"\"",
-        "default_value": "",
+        "default": "us-east-1",
+        "default_value": "us-east-1",
         "note": null,
         "required": false,
         "secret": false,
@@ -3843,7 +3843,7 @@
                 "type": "string"
               },
               "region": {
-                "default": "",
+                "default": "us-east-1",
                 "description": "Signing region.",
                 "type": "string"
               },

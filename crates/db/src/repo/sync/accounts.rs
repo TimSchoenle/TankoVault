@@ -102,7 +102,8 @@ pub async fn reseal_tokens<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected() == 1)
 }
 
-/// Fetches a user's account for `provider`, if linked.
+/// Fetches a user's account for `provider`, if linked. An account whose user is being erased
+/// reads as unlinked, so nothing is pushed to or pulled from the tracker while the erasure runs.
 ///
 /// Never default a failure to `None`: the engine reads it as "skip this provider".
 ///
@@ -131,7 +132,9 @@ pub async fn get_account<'e, E: PgExecutor<'e>>(
         "SELECT user_id, provider, access_token, refresh_token, expires_at, \
                 external_username, last_synced_at, last_error, \
                 auto_sync_enabled, conflict_policy \
-         FROM external_accounts WHERE user_id = $1 AND provider = $2",
+         FROM external_accounts \
+         WHERE user_id = $1 AND provider = $2 \
+           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.status = 'erasing')",
         user_id.as_uuid(),
         provider,
     )
@@ -207,7 +210,7 @@ pub async fn seed_account_policy<'e, E: PgExecutor<'e>>(
 }
 
 /// Returns every linked account with automatic sync enabled, as `(user_id, provider)` pairs, for
-/// the scheduled reconciliation loop (design v2 §B.4).
+/// the scheduled reconciliation loop (design v2 §B.4). Accounts of users being erased are left out.
 ///
 /// Always propagate the error: an empty `Vec` from a failure would silently stop sync for
 /// everyone.
@@ -225,8 +228,10 @@ pub async fn list_auto_sync_accounts<'e, E: PgExecutor<'e>>(
     }
     let rows = sqlx::query_as!(
         Row,
-        "SELECT user_id, provider FROM external_accounts \
-         WHERE auto_sync_enabled ORDER BY user_id, provider",
+        "SELECT a.user_id, a.provider FROM external_accounts a \
+         JOIN users u ON u.id = a.user_id \
+         WHERE a.auto_sync_enabled AND u.status <> 'erasing' \
+         ORDER BY a.user_id, a.provider",
     )
     .fetch_all(exec)
     .await?;

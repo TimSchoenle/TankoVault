@@ -693,6 +693,29 @@
         "reserved": false
       },
       {
+        "path": "redis.url",
+        "env": "TANKOVAULT_REDIS__URL",
+        "env_file": "TANKOVAULT_REDIS__URL_FILE",
+        "secrets_file": "redis__url",
+        "docs": "The connection URL, such as `redis://redis:6379` or `redis://:password@host`.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
         "path": "internal.identity",
         "env": "TANKOVAULT_INTERNAL__IDENTITY",
         "env_file": "TANKOVAULT_INTERNAL__IDENTITY_FILE",
@@ -1519,6 +1542,169 @@
         "reserved": false
       },
       {
+        "path": "privacy.ledger_key",
+        "env": "TANKOVAULT_PRIVACY__LEDGER_KEY",
+        "env_file": "TANKOVAULT_PRIVACY__LEDGER_KEY_FILE",
+        "secrets_file": "privacy__ledger_key",
+        "docs": "Base64 (standard alphabet) key, at least 32 bytes, the erasure ledger digests account ids\nunder. Required: the service refuses to start without a usable one. Never reuse the\npassword pepper; losing it stops `reapply-erasures` from recognising erased accounts.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "privacy.ledger_retention_days",
+        "env": "TANKOVAULT_PRIVACY__LEDGER_RETENTION_DAYS",
+        "env_file": "TANKOVAULT_PRIVACY__LEDGER_RETENTION_DAYS_FILE",
+        "secrets_file": "privacy__ledger_retention_days",
+        "docs": "Days an erasure ledger entry is kept. At least `backup_retention_days`, so no backup that\ncould bring an erased account back outlives the entry that erases it again.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "400",
+        "default_value": 400,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.backup_retention_days",
+        "env": "TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS",
+        "env_file": "TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS_FILE",
+        "secrets_file": "privacy__backup_retention_days",
+        "docs": "Days the operator keeps database backups. Required, with no default: only the operator\nknows it, and the ledger's retention is checked against it.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.erase_batch_rows",
+        "env": "TANKOVAULT_PRIVACY__ERASE_BATCH_ROWS",
+        "env_file": "TANKOVAULT_PRIVACY__ERASE_BATCH_ROWS_FILE",
+        "secrets_file": "privacy__erase_batch_rows",
+        "docs": "Most rows one erase batch deletes; each batch is its own short transaction.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1000",
+        "default_value": 1000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.erase_lock_timeout_ms",
+        "env": "TANKOVAULT_PRIVACY__ERASE_LOCK_TIMEOUT_MS",
+        "env_file": "TANKOVAULT_PRIVACY__ERASE_LOCK_TIMEOUT_MS_FILE",
+        "secrets_file": "privacy__erase_lock_timeout_ms",
+        "docs": "Milliseconds an erase batch waits for a lock before it gives up and its task retries.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "2000",
+        "default_value": 2000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.reconcile_interval_secs",
+        "env": "TANKOVAULT_PRIVACY__RECONCILE_INTERVAL_SECS",
+        "env_file": "TANKOVAULT_PRIVACY__RECONCILE_INTERVAL_SECS_FILE",
+        "secrets_file": "privacy__reconcile_interval_secs",
+        "docs": "Seconds between passes that copy erasure ledger rows missing from the blob-store ledger,\nsweep expired entries and audit failed erasures.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "300",
+        "default_value": 300,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
         "path": "bind_addr",
         "env": "TANKOVAULT_BIND_ADDR",
         "env_file": "TANKOVAULT_BIND_ADDR_FILE",
@@ -2130,6 +2316,11 @@
             "minimum": 1,
             "type": "integer"
           },
+          "backup_retention_days": {
+            "description": "Days the operator keeps database backups. Required, with no default: only the operator\nknows it, and the ledger's retention is checked against it.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "blob_root": {
             "default": "/var/lib/tankovault/privacy",
             "description": "Directory that holds part files and sealed volumes. It holds subject data: only this\nservice may write it, and only the API may also read it.",
@@ -2152,6 +2343,18 @@
             "description": "Tasks run at once.",
             "maximum": 4294967295,
             "minimum": 0,
+            "type": "integer"
+          },
+          "erase_batch_rows": {
+            "default": 1000,
+            "description": "Most rows one erase batch deletes; each batch is its own short transaction.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "erase_lock_timeout_ms": {
+            "default": 2000,
+            "description": "Milliseconds an erase batch waits for a lock before it gives up and its task retries.",
+            "minimum": 1,
             "type": "integer"
           },
           "heavy_cost": {
@@ -2182,6 +2385,17 @@
             "default": 60,
             "description": "Seconds a claimed task is leased for before another worker may take it over.",
             "minimum": 0,
+            "type": "integer"
+          },
+          "ledger_key": {
+            "description": "Base64 (standard alphabet) key, at least 32 bytes, the erasure ledger digests account ids\nunder. Required: the service refuses to start without a usable one. Never reuse the\npassword pepper; losing it stops `reapply-erasures` from recognising erased accounts.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "ledger_retention_days": {
+            "default": 400,
+            "description": "Days an erasure ledger entry is kept. At least `backup_retention_days`, so no backup that\ncould bring an erased account back outlives the entry that erases it again.",
+            "minimum": 1,
             "type": "integer"
           },
           "max_downloads": {
@@ -2222,11 +2436,28 @@
             "minimum": 0,
             "type": "integer"
           },
+          "reconcile_interval_secs": {
+            "default": 300,
+            "description": "Seconds between passes that copy erasure ledger rows missing from the blob-store ledger,\nsweep expired entries and audit failed erasures.",
+            "minimum": 1,
+            "type": "integer"
+          },
           "sweeper_interval_secs": {
             "default": 300,
             "description": "Seconds between sweeps for expired and orphaned blobs.",
             "minimum": 1,
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "redis": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "description": "The connection URL, such as `redis://redis:6379` or `redis://:password@host`.",
+            "type": "string",
+            "writeOnly": true
           }
         },
         "type": "object"

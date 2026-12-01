@@ -95,6 +95,8 @@ than one that surfaces during a deploy.
 | `TANKOVAULT_TELEMETRY__SERVICE_NAME` | all | Boot fails. The compose file sets it per service. |
 | `TANKOVAULT_NATS__URL` | control-plane, worker, notifier | Boot fails. **Optional for `api`**, where its absence only degrades `/v1/me/stream`, and **for `privacy`**, where a finished export is then announced only when the inbox is next loaded. |
 | `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | api, privacy | Boot fails, also when a key is not base64 (standard alphabet) of exactly 32 bytes or is all zeroes: `openssl rand -base64 32`. The same set on both: `privacy` seals export volumes with it, `api` opens them. |
+| `TANKOVAULT_PRIVACY__LEDGER_KEY` | privacy | Boot fails, also when it is not base64 (standard alphabet) of at least 32 bytes or is a placeholder (every byte the same): `openssl rand -base64 32`. Never the password pepper. |
+| `TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS` | privacy | Boot fails: only the operator knows how long database backups are kept, and the erasure ledger's retention is checked against it. |
 | `TANKOVAULT_AUTH__JWT_SECRET` | api | Boot fails. Minimum 32 characters; a known placeholder is refused **in every profile**, not just production, because the previous default is published in this repository and every session signed with it is forgeable. |
 | `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY` | sync | Boot fails. Base64 (standard alphabet) of exactly 32 bytes: `openssl rand -base64 32`. This key seals every user's AniList access and refresh tokens at rest, and there is no fallback key. |
 | `TANKOVAULT_ANILIST__CLIENT_ID` / `__CLIENT_SECRET` / `__REDIRECT_URI` | sync | Boot fails. |
@@ -142,7 +144,7 @@ a service only if that service names it: the *Services* column is the authoritat
 
 | Key | Default | Services | Notes |
 |---|---|---|---|
-| `TANKOVAULT_REDIS__URL` | *(optional)* | api, control-plane | Absent on `api` → two fallbacks, both per-process: the rate limiter falls back to in-memory counters, so the effective limit is multiplied by the replica count, **and** the SSE stream tickets (`POST /v1/me/stream-ticket` → `GET /v1/me/stream`) become process-local, so with more than one `api` replica a ticket minted on one is unredeemable on the others and the live-notification stream fails to open. Absent on `control-plane` → this replica assumes it is the sole scheduler leader. All fail-open by design; all wrong for a multi-replica deployment. |
+| `TANKOVAULT_REDIS__URL` | *(optional)* | api, control-plane, privacy | Absent on `api` → two fallbacks, both per-process: the rate limiter falls back to in-memory counters, so the effective limit is multiplied by the replica count, **and** the SSE stream tickets (`POST /v1/me/stream-ticket` → `GET /v1/me/stream`) become process-local, so with more than one `api` replica a ticket minted on one is unredeemable on the others and the live-notification stream fails to open. Absent on `control-plane` → this replica assumes it is the sole scheduler leader. On `privacy`, point it at the API's Redis so an erasure deletes the subject's rate-limit buckets and stream tickets; absent, there is nothing for it to delete, since the API then keeps both in each replica's memory, where they expire within minutes. All fail-open by design; all wrong for a multi-replica deployment. |
 
 ### `nats`: JetStream
 
@@ -737,7 +739,9 @@ that can disagree.
 
 Runs the background personal-data export jobs the API creates behind `privacy.async_export`: it
 writes the parts, seals them into encrypted ZIP volumes, notifies the subject and deletes it all
-once it expires. Connects to Postgres with the shared database URL, and to NATS to announce a
+once it expires. It also runs the erasure jobs the API creates behind `privacy.async_erasure`:
+batched deletes per section, the erasers for data outside Postgres, and the final delete in the
+transaction that records the erasure, then the erasure ledger (see `docs/OPERATIONS.md`). Connects to Postgres with the shared database URL, and to NATS to announce a
 finished export; it runs no migrations. Also takes the shared `nats`, `internal` and `audit`
 blocks, so `TANKOVAULT_INTERNAL__IDENTITY=off` refuses to boot in production here too.
 
@@ -760,6 +764,13 @@ blocks, so `TANKOVAULT_INTERNAL__IDENTITY=off` refuses to boot in production her
 | `TANKOVAULT_PRIVACY__MAX_DOWNLOADS` | `5` | Downloads each volume allows. |
 | `TANKOVAULT_PRIVACY__SWEEPER_INTERVAL_SECS` | `300` | Seconds between sweeps for expired, used-up and orphaned blobs. Safe on every replica. |
 | `TANKOVAULT_PRIVACY__ORPHAN_GRACE_SECS` | `86400` (1 day) | Age at which a blob no row refers to is deleted. At least an hour: a blob is written before its row. |
+| `TANKOVAULT_PRIVACY__LEDGER_KEY` | *(required)* | Secret. Base64 of at least 32 bytes: the key the erasure ledger digests erased account ids under (HMAC-SHA256), so the ledger names nobody. Never reuse the password pepper. Losing it stops `reapply-erasures` recognising the accounts a restore brings back; keep it with the backups' own secrets. |
+| `TANKOVAULT_PRIVACY__LEDGER_RETENTION_DAYS` | `400` | Days an erasure ledger entry is kept, in the table and in the blob store. At least `BACKUP_RETENTION_DAYS`, or the boot fails. |
+| `TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS` | *(required)* | Days your database backups are kept. Checked against `LEDGER_RETENTION_DAYS`: no backup that could bring an erased account back may outlive the entry that erases it again. |
+| `TANKOVAULT_PRIVACY__ERASE_BATCH_ROWS` | `1000` | Most rows one erase batch deletes. Each batch is its own short transaction, so lower it if erasures contend with readers. |
+| `TANKOVAULT_PRIVACY__ERASE_LOCK_TIMEOUT_MS` | `2000` | How long an erase batch waits for a row lock before it gives up; its task then retries with backoff. |
+| `TANKOVAULT_PRIVACY__RECONCILE_INTERVAL_SECS` | `300` | Seconds between passes that copy erasure ledger rows missing from the blob store, sweep entries past retention and audit failed erasures. Safe on every replica. |
+| `TANKOVAULT_REDIS__URL` | *(optional)* | The API's Redis, for the erasure's Redis eraser. See [§4](#4-shared-blocks). |
 
 ### `sync`
 
@@ -908,6 +919,7 @@ existing installation exactly as it is, so a revoked permission stays revoked.
 openssl rand -hex 32      # TANKOVAULT_AUTH__JWT_SECRET, and one per internal caller
 openssl rand -base64 32   # TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY (must decode to 32 bytes)
 openssl rand -base64 32   # TANKOVAULT_PRIVACY__KEK__KEYS__V1 (must decode to 32 bytes)
+openssl rand -base64 32   # TANKOVAULT_PRIVACY__LEDGER_KEY (at least 32 bytes; never the pepper)
 ```
 
 Placeholder values published in this repository are **refused at boot in every profile**, not

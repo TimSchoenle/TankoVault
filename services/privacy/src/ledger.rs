@@ -371,15 +371,22 @@ impl Reconciler {
         let cutoff = now - self.retention;
         // First, so a store that still holds the legacy monthly objects is migrated by the first
         // pass after start, and retried by every pass until it succeeds.
-        let migrated = self.ledger.migrate_legacy().await?;
-        if migrated != MigrationReport::default() {
-            tracing::info!(
-                objects = migrated.objects,
-                entries = migrated.entries,
-                "legacy erasure ledger objects migrated to one object per entry"
-            );
+        // A failure is logged, not returned: one unreadable legacy object must not stop the
+        // sweeps, the copy of missing entries or the audit below. The source stays for an
+        // operator, and is still read as part of the ledger meanwhile.
+        match self.ledger.migrate_legacy().await {
+            Ok(migrated) => {
+                if migrated != MigrationReport::default() {
+                    tracing::info!(
+                        objects = migrated.objects,
+                        entries = migrated.entries,
+                        "legacy erasure ledger objects migrated to one object per entry"
+                    );
+                }
+                report.migrated = migrated.entries;
+            }
+            Err(error) => tracing::warn!(%error, "legacy erasure ledger migration failed"),
         }
-        report.migrated = migrated.entries;
         report.swept_rows = erasure::sweep_ledger(&self.pool, cutoff).await?;
         report.swept_objects = self.ledger.sweep(cutoff).await?;
 

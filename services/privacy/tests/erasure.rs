@@ -125,7 +125,13 @@ async fn s3_blobs() -> Arc<dyn BlobStore> {
             &secret,
             RUSTFS,
         ]);
-        assert!(started.status.success(), "start rustfs: {started:?}");
+        // Another test binary may have created it between the check and the run: the name is
+        // then taken, and its container is the one to use. Any other failure stays visible.
+        let raced = String::from_utf8_lossy(&started.stderr).contains("is already in use");
+        assert!(
+            started.status.success() || raced,
+            "start rustfs: {started:?}"
+        );
         port = docker(&["port", NAME, "9000/tcp"]);
     }
     let addr = String::from_utf8_lossy(&port.stdout)

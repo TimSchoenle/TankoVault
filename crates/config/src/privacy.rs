@@ -58,7 +58,7 @@ pub enum BlobBackend {
 
 /// The blob store export output and the erasure ledger are kept in. The same settings on
 /// `privacy` and `api`.
-#[derive(Debug, Clone, Default, Deserialize, Serialize, Describe)]
+#[derive(Debug, Clone, Deserialize, Serialize, Describe)]
 pub struct PrivacyBlobConfig {
     /// `filesystem` keeps blobs under `privacy.blob_root`; `s3` keeps them in the bucket below.
     #[config(values)]
@@ -91,6 +91,22 @@ pub struct PrivacyBlobConfig {
     /// lowercase letters, digits, `.`, `_`, `-` and `/`.
     #[serde(default)]
     pub prefix: Option<String>,
+}
+
+impl Default for PrivacyBlobConfig {
+    // By hand, not derived: an omitted `blob` table must get the same region as an empty one.
+    fn default() -> Self {
+        Self {
+            backend: BlobBackend::default(),
+            endpoint: None,
+            region: Self::default_region(),
+            bucket: String::new(),
+            path_style: false,
+            access_key_id: SecretString::default(),
+            secret_access_key: SecretString::default(),
+            prefix: None,
+        }
+    }
 }
 
 impl PrivacyBlobConfig {
@@ -471,5 +487,26 @@ mod tests {
         blob.secret_access_key = SecretString::from("secret");
         assert!(blob.validate().is_ok());
         assert!(PrivacyBlobConfig::default().validate().is_ok());
+    }
+
+    /// Pins the region an omitted `blob` table gets: a derived `Default` left it empty, while an
+    /// empty table got `us-east-1`, so the same deployment signed for two regions.
+    #[test]
+    fn an_omitted_and_an_empty_blob_table_get_the_same_region() {
+        use serde::de::value::{Error, MapDeserializer};
+        let table = |entries: Vec<(&'static str, &'static str)>| {
+            PrivacyBlobConfig::deserialize(MapDeserializer::<_, Error>::new(entries.into_iter()))
+                .expect("a blob table")
+        };
+        assert_eq!(PrivacyBlobConfig::default().region, "us-east-1");
+        assert_eq!(
+            table(Vec::new()).region,
+            PrivacyBlobConfig::default().region
+        );
+        assert_eq!(worker().blob.region, "us-east-1");
+        assert_eq!(
+            table(vec![("region", "eu-central-1")]).region,
+            "eu-central-1"
+        );
     }
 }

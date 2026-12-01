@@ -716,6 +716,31 @@ never restored together with an older database. On S3, protect it in the bucket 
 3. Wait for the jobs in the console's erasure list to complete; a refused one (the super user, the
    last administrator) is printed and needs a decision before running the command again.
 
+### The privacy service's database role
+
+The `privacy` service connects as `tankovault_privacy`, not the owner role. It holds only what
+`tankovault_grant_privacy_role()` grants (migration `0074`): everything in schema `dsr`, `SELECT`
+on the tables the export sections read, `DELETE` on those the erasure deletes, `UPDATE` where it
+pseudonymises or closes a record, and `INSERT` on `notifications`, `privacy_erasure_ledger` and
+`audit_log`. `services/privacy/tests/role.rs` derives the expected set from the section registry
+and fails on a missing or a surplus grant, and runs an export and an erasure as the role.
+
+- **Fresh volume:** `deploy/postgres/initdb/10-privacy-role.sh` creates the role from
+  `TANKOVAULT_PRIVACY_DB_PASSWORD`; `migrate` grants it.
+- **Existing volume** (the init script only runs on an empty data directory): set the password in
+  `deploy/local.env`, then before starting the new `privacy` image run
+
+  ```bash
+  docker compose -f deploy/docker-compose.yml exec postgres sh /docker-entrypoint-initdb.d/10-privacy-role.sh
+  ```
+
+  It creates the role, sets its password and grants it; running it again only resets the password.
+- **Own Postgres:** create a login role named `tankovault_privacy`, then run `migrate` (or
+  `SELECT tankovault_grant_privacy_role();` as the owner). Every `migrate` re-applies the grants,
+  so a table a later release adds to a section is reachable after the next migration.
+
+The API still connects as the owner role.
+
 ### Moving export storage to S3
 
 `privacy.blob.backend = "filesystem"` needs `privacy` and `api` to share the `privacy-blobs`

@@ -19,6 +19,21 @@ use tankovault_domain::{AdapterKind, PresetLink, ProviderId};
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     tankovault_db::migrate(pool).await?;
     migrate_dsr(pool).await?;
+    grant_privacy_role(pool).await?;
+    Ok(())
+}
+
+/// Re-applies the privacy service's grants after both migrators ran.
+///
+/// The host migration that defines `tankovault_grant_privacy_role()` runs before the engine's, so
+/// on a fresh database the `dsr` tables do not exist yet when it first grants; and a role created
+/// after migrating would otherwise never be granted. A no-op without the role.
+async fn grant_privacy_role(pool: &PgPool) -> anyhow::Result<()> {
+    // Unchecked on purpose: a function call has nothing for the sqlx cache to check, and the
+    // query-plan sweep has nothing to plan in it.
+    sqlx::raw_sql("SELECT tankovault_grant_privacy_role()")
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

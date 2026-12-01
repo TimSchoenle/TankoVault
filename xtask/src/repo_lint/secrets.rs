@@ -81,6 +81,136 @@ fn published_in(compose: &Path, yaml: &str, haystack: &str) -> Vec<Finding> {
     findings
 }
 
+/// Role the privacy service connects as.
+const PRIVACY_ROLE: &str = "tankovault_privacy";
+/// Variable holding that role's password, required wherever it appears.
+const PRIVACY_PASSWORD: &str = "TANKOVAULT_PRIVACY_DB_PASSWORD";
+/// Script that creates the role and refuses to run without its password.
+const PRIVACY_INIT: &str = "deploy/postgres/initdb/10-privacy-role.sh";
+
+/// **The privacy service connects as its own least-privilege role, whose password is required
+/// everywhere it is read.** The service erases accounts; connecting it as the owner role would
+/// hand a compromised worker every table, and a defaulted password would publish the login. So:
+/// the `privacy` service's `TANKOVAULT_DATABASE__URL` names `tankovault_privacy` with a `:?`
+/// password; the `postgres` service receives that password with `:?`; and the init script that
+/// creates the role is mounted and refuses to run without it.
+pub(super) fn privacy_role_is_its_own(root: &Path) -> anyhow::Result<Vec<Finding>> {
+    let compose = root.join("deploy/docker-compose.yml");
+    let yaml = std::fs::read_to_string(&compose)?;
+    let init = root.join(PRIVACY_INIT);
+    let script = std::fs::read_to_string(&init).unwrap_or_default();
+    Ok(privacy_role_findings(&compose, &yaml, &init, &script))
+}
+
+/// The 1-based line of the compose service `name` and the lines of its block.
+fn service_block<'y>(yaml: &'y str, name: &str) -> Option<(usize, Vec<&'y str>)> {
+    let header = format!("  {name}:");
+    let start = yaml.lines().position(|l| l == header)?;
+    let lines = yaml
+        .lines()
+        .skip(start + 1)
+        .take_while(|l| l.is_empty() || l.starts_with("    ") || l.starts_with("  #"))
+        .collect();
+    Some((start + 1, lines))
+}
+
+fn privacy_role_findings(compose: &Path, yaml: &str, init: &Path, script: &str) -> Vec<Finding> {
+    let required = format!("${{{PRIVACY_PASSWORD}:?");
+    let role_url = format!("postgres://{PRIVACY_ROLE}:{required}");
+    let mut findings = Vec::new();
+    let mut flag = |file: &Path, line: usize, detail: String| {
+        findings.push(Finding {
+            rule: "privacy-role-is-its-own",
+            file: file.to_path_buf(),
+            line,
+            detail,
+        });
+    };
+
+    // The anchor the service uses, resolved by name: `*privacy-db-url`.
+    let url_anchor = yaml
+        .lines()
+        .find(|l| l.starts_with("x-privacy-db-url:"))
+        .unwrap_or_default();
+    if !url_anchor.contains(&role_url) {
+        flag(
+            compose,
+            1,
+            format!("`x-privacy-db-url` must be `{role_url}…`: the privacy service's own role"),
+        );
+    }
+    let password_anchor = yaml
+        .lines()
+        .skip_while(|l| !l.starts_with("x-privacy-db-password:"))
+        .nth(1)
+        .unwrap_or_default();
+    if !password_anchor.contains(&required) {
+        flag(
+            compose,
+            1,
+            format!("`x-privacy-db-password` must be the required `{required}…}}`"),
+        );
+    }
+    let block = |name: &str| service_block(yaml, name);
+    match block("privacy") {
+        Some((line, lines)) => {
+            if !lines
+                .iter()
+                .any(|l| l.trim() == "TANKOVAULT_DATABASE__URL: *privacy-db-url")
+            {
+                flag(
+                    compose,
+                    line,
+                    "the `privacy` service must connect with `*privacy-db-url`, not the owner \
+                     role's `*db-url`"
+                        .to_owned(),
+                );
+            }
+        }
+        None => flag(
+            compose,
+            1,
+            "no `privacy` service in the compose file".to_owned(),
+        ),
+    }
+    match block("postgres") {
+        Some((line, lines)) => {
+            let has_password = lines
+                .iter()
+                .any(|l| l.trim() == format!("{PRIVACY_PASSWORD}: *privacy-db-password"));
+            let mounts_init = lines
+                .iter()
+                .any(|l| l.contains("./postgres/initdb:/docker-entrypoint-initdb.d"));
+            if !has_password || !mounts_init {
+                flag(
+                    compose,
+                    line,
+                    format!(
+                        "the `postgres` service must receive `{PRIVACY_PASSWORD}` and mount \
+                         `deploy/postgres/initdb`, or the role is never created"
+                    ),
+                );
+            }
+        }
+        None => flag(
+            compose,
+            1,
+            "no `postgres` service in the compose file".to_owned(),
+        ),
+    }
+    if !script.contains(&format!(": \"{required}")) || !script.contains(PRIVACY_ROLE) {
+        flag(
+            init,
+            1,
+            format!(
+                "{PRIVACY_INIT} must create `{PRIVACY_ROLE}` and refuse to run without \
+                 `{PRIVACY_PASSWORD}` (`: \"{required}…}}\"`)"
+            ),
+        );
+    }
+    findings
+}
+
 /// The variable name and literal default of a `${NAME:-default}` compose interpolation.
 ///
 /// Returns `None` for `${NAME:?…}` (required, no default) and for lines with no interpolation,
@@ -124,6 +254,38 @@ mod tests {
             Some(("TANKOVAULT_A__PEPPER".to_owned(), String::new()))
         );
         assert_eq!(compose_default("  X: \"literal\""), None);
+    }
+
+    /// Pins the privacy service back on the owner role, or the role's password defaulted: each
+    /// is one edit away from a worker that can read and delete every table.
+    #[test]
+    fn the_privacy_service_must_use_its_own_role_with_a_required_password() {
+        let compose = Path::new("deploy/docker-compose.yml");
+        let init = Path::new(PRIVACY_INIT);
+        let good = "x-privacy-db-password: &privacy-db-password\n  \"${TANKOVAULT_PRIVACY_DB_PASSWORD:?set}\"\n\
+                    x-privacy-db-url: &privacy-db-url \"postgres://tankovault_privacy:${TANKOVAULT_PRIVACY_DB_PASSWORD:?set}@postgres:5432/tankovault\"\n\
+                    services:\n  postgres:\n    environment:\n      TANKOVAULT_PRIVACY_DB_PASSWORD: *privacy-db-password\n    volumes:\n      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro\n\
+                    \n  privacy:\n    environment:\n      TANKOVAULT_DATABASE__URL: *privacy-db-url\n";
+        let script = ": \"${TANKOVAULT_PRIVACY_DB_PASSWORD:?set}\"\nCREATE ROLE tankovault_privacy";
+        assert_eq!(privacy_role_findings(compose, good, init, script).len(), 0);
+
+        let owner = good.replace("*privacy-db-url\n", "*db-url\n");
+        assert_eq!(
+            privacy_role_findings(compose, &owner, init, script).len(),
+            1
+        );
+        let defaulted = good.replace(
+            ":?set}\"\nx-privacy-db-url",
+            ":-hunter2}\"\nx-privacy-db-url",
+        );
+        assert_eq!(
+            privacy_role_findings(compose, &defaulted, init, script).len(),
+            1
+        );
+        assert_eq!(
+            privacy_role_findings(compose, good, init, "CREATE ROLE tankovault_privacy").len(),
+            1
+        );
     }
 
     /// Pins the override file the rule once skipped: a credential default published in

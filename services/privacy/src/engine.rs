@@ -13,14 +13,17 @@ use dsr_store_pg::{PgJobStore, PgStoreConfig, ResumeReport};
 use tankovault_config::PrivacyWorkerConfig;
 use tankovault_db::PgPool;
 use tankovault_db::repo::privacy::sections::{
-    self, ARCHIVE_PENDING, ARCHIVE_PREFIX, HEAVY_CLASS, LIGHT_CLASS, PARTS_EXPIRED, SectionSettings,
+    self, ARCHIVE_PENDING, ARCHIVE_PREFIX, EraseSettings, HEAVY_CLASS, LIGHT_CLASS, PARTS_EXPIRED,
+    SectionSettings,
 };
 use tankovault_service::CancellationToken;
 use tankovault_service::audit::AuditSink;
 use time::OffsetDateTime;
 
 use crate::delivery::{Delivery, LiveBus};
+use crate::erasure::{EraseFinalizer, JobBlobsEraser, LinkedAccountsEraser, RedisEraser};
 use crate::finisher::ArchiveFinisher;
+use crate::ledger::{BlobLedger, Reconciler};
 use crate::purge_audit::AuditedPurge;
 
 /// Longest lifetime an artifact may have.
@@ -162,12 +165,47 @@ pub fn keys(cfg: &PrivacyWorkerConfig) -> anyhow::Result<AesKeyRing> {
     )
 }
 
-/// The worker and the sweeper, over one store and blob root.
+/// How erase batches run.
+///
+/// # Errors
+/// A zero batch size or lock timeout.
+pub fn erase_settings(cfg: &PrivacyWorkerConfig) -> anyhow::Result<EraseSettings> {
+    Ok(EraseSettings {
+        batch_rows: NonZeroU64::new(cfg.erase_batch_rows)
+            .context("privacy.erase_batch_rows must be at least 1")?,
+        lock_timeout: Duration::from_millis(cfg.erase_lock_timeout_ms),
+    })
+}
+
+/// The key the erasure ledger digests account ids under.
+///
+/// # Errors
+/// A key that is missing, malformed, shorter than 32 bytes or a placeholder.
+pub fn ledger_key(cfg: &PrivacyWorkerConfig) -> anyhow::Result<secrecy::SecretSlice<u8>> {
+    tankovault_auth::ledger::decode_ledger_key(&cfg.ledger_key).context(
+        "privacy.ledger_key: set TANKOVAULT_PRIVACY__LEDGER_KEY to a key of its own (never the \
+         password pepper); generate one with `openssl rand -base64 32`",
+    )
+}
+
+/// How long erasure ledger entries are kept.
+///
+/// # Errors
+/// No stated backup retention, or a ledger retention shorter than it.
+pub fn ledger_retention(cfg: &PrivacyWorkerConfig) -> anyhow::Result<Duration> {
+    cfg.validate_erasure()?;
+    Ok(Duration::from_secs(
+        cfg.ledger_retention_days.saturating_mul(24 * 60 * 60),
+    ))
+}
+
+/// The worker, the sweeper and the erasure ledger's reconciler, over one store and blob root.
 pub struct Engine {
     worker: Worker,
     sweeper: Sweeper,
     store: Arc<PgJobStore>,
     resume_interval: Duration,
+    reconciler: Reconciler,
 }
 
 impl Engine {
@@ -180,21 +218,50 @@ impl Engine {
         cfg: &PrivacyWorkerConfig,
         pool: &PgPool,
         bus: Option<LiveBus>,
+        redis: Option<&fred::clients::Client>,
         audit: Arc<dyn AuditSink>,
     ) -> anyhow::Result<Self> {
         let profile = profile(cfg)?;
         let runtime = runtime(cfg)?;
         let sweeper_config = sweeper(cfg)?;
-        let registry = || {
-            sections::registry(pool, section_settings(cfg)?)
-                .context("building the export section registry")
-        };
+        let erase = erase_settings(cfg)?;
+        let ledger_key = Arc::new(ledger_key(cfg)?);
+        let retention = ledger_retention(cfg)?;
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let store = Arc::new(PgJobStore::new(pool.clone(), store(cfg)?));
         let blobs: Arc<dyn BlobStore> = Arc::new(
             FsBlobStore::new(&cfg.blob_root)
                 .with_context(|| format!("opening the blob root {:?}", cfg.blob_root))?,
         );
+        let registry = || -> anyhow::Result<dsr_core::SectionRegistry> {
+            let external: Vec<Arc<dyn dsr_core::SectionEraser>> = vec![
+                Arc::new(LinkedAccountsEraser::new(pool, erase)?),
+                Arc::new(RedisEraser::new(redis.cloned())),
+                Arc::new(JobBlobsEraser::new(
+                    Arc::clone(&store),
+                    Arc::clone(&blobs),
+                    Arc::clone(&clock),
+                )),
+            ];
+            sections::registry_with_erasers(pool, section_settings(cfg)?, erase, external)
+                .context("building the section registry")
+        };
+        let ledger = BlobLedger::new(Arc::clone(&blobs));
+        let finalizer = EraseFinalizer {
+            ledger_key,
+            ledger: ledger.clone(),
+            audit: Arc::clone(&audit),
+            clock: Arc::clone(&clock),
+            fail_after: None,
+        };
+        let reconciler = Reconciler {
+            pool: pool.clone(),
+            store: Arc::clone(&store),
+            ledger,
+            audit: Arc::clone(&audit),
+            retention,
+            interval: Duration::from_secs(cfg.reconcile_interval_secs),
+        };
         let finisher = ArchiveFinisher {
             archive: archive(cfg)?,
             terms: terms(cfg)?,
@@ -210,25 +277,28 @@ impl Engine {
             Arc::clone(&clock),
             sweeper_config,
         );
+        let worker_registry = registry()?;
         let worker = Worker::new(
             Arc::clone(&store) as Arc<dyn JobStore>,
             blobs,
-            registry()?,
+            worker_registry,
             profile,
             clock,
             runtime,
         )
-        .with_finisher(Arc::new(finisher));
+        .with_finisher(Arc::new(finisher))
+        .with_finalizer(Arc::new(finalizer));
         Ok(Self {
             worker,
             sweeper,
             store,
             resume_interval: sweeper_config.interval,
+            reconciler,
         })
     }
 
-    /// Runs the worker, the sweeper and the resume of exports an earlier release left at "parts
-    /// ready", until `stop`. A worker that fails stops the others.
+    /// Runs the worker, the sweeper, the ledger reconciler and the resume of exports an earlier
+    /// release left at "parts ready", until `stop`. A worker that fails stops the others.
     ///
     /// # Errors
     /// The worker's error.
@@ -240,16 +310,18 @@ impl Engine {
             sweeper,
             store,
             resume_interval,
+            reconciler,
         } = self;
         let work = async {
             let result = worker.run(stop.clone()).await;
             stop.cancel();
             result
         };
-        let (result, (), ()) = tokio::join!(
+        let (result, (), (), ()) = tokio::join!(
             work,
             sweeper.run(stop.clone()),
-            resume_waiting(&store, resume_interval, &stop)
+            resume_waiting(&store, resume_interval, &stop),
+            reconciler.run(&stop)
         );
         result.map_err(Into::into)
     }
@@ -301,7 +373,45 @@ mod tests {
     }
 
     fn base() -> PrivacyWorkerConfig {
-        PrivacyWorkerConfig::with_kek(kek("k1", KEY))
+        PrivacyWorkerConfig {
+            ledger_key: SecretString::from(LEDGER_KEY.to_owned()),
+            backup_retention_days: Some(30),
+            ..PrivacyWorkerConfig::with_kek(kek("k1", KEY))
+        }
+    }
+
+    /// Base64 of the bytes 1 to 32.
+    const LEDGER_KEY: &str = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=";
+
+    /// Pins a worker that would record erasures under a key anyone knows, or keep its ledger for
+    /// less time than a backup that could bring an erased account back.
+    #[test]
+    fn a_missing_ledger_key_or_a_short_ledger_retention_is_refused() {
+        ledger_key(&base()).expect("a random key is accepted");
+        ledger_retention(&base()).expect("defaults outlive 30 days of backups");
+        for key in [
+            "",
+            "not base64",
+            "AAAA",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        ] {
+            let cfg = PrivacyWorkerConfig {
+                ledger_key: SecretString::from(key.to_owned()),
+                ..base()
+            };
+            assert!(ledger_key(&cfg).is_err(), "{key:?} was accepted");
+        }
+        let cfg = PrivacyWorkerConfig {
+            backup_retention_days: None,
+            ..base()
+        };
+        assert!(ledger_retention(&cfg).is_err());
+        let cfg = PrivacyWorkerConfig {
+            backup_retention_days: Some(base().ledger_retention_days + 1),
+            ..base()
+        };
+        assert!(ledger_retention(&cfg).is_err());
+        erase_settings(&base()).expect("defaults are valid");
     }
 
     /// Pins a worker that starts without a usable current key, or under a published one, and so

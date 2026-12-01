@@ -83,7 +83,7 @@ impl RedisStore {
     /// Returns the namespaced key, so rate-limit state cannot collide with the scheduler's
     /// leader lease or any other user of the same Redis.
     fn redis_key(class: RouteClass, key: &str) -> String {
-        format!("tankovault:ratelimit:{}:{key}", class.as_str())
+        format!("{}{}:{key}", crate::redis::RATELIMIT_PREFIX, class.as_str())
     }
 }
 

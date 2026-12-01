@@ -104,7 +104,11 @@ pub(super) fn offers(row: &AdminRequestRow, permits: QueuePermits, action: RowAc
                     .is_some_and(|job| job.status.is_active())
         }
         RowAction::Erase => {
-            permits.erase && open && row.request.kind == RequestKind::Erasure && subject_present
+            permits.erase
+                && open
+                && row.request.kind == RequestKind::Erasure
+                && subject_present
+                && row.erasure_job.is_none()
         }
         RowAction::Resolve => permits.write && open,
     }
@@ -246,6 +250,9 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                 }
                 if let Some(job) = row.export_job.clone() {
                     ExportJobLine { job }
+                }
+                if let Some(job) = row.erasure_job.clone() {
+                    super::erasure::ErasureJobLine { job, can_retry: permits.erase, reload }
                 }
                 StepUpGuard { gate, intro: Some(i18n.t("console.stepUp.intro")) }
                 crate::components::OutcomeLine { outcome: outcome.read().clone() }
@@ -581,6 +588,11 @@ fn EraseButton(
             spawn(async move {
                 match client.fulfil_erasure().id(id).body(body).send().await {
                     Ok(_) => reload.bump(),
+                    // Frozen and queued; the row shows the job once the queue reloads.
+                    Err(e) if api::accepted(&e) => {
+                        outcome.set(Some(Ok(i18n.t("console.erasure.started"))));
+                        reload.bump();
+                    }
                     Err(e) => {
                         if !gate.refused(api::Refusal::of(&e)) {
                             outcome.set(Some(Err(api::guarded_error(i18n, e))));
@@ -618,6 +630,7 @@ mod tests {
             claimed_by: None,
             email: None,
             export_job: None,
+            erasure_job: None,
             // The server's answer; the console must not re-derive it from `kind`.
             needs_export: kind != RequestKind::Erasure,
             overdue: false,

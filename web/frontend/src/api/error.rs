@@ -17,6 +17,14 @@ pub(crate) fn error_status<E>(err: &ApiOpError<E>) -> Option<u16> {
     }
 }
 
+/// Whether the call was accepted for background work (`202`): the answer an erasure gives with
+/// `privacy.async_erasure` on. The generated client knows only the flag-off success status of
+/// those operations (see `xtask`'s `drop_alternative_accepted`), so a `202` reaches it as an
+/// unexpected response.
+pub(crate) fn accepted<E>(err: &ApiOpError<E>) -> bool {
+    matches!(err, ApiOpError::UnexpectedResponse(response) if response.status().as_u16() == 202)
+}
+
 /// The server's own explanation of a refusal, when it sent one.
 ///
 /// Only for operator surfaces whose 400s carry a rule instead of a validation slip: the
@@ -90,6 +98,7 @@ impl Refusal {
             | ProblemKind::Forbidden
             | ProblemKind::EmailNotVerified
             | ProblemKind::AccountSuspended
+            | ProblemKind::AccountErasing
             | ProblemKind::FeatureDisabled
             | ProblemKind::RateLimited
             | ProblemKind::BadRequest

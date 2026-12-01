@@ -350,6 +350,8 @@ fn DeleteAccountCard() -> Element {
 
     let username = session.username().unwrap_or_default();
     let matches_username = !username.is_empty() && typed.read().trim() == username;
+    let in_background = caps.has_feature(Feature::PrivacyAsyncErasure);
+    let nav = use_navigator();
 
     let delete = move |_| {
         gate.attempt(move || {
@@ -372,6 +374,13 @@ fn DeleteAccountCard() -> Element {
                         session.clear();
                         caps.clear();
                     }
+                    // Frozen and queued: the server already revoked every session, this one
+                    // included, so clear it and show the static screen; nothing may poll.
+                    Err(e) if api::accepted(&e) => {
+                        session.clear();
+                        caps.clear();
+                        nav.replace(crate::Route::ErasureInProgress {});
+                    }
                     Err(e) => {
                         if !gate.refused(api::Refusal::from_status(api::error_status(&e))) {
                             outcome.set(Some(Err(api::friendly_error(i18n, e))));
@@ -385,7 +394,12 @@ fn DeleteAccountCard() -> Element {
 
     rsx! {
         PanelCard { icon: Icon::Delete, title: i18n.t("account.privacy.delete.title"),
-            Hint { below: Gap::Md, {i18n.t("account.privacy.delete.intro")} }
+            if in_background {
+                Hint { below: Gap::Sm, {i18n.t("account.privacy.delete.introAsync")} }
+                Hint { below: Gap::Md, {i18n.t("account.privacy.delete.anilistNote")} }
+            } else {
+                Hint { below: Gap::Md, {i18n.t("account.privacy.delete.intro")} }
+            }
             StepUpGuard { gate }
             if *armed.read() {
                 div { class: "ik-field", style: "margin-top:12px;",

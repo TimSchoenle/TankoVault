@@ -6,7 +6,7 @@ mod error;
 pub(crate) mod session_store;
 
 pub(crate) use error::{
-    admission, error_status, friendly_error, guarded_error, problem_detail, Refusal,
+    accepted, admission, error_status, friendly_error, guarded_error, problem_detail, Refusal,
 };
 
 use crate::state::Session;

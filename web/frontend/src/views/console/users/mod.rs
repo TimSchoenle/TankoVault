@@ -464,7 +464,7 @@ fn UserEditor(
                                 }
                             }
                         }
-                        if user.status == AccountStatus::Suspended {
+                        if user.status != AccountStatus::Active {
                             span { class: user.status.pill_class(),
                                 {i18n.t(user.status.label_key())}
                             }
@@ -484,6 +484,9 @@ fn UserEditor(
                         span { class: "ok",
                             {i18n.args("console.users.lastSeen", &[("when", &last_seen)])}
                         }
+                    }
+                    if let Some(job) = data.erasure_job.clone() {
+                        super::erasure::ErasureJobLine { job, can_retry: rights.retry_erasure, reload: detail_reload }
                     }
                 }
                 div { class: "ik-flex", style: "gap:7px;flex:none;flex-wrap:wrap;justify-content:flex-end;",

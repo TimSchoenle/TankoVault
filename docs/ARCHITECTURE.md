@@ -83,7 +83,7 @@ re-deciding architecture at every step.
 
 ## 2. System topology (the microservices)
 
-Eight deployable services and shared libraries. Each is a separate binary in one Cargo workspace.
+Nine deployable services and shared libraries. Each is a separate binary in one Cargo workspace.
 The **challenge-solver** service is the new bot-management bypass tier: workers call it over HTTP when
 the fetch stack detects a challenge, and it fronts a pluggable solver back-end (TRAWL by
 default) and an optional headless-render fallback.
@@ -127,6 +127,21 @@ default) and an optional headless-render fallback.
                   │   pluggable ChallengeSolver)   │  challenges; returns cookies +
                   │   + optional headless fallback │  UA + solved HTML to the worker.
                   └──────────────────────────────┘
+```
+
+**Privacy service.** Runs the data-subject-request engine (`crates/dsr`, see
+[PRIVACY.md](PRIVACY.md)). The API only queues jobs; the privacy service exports and erases.
+It claims jobs from the engine's own Postgres queue (schema `dsr`, woken by `LISTEN`), not
+from NATS, and connects as its own least-privilege role, `tankovault_privacy`. It writes sealed
+export volumes and the erasure ledger to a blob store: either a volume shared with the API, which
+serves downloads from it read-only, or an S3-compatible bucket.
+
+```text
+   API ── enqueue job (dsr.jobs) ──► PostgreSQL ◄── claim / settle ── Privacy service
+    │                                                                   │   (tankovault_privacy role)
+    │ download ticket ─► read sealed volume ◄── blob store ◄── parts, sealed volumes, ledger
+    │                                         (volume or S3)
+    └──────────────────────── notification row + NATS live push ◄───────┘
 ```
 
 **Message bus:** NATS JetStream for task distribution and domain events (durable, at-least-once,
@@ -949,6 +964,13 @@ and HSTS. Structured audit log for privileged actions (provider edits, merges, s
 changes, suspensions).
 
 ---
+
+**Data-subject requests.** Starting an export, minting a download ticket, deleting an export and
+erasing an account each need a fresh step-up, because each is how a stolen session would take or
+destroy the subject's data. A download ticket is a single-use credential in the URL, stored only
+as a digest, valid for `privacy.ticket_ttl_secs`, and redacted from every log and span. An
+erasure freezes the account at once: its sessions are revoked and it can no longer sign in, and
+the privacy service then erases it as a job. The details are in [PRIVACY.md](PRIVACY.md).
 
 ## 17. Frontend: Dioxus and Tailwind (design system and screens)
 

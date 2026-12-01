@@ -340,6 +340,77 @@ async fn an_erasure_request_cannot_erase_the_owner_or_the_last_administrator() {
     }
 }
 
+/// The bug: both routes recorded the erasure request as completed before erasing, in separate
+/// statements, so a failed erasure left a record of one that never happened.
+#[tokio::test]
+async fn a_failed_erasure_leaves_the_request_open() {
+    use tankovault_db::repo::gdpr::{self, RequestKind, RequestStatus};
+
+    let app = TestApp::spawn().await;
+    let (bearer, step_up) = admin(
+        &app,
+        "clerk",
+        &[Permission::PrivacyWrite, Permission::UsersDelete],
+        AccountStatus::Active,
+    )
+    .await;
+    let subject = app.seed_user("subject", &[], AccountStatus::Active).await;
+    let own_step_up = app.enrolled_and_elevated(subject).await;
+    let own_bearer = app.bearer(subject);
+    let request = gdpr::create(&app.db.pool, subject, RequestKind::Erasure, None)
+        .await
+        .expect("file request")
+        .id;
+    let fulfil = format!("/v1/admin/privacy/requests/{request}/fulfil-erasure");
+    let body = || Some(json!({ "confirm_username": "subject" }));
+
+    app.db
+        .execute(
+            "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql \
+             AS 'BEGIN RAISE EXCEPTION ''refused''; END'",
+        )
+        .await;
+    app.db
+        .execute("CREATE TRIGGER refuse BEFORE DELETE ON users EXECUTE FUNCTION refuse()")
+        .await;
+    for (method, path, bearer, step_up) in [
+        ("POST", fulfil.as_str(), &bearer, &step_up),
+        ("DELETE", "/v1/me", &own_bearer, &own_step_up),
+    ] {
+        let (status, _) = app
+            .call_elevated(method, path, Some(bearer), Some(step_up), body())
+            .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+        let row = gdpr::get_admin(&app.db.pool, request)
+            .await
+            .expect("request exists");
+        assert_eq!(row.request.status, RequestStatus::Pending, "{path}");
+    }
+    // The attempt is recorded before the delete: afterwards an operator erasing themselves has no
+    // row for the record to point at, and it would be dropped. The failure is recorded as well.
+    for action in ["privacy.request.fulfil_erasure", "account.delete"] {
+        let events = app.audit.events();
+        let recorded = events.iter().filter(|e| e.action == action).count();
+        assert_eq!(recorded, 2, "{action}");
+    }
+
+    app.db.execute("DROP TRIGGER refuse ON users").await;
+    let (status, _) = app
+        .call_elevated(
+            "DELETE",
+            "/v1/me",
+            Some(&own_bearer),
+            Some(&own_step_up),
+            body(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let row = gdpr::get_admin(&app.db.pool, request)
+        .await
+        .expect("request exists");
+    assert_eq!(row.request.status, RequestStatus::Completed);
+}
+
 /// The bug: the subject export never looked at the request's status, so one access request,
 /// once answered, let `privacy.export` re-read the subject's whole record indefinitely.
 #[tokio::test]

@@ -17,7 +17,6 @@ use axum::response::{IntoResponse, Response};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use tankovault_contracts::me::{ExportJobView, PrivacyRequestKind, PrivacyRequestView};
-use tankovault_db::repo::gdpr::RequestStatus;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -148,42 +147,32 @@ pub async fn delete_account(
     )
     .await;
 
-    close_open_requests_for_self_erasure(&state, user.user_id).await;
-
-    tankovault_db::repo::privacy::erase_user(&state.pool, user.user_id).await?;
+    if let Err(error) = erase_own_account(&state, user.user_id).await {
+        audit_failure(
+            &state,
+            &user,
+            "account.delete",
+            &user.user_id.as_uuid().to_string(),
+            &serde_json::json!({ "reason": "erasure_failed" }),
+        )
+        .await;
+        return Err(error);
+    }
     state.export_jobs.end_all_after_erasure(user.user_id).await;
     tracing::info!(user_id = %user.user_id.as_uuid(), "account erased on user request");
 
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Resolves the user's open requests as completed, immediately before their account is erased.
-///
-/// Best-effort: a failure here must not block someone exercising Art. 17.
-async fn close_open_requests_for_self_erasure(
-    state: &AppState,
-    user_id: tankovault_domain::UserId,
-) {
-    let open = match tankovault_db::repo::gdpr::list_for_user(&state.pool, user_id).await {
-        Ok(rows) => rows,
-        Err(e) => {
-            tracing::warn!(error = %e, "could not read privacy requests before erasure");
-            return;
-        }
-    };
-    for request in open.iter().filter(|r| r.status.is_open()) {
-        if let Err(e) = tankovault_db::repo::gdpr::resolve(
-            &state.pool,
-            request.id,
-            RequestStatus::Completed,
-            None,
-            Some("closed automatically: the subject erased their own account"),
-        )
-        .await
-        {
-            tracing::warn!(error = %e, request_id = %request.id, "could not close a privacy request");
-        }
-    }
+/// One transaction, so a failed erasure leaves the requests open. The account is locked first, as
+/// the administrative erasure does, or the two deadlock.
+async fn erase_own_account(state: &AppState, user: tankovault_domain::UserId) -> ApiResult<()> {
+    let mut tx = tankovault_db::begin(&state.pool).await?;
+    tankovault_db::repo::users::lock_sessions(&mut *tx, user).await?;
+    tankovault_db::repo::gdpr::close_open_for_self_erasure(&mut tx, user).await?;
+    tankovault_db::repo::privacy::erase_user(&mut *tx, user).await?;
+    tankovault_db::commit(tx).await?;
+    Ok(())
 }
 
 /// Start an export job

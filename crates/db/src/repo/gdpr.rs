@@ -422,6 +422,39 @@ pub async fn resolve<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected() > 0)
 }
 
+/// Resolves the user's open requests as completed, in the transaction that erases the account.
+///
+/// Best-effort, each under a savepoint: failing to close a request must not block someone
+/// exercising Art. 17, and without the savepoint it would abort the erasure's transaction.
+///
+/// # Errors
+/// `Sqlx` only: the requests cannot be read, or a savepoint fails.
+pub async fn close_open_for_self_erasure(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: UserId,
+) -> DbResult<()> {
+    let requests = list_for_user(&mut **tx, user_id).await?;
+    for request in requests.iter().filter(|r| r.status.is_open()) {
+        let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
+        let resolved = resolve(
+            &mut *savepoint,
+            request.id,
+            RequestStatus::Completed,
+            None,
+            Some("closed automatically: the subject erased their own account"),
+        )
+        .await;
+        match resolved {
+            Ok(_) => savepoint.commit().await?,
+            Err(error) => {
+                tracing::warn!(%error, request_id = %request.id, "could not close a privacy request");
+                savepoint.rollback().await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Withdraws the caller's own open request.
 ///
 /// Scoped to the owner, so an id alone cannot cancel someone else's. Another user's request

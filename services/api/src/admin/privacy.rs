@@ -3,7 +3,7 @@
 //! act on another person's account under separately audited permissions.
 
 use super::users::{guard_not_last_administrator, guard_not_super_user};
-use crate::audit::audit;
+use crate::audit::{audit, audit_failure};
 use crate::error::{ApiError, ApiResult};
 use crate::openapi::ADMIN_PRIVACY_TAG;
 use crate::state::{AppState, AuthUser};
@@ -497,27 +497,17 @@ pub async fn fulfil_erasure(
 
     state.export_jobs.end_all(subject).await?;
 
-    // Resolve before erasing: erasure nulls the request's `user_id`, so resolving afterward
-    // would record the outcome against a row whose subject link is already gone.
-    tankovault_db::repo::gdpr::resolve(
-        &state.pool,
-        id,
-        PrivacyRequestStatus::Completed.into_stored(),
-        Some(user.user_id),
-        Some("erasure carried out"),
-    )
-    .await?;
-
-    audit(
-        &state,
-        &user,
-        "privacy.request.fulfil_erasure",
-        &id.to_string(),
-        &serde_json::json!({ "subject_id": subject.as_uuid(), "username": account.username }),
-    )
-    .await;
-
-    tankovault_db::repo::privacy::erase_user(&state.pool, subject).await?;
+    // Recorded before erasing: an operator fulfilling their own request has no row left for the
+    // record to point at afterwards.
+    let detail =
+        serde_json::json!({ "subject_id": subject.as_uuid(), "username": account.username });
+    let action = "privacy.request.fulfil_erasure";
+    audit(&state, &user, action, &id.to_string(), &detail).await;
+    if let Err(error) = resolve_and_erase(&state, id, subject, user.user_id).await {
+        let detail = serde_json::json!({ "reason": "erasure_failed" });
+        audit_failure(&state, &user, action, &id.to_string(), &detail).await;
+        return Err(error);
+    }
     state.export_jobs.end_all_after_erasure(subject).await;
     tracing::info!(
         request_id = %id,
@@ -526,4 +516,36 @@ pub async fn fulfil_erasure(
     );
 
     Ok(Json(request_view(&state, id).await?))
+}
+
+/// One transaction, so a failed erasure leaves the request open. Locks the account first, as the
+/// administrative erasure does, or the two deadlock.
+async fn resolve_and_erase(
+    state: &AppState,
+    request: Uuid,
+    subject: UserId,
+    operator: UserId,
+) -> ApiResult<()> {
+    let mut tx = tankovault_db::begin(&state.pool).await?;
+    tankovault_db::repo::users::lock_sessions(&mut *tx, subject).await?;
+    // Resolve before erasing: erasure nulls the request's `user_id`, so resolving afterward
+    // would record the outcome against a row whose subject link is already gone.
+    let resolved = tankovault_db::repo::gdpr::resolve(
+        &mut *tx,
+        request,
+        PrivacyRequestStatus::Completed.into_stored(),
+        Some(operator),
+        Some("erasure carried out"),
+    )
+    .await?;
+    if !resolved {
+        return Err(ApiError::Conflict(
+            "this request has already been resolved".to_owned(),
+        ));
+    }
+    if !tankovault_db::repo::privacy::erase_user(&mut *tx, subject).await? {
+        return Err(ApiError::NotFound);
+    }
+    tankovault_db::commit(tx).await?;
+    Ok(())
 }

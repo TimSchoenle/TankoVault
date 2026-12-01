@@ -764,7 +764,9 @@ The bucket:
   Neither keeps an entry *visible*: `reapply-erasures` reads current objects only, and a delete
   on a versioned or locked bucket still adds a delete marker that hides the entry from it. So
   either deny deletes on `ledger/` (a bucket policy allowing `DeleteObject` there only to the
-  privacy service's own key, which deletes only entries past retention), or, before running
+  privacy service's own key, which deletes only entries past retention, and no current-version
+  expiration rule on `ledger/`, since a lifecycle expiry adds the same marker and no bucket policy
+  stops it), or, before running
   `reapply-erasures` after a restore, check `ledger/` for delete markers newer than the backup and
   remove them to bring those entries back. Which of the two is the operator's choice.
 

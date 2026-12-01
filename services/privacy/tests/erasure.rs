@@ -1005,8 +1005,27 @@ async fn legacy_ledger_migrates_once(blobs: Arc<dyn BlobStore>) {
         .put_stream(&bad, legacy_body(&[entry(&a, may), "{not json".to_owned()]))
         .await
         .expect("bad legacy");
+    // Pins one unreadable month holding back every later one: the next source still migrates.
+    let june = time::macros::datetime!(2026-06-10 8:00 UTC);
+    let later = legacy_object_for(june).expect("key");
+    blobs
+        .put_stream(&later, legacy_body(&[entry(&b, june)]))
+        .await
+        .expect("june legacy");
     assert!(ledger.migrate_legacy().await.is_err());
     assert!(blobs.head(&bad).await.expect("head").is_some());
+    assert_eq!(
+        blobs.head(&later).await.expect("head"),
+        None,
+        "june was held back"
+    );
+    assert!(
+        blobs
+            .head(&object_for(june, &b).expect("key"))
+            .await
+            .expect("head")
+            .is_some()
+    );
 }
 
 #[tokio::test]

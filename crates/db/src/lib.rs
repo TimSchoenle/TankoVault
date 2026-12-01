@@ -10,4 +10,4 @@ pub use pool::{
     MIGRATOR, PoolSettings, begin, begin_with_statement_timeout, commit, connect, connect_with,
     migrate, reset,
 };
-pub use sqlx::{PgExecutor, PgPool};
+pub use sqlx::{PgExecutor, PgPool, PgTransaction};

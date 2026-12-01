@@ -69,12 +69,15 @@ pub async fn list_sessions<'e, E: PgExecutor<'e>>(
 ///
 /// # Errors
 /// [`crate::DbError::Sqlx`] only; an unknown user locks nothing and is `Ok(())`.
-pub async fn lock_sessions<'e, E: PgExecutor<'e>>(exec: E, user_id: UserId) -> DbResult<()> {
+pub async fn lock_sessions(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: UserId,
+) -> DbResult<()> {
     sqlx::query!(
         "SELECT 1 AS \"one!\" FROM users WHERE id = $1 FOR NO KEY UPDATE",
         user_id.as_uuid(),
     )
-    .fetch_optional(exec)
+    .fetch_optional(&mut **tx)
     .await?;
     Ok(())
 }

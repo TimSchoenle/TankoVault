@@ -90,7 +90,8 @@ pub async fn patch_profile(
     }
 
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut *tx, user.user_id).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, user.user_id).await?;
+    user.reauthorize(&state, &mut tx).await?;
     let before = tankovault_db::repo::users::get(&mut *tx, user.user_id).await?;
     // `citext` is case-insensitive; match that so a case-only change isn't treated as an address
     // change.
@@ -99,15 +100,20 @@ pub async fn patch_profile(
     let updated =
         tankovault_db::repo::users::update_profile(&mut *tx, user.user_id, username, email).await?;
 
-    if email_changing {
+    let link = if email_changing {
         // The credential the address protects has changed hands: same rule as a password reset,
         // every session dies. In the transaction, so no later failure can keep them alive.
         tankovault_db::repo::users::revoke_all_for_user(&mut *tx, user.user_id).await?;
         tankovault_db::repo::users::void_email_verifications(&mut *tx, user.user_id).await?;
-    }
+        tankovault_db::repo::users::void_password_resets(&mut *tx, user.user_id).await?;
+        tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, user.user_id).await?;
+        Some(crate::auth::issue_verification_link(&mut *tx, &state, &updated).await?)
+    } else {
+        None
+    };
     tankovault_db::commit(tx).await?;
 
-    if email_changing {
+    if let Some(link) = link {
         state.export_jobs.void_tickets(user.user_id).await;
         // Only the old address can warn the legitimate owner this happened.
         crate::mailer::send_in_background(
@@ -119,7 +125,7 @@ pub async fn patch_profile(
                 &updated.email,
             ),
         );
-        crate::auth::send_verification_email(&state, &updated).await?;
+        crate::auth::mail_verification_link(&state, &updated, &link);
     }
 
     Ok(Json(ProfileDto {
@@ -175,8 +181,10 @@ pub async fn change_password(
 
     let hash = crate::auth::kdf::hash_password(&body.new_password, &state.password_pepper).await?;
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut *tx, user.user_id).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, user.user_id).await?;
+    user.reauthorize(&state, &mut tx).await?;
     tankovault_db::repo::users::update_password(&mut *tx, user.user_id, &hash).await?;
+    tankovault_db::repo::users::void_password_resets(&mut *tx, user.user_id).await?;
     tankovault_db::repo::users::revoke_all_for_user(&mut *tx, user.user_id).await?;
     tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, user.user_id).await?;
     tankovault_db::commit(tx).await?;
@@ -254,7 +262,8 @@ pub async fn delete_session(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut *tx, user.user_id).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, user.user_id).await?;
+    user.reauthorize(&state, &mut tx).await?;
     let revoked = tankovault_db::repo::users::revoke_session(&mut *tx, user.user_id, id).await?;
     tankovault_db::commit(tx).await?;
     if revoked == 0 {

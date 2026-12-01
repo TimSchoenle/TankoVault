@@ -593,6 +593,84 @@ async fn a_password_reset_invalidates_only_the_resetting_users_sessions() {
 // Email verification
 // ---------------------------------------------------------------------------
 
+/// A reset token that expires after its transaction began cannot be consumed.
+///
+/// The bug: the consume compared against `now()`, the start of a transaction that then waits for
+/// the session lock, so a link that expired during the wait was honoured.
+#[tokio::test]
+async fn a_reset_token_expiring_mid_transaction_cannot_be_consumed() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "tx-reset")
+        .email("tx-reset@example.test")
+        .create()
+        .await;
+    users::insert_password_reset(
+        &db.pool,
+        user,
+        "mid-tx-hash",
+        OffsetDateTime::now_utc() + Duration::hours(1),
+    )
+    .await
+    .expect("insert");
+    let id = users::find_password_reset(&db.pool, "mid-tx-hash")
+        .await
+        .expect("find")
+        .expect("the token exists")
+        .id;
+
+    let mut tx = tankovault_db::begin(&db.pool).await.expect("begin");
+    // Later than the transaction's `now()`, already past when the consume runs.
+    sqlx::query("UPDATE password_reset_tokens SET expires_at = clock_timestamp()")
+        .execute(&mut *tx)
+        .await
+        .expect("expire");
+    assert_eq!(
+        users::consume_password_reset(&mut *tx, id)
+            .await
+            .expect("consume"),
+        0
+    );
+}
+
+/// A verification token that expires after its transaction began cannot be consumed.
+///
+/// The bug: the consume compared against `now()`, the start of a transaction that then waits for
+/// the session lock, so a link that expired during the wait was honoured.
+#[tokio::test]
+async fn a_verification_token_expiring_mid_transaction_cannot_be_consumed() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "tx-verification")
+        .email("tx-verification@example.test")
+        .create()
+        .await;
+    users::insert_email_verification(
+        &db.pool,
+        user,
+        "mid-tx-hash",
+        OffsetDateTime::now_utc() + Duration::hours(1),
+    )
+    .await
+    .expect("insert");
+    let id = users::find_email_verification(&db.pool, "mid-tx-hash")
+        .await
+        .expect("find")
+        .expect("the token exists")
+        .id;
+
+    let mut tx = tankovault_db::begin(&db.pool).await.expect("begin");
+    // Later than the transaction's `now()`, already past when the consume runs.
+    sqlx::query("UPDATE email_verification_tokens SET expires_at = clock_timestamp()")
+        .execute(&mut *tx)
+        .await
+        .expect("expire");
+    assert_eq!(
+        users::consume_email_verification(&mut *tx, id)
+            .await
+            .expect("consume"),
+        0
+    );
+}
+
 /// An expired verification token cannot be consumed, mirroring the reset token.
 ///
 /// The bug: `consume_email_verification` checked only `used_at`, so a token that expired
@@ -1360,7 +1438,8 @@ async fn the_username_check_is_the_complement_of_the_release() {
         assert_eq!(
             users::release_unconfirmed_username(&db.pool, name)
                 .await
-                .expect("release"),
+                .expect("release")
+                .is_some(),
             !protected,
             "{name}"
         );

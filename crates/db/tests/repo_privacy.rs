@@ -467,3 +467,40 @@ async fn erasing_a_subject_that_is_already_gone_reports_that_it_was_not_there() 
         "a second erasure must report that there was nothing to erase"
     );
 }
+
+/// Pins an erasure blocked by its own bookkeeping: failing to read the requests to close must not
+/// stop Art. 17, nor leave the transaction aborted.
+#[tokio::test]
+async fn an_unreadable_request_list_does_not_block_the_erasure() {
+    let db = TestDb::spawn().await;
+    let subject = db
+        .seed_user("subject", &[], tankovault_domain::AccountStatus::Active)
+        .await;
+    let request = tankovault_db::repo::gdpr::create(
+        &db.pool,
+        subject,
+        tankovault_db::repo::gdpr::RequestKind::Erasure,
+        None,
+    )
+    .await
+    .expect("file")
+    .id;
+    db.execute("ALTER TABLE gdpr_requests RENAME COLUMN due_at TO due_at_gone")
+        .await;
+    let mut tx = db.pool.begin().await.expect("begin");
+    tankovault_db::repo::gdpr::close_open_for_self_erasure(&mut tx, subject)
+        .await
+        .expect("best effort");
+    assert!(
+        privacy::erase_user(&mut *tx, subject)
+            .await
+            .expect("the transaction is still usable")
+    );
+    tx.commit().await.expect("commit");
+    let status: String = sqlx::query_scalar("SELECT status::text FROM gdpr_requests WHERE id = $1")
+        .bind(request)
+        .fetch_one(&db.pool)
+        .await
+        .expect("read");
+    assert_eq!(status, "completed", "unlinked, it could never be closed");
+}

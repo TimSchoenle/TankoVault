@@ -130,14 +130,15 @@ pub async fn find_email_verification<'e, E: PgExecutor<'e>>(
 /// concurrent request consumed it first.
 ///
 /// The expiry is re-checked here, not only in the caller's lookup, so a token cannot be honoured
-/// past its expiry by a request that read it just before.
+/// past its expiry by a request that read it just before. `clock_timestamp()`, because `now()` is
+/// the start of a transaction that has since waited for the session lock.
 ///
 /// # Errors
 /// [`crate::DbError::Sqlx`] only; every `0` case is `Ok(0)`, not an error.
 pub async fn consume_email_verification<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> DbResult<u64> {
     let result = sqlx::query!(
         "UPDATE email_verification_tokens SET used_at = now() \
-         WHERE id = $1 AND used_at IS NULL AND expires_at > now()",
+         WHERE id = $1 AND used_at IS NULL AND expires_at > clock_timestamp()",
         id,
     )
     .execute(exec)

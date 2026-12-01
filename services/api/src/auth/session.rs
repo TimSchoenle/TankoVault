@@ -98,7 +98,12 @@ pub async fn refresh(
     // successor visible. Without it both requests rotate and the family forks into two live
     // lineages. Every early return commits first, so a revocation is never rolled back.
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut *tx, record.user_id).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, record.user_id).await?;
+    // Again: the token may have expired while this waited for the lock.
+    let now = OffsetDateTime::now_utc();
+    if record.revoked_at.is_none() && record.expires_at <= now {
+        return Err(ApiError::Unauthorized);
+    }
     let rotated = record.revoked_at.is_none()
         && tankovault_db::repo::users::revoke_token(&mut *tx, record.id).await?;
 
@@ -124,27 +129,7 @@ pub async fn refresh(
             if standing > 0 {
                 state.export_jobs.void_tickets(record.user_id).await;
             }
-            // The highest-signal security event this service emits: a rotated token replayed
-            // means two parties hold the same credential.
-            tracing::warn!(
-                user_id = %record.user_id.as_uuid(),
-                family_id = %record.family_id,
-                "refresh token reuse detected; revoking family"
-            );
-            audit_anonymous(
-                &state,
-                &client,
-                Some(record.user_id),
-                "auth.refresh",
-                &record.user_id.as_uuid().to_string(),
-                &serde_json::json!({
-                    "reason": "token_reuse_detected",
-                    "family_id": record.family_id,
-                    "action_taken": "family_revoked",
-                }),
-                AuditOutcome::Denied,
-            )
-            .await;
+            report_reuse(&state, &client, record.user_id, record.family_id).await;
             return Err(ApiError::Unauthorized);
         }
         if record.expires_at <= now {
@@ -161,12 +146,10 @@ pub async fn refresh(
     if !user.status.may_authenticate() {
         tankovault_db::repo::users::revoke_family(&mut *tx, record.family_id).await?;
         tankovault_db::commit(tx).await?;
-        audit_anonymous(
+        audit_refresh(
             &state,
             &client,
-            Some(user.id),
-            "auth.refresh",
-            &user.id.as_uuid().to_string(),
+            user.id,
             &serde_json::json!({
                 "reason": "account_suspended",
                 "action_taken": "family_revoked",
@@ -189,12 +172,10 @@ pub async fn refresh(
             family_id = %record.family_id,
             "refresh token presented inside the rotation grace window; recovering the session"
         );
-        audit_anonymous(
+        audit_refresh(
             &state,
             &client,
-            Some(record.user_id),
-            "auth.refresh",
-            &record.user_id.as_uuid().to_string(),
+            record.user_id,
             &serde_json::json!({
                 "reason": "rotation_race_recovered",
                 "family_id": record.family_id,
@@ -205,6 +186,55 @@ pub async fn refresh(
         .await;
     }
     Ok((jar, Json(resp)))
+}
+
+/// Logs and audits a replayed refresh token whose family was revoked for it.
+async fn report_reuse(
+    state: &AppState,
+    client: &ClientContext,
+    user: tankovault_domain::UserId,
+    family_id: uuid::Uuid,
+) {
+    // The highest-signal security event this service emits: a rotated token replayed
+    // means two parties hold the same credential.
+    tracing::warn!(
+        user_id = %user.as_uuid(),
+        family_id = %family_id,
+        "refresh token reuse detected; revoking family"
+    );
+    audit_refresh(
+        state,
+        client,
+        user,
+        &serde_json::json!({
+            "reason": "token_reuse_detected",
+            "family_id": family_id,
+            "action_taken": "family_revoked",
+        }),
+        AuditOutcome::Denied,
+    )
+    .await;
+}
+
+/// Records the outcome of a refresh worth a record: anything but a plain rotation.
+async fn audit_refresh(
+    state: &AppState,
+    client: &ClientContext,
+    user: tankovault_domain::UserId,
+    detail: &serde_json::Value,
+    outcome: AuditOutcome,
+) {
+    let target = user.as_uuid().to_string();
+    audit_anonymous(
+        state,
+        client,
+        Some(user),
+        "auth.refresh",
+        &target,
+        detail,
+        outcome,
+    )
+    .await;
 }
 
 /// Log out
@@ -223,15 +253,14 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<
             tankovault_db::repo::users::find_refresh(&state.pool, &hash_refresh_token(&raw)).await?
     {
         let mut tx = tankovault_db::begin(&state.pool).await?;
-        tankovault_db::repo::users::lock_sessions(&mut *tx, record.user_id).await?;
-        let ended =
-            tankovault_db::repo::users::revoke_family(&mut *tx, record.family_id).await?;
+        tankovault_db::repo::users::lock_sessions(&mut tx, record.user_id).await?;
+        let ended = tankovault_db::repo::users::revoke_family(&mut *tx, record.family_id).await?;
         // A step-up outliving the sign-out that ended it would leave the next holder of the
         // browser an elevation the previous one earned.
         tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, record.user_id).await?;
         tankovault_db::commit(tx).await?;
         // As in `refresh`, a dead token voids nothing. A token live when it was read counts even if
-        // the family ended while this waited. After the commit, so no ticket is minted behind it.
+        // the family ended while this waited. After the commit: earlier, the session could still mint.
         if record.revoked_at.is_none() || ended > 0 {
             state.export_jobs.void_tickets(record.user_id).await;
         }

@@ -343,7 +343,8 @@ async fn ending_a_session_waits_for_a_rotation_in_flight() {
 
         // What `refresh` does, stopped just before its commit.
         let mut rotation = app.db.pool.begin().await.expect("begin");
-        users::lock_sessions(&mut *rotation, user)
+        let holder = backend(&mut rotation).await;
+        users::lock_sessions(&mut rotation, user)
             .await
             .expect("lock");
         assert!(
@@ -391,8 +392,7 @@ async fn ending_a_session_waits_for_a_rotation_in_flight() {
                     .0
             })
         };
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        assert!(!request.is_finished(), "{end} must wait for the rotation");
+        waits_for_session_lock(&app.db.pool, holder, end).await;
         rotation.commit().await.expect("commit");
         let status = request.await.expect("join");
         assert!(status.is_success(), "{end}: {status}");
@@ -420,9 +420,8 @@ async fn a_rotation_waits_for_a_session_being_ended() {
         .expect("session");
 
     let mut ending = app.db.pool.begin().await.expect("begin");
-    users::lock_sessions(&mut *ending, user)
-        .await
-        .expect("lock");
+    let holder = backend(&mut ending).await;
+    users::lock_sessions(&mut ending, user).await.expect("lock");
     let refresh = {
         let app = std::sync::Arc::clone(&app);
         tokio::spawn(async move {
@@ -431,8 +430,7 @@ async fn a_rotation_waits_for_a_session_being_ended() {
                 .status()
         })
     };
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    assert!(!refresh.is_finished(), "the refresh must wait");
+    waits_for_session_lock(&app.db.pool, holder, "refresh").await;
     users::revoke_all_for_user(&mut *ending, user)
         .await
         .expect("revoke");
@@ -442,4 +440,34 @@ async fn a_rotation_waits_for_a_session_being_ended() {
         StatusCode::UNAUTHORIZED,
         "an ended session must not rotate"
     );
+}
+
+/// The server process behind a connection, as `pg_blocking_pids` names it.
+async fn backend(conn: &mut sqlx::PgConnection) -> i32 {
+    sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(conn)
+        .await
+        .expect("pid")
+}
+
+/// Waits until a `lock_sessions` statement is blocked by `holder`, and fails if none ever is.
+///
+/// An unfinished request alone proves nothing: it may not have started, or may wait for another
+/// row.
+async fn waits_for_session_lock(pool: &sqlx::PgPool, holder: i32, who: &str) {
+    for _ in 0..200 {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%FOR NO KEY UPDATE%')",
+        )
+        .bind(holder)
+        .fetch_one(pool)
+        .await
+        .expect("read the waiters");
+        if waiting {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{who} never waited for the session lock");
 }

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE gdpr_requests SET status = 'completed', resolved_at = now(), resolution_note = 'closed automatically: the subject erased their own account' WHERE user_id = $1 AND status IN ('pending','in_progress')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "554fb230db05d044587a2bd4e33af311e9140aafee361ceaac57d324826a3612"
+}

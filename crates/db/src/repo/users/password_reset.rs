@@ -101,7 +101,8 @@ pub async fn find_password_reset<'e, E: PgExecutor<'e>>(
 ///
 /// The expiry is re-checked here, not only in the caller's lookup: the handler hashes the new
 /// password between the two, and a token must not be honoured past its expiry for as long as
-/// that hash waited.
+/// that hash waited. `clock_timestamp()`, because `now()` is the start of a transaction that has
+/// since waited for the session lock.
 ///
 /// # Errors
 /// [`DbError::Sqlx`] only; an unknown, already used or expired token is `Ok(0)`, whether or not
@@ -109,12 +110,30 @@ pub async fn find_password_reset<'e, E: PgExecutor<'e>>(
 pub async fn consume_password_reset<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> DbResult<u64> {
     let result = sqlx::query!(
         "UPDATE password_reset_tokens SET used_at = now() \
-         WHERE id = $1 AND used_at IS NULL AND expires_at > now()",
+         WHERE id = $1 AND used_at IS NULL AND expires_at > clock_timestamp()",
         id,
     )
     .execute(exec)
     .await?;
     Ok(result.rows_affected())
+}
+
+/// Expires every unused reset link a user holds, when the password or address changes.
+///
+/// A link names the account, not the address it was sent to: one mailed to the old address would
+/// otherwise set the password of an account that has left it.
+///
+/// # Errors
+/// [`DbError::Sqlx`] only.
+pub async fn void_password_resets<'e, E: PgExecutor<'e>>(exec: E, user_id: UserId) -> DbResult<()> {
+    sqlx::query!(
+        "UPDATE password_reset_tokens SET expires_at = LEAST(expires_at, now()) \
+         WHERE user_id = $1 AND used_at IS NULL",
+        user_id.as_uuid(),
+    )
+    .execute(exec)
+    .await?;
+    Ok(())
 }
 
 /// Replaces a user's password hash (pre-computed argon2id PHC string).

@@ -67,7 +67,16 @@ impl FromRequestParts<AppState> for Elevated {
     }
 }
 
-/// Resolves the `X-Step-Up` header into the `elevated` bit `AuthUser` carries, sliding the
+/// The digest of the grant a request presents, if any.
+pub(crate) fn presented_grant(headers: &HeaderMap) -> Option<String> {
+    let token = headers
+        .get(STEP_UP_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(SecretString::from)?;
+    Some(tankovault_auth::hash_handle(&token))
+}
+
+/// Resolves the presented grant into the `elevated` bit `AuthUser` carries, sliding the
 /// grant's window forward as it goes.
 ///
 /// Called once per authenticated request, from the `AuthUser` extractor. The lookup is skipped
@@ -86,24 +95,21 @@ impl FromRequestParts<AppState> for Elevated {
 /// past-its-lifetime grant is `Ok(false)`, not an error: this function answers "is this request
 /// elevated", and the handler that cares decides what to do about "no".
 pub(crate) async fn resolve(
+    exec: impl tankovault_db::PgExecutor<'_>,
     state: &AppState,
     user_id: tankovault_domain::UserId,
     mfa_enrolled: bool,
-    headers: &HeaderMap,
+    token_hash: Option<&str>,
 ) -> Result<bool, ApiError> {
-    let Some(token) = headers
-        .get(STEP_UP_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(SecretString::from)
-    else {
+    let Some(token_hash) = token_hash else {
         return Ok(false);
     };
 
     let now = time::OffsetDateTime::now_utc();
     let Some(method) = tankovault_db::repo::users::mfa::renew_step_up(
-        &state.pool,
+        exec,
         user_id,
-        &tankovault_auth::hash_handle(&token),
+        token_hash,
         now + state.step_up_ttl,
         now - state.step_up_max_ttl,
     )

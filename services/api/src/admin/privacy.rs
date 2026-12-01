@@ -3,7 +3,7 @@
 //! act on another person's account under separately audited permissions.
 
 use super::users::{guard_not_last_administrator, guard_not_super_user};
-use crate::audit::{audit, audit_failure};
+use crate::audit::{audit, audit_erased_actor, audit_failure};
 use crate::error::{ApiError, ApiResult};
 use crate::openapi::ADMIN_PRIVACY_TAG;
 use crate::state::{AppState, AuthUser};
@@ -497,18 +497,24 @@ pub async fn fulfil_erasure(
 
     state.export_jobs.end_all(subject).await?;
 
-    // Recorded before erasing: an operator fulfilling their own request has no row left for the
-    // record to point at afterwards.
+    // The attempt is recorded before erasing, with its actor: an operator fulfilling their own
+    // request has no row left to point at afterwards, and a crash must not hide it.
     let detail =
         serde_json::json!({ "subject_id": subject.as_uuid(), "username": account.username });
     let action = "privacy.request.fulfil_erasure";
-    audit(&state, &user, action, &id.to_string(), &detail).await;
+    let attempt = "privacy.request.fulfil_erasure.attempt";
+    audit(&state, &user, attempt, &id.to_string(), &detail).await;
     if let Err(error) = resolve_and_erase(&state, id, subject, user.user_id).await {
         let detail = serde_json::json!({ "reason": "erasure_failed" });
         audit_failure(&state, &user, action, &id.to_string(), &detail).await;
         return Err(error);
     }
     state.export_jobs.end_all_after_erasure(subject).await;
+    if subject == user.user_id {
+        audit_erased_actor(&state, action, &id.to_string(), &detail).await;
+    } else {
+        audit(&state, &user, action, &id.to_string(), &detail).await;
+    }
     tracing::info!(
         request_id = %id,
         actor = %user.user_id.as_uuid(),
@@ -527,7 +533,7 @@ async fn resolve_and_erase(
     operator: UserId,
 ) -> ApiResult<()> {
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut *tx, subject).await?;
+    tankovault_db::repo::users::lock_sessions(&mut tx, subject).await?;
     // Resolve before erasing: erasure nulls the request's `user_id`, so resolving afterward
     // would record the outcome against a row whose subject link is already gone.
     let resolved = tankovault_db::repo::gdpr::resolve(

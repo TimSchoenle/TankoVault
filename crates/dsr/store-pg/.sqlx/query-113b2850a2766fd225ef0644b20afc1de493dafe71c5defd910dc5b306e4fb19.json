@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dsr.jobs SET error = $3, updated_at = $4\n                     WHERE id = $1 AND status = 'failed' AND error = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "113b2850a2766fd225ef0644b20afc1de493dafe71c5defd910dc5b306e4fb19"
+}

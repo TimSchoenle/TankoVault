@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use dsr_blob::FsBlobStore;
 use dsr_core::{
     BlobKey, BlobStore, BlobSweep, ClaimedTask, Completion, ErasePolicy, ExportPolicy, FailureKind,
-    Heartbeat, JobId, JobKind, JobRecord, JobStore, LeaseId, NewJob, PartRecord, Partition,
+    Heartbeat, JobId, JobKind, JobPart, JobRecord, JobStore, LeaseId, NewJob, Partition,
     ReapReport, RowSink, Section, SectionError, SectionInfo, SectionRegistry, Settle, StoreError,
     SubjectRef, TaskClass, TaskId, TaskPhase, WorkerId, WorkerProfile,
 };
@@ -182,7 +182,7 @@ impl JobStore for FakeStore {
         Ok(None)
     }
 
-    async fn parts(&self, _job: JobId) -> Result<Vec<PartRecord>, StoreError> {
+    async fn parts(&self, _job: JobId) -> Result<Vec<JobPart>, StoreError> {
         match &self.parts_error {
             Some(error) => Err(StoreError::Backend(error.clone())),
             None => Ok(Vec::new()),

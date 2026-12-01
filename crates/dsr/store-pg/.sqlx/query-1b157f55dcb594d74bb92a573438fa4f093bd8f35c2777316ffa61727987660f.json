@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, status, error, tasks_total, tasks_done, subject_ref, external_ref,\n                    as_of, created_at, finished_at\n             FROM dsr.jobs\n             WHERE subject_ref = $1 AND kind = $2\n             ORDER BY created_at DESC, id DESC\n             LIMIT $3",
+  "query": "SELECT id, kind, status, error, tasks_total, tasks_done, subject_ref, external_ref,\n                    as_of, created_at, finished_at, delivered_at\n             FROM dsr.jobs WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -123,13 +123,22 @@
             "name": "finished_at"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "delivered_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "dsr.jobs",
+            "name": "delivered_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -143,8 +152,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "7f135ec117e84a9a085748479f686006d3e84d36709c25e99a8ddf3d733a67fe"
+  "hash": "1b157f55dcb594d74bb92a573438fa4f093bd8f35c2777316ffa61727987660f"
 }

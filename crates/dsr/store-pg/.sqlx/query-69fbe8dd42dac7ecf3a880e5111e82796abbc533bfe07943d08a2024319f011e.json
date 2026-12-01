@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, kind, status, error, tasks_total, tasks_done, subject_ref, external_ref,\n                    as_of, created_at, finished_at\n             FROM dsr.jobs WHERE id = $1",
+  "query": "SELECT DISTINCT ON (external_ref)\n                    id, kind, status, error, tasks_total, tasks_done, subject_ref, external_ref,\n                    as_of, created_at, finished_at, delivered_at\n             FROM dsr.jobs WHERE external_ref = ANY($1) AND kind = $2\n             ORDER BY external_ref, created_at DESC, id DESC",
   "describe": {
     "columns": [
       {
@@ -123,11 +123,23 @@
             "name": "finished_at"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "delivered_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "dsr.jobs",
+            "name": "delivered_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "TextArray",
+        "Text"
       ]
     },
     "nullable": [
@@ -141,8 +153,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "9ddbbc2a5cb97206daa97ff3368f2bc30083de04c846c90c5aa4909cfdba7d64"
+  "hash": "69fbe8dd42dac7ecf3a880e5111e82796abbc533bfe07943d08a2024319f011e"
 }

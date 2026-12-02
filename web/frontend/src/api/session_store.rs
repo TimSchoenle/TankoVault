@@ -24,6 +24,7 @@ use cookie::Cookie;
 use reqwest::cookie::{CookieStore, Jar};
 use reqwest::header::HeaderValue;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// The credential-store account the session document is filed under, beside the service name in
@@ -99,6 +100,8 @@ fn is_removal(cookie: &Cookie<'_>) -> bool {
 pub(crate) struct SessionJar {
     jar: Jar,
     stored: Mutex<StoredSession>,
+    /// Moves on every write and every [`Self::forget`]; see [`RefreshJar`].
+    generation: AtomicU64,
 }
 
 impl SessionJar {
@@ -132,6 +135,7 @@ impl SessionJar {
         Self {
             jar,
             stored: Mutex::new(stored),
+            generation: AtomicU64::new(0),
         }
     }
 
@@ -142,10 +146,18 @@ impl SessionJar {
     /// already cleared by the server's removal cookie or a dead token the next sign-in overwrites
     /// under the same name.
     pub(crate) fn forget(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut stored) = self.stored.lock() {
             *stored = StoredSession::default();
         }
         crate::platform::credential_delete(CREDENTIAL_ACCOUNT);
+    }
+
+    /// Applies `Set-Cookie` headers to the jar and the credential store.
+    fn write(&self, headers: &[&HeaderValue], url: &reqwest::Url) {
+        self.jar.set_cookies(&mut headers.iter().copied(), url);
+        let lines: Vec<&str> = headers.iter().filter_map(|h| h.to_str().ok()).collect();
+        self.persist(&lines, url);
     }
 
     /// Folds `lines` into the stored document and writes it out if it moved.
@@ -176,15 +188,53 @@ impl CookieStore for SessionJar {
         // need it. Non-UTF-8 headers are dropped here only: the jar still receives them, since
         // what it can parse is its own business.
         let headers: Vec<&HeaderValue> = cookie_headers.collect();
-        self.jar.set_cookies(&mut headers.iter().copied(), url);
-
-        let lines: Vec<&str> = headers.iter().filter_map(|h| h.to_str().ok()).collect();
-        self.persist(&lines, url);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.write(&headers, url);
     }
 
     fn cookies(&self, url: &reqwest::Url) -> Option<HeaderValue> {
         self.jar.cookies(url)
     }
+}
+
+/// The shared jar as a refresh sees it: its `Set-Cookie` lands only if nothing else wrote the
+/// jar, or forgot the session, since the refresh started.
+pub(crate) struct RefreshJar {
+    jar: Arc<SessionJar>,
+    seen: u64,
+}
+
+impl RefreshJar {
+    /// The shared jar, as of now.
+    pub(crate) fn now() -> Self {
+        let jar = session_jar();
+        let seen = jar.generation.load(Ordering::SeqCst);
+        Self { jar, seen }
+    }
+}
+
+impl CookieStore for RefreshJar {
+    fn set_cookies(
+        &self,
+        cookie_headers: &mut dyn Iterator<Item = &HeaderValue>,
+        url: &reqwest::Url,
+    ) {
+        if claim(&self.jar.generation, self.seen) {
+            let headers: Vec<&HeaderValue> = cookie_headers.collect();
+            self.jar.write(&headers, url);
+        }
+    }
+
+    fn cookies(&self, url: &reqwest::Url) -> Option<HeaderValue> {
+        self.jar.cookies(url)
+    }
+}
+
+/// Moves `generation` past `seen` if it still reads `seen`; whether it did.
+fn claim(generation: &AtomicU64, seen: u64) -> bool {
+    generation
+        .compare_exchange(seen, seen + 1, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
 }
 
 /// The process's one jar, shared by every client `super::build_http_client` makes.
@@ -218,7 +268,21 @@ fn normalised_origin(origin: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::StoredSession;
+    use super::{claim, StoredSession};
+    use std::sync::atomic::AtomicU64;
+
+    /// The review caught it: a refresh superseded by a sign-in still wrote its `Set-Cookie`,
+    /// replacing the newer session's refresh cookie with the old one.
+    #[test]
+    fn a_refresh_writes_only_if_nothing_wrote_since_it_started() {
+        let generation = AtomicU64::new(4);
+        assert!(claim(&generation, 4), "nothing happened meanwhile");
+        assert!(
+            !claim(&generation, 4),
+            "a sign-in or sign-out wrote the jar"
+        );
+        assert!(claim(&generation, 5));
+    }
 
     const ORIGIN: &str = "https://tanko.example";
     const SET: &str = "__Host-refresh_token=first; HttpOnly; Secure; SameSite=Strict; Path=/; \

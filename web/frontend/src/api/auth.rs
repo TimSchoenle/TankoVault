@@ -2,7 +2,7 @@
 //! [`tessera_client::Keeper`] drives, and keeping the browser's tabs on one token.
 
 use crate::platform;
-use crate::state::{jwt, use_session, Session};
+use crate::state::{jwt, use_session, Ended, Session};
 use dioxus::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -13,6 +13,11 @@ use tessera_client::{Claim, Election, Pending, RefreshOutcome, Refresher, TabMes
 /// How long before the access token's `exp` it is refreshed: comfortably inside any configured
 /// `auth.access_ttl_minutes`.
 pub(crate) const REFRESH_BUFFER_MS: f64 = 60_000.0;
+
+/// How long a refresh request may take before it counts as a transient failure. Without a
+/// deadline, an endpoint that accepted the connection and never answered held every call waiting
+/// on the shared refresh until the browser gave up on the request.
+const REFRESH_DEADLINE_MS: u32 = 15_000;
 
 /// How often a tab that lost the refresh election checks whether the leader answered.
 const FOLLOWER_POLL_MS: u32 = 100;
@@ -148,14 +153,33 @@ impl SessionRefresher {
         // Cookie-authenticated, so no bearer token; it still needs the absolute base URL, since
         // reqwest rejects a relative path outright.
         let base = self.base.read().clone();
-        let client = Client::new_with_client(&base, super::build_http_client(None));
-        match client.refresh().send().await {
-            Ok(response) => Answer::Token(response.into_inner().access_token),
-            // Only a genuine 401 means the session is gone (expired, rotated away or
-            // reuse-revoked). Anything else leaves the cookie valid and is retried.
-            Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => Answer::Unauthorized,
-            Err(_) => Answer::Transient,
-        }
+        let client = Client::new_with_client(&base, super::build_refresh_client());
+        let request = async move {
+            match client.refresh().send().await {
+                Ok(response) => Answer::Token(response.into_inner().access_token),
+                // Only a genuine 401 means the session is gone (expired, rotated away or
+                // reuse-revoked). Anything else leaves the cookie valid and is retried.
+                Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => {
+                    Answer::Unauthorized
+                }
+                Err(_) => Answer::Transient,
+            }
+        };
+        within_deadline(request, platform::sleep_ms(REFRESH_DEADLINE_MS)).await
+    }
+}
+
+/// `request`'s answer, or [`Answer::Transient`] if `deadline` comes first: the session is left as
+/// it is and every call waiting on the refresh is released.
+async fn within_deadline(
+    request: impl Future<Output = Answer>,
+    deadline: impl Future<Output = ()>,
+) -> Answer {
+    let request = std::pin::pin!(request);
+    let deadline = std::pin::pin!(deadline);
+    match futures_util::future::select(request, deadline).await {
+        futures_util::future::Either::Left((answer, _)) => answer,
+        futures_util::future::Either::Right(((), _)) => Answer::Transient,
     }
 }
 
@@ -326,14 +350,60 @@ fn post(message: &TabMessage) {
 /// must decode, must not have expired by the sender's own account (a message delivered after a
 /// suspended tab resumes can be stale), and must outlive the token held, which also stops a
 /// delayed message from replacing a fresher one.
-fn adoptable(incoming: &str, expires_at_ms: f64, current: Option<&str>, now_ms: f64) -> bool {
+///
+/// With no token held, a tab that saw a session end takes only a token from another session: a
+/// peer's renewal posted before the sign-out can arrive after it, and while the logout request
+/// failed that token is still valid and would sign the reader back in. A token with no `sid`
+/// cannot show it is newer and is refused there; boot, before any sign-out, takes either.
+fn adoptable(
+    incoming: &str,
+    expires_at_ms: f64,
+    current: Option<&str>,
+    ended: Option<&Ended>,
+    now_ms: f64,
+) -> bool {
     let Some(exp) = jwt::expires_at(incoming) else {
         return false;
     };
+    let after_sign_out = match (current, ended) {
+        (None, Some(ended)) => {
+            jwt::session_id(incoming).is_some_and(|sid| ended.sid.as_deref() != Some(sid.as_str()))
+        }
+        _ => true,
+    };
     expires_at_ms > now_ms
+        && after_sign_out
         && current
             .and_then(jwt::expires_at)
             .is_none_or(|held| exp > held)
+}
+
+/// Installs a peer tab's token into `session` if [`adoptable`]; whether it did.
+///
+/// Only an installed token answers a tab waiting on the election: counting a refused one had
+/// `follow_peer` report the token the server had just refused as fresh, and the call retried
+/// with it into another `401`.
+fn take_peer_token(
+    session: Session,
+    mut synced: Signal<Option<String>>,
+    incoming: &str,
+    expires_at_ms: f64,
+    now_ms: f64,
+) -> bool {
+    let current = session.token.peek().clone();
+    let ended = session.ended();
+    if !adoptable(
+        incoming,
+        expires_at_ms,
+        current.as_deref(),
+        ended.as_ref(),
+        now_ms,
+    ) {
+        return false;
+    }
+    synced.set(Some(incoming.to_owned()));
+    session.set_token(incoming.to_owned());
+    true
 }
 
 /// What to tell the other tabs after this tab's token became `token`, given the token last
@@ -391,15 +461,12 @@ pub(crate) fn use_tab_sync() {
                     access_token,
                     expires_at_ms,
                 } => {
-                    let current = session.token.peek().clone();
                     let now = platform::now_ms();
-                    if adoptable(&access_token, expires_at_ms, current.as_deref(), now) {
-                        synced.set(Some(access_token.clone()));
+                    if take_peer_token(session, synced, &access_token, expires_at_ms, now) {
                         refresher.adopt_peer_expiry(&access_token, expires_at_ms);
-                        session.set_token(access_token);
                         keeper.note_external_refresh();
+                        refresher.peer_answered(tab);
                     }
-                    refresher.peer_answered(tab);
                 }
                 TabMessage::SignedOut { tab } => {
                     apply_peer_sign_out(session, synced);
@@ -433,7 +500,7 @@ pub(crate) fn use_tab_sync() {
 mod tests {
     use super::{
         adoptable, apply_peer_sign_out, attempt, may_refresh, outgoing, resolve_meanwhile, settle,
-        Answer, Meanwhile,
+        take_peer_token, within_deadline, Answer, Meanwhile,
     };
     use crate::state::Session;
     use base64::Engine as _;
@@ -463,6 +530,90 @@ mod tests {
         let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(format!(r#"{{"sub":"reader","exp":{exp}}}"#));
         format!("header.{payload}.signature")
+    }
+
+    fn session_token(sid: &str, exp: i64) -> String {
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(format!(r#"{{"sub":"reader","sid":"{sid}","exp":{exp}}}"#));
+        format!("header.{payload}.signature")
+    }
+
+    /// The review caught it: a refresh endpoint that accepted the connection and never answered
+    /// held the shared refresh, and every call waiting on it, with no deadline.
+    #[test]
+    fn a_refresh_that_never_answers_is_transient_at_the_deadline() {
+        assert!(matches!(
+            block_on(within_deadline(
+                std::future::pending(),
+                std::future::ready(())
+            )),
+            Answer::Transient
+        ));
+        assert!(matches!(
+            block_on(within_deadline(
+                std::future::ready(Answer::Unauthorized),
+                std::future::pending()
+            )),
+            Answer::Unauthorized
+        ));
+    }
+
+    /// The review caught it: a peer's renewal posted before this tab signed out arrived after
+    /// it, found no token held, and signed the reader back in.
+    #[test]
+    fn a_peer_renewal_of_the_session_that_ended_is_refused() {
+        in_runtime(|| {
+            let now = 1_000.0;
+            let session = Session::new();
+            let synced = Signal::new(None::<String>);
+            session.set_token(session_token("old", 2_000));
+            session.clear();
+
+            assert!(!take_peer_token(
+                session,
+                synced,
+                &session_token("old", 3_000),
+                now + 1.0,
+                now
+            ));
+            assert!(
+                !take_peer_token(session, synced, &token(3_000), now + 1.0, now),
+                "a token that cannot name its session"
+            );
+            assert_eq!(session.token.peek().clone(), None);
+            assert!(
+                take_peer_token(
+                    session,
+                    synced,
+                    &session_token("new", 3_000),
+                    now + 1.0,
+                    now
+                ),
+                "a newer sign-in in another tab"
+            );
+        });
+    }
+
+    /// The review caught it: a refused peer token still answered the election, so `follow_peer`
+    /// reported the token the server had just refused as fresh.
+    #[test]
+    fn a_refused_peer_token_answers_nothing() {
+        in_runtime(|| {
+            let now = 1_000.0;
+            let session = Session::new();
+            let synced = Signal::new(None::<String>);
+            let refused = token(2_000);
+            session.set_token(refused.clone());
+
+            assert!(!take_peer_token(
+                session,
+                synced,
+                &token(1_500),
+                now - 1.0,
+                now
+            ));
+            assert_eq!(session.token.peek().clone(), Some(refused));
+        });
     }
 
     /// Two tabs bouncing one token between them forever is the loop `synced` exists to stop: a
@@ -495,25 +646,26 @@ mod tests {
     #[test]
     fn a_peer_token_must_decode_be_unexpired_and_outlive_the_one_held() {
         let now = 1_000.0;
-        assert!(adoptable(&token(2_000), now + 1.0, None, now));
+        assert!(adoptable(&token(2_000), now + 1.0, None, None, now));
         assert!(adoptable(
             &token(2_000),
             now + 1.0,
             Some(&token(1_000)),
+            None,
             now
         ));
         assert!(
-            !adoptable(&token(1_000), now + 1.0, Some(&token(2_000)), now),
+            !adoptable(&token(1_000), now + 1.0, Some(&token(2_000)), None, now),
             "a stale delivery"
         );
         assert!(
-            !adoptable("not-a-jwt", now + 1.0, None, now),
+            !adoptable("not-a-jwt", now + 1.0, None, None, now),
             "garbage on the channel"
         );
         // A message delivered after a suspended tab resumed carried a token already expired,
         // which then got a whole fresh lifetime on the receiving tab.
         assert!(
-            !adoptable(&token(2_000), now - 1.0, None, now),
+            !adoptable(&token(2_000), now - 1.0, None, None, now),
             "expired by the sender's clock"
         );
     }

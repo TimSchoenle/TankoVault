@@ -46,6 +46,14 @@ pub(crate) fn subject(token: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The `sid` claim: which server session the token belongs to, unchanged across renewals.
+pub(crate) fn session_id(token: &str) -> Option<String> {
+    payload(token)?
+        .get("sid")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
 /// The `exp` claim as unix seconds.
 pub(crate) fn expires_at(token: &str) -> Option<i64> {
     payload(token)?.get("exp").and_then(Value::as_i64)

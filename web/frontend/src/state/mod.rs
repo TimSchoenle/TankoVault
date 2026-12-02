@@ -52,6 +52,16 @@ pub(crate) struct Session {
     /// discards its answer if it moved: a sign-out that lands mid-refresh stays a sign-out, even
     /// one that arrives while no token is held yet, which comparing tokens cannot see.
     changes: CopyValue<u64>,
+    /// The session this tab last saw end, so a peer's renewal of it that arrives late is not
+    /// taken for a new sign-in.
+    ended: CopyValue<Option<Ended>>,
+}
+
+/// A session this tab saw end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ended {
+    /// Its token's `sid`, when it carried one.
+    pub(crate) sid: Option<String>,
 }
 
 impl Session {
@@ -69,6 +79,7 @@ impl Session {
             name: Signal::new(None),
             ready: Signal::new(false),
             changes: CopyValue::new(0),
+            ended: CopyValue::new(None),
         }
     }
 
@@ -130,11 +141,25 @@ impl Session {
     /// the reader back in on the next start.
     pub(crate) fn clear(self) {
         let (mut token, mut name, mut changes) = (self.token, self.name, self.changes);
+        // Only when a token was held: clearing an already signed-out tab must not forget which
+        // session it saw end.
+        let held = token.peek().clone();
+        if let Some(held) = held {
+            let mut ended = self.ended;
+            ended.set(Some(Ended {
+                sid: jwt::session_id(&held),
+            }));
+        }
         token.set(None);
         name.set(None);
         *changes.write() += 1;
         #[cfg(feature = "desktop")]
         crate::api::forget_session();
+    }
+
+    /// The session this tab last saw end; see the field.
+    pub(crate) fn ended(&self) -> Option<Ended> {
+        self.ended.peek().clone()
     }
 
     /// The change count; see the field.

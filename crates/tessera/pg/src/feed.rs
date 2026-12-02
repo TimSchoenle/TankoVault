@@ -116,8 +116,18 @@ async fn follow(
     loop {
         tokio::select! {
             () = cancel.cancelled() => return Ok(()),
+            // Silence is a failure in its own right, not only something a heartbeat tick notices:
+            // with the tick slower than the lag, the cache would stay trusted past its promise.
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(last_heard + lag)) => {
+                return Err(FeedError::Stalled);
+            }
             received = listener.try_recv() => {
                 let notification = received?.ok_or(FeedError::Lost)?;
+                // Checked before it counts: a notification that lost the race with the deadline
+                // above must not extend a lag that has already run out.
+                if last_heard.elapsed() >= lag {
+                    return Err(FeedError::Stalled);
+                }
                 last_heard = Instant::now();
                 if let Some(hint) = parse(notification.payload())
                     && let Some(event) =

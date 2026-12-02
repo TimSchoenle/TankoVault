@@ -427,8 +427,21 @@ async fn forgetting_a_subject_waits_for_a_session_ending_under_the_lock() {
                 .await
         }
     });
-    tokio::time::sleep(StdDuration::from_millis(300)).await;
-    assert!(!forget.is_finished(), "forgetting must wait for the lock");
+    // Only once Postgres reports the forget blocked is the deadlock's ordering actually set up.
+    let mut blocked = false;
+    for _ in 0..100 {
+        blocked = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity              WHERE query LIKE '%forget_subject%' AND cardinality(pg_blocking_pids(pid)) > 0)",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("blocked");
+        if blocked {
+            break;
+        }
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+    }
+    assert!(blocked, "forgetting must wait for the lock");
     store
         .end_session(&mut holder, minted.session, EndReason::Logout, now())
         .await
@@ -440,6 +453,38 @@ async fn forgetting_a_subject_waits_for_a_session_ending_under_the_lock() {
         .expect("join");
     assert!(forgotten.is_ok(), "no deadlock: {forgotten:?}");
     assert_eq!(epoch(&pool, &subject.0).await, i64::MAX);
+}
+
+/// The review caught it: the feed only noticed silence on a heartbeat tick, so with the tick
+/// slower than the lag, notifications that stopped just after one left the cache reporting
+/// itself healthy for the rest of the interval.
+#[tokio::test]
+async fn silence_between_heartbeats_degrades_the_cache_within_the_lag() {
+    let pool = support::fresh_pool().await;
+    let cancel = CancellationToken::new();
+    let lagging = Policy {
+        revocation_lag: Duration::seconds(1),
+        ..policy()
+    };
+    let cache = Arc::new(RevocationCache::new(lagging, now()));
+    let config = FeedConfig {
+        heartbeat: StdDuration::from_secs(60),
+        poll: StdDuration::from_secs(60),
+        reconnect_delay: StdDuration::from_secs(60),
+    };
+    tokio::spawn(run_feed(
+        pool.clone(),
+        Arc::clone(&cache),
+        lagging,
+        config,
+        cancel.clone(),
+    ));
+    eventually("the first load", || cache.health() == Health::Healthy).await;
+    eventually("silence to degrade the cache", || {
+        matches!(cache.health(), Health::Degraded { .. })
+    })
+    .await;
+    cancel.cancel();
 }
 
 /// The review asked for both orders in which a raced pair of refresh responses can land. The

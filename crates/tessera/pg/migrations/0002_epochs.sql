@@ -60,16 +60,18 @@ CREATE FUNCTION tessera.end_subject_sessions(p_subject text, p_reason text) RETU
 DECLARE
     v_ended bigint;
 BEGIN
+    -- The epoch row first, as every path that also changes sessions takes it: bumping it after
+    -- the session rows deadlocks against a refresh holding it while it touches a session.
+    PERFORM tessera.bump_epoch(p_subject, p_reason);
     WITH ended AS (
-        UPDATE tessera.sessions SET revoked_at = now(), revoked_reason = p_reason
+        UPDATE tessera.sessions SET revoked_at = clock_timestamp(), revoked_reason = p_reason
          WHERE subject = p_subject AND revoked_at IS NULL
         RETURNING id
     ), revoked AS (
-        UPDATE tessera.refresh_tokens SET revoked_at = now()
+        UPDATE tessera.refresh_tokens SET revoked_at = clock_timestamp()
          WHERE session_id IN (SELECT id FROM ended) AND revoked_at IS NULL
     )
     SELECT count(*) INTO v_ended FROM ended;
-    PERFORM tessera.bump_epoch(p_subject, p_reason);
     RETURN v_ended;
 END $$;
 

@@ -160,8 +160,10 @@ fn is_loopback(rest: &str) -> bool {
 pub(crate) async fn probe(origin: &str) -> Result<(), &'static str> {
     use progenitor_client::Error;
 
-    // A client that cannot be built (no TLS backend) cannot reach any server either.
-    let client = Client::new(origin).map_err(|_| "connect.error.unreachable")?;
+    // A client that cannot be built (no TLS backend) cannot reach any server either. Unsigned: a
+    // probe of a server not yet chosen carries no session.
+    let client = Client::new(origin, tankovault_api_client::hooks::Signer::none())
+        .map_err(|_| "connect.error.unreachable")?;
     match client.legal_index().send().await {
         Ok(_) => Ok(()),
         // It answered, but not with what this build asked for: a different product, a reverse

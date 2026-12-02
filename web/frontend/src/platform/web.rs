@@ -531,6 +531,28 @@ pub(crate) fn wake_events() -> Option<WakeEvents> {
     Some(events)
 }
 
+pub(crate) type DpopKey = tessera_keys::WebKey;
+
+pub(crate) async fn dpop_key_load() -> Result<Option<DpopKey>, tessera_client::KeyError> {
+    DpopKey::load()
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "the stored proof key could not be read"))
+}
+
+pub(crate) async fn dpop_key_create() -> Result<DpopKey, tessera_client::KeyError> {
+    let key = DpopKey::generate().await?;
+    if let Err(error) = key.store().await {
+        tracing::warn!(%error, "the proof key could not be stored and lasts for this tab only");
+    }
+    Ok(key)
+}
+
+pub(crate) async fn dpop_key_delete() {
+    if let Err(error) = DpopKey::delete().await {
+        tracing::warn!(%error, "the stored proof key could not be deleted");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::full_path;

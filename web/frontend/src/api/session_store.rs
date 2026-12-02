@@ -47,7 +47,24 @@ struct StoredSession {
     /// `Set-Cookie` lines by cookie name. Empty means "signed out", and is never written: the
     /// entry is deleted instead.
     cookies: BTreeMap<String, String>,
+    /// The `DPoP` proof key the session is bound to. Kept in this document so key and cookie are
+    /// written together, cleared together and dropped together on a server switch: a cookie
+    /// without its key is a session the server refuses as key loss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dpop: Option<StoredKey>,
 }
+
+/// A proof key as stored. `kind` names the backend, so a later one (a hardware key, which
+/// stores a handle instead) can tell its entries from this one's.
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+struct StoredKey {
+    kind: String,
+    /// The software key's scalar, base64url.
+    secret: String,
+}
+
+/// [`StoredKey::kind`] for `tessera_keys::SoftwareKey`.
+const SOFTWARE_KEY: &str = "software";
 
 impl StoredSession {
     /// Folds one response's `Set-Cookie` lines into this document, reporting whether it changed.
@@ -64,6 +81,11 @@ impl StoredSession {
         let mut changed = self.origin != origin;
         if changed {
             self.cookies.clear();
+            // A key recorded while nothing was on file belongs to the sign-in this response
+            // answers; only another server's key goes with its cookies.
+            if !self.origin.is_empty() {
+                self.dpop = None;
+            }
             origin.clone_into(&mut self.origin);
         }
         for line in lines {
@@ -158,8 +180,43 @@ impl SessionJar {
         }
         if stored.cookies.is_empty() {
             crate::platform::credential_delete(CREDENTIAL_ACCOUNT);
-        } else if let Ok(document) = serde_json::to_string(&*stored) {
-            crate::platform::credential_set(CREDENTIAL_ACCOUNT, &document);
+        } else {
+            write_document(&stored);
+        }
+    }
+
+    /// The stored software proof key's scalar, if one is on file.
+    pub(crate) fn dpop_secret(&self) -> Option<String> {
+        let stored = self.stored.lock().ok()?;
+        stored
+            .dpop
+            .as_ref()
+            .filter(|key| key.kind == SOFTWARE_KEY)
+            .map(|key| key.secret.clone())
+    }
+
+    /// Records a new software proof key. Written out with the cookie: before sign-in has set
+    /// one there is no session for the key to outlive the process with.
+    pub(crate) fn set_dpop_secret(&self, secret: String) {
+        let Ok(mut stored) = self.stored.lock() else {
+            return;
+        };
+        stored.dpop = Some(StoredKey {
+            kind: SOFTWARE_KEY.to_owned(),
+            secret,
+        });
+        if !stored.cookies.is_empty() {
+            write_document(&stored);
+        }
+    }
+
+    /// Forgets the proof key, keeping whatever cookie is on file.
+    pub(crate) fn forget_dpop(&self) {
+        let Ok(mut stored) = self.stored.lock() else {
+            return;
+        };
+        if stored.dpop.take().is_some() && !stored.cookies.is_empty() {
+            write_document(&stored);
         }
     }
 }
@@ -198,6 +255,13 @@ pub(crate) fn session_jar() -> Arc<SessionJar> {
     Arc::clone(JAR.get_or_init(|| Arc::new(SessionJar::restore())))
 }
 
+/// Writes `stored` to the credential store.
+fn write_document(stored: &StoredSession) {
+    if let Ok(document) = serde_json::to_string(stored) {
+        crate::platform::credential_set(CREDENTIAL_ACCOUNT, &document);
+    }
+}
+
 /// The stored document, if the credential store has one that still parses.
 fn read_document() -> Option<StoredSession> {
     let document = crate::platform::credential_get(CREDENTIAL_ACCOUNT)?;
@@ -218,7 +282,7 @@ fn normalised_origin(origin: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::StoredSession;
+    use super::{StoredKey, StoredSession, SOFTWARE_KEY};
 
     const ORIGIN: &str = "https://tanko.example";
     const SET: &str = "__Host-refresh_token=first; HttpOnly; Secure; SameSite=Strict; Path=/; \
@@ -287,6 +351,59 @@ mod tests {
         assert_eq!(stored.origin, "https://other.example");
         assert_eq!(stored.cookies.len(), 1);
         assert_eq!(stored.cookies["__Host-refresh_token"], ROTATED);
+    }
+
+    fn with_key() -> StoredSession {
+        let mut stored = StoredSession::default();
+        stored.record(ORIGIN, &[SET]);
+        stored.dpop = Some(StoredKey {
+            kind: SOFTWARE_KEY.to_owned(),
+            secret: "scalar".to_owned(),
+        });
+        stored
+    }
+
+    /// The refresh is bound to the proof key: a rotation that dropped the key would leave a
+    /// cookie the server refuses as key loss on the next start, signing the reader out.
+    #[test]
+    fn a_rotation_keeps_the_proof_key() {
+        let mut stored = with_key();
+        assert!(stored.record(ORIGIN, &[ROTATED]));
+        assert!(stored.dpop.is_some());
+    }
+
+    /// The previous server's key is as much a credential for it as its cookie.
+    #[test]
+    fn a_server_switch_drops_the_proof_key() {
+        let mut stored = with_key();
+        assert!(stored.record("https://other.example", &[ROTATED]));
+        assert!(stored.dpop.is_none());
+    }
+
+    /// The bug this pins: the key is made just before the sign-in request, while nothing is on
+    /// file, and the sign-in's own `Set-Cookie` looked like a switch from the empty origin to the
+    /// server, which dropped the key. The session was then bound to a key the next start did not
+    /// have, and the server ended it as key loss.
+    #[test]
+    fn a_key_made_before_the_first_cookie_survives_the_sign_in() {
+        let mut stored = StoredSession {
+            dpop: with_key().dpop,
+            ..StoredSession::default()
+        };
+        assert!(stored.record(ORIGIN, &[SET]));
+        assert!(stored.dpop.is_some());
+    }
+
+    /// Documents written before proof keys existed still restore their session.
+    #[test]
+    fn a_document_without_a_key_still_parses_and_round_trips() {
+        let old: StoredSession =
+            serde_json::from_str(r#"{"origin":"https://tanko.example","cookies":{}}"#)
+                .expect("parses");
+        assert!(old.dpop.is_none());
+        let written = serde_json::to_string(&with_key()).expect("serialises");
+        let read: StoredSession = serde_json::from_str(&written).expect("parses");
+        assert!(read.dpop == with_key().dpop);
     }
 
     /// Most responses carry no `Set-Cookie` at all; they must not be mistaken for a server

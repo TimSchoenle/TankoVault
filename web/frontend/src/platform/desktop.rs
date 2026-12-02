@@ -1474,6 +1474,40 @@ pub(crate) async fn subscribe(url: &str, events: &[&str]) -> Option<EventStream>
     })
 }
 
+pub(crate) type DpopKey = tessera_keys::SoftwareKey;
+
+#[expect(
+    clippy::unused_async,
+    reason = "the surface is async because the browser's key store is; the credential store \
+              answers synchronously"
+)]
+pub(crate) async fn dpop_key_load() -> Result<Option<DpopKey>, tessera_client::KeyError> {
+    let Some(secret) = crate::api::session_store::session_jar().dpop_secret() else {
+        return Ok(None);
+    };
+    DpopKey::from_secret(&secret)
+        .map(Some)
+        .inspect_err(|error| tracing::warn!(%error, "the stored proof key could not be read"))
+}
+
+#[expect(
+    clippy::unused_async,
+    reason = "the surface is async because the browser's key store is"
+)]
+pub(crate) async fn dpop_key_create() -> Result<DpopKey, tessera_client::KeyError> {
+    let key = DpopKey::generate()?;
+    crate::api::session_store::session_jar().set_dpop_secret(key.export_secret());
+    Ok(key)
+}
+
+#[expect(
+    clippy::unused_async,
+    reason = "the surface is async because the browser's key store is"
+)]
+pub(crate) async fn dpop_key_delete() {
+    crate::api::session_store::session_jar().forget_dpop();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

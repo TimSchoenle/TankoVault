@@ -56,6 +56,18 @@ pub(crate) fn issued_at(token: &str) -> Option<i64> {
     payload(token)?.get("iat").and_then(Value::as_i64)
 }
 
+/// The thumbprint of the proof key the token is bound to (`cnf.jkt`, RFC 9449 §6), if any.
+///
+/// Read unverified like everything here: it only picks the `Authorization` scheme and which key
+/// signs, and the server checks both against the token it verifies.
+pub(crate) fn bound_thumbprint(token: &str) -> Option<String> {
+    payload(token)?
+        .get("cnf")?
+        .get("jkt")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +86,22 @@ mod tests {
         assert_eq!(username(&t).as_deref(), Some("kaz"));
         assert_eq!(expires_at(&t), Some(1_700_000_000));
         assert_eq!(issued_at(&t), Some(1_699_999_100));
+    }
+
+    /// A bound token sent as `Bearer`, or an unbound one as `DPoP`, is refused; the scheme
+    /// follows the token's own `cnf.jkt`.
+    #[test]
+    fn reads_the_bound_key_thumbprint() {
+        assert_eq!(
+            bound_thumbprint(&token(r#"{"sub":"x","cnf":{"jkt":"abc"}}"#)).as_deref(),
+            Some("abc")
+        );
+        assert_eq!(bound_thumbprint(&token(r#"{"sub":"x"}"#)), None);
+        assert_eq!(
+            bound_thumbprint(&token(r#"{"cnf":{"x5t#S256":"y"}}"#)),
+            None
+        );
+        assert_eq!(bound_thumbprint("garbage"), None);
     }
 
     #[test]

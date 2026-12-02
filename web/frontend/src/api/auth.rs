@@ -158,7 +158,11 @@ impl SessionRefresher {
         // Cookie-authenticated, so no bearer token; it still needs the absolute base URL, since
         // reqwest rejects a relative path outright.
         let base = self.base.read().clone();
-        let client = Client::new_with_client(&base, super::build_http_client(None));
+        let client = Client::new_with_client(
+            &base,
+            super::build_http_client(None),
+            super::dpop::signer(self.session, None),
+        );
         let answer = match client.refresh().send().await {
             Ok(response) => Answer::Token(response.into_inner().access_token),
             // Only a genuine 401 means the session is gone (expired, rotated away or
@@ -207,7 +211,7 @@ fn settle(session: Session, changes: u64, answer: Answer) -> RefreshOutcome {
 /// boot-time adoption already in flight from installing its answer.
 fn apply_peer_sign_out(session: Session, mut synced: Signal<Option<String>>) {
     synced.set(None);
-    session.clear();
+    session.clear_after_peer();
 }
 
 impl Refresher for SessionRefresher {

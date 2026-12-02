@@ -7,7 +7,7 @@
   },
   "app": {
     "name": "tankovault-sync",
-    "version": "v12.1.0",
+    "version": "v12.1.1",
     "source": "https://github.com/TimSchoenle/TankoVault"
   },
   "schema": {

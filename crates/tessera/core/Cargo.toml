@@ -14,6 +14,8 @@ publish = false
 # a modified copy.
 arc-swap = { workspace = true }
 base64 = { workspace = true }
+# The DPoP nonce MAC.
+hmac = { workspace = true }
 # HS256 with the algorithm pinned; also decodes the header to pick the key by `kid`.
 jsonwebtoken = { workspace = true }
 rand = { workspace = true }
@@ -24,6 +26,8 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
+# Normalises a proof's `htu` for comparison (RFC 9449 §4.3).
+url = { workspace = true }
 uuid = { workspace = true }
 
 [lints]

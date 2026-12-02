@@ -14,7 +14,14 @@ use uuid::Uuid;
 pub const TOKEN_VERSION: u8 = 2;
 
 /// Claim names this crate owns; a host's claims must use none of them.
-pub const RESERVED_CLAIMS: [&str; 7] = ["ver", "sub", "sid", "uep", "iat", "exp", "jti"];
+pub const RESERVED_CLAIMS: [&str; 8] = ["ver", "sub", "sid", "uep", "cnf", "iat", "exp", "jti"];
+
+/// The key a token is bound to (RFC 9449 §6): only proofs signed by it may present the token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Confirmation {
+    /// The RFC 7638 thumbprint of the proof key.
+    pub jkt: String,
+}
 
 /// An access token's claims: the reserved ones, and the host's `C` flattened beside them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +34,9 @@ pub struct AccessClaims<C> {
     pub sid: Uuid,
     /// The subject's epoch at mint time; a token below the current epoch is stale.
     pub uep: i64,
+    /// The proof key the token is bound to; absent on a bearer token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cnf: Option<Confirmation>,
     /// Issued at, in unix seconds.
     pub iat: i64,
     /// Expires at, in unix seconds.
@@ -60,15 +70,21 @@ pub enum Verified<C> {
     Stale(AccessClaims<C>),
 }
 
-/// Mints a token for `subject_ref` in `session` at `epoch`, valid for `ttl` from `now`.
+/// Mints a token for `subject_ref` in `session` at `epoch`, valid for `ttl` from `now`, bound to
+/// the proof key with thumbprint `jkt` when one is given.
 ///
 /// # Errors
 /// [`TokenError::Encode`] if encoding fails.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a distinct claim input; a builder would only rename them"
+)]
 pub fn mint<C: Serialize>(
     keys: &KeyRing,
     subject_ref: &str,
     session: Uuid,
     epoch: i64,
+    jkt: Option<&str>,
     host: &C,
     ttl: Duration,
     now: OffsetDateTime,
@@ -78,6 +94,9 @@ pub fn mint<C: Serialize>(
         sub: subject_ref.to_owned(),
         sid: session,
         uep: epoch,
+        cnf: jkt.map(|jkt| Confirmation {
+            jkt: jkt.to_owned(),
+        }),
         iat: now.unix_timestamp(),
         exp: (now + ttl).unix_timestamp(),
         jti: Uuid::now_v7().to_string(),
@@ -178,7 +197,17 @@ mod tests {
 
     fn minted(keys: &KeyRing, ttl: Duration) -> SecretString {
         let sid = Uuid::nil();
-        mint(keys, "subject-1", sid, 7, &claims(), ttl, now()).expect("mint")
+        mint(
+            keys,
+            "subject-1",
+            sid,
+            7,
+            Some("thumbprint"),
+            &claims(),
+            ttl,
+            now(),
+        )
+        .expect("mint")
     }
 
     #[test]
@@ -196,6 +225,7 @@ mod tests {
             ("subject-1", 7, TOKEN_VERSION)
         );
         assert_eq!(read.host, claims());
+        assert_eq!(read.cnf.map(|cnf| cnf.jkt).as_deref(), Some("thumbprint"));
         assert_eq!(read.exp - read.iat, 1_800);
     }
 

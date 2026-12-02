@@ -3,9 +3,11 @@
 //! decisions a refresh-token rotation makes.
 //!
 //! Host-agnostic: a host supplies its subject type ([`Subject`]) and its own claims, flattened
-//! beside the reserved ones (`ver`, `sub`, `sid`, `uep`, `iat`, `exp`, `jti`).
+//! beside the reserved ones (`ver`, `sub`, `sid`, `uep`, `cnf`, `iat`, `exp`, `jti`). Tokens can
+//! be sender-constrained with `DPoP` ([`dpop`]).
 
 mod cache;
+pub mod dpop;
 mod keys;
 pub mod opaque;
 mod policy;

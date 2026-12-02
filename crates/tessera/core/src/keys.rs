@@ -69,6 +69,13 @@ impl KeyRing {
         (&self.current.id, &self.current.secret)
     }
 
+    /// Every secret the ring holds, current first.
+    pub(crate) fn all(&self) -> impl Iterator<Item = &SecretSlice<u8>> {
+        std::iter::once(&self.current)
+            .chain(&self.previous)
+            .map(|key| &key.secret)
+    }
+
     /// The secret for `kid`, if this ring holds it.
     pub(crate) fn verifying(&self, kid: &str) -> Option<&SecretSlice<u8>> {
         std::iter::once(&self.current)

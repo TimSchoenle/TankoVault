@@ -5,6 +5,7 @@ use crate::platform;
 use crate::state::{jwt, use_session, Session};
 use dioxus::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::future::Future;
 use std::rc::Rc;
 use tankovault_api_client::Client;
 use tessera_client::{Claim, Election, Pending, RefreshOutcome, Refresher, TabMessage};
@@ -87,29 +88,18 @@ impl SessionRefresher {
     /// The session's change count is bound here, before any wait: a sign-in and sign-out during
     /// the tab election must still stop this attempt from installing a token.
     async fn run(&self) -> RefreshOutcome {
-        let changes = self.session.changes();
-        if !may_refresh(self.session.token.peek().is_some(), changes) {
-            return RefreshOutcome::SignedOut;
-        }
-        if platform::tabs_supported() {
-            if let Some(outcome) = self.follow_peer().await {
-                return outcome;
-            }
-        }
-        if self.session.changes() != changes {
-            return self.settle_changed();
-        }
-        self.refresh_from_server(changes).await
-    }
-
-    /// The outcome for an attempt the session moved under: a newer token stands, a sign-out
-    /// stays a sign-out.
-    fn settle_changed(&self) -> RefreshOutcome {
-        if self.session.token.peek().is_some() {
-            RefreshOutcome::Fresh
-        } else {
-            RefreshOutcome::SignedOut
-        }
+        attempt(
+            self.session,
+            async {
+                if platform::tabs_supported() {
+                    self.follow_peer().await
+                } else {
+                    None
+                }
+            },
+            || self.request_refresh(),
+        )
+        .await
     }
 
     /// Announces this tab's intent and, if an earlier tab claimed the refresh, waits for its
@@ -154,20 +144,52 @@ impl SessionRefresher {
         }
     }
 
-    async fn refresh_from_server(&self, changes: u64) -> RefreshOutcome {
+    async fn request_refresh(&self) -> Answer {
         // Cookie-authenticated, so no bearer token; it still needs the absolute base URL, since
         // reqwest rejects a relative path outright.
         let base = self.base.read().clone();
         let client = Client::new_with_client(&base, super::build_http_client(None));
-        let answer = match client.refresh().send().await {
+        match client.refresh().send().await {
             Ok(response) => Answer::Token(response.into_inner().access_token),
             // Only a genuine 401 means the session is gone (expired, rotated away or
             // reuse-revoked). Anything else leaves the cookie valid and is retried.
             Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => Answer::Unauthorized,
             Err(_) => Answer::Transient,
-        };
-        settle(self.session, changes, answer)
+        }
     }
+}
+
+/// One refresh attempt against `session`: wait for a peer tab through `follow`, else `request`
+/// one, applying the answer only to the session that asked.
+///
+/// The change count is bound before any wait: a sign-in and sign-out during the tab election
+/// must still stop this attempt from requesting, let alone installing, a token.
+async fn attempt<Req>(
+    session: Session,
+    follow: impl Future<Output = Option<RefreshOutcome>>,
+    request: impl FnOnce() -> Req,
+) -> RefreshOutcome
+where
+    Req: Future<Output = Answer>,
+{
+    let changes = session.changes();
+    if !may_refresh(session.token.peek().is_some(), changes) {
+        return RefreshOutcome::SignedOut;
+    }
+    if let Some(outcome) = follow.await {
+        return outcome;
+    }
+    if session.changes() != changes {
+        // A newer token stands; a sign-out stays a sign-out.
+        let holds_token = session.token.peek().is_some();
+        return if holds_token {
+            RefreshOutcome::Fresh
+        } else {
+            RefreshOutcome::SignedOut
+        };
+    }
+    let answer = request().await;
+    settle(session, changes, answer)
 }
 
 /// What the refresh endpoint answered.
@@ -410,14 +432,25 @@ pub(crate) fn use_tab_sync() {
 #[cfg(test)]
 mod tests {
     use super::{
-        adoptable, apply_peer_sign_out, may_refresh, outgoing, resolve_meanwhile, settle, Answer,
-        Meanwhile,
+        adoptable, apply_peer_sign_out, attempt, may_refresh, outgoing, resolve_meanwhile, settle,
+        Answer, Meanwhile,
     };
     use crate::state::Session;
     use base64::Engine as _;
     use dioxus::dioxus_core::{NoOpMutations, ScopeId, VirtualDom};
     use dioxus::prelude::*;
     use tessera_client::{RefreshOutcome, TabMessage};
+
+    /// Drives an already-runnable future to completion: the futures here never wait on I/O.
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        let mut future = std::pin::pin!(future);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+                return output;
+            }
+        }
+    }
 
     /// Runs `body` where signals can be created and written, as the app's runtime would.
     fn in_runtime(body: impl FnOnce()) {
@@ -573,6 +606,56 @@ mod tests {
                 RefreshOutcome::Fresh
             );
             assert_eq!(session.token.peek().clone(), Some(token(3_000)));
+        });
+    }
+
+    /// The review's follow-up: a sign-in and sign-out landing while the attempt waits on the tab
+    /// election, with no peer answering, must not reach the server, let alone install a token.
+    #[test]
+    fn a_sign_out_during_the_election_stops_the_attempt_before_it_asks() {
+        in_runtime(|| {
+            let session = Session::new();
+            let requested = std::cell::Cell::new(false);
+            let outcome = block_on(attempt(
+                session,
+                async {
+                    session.set_token(token(2_000));
+                    session.clear();
+                    None
+                },
+                || {
+                    requested.set(true);
+                    async { Answer::Token(token(3_000)) }
+                },
+            ));
+            assert_eq!(outcome, RefreshOutcome::SignedOut);
+            assert!(!requested.get(), "the server was asked after the sign-out");
+            assert_eq!(session.token.peek().clone(), None);
+        });
+    }
+
+    /// A transient failure of the boot adoption leaves the session untouched, so the retry may
+    /// still adopt; once anything has changed it may not.
+    #[test]
+    fn a_boot_adoption_retries_after_a_transient_failure_until_the_session_changes() {
+        in_runtime(|| {
+            let session = Session::new();
+            let failed = block_on(attempt(session, async { None }, || async {
+                Answer::Transient
+            }));
+            assert_eq!(failed, RefreshOutcome::Transient);
+            let adopted = block_on(attempt(session, async { None }, || async {
+                Answer::Token(token(2_000))
+            }));
+            assert_eq!(adopted, RefreshOutcome::Fresh);
+            assert_eq!(session.token.peek().clone(), Some(token(2_000)));
+
+            session.clear();
+            let after_sign_out = block_on(attempt(session, async { None }, || async {
+                Answer::Token(token(3_000))
+            }));
+            assert_eq!(after_sign_out, RefreshOutcome::SignedOut);
+            assert_eq!(session.token.peek().clone(), None);
         });
     }
 }

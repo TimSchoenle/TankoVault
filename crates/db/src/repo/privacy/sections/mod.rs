@@ -730,10 +730,12 @@ pub(crate) async fn document(
     for spec in SPECS {
         let rows = match spec.source {
             Source::None => continue,
-            Source::Whole(area) => queries::whole(&mut *conn, area, user).await?,
+            Source::Whole(area) => queries::whole(&mut *conn, area, user).try_collect().await?,
             Source::Paged(area) => {
-                let keys = queries::keys(&mut *conn, area, user).await?;
-                match keys.into_iter().last() {
+                let last = queries::keys(&mut *conn, area, user)
+                    .try_fold(None, |_, key| async move { Ok(Some(key)) })
+                    .await?;
+                match last {
                     Some((hi, _)) => {
                         queries::rows(&mut *conn, area, user, None, &hi)
                             .try_collect()
@@ -753,30 +755,57 @@ pub(crate) async fn document(
     Ok(doc)
 }
 
-/// Cuts keys, in keyset order, into partitions of at most `part_rows` rows, closing one early
-/// once it reaches `part_bytes`. Each partition is `(exclusive lower key, inclusive upper key,
-/// rows)`; the first lower key is `None`.
-fn cut(keys: Vec<(Json, i64)>, settings: SectionSettings) -> Vec<(Option<Json>, Json, u64)> {
-    let mut out = Vec::new();
-    let mut lo: Option<Json> = None;
-    let (mut rows, mut bytes) = (0_u64, 0_u64);
-    let mut last = None;
-    for (key, size) in keys {
-        rows += 1;
-        bytes = bytes.saturating_add(u64::try_from(size).unwrap_or(0));
-        if rows >= settings.part_rows.get() || bytes >= settings.part_bytes.get() {
-            out.push((lo.take(), key.clone(), rows));
-            lo = Some(key);
-            (rows, bytes) = (0, 0);
-            last = None;
-        } else {
-            last = Some(key);
+/// One partition: `(exclusive lower key, inclusive upper key, rows)`; the first lower key is
+/// `None`.
+type Cut<K> = (Option<K>, K, u64);
+
+/// Cuts keys, fed in keyset order, into partitions of at most `part_rows` rows, closing one
+/// early once it reaches `part_bytes`.
+///
+/// Holds only the bounds of the partitions cut so far, never the keys between them: a section
+/// can have millions of keys, and collecting them first ran the service out of memory.
+struct Cutter<K> {
+    settings: SectionSettings,
+    out: Vec<Cut<K>>,
+    lo: Option<K>,
+    last: Option<K>,
+    rows: u64,
+    bytes: u64,
+}
+
+impl<K: Clone> Cutter<K> {
+    fn new(settings: SectionSettings) -> Self {
+        Self {
+            settings,
+            out: Vec::new(),
+            lo: None,
+            last: None,
+            rows: 0,
+            bytes: 0,
         }
     }
-    if let Some(key) = last {
-        out.push((lo, key, rows));
+
+    fn push(&mut self, key: K, size: i64) {
+        self.rows += 1;
+        self.bytes = self.bytes.saturating_add(u64::try_from(size).unwrap_or(0));
+        if self.rows >= self.settings.part_rows.get()
+            || self.bytes >= self.settings.part_bytes.get()
+        {
+            self.out.push((self.lo.take(), key.clone(), self.rows));
+            self.lo = Some(key);
+            (self.rows, self.bytes) = (0, 0);
+            self.last = None;
+        } else {
+            self.last = Some(key);
+        }
     }
-    out
+
+    fn finish(mut self) -> Vec<Cut<K>> {
+        if let Some(key) = self.last {
+            self.out.push((self.lo, key, self.rows));
+        }
+        self.out
+    }
 }
 
 fn subject_id(subject: &SubjectRef) -> Result<Uuid, SectionError> {
@@ -844,10 +873,17 @@ impl Section for SpecSection {
                     .acquire()
                     .await
                     .map_err(|e| db_error(self.spec.name, &e))?;
-                let keys = queries::keys(&mut conn, area, user)
+                let mut keys = queries::keys(&mut conn, area, user);
+                let mut cutter = Cutter::new(self.settings);
+                while let Some((key, size)) = keys
+                    .try_next()
                     .await
-                    .map_err(|e| db_error(self.spec.name, &e))?;
-                Ok(cut(keys, self.settings)
+                    .map_err(|e| db_error(self.spec.name, &e))?
+                {
+                    cutter.push(key, size);
+                }
+                Ok(cutter
+                    .finish()
                     .into_iter()
                     .map(|(lo, hi, rows)| Partition {
                         bounds: json!({ "as_of": as_of, "lo": lo, "hi": hi }),
@@ -876,11 +912,12 @@ impl Section for SpecSection {
                 self.spec.name
             ))),
             Source::Whole(area) => {
-                let rows = queries::whole(&mut conn, area, user)
+                let mut rows = queries::whole(&mut conn, area, user);
+                while let Some(row) = rows
+                    .try_next()
                     .await
-                    .map_err(|e| db_error(self.spec.name, &e))?;
-                drop(conn);
-                for row in rows {
+                    .map_err(|e| db_error(self.spec.name, &e))?
+                {
                     sink.push(row).await?;
                 }
                 Ok(())
@@ -1017,6 +1054,9 @@ impl SectionEraser for SpecEraser {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use super::*;
 
     fn settings(rows: u64, bytes: u64) -> SectionSettings {
@@ -1028,6 +1068,66 @@ mod tests {
 
     fn keys(n: i64, size: i64) -> Vec<(Json, i64)> {
         (0..n).map(|i| (json!([i]), size)).collect()
+    }
+
+    fn cut<K: Clone>(keys: Vec<(K, i64)>, settings: SectionSettings) -> Vec<Cut<K>> {
+        let mut cutter = Cutter::new(settings);
+        for (key, size) in keys {
+            cutter.push(key, size);
+        }
+        cutter.finish()
+    }
+
+    /// A key that counts how many copies of it are alive, and the most there ever were.
+    struct Tracked {
+        live: Rc<Cell<usize>>,
+        peak: Rc<Cell<usize>>,
+    }
+
+    impl Tracked {
+        fn new(live: &Rc<Cell<usize>>, peak: &Rc<Cell<usize>>) -> Self {
+            live.set(live.get() + 1);
+            peak.set(peak.get().max(live.get()));
+            Self {
+                live: Rc::clone(live),
+                peak: Rc::clone(peak),
+            }
+        }
+    }
+
+    impl Clone for Tracked {
+        fn clone(&self) -> Self {
+            Self::new(&self.live, &self.peak)
+        }
+    }
+
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            self.live.set(self.live.get() - 1);
+        }
+    }
+
+    /// Pins an out-of-memory kill: planning collected every key of a section before cutting it,
+    /// so a subject with millions of rows in one table (an admin's audit trail) needed hundreds
+    /// of MiB, and the privacy service died at its 512 MiB limit without a log line. This pins
+    /// the cutter's half: fed one key at a time, it keeps only partition bounds. The other half
+    /// is `queries::keys` returning a stream.
+    #[test]
+    fn cutting_holds_partition_bounds_not_every_key() {
+        let (live, peak) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let mut cutter = Cutter::new(settings(1_000, u64::MAX));
+        for _ in 0..100_000 {
+            cutter.push(Tracked::new(&live, &peak), 1);
+        }
+        let parts = cutter.finish();
+        assert_eq!(parts.len(), 100);
+        // Two bounds per partition, plus a few keys held transiently inside `push`.
+        assert!(
+            peak.get() <= 2 * parts.len() + 4,
+            "peak of {} live keys for {} partitions",
+            peak.get(),
+            parts.len()
+        );
     }
 
     /// Each key lands in exactly one partition: a boundary key closes one partition as its
@@ -1054,7 +1154,7 @@ mod tests {
 
     #[test]
     fn no_keys_means_no_partitions() {
-        assert_eq!(cut(Vec::new(), settings(10, 10)), Vec::new());
+        assert_eq!(cut(Vec::<(Json, i64)>::new(), settings(10, 10)), Vec::new());
     }
 
     /// A new exported section has to be named in every language of the sample privacy notice,

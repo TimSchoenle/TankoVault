@@ -9,7 +9,6 @@
 use crate::policy::Policy;
 use arc_swap::ArcSwap;
 use std::collections::HashMap;
-use std::sync::Arc;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -176,19 +175,25 @@ impl RevocationCache {
         }
     }
 
-    /// Replaces the markers with a full reload from storage (startup, or after reconnecting
-    /// the feed) and trusts the result, unless it exceeds the cap.
+    /// Merges a full reload from storage (startup, or after reconnecting the feed) into the
+    /// markers held, and trusts the result unless it exceeds the cap.
+    ///
+    /// Merged, never replaced: a notification applied between the caller's storage read and this
+    /// call is newer than the read, and replacing would drop it, admitting a token its session
+    /// no longer allows until the next reload. Markers already held that the read did not see
+    /// are harmless: each lapses on its own window. The caller must start listening to the feed
+    /// before it reads storage, so every change lands in one or the other.
     pub fn load(&self, events: impl IntoIterator<Item = Event>, now: OffsetDateTime) {
-        let mut snapshot = Snapshot {
-            floors: HashMap::new(),
-            ended: HashMap::new(),
-            health: Health::Healthy,
-        };
-        for event in events {
-            snapshot.record(event, &self.policy);
-        }
-        snapshot.enforce_cap(&self.policy, now);
-        self.snapshot.store(Arc::new(snapshot));
+        let events: Vec<Event> = events.into_iter().collect();
+        self.snapshot.rcu(|current| {
+            let mut next = Snapshot::clone(current);
+            next.health = Health::Healthy;
+            for event in &events {
+                next.record(event.clone(), &self.policy);
+            }
+            next.enforce_cap(&self.policy, now);
+            next
+        });
     }
 
     /// Records one change from the feed.
@@ -346,6 +351,20 @@ mod tests {
         );
         cache.sweep(t0() + window);
         assert!(cache.is_empty());
+    }
+
+    /// The race the security review caught: a change applied from the feed while a reload was
+    /// reading storage was wiped when the reload replaced the markers, so a session that had
+    /// just ended was admitted until the next reload.
+    #[test]
+    fn a_reload_keeps_changes_applied_while_it_was_reading() {
+        let session = Uuid::now_v7();
+        let cache = RevocationCache::new(policy(100), t0());
+        cache.apply(&Event::SessionEnded { session, at: t0() }, t0());
+        cache.apply(&epoch("u", 9), t0());
+        cache.load(vec![epoch("u", 5)], t0());
+        assert_eq!(cache.verdict("x", session, 1, t0()), Verdict::SessionEnded);
+        assert_eq!(cache.verdict("u", Uuid::nil(), 8, t0()), Verdict::Stale);
     }
 
     /// Past the cap the cache cannot hold every marker it is told about, so it stops vouching

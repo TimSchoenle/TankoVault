@@ -12,6 +12,22 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [12.1.0](https://github.com/TimSchoenle/TankoVault/compare/v12.0.0...v12.1.0) (2026-12-02)
+
+
+### Features
+
+* **api:** enforce restriction of processing and objection (Art. 18 and 21) ([#758](https://github.com/TimSchoenle/TankoVault/issues/758)) ([0a41cba](https://github.com/TimSchoenle/TankoVault/commit/0a41cbab10563719213a81b69eb8399349e74496))
+* **api:** resume export downloads with single byte ranges ([#757](https://github.com/TimSchoenle/TankoVault/issues/757)) ([74ea6d1](https://github.com/TimSchoenle/TankoVault/commit/74ea6d18c0b569291decd1799d26734ec11fa90a))
+* **dsr:** add an S3-compatible blob backend and one ledger object per erasure ([#756](https://github.com/TimSchoenle/TankoVault/issues/756)) ([72a1e26](https://github.com/TimSchoenle/TankoVault/commit/72a1e269a0e3e7f438d90e51a0f3c9c65d83fc6a))
+* **privacy:** run the privacy service as a least-privilege database role ([#759](https://github.com/TimSchoenle/TankoVault/issues/759)) ([41e167a](https://github.com/TimSchoenle/TankoVault/commit/41e167a5207ac242039d0a6cb531b2096d33d471))
+
+
+### Dependencies
+
+* **deps:** pin rust crate zip to =9.9.0 ([#760](https://github.com/TimSchoenle/TankoVault/issues/760)) ([ceb2287](https://github.com/TimSchoenle/TankoVault/commit/ceb2287e0c946533bd9eae0f8db7b51c2d99150a))
+* **deps:** update rust docker tag to v1.100.1 ([#752](https://github.com/TimSchoenle/TankoVault/issues/752)) ([4c37af5](https://github.com/TimSchoenle/TankoVault/commit/4c37af5e78d429e25b4332a8a794fd2a44ae7e91))
+
 ## [12.0.0](https://github.com/TimSchoenle/TankoVault/compare/v11.3.0...v12.0.0) (2026-12-01)
 
 

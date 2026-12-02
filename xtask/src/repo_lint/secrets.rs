@@ -136,6 +136,27 @@ mod tests {
         assert!(published_in(path, yaml, "\"minioadmin\"").is_empty());
     }
 
+    /// Pins the discovery half of the same bug: the rule read only `docker-compose.yml`, so a
+    /// default in an override never reached the matcher at all.
+    #[test]
+    fn the_rule_reads_every_compose_override_under_deploy() {
+        let root = super::super::tempdir("compose-overrides");
+        let deploy = root.join("deploy");
+        std::fs::create_dir_all(&deploy).unwrap();
+        std::fs::write(deploy.join("docker-compose.yml"), "services: {}\n").unwrap();
+        std::fs::write(
+            deploy.join("docker-compose.s3.yml"),
+            "  X: \"${TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY:-minioadmin}\"\n",
+        )
+        .unwrap();
+        std::fs::write(deploy.join("notes.yml"), "  X: \"${A_TOKEN:-ignored}\"\n").unwrap();
+
+        let findings = published_secrets_are_refused(&root).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].file.ends_with("deploy/docker-compose.s3.yml"));
+    }
+
     #[test]
     fn credential_keys_are_told_apart_from_settings() {
         assert!(is_credential("TANKOVAULT_INTERNAL__TOKEN"));

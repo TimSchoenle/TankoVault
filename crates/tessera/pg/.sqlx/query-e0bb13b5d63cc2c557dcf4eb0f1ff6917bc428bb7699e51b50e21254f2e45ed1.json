@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT epoch, bumped_at FROM tessera.subject_epochs WHERE subject = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "epoch",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tessera.subject_epochs",
+            "name": "epoch"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "bumped_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tessera.subject_epochs",
+            "name": "bumped_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e0bb13b5d63cc2c557dcf4eb0f1ff6917bc428bb7699e51b50e21254f2e45ed1"
+}

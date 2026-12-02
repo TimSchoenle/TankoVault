@@ -16,9 +16,9 @@ mod proof;
 pub use error::DpopError;
 pub use htu::normalise_htu;
 pub use jti::{JtiClaim, JtiWheel, ReplayGuard, replay_key};
-pub use key::{ProofKey, access_token_hash, thumbprint};
+pub use key::{ProofKey, access_token_hash, proof_key_thumbprint, thumbprint};
 pub use nonce::Nonces;
 pub use proof::{DpopConfig, ProofCheck, VerifiedProof, verify_proof};
 
 #[cfg(test)]
-mod test_keys;
+pub(crate) mod test_keys;

@@ -57,3 +57,12 @@ CREATE TRIGGER sessions_announce_ended
     FOR EACH ROW
     WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
     EXECUTE FUNCTION tessera.announce_session_ended();
+
+-- Functions are executable by PUBLIC unless revoked, and these two run as their owner: any role
+-- able to connect could otherwise end every session of anyone (`forget_subject`) or make their
+-- tokens stale. The host grants EXECUTE to its own roles, `bump_epoch` and `forget_subject`
+-- separately, after running these migrations.
+REVOKE ALL ON FUNCTION tessera.bump_epoch(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION tessera.forget_subject(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION tessera.announce_session_ended() FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA tessera REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;

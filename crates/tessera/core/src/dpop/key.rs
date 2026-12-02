@@ -28,6 +28,14 @@ pub fn thumbprint(jwk: &Jwk) -> Result<String, DpopError> {
         .map_err(|_| DpopError::Key)
 }
 
+/// The thumbprint of the key a proof carries, read without verifying it: what a fresh nonce is
+/// bound to when a proof is refused for lack of one. `None` for anything unreadable.
+#[must_use]
+pub fn proof_key_thumbprint(proof: &str) -> Option<String> {
+    let header = jsonwebtoken::decode_header(proof).ok()?;
+    thumbprint(&header.jwk?).ok()
+}
+
 /// Whether `coordinate` is a 32-byte value in unpadded base64url, written the one way it can be.
 pub(super) fn canonical_coordinate(coordinate: &str) -> bool {
     let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -133,6 +141,22 @@ mod tests {
             params.x.push('=');
         }
         assert_eq!(thumbprint(&jwk), Err(DpopError::Key));
+    }
+
+    #[test]
+    fn a_proof_names_its_key_thumbprint() {
+        let key = key_a();
+        let proof = key
+            .sign(
+                "GET",
+                "https://reader.example/",
+                None,
+                None,
+                OffsetDateTime::now_utc(),
+            )
+            .expect("sign");
+        assert_eq!(proof_key_thumbprint(&proof), key.thumbprint().ok());
+        assert_eq!(proof_key_thumbprint("garbage"), None);
     }
 
     #[test]

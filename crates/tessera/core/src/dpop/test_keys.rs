@@ -13,10 +13,10 @@ fn load(der_base64: &str) -> ProofKey {
     ProofKey::from_pkcs8_der(&der).expect("test key loads")
 }
 
-pub(super) fn key_a() -> ProofKey {
+pub(crate) fn key_a() -> ProofKey {
     load(KEY_A)
 }
 
-pub(super) fn key_b() -> ProofKey {
+pub(crate) fn key_b() -> ProofKey {
     load(KEY_B)
 }

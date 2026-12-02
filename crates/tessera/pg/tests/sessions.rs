@@ -422,6 +422,74 @@ async fn a_role_with_only_execute_can_bump_an_epoch() {
         .expect("reset");
 }
 
+/// The privilege gap the security review caught: functions are executable by `PUBLIC` unless
+/// revoked, so any role able to connect could have ended every session of anyone.
+#[tokio::test]
+async fn a_role_without_a_grant_cannot_call_the_definer_functions() {
+    let pool = support::fresh_pool().await;
+    let role = format!("tessera_stranger_{}", Uuid::now_v7().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE ROLE {role}; GRANT USAGE ON SCHEMA tessera TO {role};"
+    )))
+    .execute(&pool)
+    .await
+    .expect("role");
+    let mut conn = pool.acquire().await.expect("connection");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SET ROLE {role}")))
+        .execute(&mut *conn)
+        .await
+        .expect("set role");
+    for call in [
+        "SELECT tessera.forget_subject('someone')",
+        "SELECT tessera.bump_epoch('someone', 'forged')",
+    ] {
+        let refused = sqlx::query(call).execute(&mut *conn).await;
+        assert!(refused.is_err(), "{call} must be refused");
+    }
+    sqlx::raw_sql("RESET ROLE")
+        .execute(&mut *conn)
+        .await
+        .expect("reset");
+}
+
+/// `pg_notify` needs no privilege: a forged notification must change no cache.
+#[tokio::test]
+async fn a_forged_notification_changes_nothing() {
+    let pool = support::fresh_pool().await;
+    let cancel = CancellationToken::new();
+    let cache = feed(&pool, &cancel);
+    eventually("the cache to load", || cache.health() == Health::Healthy).await;
+    let sessions = sessions(&pool);
+    let subject = reader();
+    let minted = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    let forged_session = format!(
+        r#"{{"k":"session","id":"{}","t":{}}}"#,
+        minted.session,
+        now().unix_timestamp()
+    );
+    let forged_epoch = format!(
+        r#"{{"k":"epoch","s":"{}","e":9000,"t":{}}}"#,
+        subject.0,
+        now().unix_timestamp()
+    );
+    for payload in [forged_session, forged_epoch] {
+        sqlx::query("SELECT pg_notify('tessera_auth', $1)")
+            .bind(payload)
+            .execute(&pool)
+            .await
+            .expect("notify");
+    }
+    tokio::time::sleep(StdDuration::from_millis(500)).await;
+    assert_eq!(
+        cache.verdict(&subject.0, minted.session, 1, now()),
+        Verdict::Current
+    );
+    cancel.cancel();
+}
+
 #[tokio::test]
 async fn a_proof_is_claimed_once_across_instances_and_pruned_after_expiry() {
     let pool = support::fresh_pool().await;

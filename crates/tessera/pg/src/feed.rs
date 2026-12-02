@@ -3,6 +3,10 @@
 //! Listens on [`CHANNEL`] before reading the markers, so every change lands in the listener or
 //! the read. Any doubt (a lost connection, a heartbeat that does not come back) degrades the
 //! cache, which then has requests checked against the database, and reloads it.
+//!
+//! A notification is only a hint. `pg_notify` needs no privilege, so any role that can connect
+//! could send one; each is confirmed against the table it names before it changes the cache,
+//! and a forged one changes nothing.
 
 use crate::CHANNEL;
 use sqlx::PgPool;
@@ -97,7 +101,9 @@ async fn follow(
             received = listener.try_recv() => {
                 let notification = received?.ok_or(FeedError::Lost)?;
                 last_heard = Instant::now();
-                if let Some(event) = parse(notification.payload()) {
+                if let Some(hint) = parse(notification.payload())
+                    && let Some(event) = confirm(pool, &hint).await?
+                {
                     cache.apply(&event, OffsetDateTime::now_utc());
                 }
             }
@@ -154,6 +160,33 @@ async fn changes_since(pool: &PgPool, since: OffsetDateTime) -> Result<Vec<Event
             at: r.revoked_at,
         }))
         .collect())
+}
+
+/// The change a hint claims, as the database records it; `None` when it records no such change.
+async fn confirm(pool: &PgPool, hint: &Event) -> Result<Option<Event>, sqlx::Error> {
+    match hint {
+        Event::Epoch { subject, .. } | Event::SubjectGone { subject, .. } => Ok(sqlx::query!(
+            "SELECT epoch, bumped_at FROM tessera.subject_epochs WHERE subject = $1",
+            subject,
+        )
+        .fetch_optional(pool)
+        .await?
+        .map(|row| Event::Epoch {
+            subject: subject.clone(),
+            epoch: row.epoch,
+            at: row.bumped_at,
+        })),
+        Event::SessionEnded { session, .. } => Ok(sqlx::query_scalar!(
+            "SELECT revoked_at AS \"revoked_at!\" FROM tessera.sessions              WHERE id = $1 AND revoked_at IS NOT NULL",
+            session,
+        )
+        .fetch_optional(pool)
+        .await?
+        .map(|at| Event::SessionEnded {
+            session: *session,
+            at,
+        })),
+    }
 }
 
 /// Reads a notification the migrations' functions and triggers send; `None` for a heartbeat or

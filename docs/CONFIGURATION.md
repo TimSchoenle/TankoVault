@@ -672,6 +672,7 @@ that can disagree.
 | `TANKOVAULT_PRIVACY__MAX_ATTEMPTS` | `5` | Attempts each task of a background export job gets before the job fails. Read when the job is created, so a change applies to new jobs only. |
 | `TANKOVAULT_PRIVACY__TICKET_TTL_SECS` | `60` | How long a download ticket can be redeemed for. 1 to 3600. |
 | `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Where the `privacy` service writes sealed volumes. Mount it read-only. Opened per download, so it may be missing while `privacy.async_export` is off. |
+| `TANKOVAULT_PRIVACY__BLOB__*` | `BACKEND=filesystem` | The same blob store settings the `privacy` service has. With `s3`, `BLOB_ROOT` is unused and no volume is mounted. See [`privacy`](#privacy). |
 | `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | *(required)* | The same set the `privacy` service has. See [`privacy`](#privacy). |
 | `TANKOVAULT_AUTH__JWT_SECRET` | *(required, ≥32 chars)* | |
 | `TANKOVAULT_AUTH__PASSWORD_PEPPER` | `""` | Optional server-side secret mixed into every argon2id hash, so a database leak alone cannot be brute-forced offline. **Once set it must never change** or every existing password stops verifying, and it must be given to both `api` and the `seed` step with the same value. |
@@ -752,7 +753,15 @@ blocks, so `TANKOVAULT_INTERNAL__IDENTITY=off` refuses to boot in production her
 | `TANKOVAULT_PRIVACY__CONCURRENCY` | `4` | Tasks run at once. Each holds a database connection while it reads. |
 | `TANKOVAULT_PRIVACY__MAX_TASK_COST` | `1000000` | Largest partition, in estimated rows, this replica claims. |
 | `TANKOVAULT_PRIVACY__LEASE_SECS` | `60` | How long a claimed task is leased before another replica may take it over. |
-| `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Directory holding part files and sealed volumes. **Parts are personal data in the clear**: mount a volume only this service can write and only `api` can also read. Parts are deleted once their job ends. |
+| `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Directory holding part files, sealed volumes and the erasure ledger, with `BLOB__BACKEND=filesystem`. **Parts are personal data in the clear**: mount a volume only this service can write and only `api` can also read. Parts are deleted once their job ends. |
+| `TANKOVAULT_PRIVACY__BLOB__BACKEND` | `filesystem` | `filesystem` keeps blobs under `BLOB_ROOT`, so `privacy` and `api` must share that volume. `s3` keeps them in an S3-compatible bucket, so the two can run on different hosts. Same value on both services. Switching moves nothing: see [OPERATIONS](OPERATIONS.md#moving-export-storage-to-s3). |
+| `TANKOVAULT_PRIVACY__BLOB__ENDPOINT` | *(AWS)* | Base URL of the S3 service, such as `http://rustfs:9000`; a service root like that needs `PATH_STYLE=true`, otherwise the endpoint must be the bucket's own URL. Empty uses AWS's endpoint for `REGION`. `http://` is accepted when spelled out; use it only on a private network, the bucket holds subject data. |
+| `TANKOVAULT_PRIVACY__BLOB__REGION` | `us-east-1` | Signing region. |
+| `TANKOVAULT_PRIVACY__BLOB__BUCKET` | *(required with `s3`)* | The bucket. It must exist; neither service creates it. Give it an `AbortIncompleteMultipartUpload` lifecycle rule (a day is plenty) as the backstop for an upload whose abort failed. |
+| `TANKOVAULT_PRIVACY__BLOB__PATH_STYLE` | `false` | Address the bucket in the path instead of the host name. Required when `ENDPOINT` is a service root rather than the bucket's own URL, as with most self-hosted servers (RustFS, Garage, Ceph). |
+| `TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID` | *(required with `s3`)* | Access key id. Scope it to this bucket: read, write, list and delete. `api` only reads, so it can have a read-only key. |
+| `TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY` | *(required with `s3`)* | Secret access key. |
+| `TANKOVAULT_PRIVACY__BLOB__PREFIX` | *(none)* | Key prefix everything is stored under, so one bucket can serve several deployments. Lowercase letters, digits, `.`, `_`, `-`, `/`. |
 | `TANKOVAULT_PRIVACY__PART_ROWS` | `10000` | Most rows in one part file. |
 | `TANKOVAULT_PRIVACY__PART_BYTES` | `16777216` (16 MiB) | Approximate most bytes in one part file, counted as stored row size. |
 | `TANKOVAULT_PRIVACY__HEAVY_COST` | `50000` | Partitions estimated above this many rows go to `privacy.heavy`, the rest to `privacy.light`. |

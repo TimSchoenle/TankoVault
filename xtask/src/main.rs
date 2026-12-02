@@ -206,13 +206,20 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
 /// privacy service then runs. Safe to run twice.
 #[cfg(feature = "full")]
 async fn reapply_erasures(pool: &tankovault_db::PgPool, args: &[String]) -> anyhow::Result<()> {
+    // The same `privacy.blob` settings the service reads, from the same environment variables;
+    // `--blob-root` names the filesystem backend's directory.
+    let blob = load_privacy_blob()?;
     let root = args
         .iter()
         .position(|a| a == "--blob-root")
-        .and_then(|i| args.get(i + 1))
-        .ok_or_else(|| {
-            anyhow::anyhow!("--blob-root <dir> is required: the privacy service's blob root")
-        })?;
+        .and_then(|i| args.get(i + 1));
+    let root = match (blob.backend, root) {
+        (tankovault_config::BlobBackend::Filesystem, None) => anyhow::bail!(
+            "--blob-root <dir> is required with the filesystem backend: the privacy service's \
+             blob root"
+        ),
+        (_, root) => root.cloned().unwrap_or_default(),
+    };
     // Wrapped straight out of the environment: it is the key the ledger digests ids under.
     let key = SecretString::from(std::env::var("TANKOVAULT_PRIVACY__LEDGER_KEY").map_err(
         |_| {
@@ -222,9 +229,9 @@ async fn reapply_erasures(pool: &tankovault_db::PgPool, args: &[String]) -> anyh
         },
     )?);
     let key = tankovault_auth::ledger::decode_ledger_key(&key)?;
-    let blobs = dsr_blob::FsBlobStore::open_read_only(root)
-        .map_err(|e| anyhow::anyhow!("opening the blob root {root:?}: {e}"))?;
-    let ledger = tankovault_privacy::ledger::BlobLedger::new(std::sync::Arc::new(blobs));
+    let blobs =
+        tankovault_privacy::blobs::open(&blob, &root, tankovault_privacy::blobs::Access::ReadOnly)?;
+    let ledger = tankovault_privacy::ledger::BlobLedger::new(blobs);
     let report = tankovault_privacy::reapply::reapply_erasures(pool, &ledger, &key, 5).await?;
     println!("ledger entries read: {}", report.ledger_entries);
     for job in &report.queued {
@@ -240,6 +247,24 @@ async fn reapply_erasures(pool: &tankovault_db::PgPool, args: &[String]) -> anyh
         println!("refused: {refusal:?}; resolve it, then run this again");
     }
     Ok(())
+}
+
+/// `privacy.blob`, read the way the privacy service reads it; every other key is ignored.
+#[cfg(feature = "full")]
+fn load_privacy_blob() -> anyhow::Result<tankovault_config::PrivacyBlobConfig> {
+    #[derive(serde::Deserialize)]
+    struct Root {
+        #[serde(default)]
+        privacy: Privacy,
+    }
+    #[derive(Default, serde::Deserialize)]
+    struct Privacy {
+        #[serde(default)]
+        blob: tankovault_config::PrivacyBlobConfig,
+    }
+    let root: Root = tankovault_config::load()
+        .map_err(|e| anyhow::anyhow!("reading privacy.blob from the environment: {e}"))?;
+    Ok(root.privacy.blob)
 }
 
 /// Crate that owns its own offline query cache in `<crate>/.sqlx/`, so it can leave this

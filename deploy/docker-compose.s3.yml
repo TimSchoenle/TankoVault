@@ -1,0 +1,77 @@
+# Opt-in: export output and the erasure ledger in an S3-compatible bucket instead of the shared
+# `privacy-blobs` volume, served by a local RustFS. For local use and tests only: a production
+# deployment points `TANKOVAULT_PRIVACY__BLOB__*` at its own object storage and drops `rustfs`.
+#
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.s3.yml up
+#
+# Switching an existing deployment over is in docs/OPERATIONS.md ("Moving export storage to S3"):
+# nothing is copied, so finished exports in the volume stop being downloadable, and the legacy
+# erasure ledger has to be copied into the bucket before the switch.
+
+# RustFS's root credentials, which the two services also sign with. Required, no published
+# default; URL-safe characters only. A production bucket gets a key scoped to it alone.
+x-s3-access-key: &s3-access-key
+  "${TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 12`}"
+x-s3-secret-key: &s3-secret-key
+  "${TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
+
+x-s3-blob: &s3-blob
+  TANKOVAULT_PRIVACY__BLOB__BACKEND: s3
+  TANKOVAULT_PRIVACY__BLOB__ENDPOINT: http://rustfs:9000
+  TANKOVAULT_PRIVACY__BLOB__REGION: us-east-1
+  TANKOVAULT_PRIVACY__BLOB__BUCKET: tankovault-privacy
+  TANKOVAULT_PRIVACY__BLOB__PATH_STYLE: "true"
+  TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID: *s3-access-key
+  TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY: *s3-secret-key
+
+services:
+  rustfs:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    deploy: { resources: { limits: { memory: 512m } } }
+    environment:
+      RUSTFS_ACCESS_KEY: *s3-access-key
+      RUSTFS_SECRET_KEY: *s3-secret-key
+    volumes: ["privacy-s3:/data"]
+    # No published port: only the two services below reach it.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Creates the bucket; `PUT` on a bucket that exists succeeds, so it is safe on every start.
+  rustfs-bucket:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    environment:
+      S3_ACCESS: *s3-access-key
+      S3_SECRET: *s3-secret-key
+    entrypoint: ["/bin/sh", "-c"]
+    # The pair is assembled in a variable rather than written after `--user`: both halves come
+    # from the environment, and gitleaks' curl rule reads a literal `user:pass` there as a leak.
+    command:
+      - >-
+        S3_CREDENTIALS="$$S3_ACCESS:$$S3_SECRET" &&
+        curl -fsS -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3
+        --user "$$S3_CREDENTIALS" -X PUT http://rustfs:9000/tankovault-privacy
+    depends_on:
+      rustfs: { condition: service_healthy }
+
+  api:
+    environment: *s3-blob
+    # The export volume is no longer shared: the API reads volumes from the bucket. `!override`
+    # replaces the list, so the legal documents are listed again.
+    volumes: !override
+      - ./legal:/etc/tankovault/legal:ro
+    depends_on:
+      rustfs-bucket: { condition: service_completed_successfully }
+
+  privacy:
+    environment: *s3-blob
+    volumes: !reset []
+    depends_on:
+      rustfs-bucket: { condition: service_completed_successfully }
+
+volumes:
+  privacy-s3:

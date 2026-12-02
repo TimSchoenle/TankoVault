@@ -31,6 +31,7 @@ full = [
     "dep:tankovault-bootstrap",
     "dep:tankovault-api",
     "dep:tankovault-privacy",
+    "dep:tankovault-config",
     "dep:tankovault-auth",
     "dep:dsr-blob",
     "dep:secrecy",
@@ -66,6 +67,8 @@ tankovault-api = { path = "../services/api", optional = true }
 # `privacy reapply-erasures` reads the blob-store erasure ledger and freezes what it names, with
 # the same code the privacy service runs.
 tankovault-privacy = { path = "../services/privacy", optional = true }
+# `privacy.blob`, so `privacy reapply-erasures` opens the store the service writes.
+tankovault-config = { workspace = true, optional = true }
 tankovault-auth = { workspace = true, optional = true }
 dsr-blob = { path = "../crates/dsr/blob", optional = true }
 tokio = { workspace = true, optional = true }

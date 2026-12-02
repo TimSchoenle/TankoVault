@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use dsr_archive::{AesKeyRing, ArchiveConfig, Terms};
-use dsr_blob::FsBlobStore;
 use dsr_core::{ArtifactStore, BlobStore, Clock, JobStore, TaskClass, WorkerProfile};
 use dsr_runtime::{RuntimeConfig, Sweeper, SweeperConfig, SystemClock, Worker};
 use dsr_store_pg::{PgJobStore, PgStoreConfig, ResumeReport};
@@ -229,10 +228,8 @@ impl Engine {
         let retention = ledger_retention(cfg)?;
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let store = Arc::new(PgJobStore::new(pool.clone(), store(cfg)?));
-        let blobs: Arc<dyn BlobStore> = Arc::new(
-            FsBlobStore::new(&cfg.blob_root)
-                .with_context(|| format!("opening the blob root {:?}", cfg.blob_root))?,
-        );
+        let blobs: Arc<dyn BlobStore> =
+            crate::blobs::open(&cfg.blob, &cfg.blob_root, crate::blobs::Access::ReadWrite)?;
         let registry = || -> anyhow::Result<dsr_core::SectionRegistry> {
             let external: Vec<Arc<dyn dsr_core::SectionEraser>> = vec![
                 Arc::new(LinkedAccountsEraser::new(pool, erase)?),

@@ -654,13 +654,18 @@ finalised erasure is recorded twice, under a keyed digest of the account id
 (`privacy.ledger_key`), never the id:
 
 - in `privacy_erasure_ledger`, in the transaction that deletes the account; and
-- appended to `ledger/erasures-<yyyy-mm>.ndjson` in the `privacy` service's blob store, **which is
-  not in the database backup**. The reconciler copies any row missing from these objects every
-  `privacy.reconcile_interval_secs`, so a failed append heals by itself.
+- as its own object, `ledger/<yyyy-mm>/<digest>.json`, in the `privacy` service's blob store,
+  **which is not in the database backup**. The reconciler copies any row missing from these objects
+  every `privacy.reconcile_interval_secs`, so a failed write heals by itself.
+
+Releases before the S3 backend kept one `ledger/erasures-<yyyy-mm>.ndjson` object per month. The
+first reconcile pass after start splits each into entry objects and deletes it only once every
+entry reads back; until then both layouts are read, and a source with an unreadable line is left
+in place and logged on every pass.
 
 Entries are kept `privacy.ledger_retention_days`, which must be at least
-`privacy.backup_retention_days`. Back the blob store's `ledger/` directory up on its own schedule,
-never restored together with an older database.
+`privacy.backup_retention_days`. Back the blob store's `ledger/` prefix up on its own schedule,
+never restored together with an older database. On S3, protect it in the bucket instead (below).
 
 **After restoring a database backup**, before switching traffic back on:
 
@@ -672,10 +677,57 @@ never restored together with an older database.
    TANKOVAULT_PRIVACY__LEDGER_KEY=… cargo run -p xtask -- privacy reapply-erasures --blob-root /var/lib/tankovault/privacy
    ```
 
+   With the S3 backend, set the service's `TANKOVAULT_PRIVACY__BLOB__*` variables instead of
+   `--blob-root`; the command reads `privacy.blob` exactly as the service does.
+
    It freezes every account the ledger names and queues a normal erasure job for each, printing
    what it queued. It is safe to run twice: an account already frozen is skipped.
 3. Wait for the jobs in the console's erasure list to complete; a refused one (the super user, the
    last administrator) is printed and needs a decision before running the command again.
+
+### Moving export storage to S3
+
+`privacy.blob.backend = "filesystem"` needs `privacy` and `api` to share the `privacy-blobs`
+volume, so both run on one host. `s3` puts parts, sealed volumes and the erasure ledger in a
+bucket, and the two can run anywhere. `deploy/docker-compose.s3.yml` is the local form, with a
+RustFS beside the stack; it is for development and tests, not a production object store.
+
+The bucket:
+
+- must exist before either service starts; neither creates it;
+- needs an `AbortIncompleteMultipartUpload` lifecycle rule (one day). Uploads are aborted when a
+  write fails or is cancelled, but an abort that itself fails leaves parts holding subject data;
+- should protect `ledger/`: it is what erases accounts again after a restore, and a deletion
+  there is silent. **Prefer object lock in governance mode, or versioning, on a bucket holding
+  only the ledger.** On a shared bucket, versioning keeps every deleted export volume and part
+  as a noncurrent version, which outlives the erasure that deleted it; add a
+  `NoncurrentVersionExpiration` rule of a day or less on every prefix but `ledger/`, or keep the
+  ledger in a bucket of its own (a second deployment-wide prefix is not enough: a lifecycle rule
+  is the only scope versioning has).
+
+  Neither keeps an entry *visible*: `reapply-erasures` reads current objects only, and a delete
+  on a versioned or locked bucket still adds a delete marker that hides the entry from it. So
+  either deny deletes on `ledger/` (a bucket policy allowing `DeleteObject` there only to the
+  privacy service's own key, which deletes only entries past retention, and no current-version
+  expiration rule on `ledger/`, since a lifecycle expiry adds the same marker and no bucket policy
+  stops it), or, before running
+  `reapply-erasures` after a restore, check `ledger/` for delete markers newer than the backup and
+  remove them to bring those entries back. Which of the two is the operator's choice.
+
+Switching, on a running deployment:
+
+1. Stop `privacy`. Finished exports in the volume are not moved: subjects with one open lose the
+   download and must export again; the volume's contents are deleted with it in step 5.
+2. Copy the ledger into the bucket, keeping the key layout, for example
+   `aws s3 cp --recursive /var/lib/tankovault/privacy/ledger s3://<bucket>/<prefix>/ledger`. Old
+   monthly objects are migrated by the service in the bucket as they would have been on disk.
+3. Set `TANKOVAULT_PRIVACY__BLOB__*` on **both** `privacy` and `api`, and remove the volume
+   mount from both.
+4. Start `privacy`, then `api`. Check the `privacy` log for `legacy erasure ledger objects
+   migrated` (when step 2 copied monthly objects) and no `erasure ledger reconcile failed`.
+5. Once the ledger in the bucket is verified (`reapply-erasures` against a scratch database prints
+   the entry count), delete the old volume: it still holds parts and volumes, which are personal
+   data.
 
 **Residual data outside the deployment.** Erasure does not reach third-party log and telemetry
 systems: Sentry events (see [`telemetry.sentry`](#telemetrysentry) for what reaches it) and logs or

@@ -44,6 +44,107 @@ impl Default for PrivacyArchiveConfig {
     }
 }
 
+/// Which store export parts, sealed volumes and the erasure ledger live in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, Describe)]
+#[serde(rename_all = "lowercase")]
+pub enum BlobBackend {
+    /// A directory, `privacy.blob_root`, shared by the `privacy` service and the API, so both
+    /// must run on one host or share a volume.
+    #[default]
+    Filesystem,
+    /// An S3-compatible bucket, so the two can run on different hosts.
+    S3,
+}
+
+/// The blob store export output and the erasure ledger are kept in. The same settings on
+/// `privacy` and `api`.
+#[derive(Debug, Clone, Deserialize, Serialize, Describe)]
+pub struct PrivacyBlobConfig {
+    /// `filesystem` keeps blobs under `privacy.blob_root`; `s3` keeps them in the bucket below.
+    #[config(values)]
+    #[serde(default)]
+    pub backend: BlobBackend,
+    /// Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or
+    /// `http://rustfs:9000`; such a service root needs `path_style = true`, and without it the
+    /// endpoint must be the bucket's own URL. Empty uses AWS's endpoint for the region.
+    /// `http://` only on a private network: the bucket holds subject data.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    /// Signing region.
+    #[serde(default = "PrivacyBlobConfig::default_region")]
+    pub region: String,
+    /// Bucket the blobs go into. It must exist. Required with `backend = "s3"`.
+    #[serde(default)]
+    pub bucket: String,
+    /// Address the bucket in the path instead of the host name. Required when `endpoint` is a
+    /// service root rather than the bucket's own URL, as with most self-hosted servers.
+    #[serde(default)]
+    pub path_style: bool,
+    /// Access key id. Required with `backend = "s3"`.
+    #[config(secret)]
+    #[serde(default, skip_serializing)]
+    pub access_key_id: SecretString,
+    /// Secret access key. Required with `backend = "s3"`.
+    #[config(secret)]
+    #[serde(default, skip_serializing)]
+    pub secret_access_key: SecretString,
+    /// Key prefix every blob is stored under, so one bucket can serve several deployments:
+    /// lowercase letters, digits, `.`, `_`, `-` and `/`.
+    #[serde(default)]
+    pub prefix: Option<String>,
+}
+
+impl Default for PrivacyBlobConfig {
+    // By hand, not derived: an omitted `blob` table must get the same region as an empty one.
+    fn default() -> Self {
+        Self {
+            backend: BlobBackend::default(),
+            endpoint: None,
+            region: Self::default_region(),
+            bucket: String::new(),
+            path_style: false,
+            access_key_id: SecretString::default(),
+            secret_access_key: SecretString::default(),
+            prefix: None,
+        }
+    }
+}
+
+impl PrivacyBlobConfig {
+    fn default_region() -> String {
+        "us-east-1".to_owned()
+    }
+
+    /// Refuses `backend = "s3"` without a bucket or either credential.
+    ///
+    /// # Errors
+    /// [`ConfigError::Invalid`] naming the missing key.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        use secrecy::ExposeSecret as _;
+
+        if self.backend != BlobBackend::S3 {
+            return Ok(());
+        }
+        let missing = [
+            ("privacy.blob.bucket", self.bucket.trim().is_empty()),
+            (
+                "privacy.blob.access_key_id",
+                self.access_key_id.expose_secret().is_empty(),
+            ),
+            (
+                "privacy.blob.secret_access_key",
+                self.secret_access_key.expose_secret().is_empty(),
+            ),
+        ];
+        match missing.iter().find(|(_, empty)| *empty) {
+            Some((key, _)) => Err(ConfigError::Invalid(format!(
+                "{key} is required with privacy.blob.backend = \"s3\""
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
 fn default_blob_root() -> String {
     "/var/lib/tankovault/privacy".to_owned()
 }
@@ -67,6 +168,10 @@ pub struct PrivacyWorkerConfig {
     /// service may write it, and only the API may also read it.
     #[serde(default = "default_blob_root")]
     pub blob_root: String,
+    /// The blob store: this directory, or an S3-compatible bucket.
+    #[serde(default)]
+    #[config(nested)]
+    pub blob: PrivacyBlobConfig,
     /// Most rows in one part file.
     #[serde(default = "PrivacyWorkerConfig::default_part_rows")]
     pub part_rows: u64,
@@ -195,6 +300,7 @@ impl PrivacyWorkerConfig {
             max_task_cost: Self::default_max_task_cost(),
             lease_secs: Self::default_lease_secs(),
             blob_root: default_blob_root(),
+            blob: PrivacyBlobConfig::default(),
             part_rows: Self::default_part_rows(),
             part_bytes: Self::default_part_bytes(),
             heavy_cost: Self::default_heavy_cost(),
@@ -220,6 +326,7 @@ impl PrivacyWorkerConfig {
     /// # Errors
     /// [`ConfigError::Invalid`] naming the key.
     pub fn validate_erasure(&self) -> Result<(), ConfigError> {
+        self.blob.validate()?;
         let Some(backups) = self.backup_retention_days else {
             return Err(ConfigError::Invalid(
                 "privacy.backup_retention_days is required: set it to the number of days your \
@@ -263,6 +370,10 @@ pub struct PrivacyJobsConfig {
     /// Directory the `privacy` service writes sealed volumes to. Read only.
     #[serde(default = "default_blob_root")]
     pub blob_root: String,
+    /// The blob store: the directory above, or the `privacy` service's S3-compatible bucket.
+    #[serde(default)]
+    #[config(nested)]
+    pub blob: PrivacyBlobConfig,
     /// The keys export volumes are sealed under.
     #[config(nested)]
     pub kek: KekConfig,
@@ -283,6 +394,7 @@ impl PrivacyJobsConfig {
             max_attempts: Self::default_max_attempts(),
             ticket_ttl_secs: Self::default_ticket_ttl_secs(),
             blob_root: default_blob_root(),
+            blob: PrivacyBlobConfig::default(),
             kek,
         }
     }
@@ -300,6 +412,7 @@ impl PrivacyJobsConfig {
     //
     // The bounds are also published by `#[config(range(…))]`; change the two together.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        self.blob.validate()?;
         if (1..=3600).contains(&self.ticket_ttl_secs) {
             return Ok(());
         }
@@ -335,5 +448,43 @@ mod tests {
         assert!(cfg.validate_erasure().is_ok());
         cfg.erase_batch_rows = 0;
         assert!(cfg.validate_erasure().is_err());
+    }
+
+    /// Pins an S3 backend started without its bucket or a credential: every request would fail
+    /// at run time instead of the service refusing to start.
+    #[test]
+    fn an_s3_backend_needs_a_bucket_and_both_credentials() {
+        let mut blob = PrivacyBlobConfig {
+            backend: BlobBackend::S3,
+            ..PrivacyBlobConfig::default()
+        };
+        assert!(blob.validate().is_err());
+        blob.bucket = "dsr".to_owned();
+        blob.access_key_id = SecretString::from("id");
+        assert!(blob.validate().is_err());
+        blob.secret_access_key = SecretString::from("secret");
+        assert!(blob.validate().is_ok());
+        assert!(PrivacyBlobConfig::default().validate().is_ok());
+    }
+
+    /// Pins the region an omitted `blob` table gets: a derived `Default` left it empty, while an
+    /// empty table got `us-east-1`, so the same deployment signed for two regions.
+    #[test]
+    fn an_omitted_and_an_empty_blob_table_get_the_same_region() {
+        use serde::de::value::{Error, MapDeserializer};
+        let table = |entries: Vec<(&'static str, &'static str)>| {
+            PrivacyBlobConfig::deserialize(MapDeserializer::<_, Error>::new(entries.into_iter()))
+                .expect("a blob table")
+        };
+        assert_eq!(PrivacyBlobConfig::default().region, "us-east-1");
+        assert_eq!(
+            table(Vec::new()).region,
+            PrivacyBlobConfig::default().region
+        );
+        assert_eq!(worker().blob.region, "us-east-1");
+        assert_eq!(
+            table(vec![("region", "eu-central-1")]).region,
+            "eu-central-1"
+        );
     }
 }

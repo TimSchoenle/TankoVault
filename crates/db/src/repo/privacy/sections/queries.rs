@@ -49,11 +49,9 @@ pub(super) enum Whole {
 macro_rules! keys {
     ($pool:expr, $user:expr, $sql:literal) => {
         sqlx::query!($sql, $user)
-            .fetch_all($pool)
-            .await?
-            .into_iter()
-            .map(|r| (r.key, r.size))
-            .collect()
+            .fetch($pool)
+            .map(|r| r.map(|r| (r.key, r.size)))
+            .boxed()
     };
 }
 
@@ -67,17 +65,19 @@ macro_rules! rows {
 
 macro_rules! whole {
     ($pool:expr, $user:expr, $sql:literal) => {
-        sqlx::query_scalar!($sql, $user).fetch_all($pool).await?
+        sqlx::query_scalar!($sql, $user).fetch($pool).boxed()
     };
 }
 
 /// The subject's keys in keyset order, each with its row's stored size in bytes.
-pub(super) async fn keys(
+///
+/// A stream, not a `Vec`: one section can hold millions of the subject's rows.
+pub(super) fn keys(
     conn: &mut PgConnection,
     area: Paged,
     user: Uuid,
-) -> Result<Vec<(Json, i64)>, sqlx::Error> {
-    Ok(match area {
+) -> BoxStream<'_, Result<(Json, i64), sqlx::Error>> {
+    match area {
         Paged::Sessions => keys!(
             conn,
             user,
@@ -172,7 +172,7 @@ pub(super) async fn keys(
                     pg_column_size(a.*)::int8 AS \"size!\" \
                FROM audit_log a WHERE a.actor_id = $1 ORDER BY a.created_at, a.id"
         ),
-    })
+    }
 }
 
 /// The subject's rows of one partition, in keyset order.
@@ -370,12 +370,12 @@ pub(super) fn rows<'a>(
 }
 
 /// Every row of a single-partition area.
-pub(super) async fn whole(
+pub(super) fn whole(
     conn: &mut PgConnection,
     area: Whole,
     user: Uuid,
-) -> Result<Vec<Json>, sqlx::Error> {
-    Ok(match area {
+) -> BoxStream<'_, Result<Json, sqlx::Error>> {
+    match area {
         Whole::Profile => whole!(
             conn,
             user,
@@ -474,5 +474,5 @@ pub(super) async fn whole(
               WHERE r.subject_ref = ($1::uuid)::text \
               ORDER BY r.since, r.id"
         ),
-    })
+    }
 }

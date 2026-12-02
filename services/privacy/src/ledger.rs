@@ -304,7 +304,12 @@ impl BlobLedger {
             })?;
             let at = OffsetDateTime::parse(&entry.erased_at, &Rfc3339)
                 .map_err(|e| BlobError::Io(std::io::Error::other(e)))?;
-            debug_assert_eq!(month_of(at), month);
+            // An entry filed under another month means the object was edited by hand: leave it.
+            if month_of(at) != month {
+                return Err(BlobError::Io(std::io::Error::other(format!(
+                    "legacy ledger object {key} holds an entry from another month, left in place"
+                ))));
+            }
             let target = object_for(at, &entry.subject_hmac)?;
             self.put_entry(&target, &entry).await?;
             written.push((target, entry));

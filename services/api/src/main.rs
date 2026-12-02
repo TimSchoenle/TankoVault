@@ -38,6 +38,24 @@ const KNOWN_PLACEHOLDERS: [(&str, &str); 4] = [
     ("change-me", "default email password"),
 ];
 
+/// The session system for this deployment, signing with `auth.jwt_secret`.
+fn build_sessions(
+    pool: &tankovault_db::PgPool,
+    audit: &Arc<dyn tankovault_service::AuditSink>,
+    export_jobs: &tankovault_api::ExportJobs,
+    auth: &tankovault_api::config::AuthConfig,
+) -> anyhow::Result<tankovault_api::session_host::TankoSessions> {
+    tankovault_api::session_host::sessions(
+        pool.clone(),
+        audit.clone(),
+        export_jobs.clone(),
+        &secret_bytes(&auth.jwt_secret),
+        time::Duration::minutes(auth.access_ttl_minutes),
+        time::Duration::days(auth.refresh_ttl_days),
+    )
+    .map_err(|error| anyhow::anyhow!("the session signing key is unusable: {error}"))
+}
+
 /// Re-wraps a configured secret as the key material `tankovault_auth` takes.
 ///
 /// Doing this crossing here, once, for both secrets means neither the JWT key nor the
@@ -277,9 +295,11 @@ async fn serve_once(
     // clears expired sign-in challenges and step-up grants, which have the same shape.
     spawn_credential_sweep(&admin_pool, shutdown.clone());
 
+    let sessions = build_sessions(&pool, &audit, &export_jobs, &cfg.auth)?;
     let state = AppState {
         pool: pool.clone(),
         export_jobs,
+        sessions: Arc::new(sessions),
         // The only place these cross from text to key material; `Arc` because axum clones
         // state per request (see `AppState::jwt_secret`).
         jwt_secret: Arc::new(secret_bytes(&cfg.auth.jwt_secret)),

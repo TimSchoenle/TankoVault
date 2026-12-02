@@ -21,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use tankovault_db::repo::users::throttle::ThrottleKind;
 use tankovault_service::AuditOutcome;
 use utoipa::ToSchema;
-use uuid::Uuid;
 
 use crate::audit::audit_anonymous;
 use crate::error::{ApiError, ApiResult};
@@ -269,7 +268,7 @@ pub async fn mfa_verify(
         tracing::warn!(error = %e, "failed to record last login");
     }
 
-    issue_session(&state, jar, &user, Uuid::now_v7()).await
+    issue_session(&state, jar, &user).await
 }
 
 /// Verifies whichever factor the request carried, returning whether it held and which it was.

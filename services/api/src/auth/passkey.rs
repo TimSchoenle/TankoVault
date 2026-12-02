@@ -220,7 +220,7 @@ pub async fn passkey_login_finish(
     )
     .await;
 
-    issue_session(&state, jar, &user, Uuid::now_v7()).await
+    issue_session(&state, jar, &user).await
 }
 
 /// Applies the two account gates a password sign-in passes; refusing at the door

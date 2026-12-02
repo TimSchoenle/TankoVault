@@ -99,8 +99,10 @@ fn carries_an_account(state: &AppState, headers: &HeaderMap) -> bool {
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .and_then(|token| tankovault_auth::verify_access_token(&state.jwt_secret, token).ok())
-        .is_some_and(|claims| claims.user_id().is_some())
+        .and_then(|token| {
+            crate::session_host::verify_bearer(&state.sessions, &state.jwt_secret, token)
+        })
+        .is_some()
 }
 
 #[cfg(test)]

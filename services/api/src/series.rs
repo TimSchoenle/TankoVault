@@ -755,9 +755,8 @@ fn optional_user(state: &AppState, headers: &HeaderMap) -> Option<UserId> {
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))?;
-    tankovault_auth::verify_access_token(&state.jwt_secret, token)
-        .ok()
-        .and_then(|c| c.user_id())
+    crate::session_host::verify_bearer(&state.sessions, &state.jwt_secret, token)
+        .map(|(user, _)| user)
 }
 
 /// One entry of the tag facet: a tag plus how much of the catalogue carries it.

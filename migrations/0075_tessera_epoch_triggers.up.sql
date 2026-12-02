@@ -186,12 +186,14 @@ BEGIN
     GRANT ALL ON ALL TABLES IN SCHEMA dsr TO tankovault_privacy;
     GRANT ALL ON ALL SEQUENCES IN SCHEMA dsr TO tankovault_privacy;
   END IF;
-  -- The session system's epoch functions: the erase batches delete grants and factors, and the
-  -- finalize deletes the account, and the triggers those fire call them.
+  -- The session system's functions: the erasure freeze ends the subject's sessions, the erase
+  -- batches delete grants and factors, the finalize deletes the account, and the triggers those
+  -- fire call them.
   IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'tessera') THEN
     GRANT USAGE ON SCHEMA tessera TO tankovault_privacy;
     GRANT EXECUTE ON FUNCTION tessera.bump_epoch(text, text) TO tankovault_privacy;
     GRANT EXECUTE ON FUNCTION tessera.forget_subject(text) TO tankovault_privacy;
+    GRANT EXECUTE ON FUNCTION tessera.end_subject_sessions(text, text) TO tankovault_privacy;
   END IF;
   RETURN true;
 END

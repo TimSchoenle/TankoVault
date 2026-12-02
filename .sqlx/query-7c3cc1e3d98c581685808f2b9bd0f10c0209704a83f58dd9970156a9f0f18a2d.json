@@ -1,18 +1,18 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT tessera.bump_epoch($1, $2) AS \"epoch!\"",
+  "query": "SELECT tessera.end_subject_sessions($1::uuid::text, $2) AS \"ended!\"",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "epoch!",
+        "name": "ended!",
         "type_info": "Int8",
         "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
+        "Uuid",
         "Text"
       ]
     },
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "24101f95713ed5c205e98284805b733b70f42bbfd4f051d42120cee5fdb2d440"
+  "hash": "7c3cc1e3d98c581685808f2b9bd0f10c0209704a83f58dd9970156a9f0f18a2d"
 }

@@ -52,6 +52,27 @@ BEGIN
     )::text);
 END $$;
 
+-- Ends every live session of a subject and makes its outstanding access tokens stale, in the
+-- caller's transaction: for a password change or reset, an operator's sign-out, an erasure.
+-- Returns how many sessions ended.
+CREATE FUNCTION tessera.end_subject_sessions(p_subject text, p_reason text) RETURNS bigint
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = tessera, pg_temp AS $$
+DECLARE
+    v_ended bigint;
+BEGIN
+    WITH ended AS (
+        UPDATE tessera.sessions SET revoked_at = now(), revoked_reason = p_reason
+         WHERE subject = p_subject AND revoked_at IS NULL
+        RETURNING id
+    ), revoked AS (
+        UPDATE tessera.refresh_tokens SET revoked_at = now()
+         WHERE session_id IN (SELECT id FROM ended) AND revoked_at IS NULL
+    )
+    SELECT count(*) INTO v_ended FROM ended;
+    PERFORM tessera.bump_epoch(p_subject, p_reason);
+    RETURN v_ended;
+END $$;
+
 CREATE FUNCTION tessera.announce_session_ended() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN
@@ -73,5 +94,6 @@ CREATE TRIGGER sessions_announce_ended
 -- separately, after running these migrations.
 REVOKE ALL ON FUNCTION tessera.bump_epoch(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION tessera.forget_subject(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION tessera.end_subject_sessions(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION tessera.announce_session_ended() FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES IN SCHEMA tessera REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;

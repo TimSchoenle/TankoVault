@@ -15,7 +15,7 @@ const REFRESH_COOKIE: &str = "__Host-refresh_token";
 /// Ages every already-revoked token past `auth::session::ROTATION_GRACE` (60 s), so a replay
 /// exercises reuse detection, not the grace-window recovery path. Skipping this silently
 /// turns a reuse test into a grace test instead.
-const AGE_REVOCATIONS_PAST_GRACE: &str = "UPDATE refresh_tokens \
+const AGE_REVOCATIONS_PAST_GRACE: &str = "UPDATE tessera.refresh_tokens \
      SET revoked_at = now() - interval '5 minutes' WHERE revoked_at IS NOT NULL";
 
 /// Builds a POST request, optionally carrying a refresh cookie and/or a JSON body.
@@ -304,12 +304,44 @@ async fn refresh_without_a_cookie_is_unauthorized() {
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// Stores a live session for `user` whose refresh token is `token`, as a sign-in would.
+async fn a_session(
+    pool: &sqlx::PgPool,
+    user: tankovault_domain::UserId,
+    token: &str,
+) -> uuid::Uuid {
+    let session = uuid::Uuid::now_v7();
+    let hash = tankovault_auth::hash_refresh_token(&token.to_owned().into());
+    sqlx::query(
+        "INSERT INTO tessera.sessions (id, subject, created_at, absolute_expires_at, last_refreshed_at) \
+         VALUES ($1, $2::uuid::text, now(), now() + interval '90 days', now())",
+    )
+    .bind(session)
+    .bind(user.as_uuid())
+    .execute(pool)
+    .await
+    .expect("session");
+    sqlx::query(
+        "INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \
+         VALUES ($1, $2, $3, now() + interval '1 day')",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(session)
+    .bind(hash)
+    .execute(pool)
+    .await
+    .expect("refresh token");
+    session
+}
+
 /// A session must not outlive its end because a refresh was rotating it at that moment.
 ///
 /// # The bug this pins
 ///
 /// The revocation's snapshot predates the rotation's commit: it waits for the old token's row and
-/// then misses the successor inserted beside it, which stays usable after the sign-out.
+/// then misses the successor inserted beside it, which stays usable after the sign-out. The
+/// session itself is what ends now, so the successor cannot refresh even if a revocation missed
+/// its row.
 #[tokio::test]
 async fn ending_a_session_waits_for_a_rotation_in_flight() {
     use tankovault_db::repo::users;
@@ -329,33 +361,57 @@ async fn ending_a_session_waits_for_a_rotation_in_flight() {
 
     for end in ["logout", "session", "password", "profile", "operator"] {
         let user = app.seed_user(end, &[], AccountStatus::Active).await;
-        let family = uuid::Uuid::now_v7();
-        let expires = time::OffsetDateTime::now_utc() + time::Duration::days(1);
         let token = format!("{end}-token");
-        let hash = tankovault_auth::hash_refresh_token(&token.clone().into());
-        users::insert_refresh(&app.db.pool, user, family, &hash, expires)
-            .await
-            .expect("session");
-        let record = users::find_refresh(&app.db.pool, &hash)
-            .await
-            .expect("query")
-            .expect("stored");
+        let session = a_session(&app.db.pool, user, &token).await;
 
-        // What `refresh` does, stopped just before its commit.
+        // What a refresh does, stopped just before its commit: the subject lock, the rotation,
+        // the successor, and the session touched.
         let mut rotation = app.db.pool.begin().await.expect("begin");
         let holder = backend(&mut rotation).await;
-        users::lock_sessions(&mut rotation, user)
-            .await
-            .expect("lock");
-        assert!(
-            users::revoke_token(&mut *rotation, record.id)
-                .await
-                .expect("rotate")
-        );
         let successor = format!("{end}-successor");
-        users::insert_refresh(&mut *rotation, user, family, &successor, expires)
+        sqlx::query(
+            "INSERT INTO tessera.subject_epochs (subject) VALUES ($1::uuid::text) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(user.as_uuid())
+        .execute(&mut *rotation)
+        .await
+        .expect("epoch row");
+        sqlx::query(
+            "SELECT epoch FROM tessera.subject_epochs WHERE subject = $1::uuid::text \
+             FOR NO KEY UPDATE",
+        )
+        .bind(user.as_uuid())
+        .execute(&mut *rotation)
+        .await
+        .expect("lock");
+        let successor_id = uuid::Uuid::now_v7();
+        sqlx::query(
+            "UPDATE tessera.refresh_tokens SET revoked_at = now(), replaced_by = $2 \
+             WHERE session_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(session)
+        .bind(successor_id)
+        .execute(&mut *rotation)
+        .await
+        .expect("rotate");
+        sqlx::query(
+            "INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \
+             VALUES ($1, $2, $3, now() + interval '1 day')",
+        )
+        .bind(successor_id)
+        .bind(session)
+        .bind(tankovault_auth::hash_refresh_token(
+            &successor.clone().into(),
+        ))
+        .execute(&mut *rotation)
+        .await
+        .expect("successor");
+        sqlx::query("UPDATE tessera.sessions SET last_refreshed_at = now() WHERE id = $1")
+            .bind(session)
+            .execute(&mut *rotation)
             .await
-            .expect("successor");
+            .expect("touch");
 
         let caller = if end == "operator" { operator } else { user };
         let step_up = app.enrolled_and_elevated(caller).await;
@@ -370,7 +426,7 @@ async fn ending_a_session_waits_for_a_rotation_in_flight() {
                             .await;
                         return resp.status();
                     }
-                    "session" => ("DELETE", format!("/v1/me/sessions/{}", record.id), None),
+                    "session" => ("DELETE", format!("/v1/me/sessions/{session}"), None),
                     "password" => (
                         "POST",
                         "/v1/me/password".to_owned(),
@@ -392,36 +448,42 @@ async fn ending_a_session_waits_for_a_rotation_in_flight() {
                     .0
             })
         };
-        waits_for_session_lock(&app.db.pool, holder, end).await;
+        waits_for(&app.db.pool, holder, end).await;
         rotation.commit().await.expect("commit");
         let status = request.await.expect("join");
         assert!(status.is_success(), "{end}: {status}");
         let live = users::list_sessions(&app.db.pool, user)
             .await
             .expect("sessions");
-        assert!(live.is_empty(), "{end} left the rotated session usable");
+        assert!(live.is_empty(), "{end} left the rotated session listed");
+        let refreshed = app
+            .request(post("/v1/auth/refresh", Some(&successor), None))
+            .await;
+        assert_eq!(
+            refreshed.status(),
+            StatusCode::UNAUTHORIZED,
+            "{end} left the rotated session usable"
+        );
     }
 }
 
-/// The other half of [`ending_a_session_waits_for_a_rotation_in_flight`]: it holds only while a
-/// refresh takes the same lock.
+/// The other half of [`ending_a_session_waits_for_a_rotation_in_flight`]: a refresh that arrives
+/// while a session is being ended waits for it, and then refuses.
 #[tokio::test]
 async fn a_rotation_waits_for_a_session_being_ended() {
-    use tankovault_db::repo::users;
-
     let app = std::sync::Arc::new(TestApp::spawn().await);
     let user = app
         .seed_user("aster", &[], tankovault_domain::AccountStatus::Active)
         .await;
-    let hash = tankovault_auth::hash_refresh_token(&"a-token".to_owned().into());
-    let expires = time::OffsetDateTime::now_utc() + time::Duration::days(1);
-    users::insert_refresh(&app.db.pool, user, uuid::Uuid::now_v7(), &hash, expires)
-        .await
-        .expect("session");
+    a_session(&app.db.pool, user, "a-token").await;
 
     let mut ending = app.db.pool.begin().await.expect("begin");
     let holder = backend(&mut ending).await;
-    users::lock_sessions(&mut ending, user).await.expect("lock");
+    sqlx::query("SELECT tessera.end_subject_sessions($1::uuid::text, 'password_reset')")
+        .bind(user.as_uuid())
+        .execute(&mut *ending)
+        .await
+        .expect("end");
     let refresh = {
         let app = std::sync::Arc::clone(&app);
         tokio::spawn(async move {
@@ -430,10 +492,7 @@ async fn a_rotation_waits_for_a_session_being_ended() {
                 .status()
         })
     };
-    waits_for_session_lock(&app.db.pool, holder, "refresh").await;
-    users::revoke_all_for_user(&mut *ending, user)
-        .await
-        .expect("revoke");
+    waits_for(&app.db.pool, holder, "refresh").await;
     ending.commit().await.expect("commit");
     assert_eq!(
         refresh.await.expect("join"),
@@ -450,15 +509,15 @@ async fn backend(conn: &mut sqlx::PgConnection) -> i32 {
         .expect("pid")
 }
 
-/// Waits until a `lock_sessions` statement is blocked by `holder`, and fails if none ever is.
+/// Waits until a statement is blocked by `holder`, and fails if none ever is.
 ///
 /// An unfinished request alone proves nothing: it may not have started, or may wait for another
 /// row.
-async fn waits_for_session_lock(pool: &sqlx::PgPool, holder: i32, who: &str) {
+async fn waits_for(pool: &sqlx::PgPool, holder: i32, who: &str) {
     for _ in 0..200 {
         let waiting: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-             WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%FOR NO KEY UPDATE%')",
+             WHERE $1 = ANY(pg_blocking_pids(pid)))",
         )
         .bind(holder)
         .fetch_one(pool)
@@ -469,5 +528,5 @@ async fn waits_for_session_lock(pool: &sqlx::PgPool, holder: i32, who: &str) {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    panic!("{who} never waited for the session lock");
+    panic!("{who} never waited for the session being changed");
 }

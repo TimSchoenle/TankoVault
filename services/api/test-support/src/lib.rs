@@ -237,16 +237,27 @@ impl TestApp {
         // suspended one the mint endpoint itself would refuse. See `Self::stream_ticket`.
         let stream_tickets = Arc::new(MemoryStreamTickets::new());
 
+        let export_jobs = tankovault_api::ExportJobs::new(
+            db.pool.clone(),
+            &tankovault_config::PrivacyJobsConfig {
+                blob_root: cfg.export_blob_root,
+                ..tankovault_config::PrivacyJobsConfig::with_kek(test_kek())
+            },
+        )
+        .expect("the harness export key set validates");
+        let sessions = tankovault_api::session_host::sessions(
+            db.pool.clone(),
+            audit.clone(),
+            export_jobs.clone(),
+            &test_jwt_secret(),
+            Duration::minutes(15),
+            Duration::days(30),
+        )
+        .expect("the harness signing key is usable");
         let state = AppState {
             pool: db.pool.clone(),
-            export_jobs: tankovault_api::ExportJobs::new(
-                db.pool.clone(),
-                &tankovault_config::PrivacyJobsConfig {
-                    blob_root: cfg.export_blob_root,
-                    ..tankovault_config::PrivacyJobsConfig::with_kek(test_kek())
-                },
-            )
-            .expect("the harness export key set validates"),
+            export_jobs,
+            sessions: Arc::new(sessions),
             jwt_secret: Arc::new(test_jwt_secret()),
             // Empty: the harness hashes un-peppered, matching a deployment that configured
             // no pepper. `SecretSlice::default()` is an empty slice, not a missing one.

@@ -54,12 +54,12 @@ pub async fn resolve<'e, E: PgExecutor<'e>>(
     resolve_inner(exec, user_id, None).await
 }
 
-/// As [`resolve`], but `None` also when the session (refresh-token family) `session` has no
-/// unrevoked token left.
+/// As [`resolve`], but `None` also when the session `session` (`tessera.sessions`) has ended or
+/// passed its absolute lifetime.
 ///
 /// This is what ends an access token with its session: logout, a revoked session, a password
-/// reset and a forced sign-out all revoke the family, and the bearer token minted under it must
-/// stop working on the next request, not at its expiry. Folded into the same round trip.
+/// reset and a forced sign-out all end the session, and the token minted under it must stop
+/// working on the next request, not at its expiry. Folded into the same round trip.
 ///
 /// # Errors
 /// `Sqlx` only; `Ok(None)` means the account is gone or the session has ended.
@@ -104,8 +104,9 @@ async fn resolve_inner<'e, E: PgExecutor<'e>>(
          LEFT JOIN user_permissions p ON p.user_id = u.id \
          WHERE u.id = $1 \
            AND ($2::uuid IS NULL OR EXISTS ( \
-                SELECT 1 FROM refresh_tokens r \
-                 WHERE r.family_id = $2 AND r.user_id = u.id AND r.revoked_at IS NULL)) \
+                SELECT 1 FROM tessera.sessions s \
+                 WHERE s.id = $2 AND s.subject = u.id::text AND s.revoked_at IS NULL \
+                   AND s.absolute_expires_at > now())) \
          GROUP BY u.id",
         user_id.as_uuid(),
         session,

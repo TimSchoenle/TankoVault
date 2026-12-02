@@ -11,8 +11,8 @@ directly or through anything else.
 
 | Crate | Owns | I/O |
 |---|---|---|
-| `tessera-core` | signing-key ring, token mint and verify, the revocation cache, refresh decisions, `DPoP` proofs and nonces, device labels, opaque handles | none |
-| `tessera-axum` | the refresh cookie's rules, credential headers, `WWW-Authenticate` challenges, user-agent classification | HTTP types only |
+| `tessera-core` | signing-key ring, token mint and verify, the request gate, the revocation cache, refresh decisions and the session flows over a `Store`, `DPoP` proofs and nonces, device labels, opaque handles | none |
+| `tessera-axum` | the authenticating middleware and `Authenticated` extractor, the refresh cookie's rules, credential headers, `WWW-Authenticate` challenges, user-agent classification | HTTP types only |
 | `tessera-pg` | the `tessera` schema and its migrations, `PgStore`, the change feed, the shared `DPoP` replay guard | Postgres |
 
 ## Adopting it

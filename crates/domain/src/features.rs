@@ -81,7 +81,9 @@ pub enum Feature {
     #[serde(rename = "accounts.mfa_required")]
     AccountsMfaRequired,
 
-    /// Self-service personal-data export (GDPR Art. 20).
+    /// Self-service personal-data export (GDPR Art. 20), as one immediate download.
+    ///
+    /// Ships off: it assembles the whole record in the API's memory; see [`Self::default_enabled`].
     #[serde(rename = "privacy.self_export")]
     PrivacySelfExport,
     /// Self-service account erasure (GDPR Art. 17). Off routes erasure through the
@@ -93,8 +95,8 @@ pub enum Feature {
     PrivacyRequests,
     /// Background export jobs that users and operators start, run by the `privacy` service.
     ///
-    /// Ships off: the jobs need the `privacy` service deployed, and in this release they stop
-    /// at verified parts, with packaging and delivery still to come.
+    /// Ships on, replacing [`Self::PrivacySelfExport`]; jobs only start where the `privacy`
+    /// service is deployed.
     #[serde(rename = "privacy.async_export")]
     PrivacyAsyncExport,
     /// Account erasure as a background job run by the `privacy` service: the account is frozen

@@ -144,7 +144,7 @@ const STALE_DB_AFTER: StdDuration = StdDuration::from_hours(1);
 ///
 /// The name deliberately does not match the `tv_test_%` pattern [`sweep_stale_dbs`] drops: it is
 /// meant to outlive a run.
-const CATALOGUE_TEMPLATE: &str = "tv_catalogue_template_v33";
+const CATALOGUE_TEMPLATE: &str = "tv_catalogue_template_v34";
 
 /// Advisory-lock key serialising catalogue-template creation and cloning across test binaries.
 ///
@@ -420,6 +420,10 @@ async fn build_catalogue_template(base_url: &str, admin: &mut PgConnection) {
     .expect("create the catalogue template scratch database");
 
     let pool = connect_pool(base_url, &scratch).await;
+    // First, as a deployment runs it: host triggers call this schema's functions.
+    tessera_pg::migrate(&pool)
+        .await
+        .expect("run the tessera migrations against the catalogue template");
     tankovault_db::migrate(&pool)
         .await
         .expect("run migrations against the catalogue template");
@@ -480,6 +484,9 @@ impl TestDb {
 
         let pool = connect_pool(&container.base_url, &db_name).await;
 
+        tessera_pg::migrate(&pool)
+            .await
+            .expect("run the tessera migrations against the test database");
         tankovault_db::migrate(&pool)
             .await
             .expect("run migrations against the test database");

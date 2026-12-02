@@ -20,6 +20,8 @@ publish = false
 tankovault-db = { workspace = true }
 # Its `dsr` schema migrations, so a test database matches a deployment's.
 dsr-store-pg = { path = "../dsr/store-pg" }
+# Migrated before the host schema, whose triggers call its functions.
+tessera-pg = { path = "../tessera/pg" }
 tankovault-domain = { workspace = true }
 # For `MatchingConfig`, which is the workspace's only `Canonicaliser` implementation and so what
 # `seed::series` has to hand `ingest_series`.

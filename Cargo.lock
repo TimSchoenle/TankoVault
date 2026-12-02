@@ -6786,6 +6786,7 @@ dependencies = [
  "tankovault-domain",
  "tankovault-email",
  "tankovault-service",
+ "tessera-pg",
  "testcontainers",
  "testcontainers-modules",
  "time",

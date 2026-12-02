@@ -56,7 +56,8 @@ pub enum Mode {
     /// tab that signed out must not be signed back in by a credential the logout failed to end.
     IfNeeded,
     /// Refresh a held token unconditionally, unless a refresh has completed since
-    /// `Generation`: the token a caller saw refused has then been replaced already.
+    /// `Generation` and left a token that is not yet due: the token a caller saw refused has
+    /// then been replaced already.
     After(Generation),
 }
 
@@ -147,7 +148,10 @@ impl<R: Refresher> Keeper<R> {
         let wanted = match mode {
             Mode::Adopt => needs_refresh(remaining, self.buffer_ms),
             Mode::IfNeeded => remaining.is_some() && needs_refresh(remaining, self.buffer_ms),
-            Mode::After(seen) => remaining.is_some() && self.generation() == seen,
+            Mode::After(seen) => {
+                remaining.is_some()
+                    && (self.generation() == seen || needs_refresh(remaining, self.buffer_ms))
+            }
         };
         if !wanted {
             return Freshness::Current;
@@ -435,6 +439,18 @@ mod tests {
             Freshness::Current
         );
         assert_eq!(keeper.refresher().calls.get(), 0);
+    }
+
+    /// A peer's replacement that is itself already due must not be retried as it is.
+    #[test]
+    fn a_due_replacement_is_refreshed_after_a_refusal() {
+        let keeper = keeper(Some(1_000.0), &[RefreshOutcome::Fresh]);
+        let seen = keeper.generation();
+        keeper.note_external_refresh();
+        assert_eq!(
+            block_on(keeper.ensure_fresh(Mode::After(seen))),
+            Freshness::Refreshed
+        );
     }
 
     #[test]

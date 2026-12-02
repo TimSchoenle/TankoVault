@@ -27,8 +27,6 @@ use tessera_client::{Classified, Keeper};
 pub(crate) struct Api {
     /// Absolute origin the API is served from: see [`origin`].
     base: CopyValue<String>,
-    /// The live session; read on every [`Api::client`] call for the current token.
-    session: Session,
     /// The memoised HTTP client and the token it carries.
     http: CopyValue<HttpCache>,
     /// Keeps the access token fresh, one refresh at a time.
@@ -50,7 +48,7 @@ impl Api {
     /// reactive scope it subscribes to the signed-in account, not to token renewals
     /// ([`Session::token_value`]).
     pub(crate) fn client(&self) -> Client {
-        let token = self.session.token_value();
+        let token = self.session().token_value();
         self.client_for(token.as_deref())
     }
 
@@ -84,6 +82,12 @@ impl Api {
             .await
     }
 
+    /// The live session, read on every [`Api::client`] call for the current token. Held by the
+    /// refresher rather than here, so this handle stays small enough to pass by value.
+    fn session(&self) -> Session {
+        self.keeper.read().refresher().session()
+    }
+
     /// The shared token keeper, for the refresh loop and the tab sync.
     pub(crate) fn keeper(&self) -> Rc<Keeper<SessionRefresher>> {
         self.keeper.read().clone()
@@ -102,7 +106,7 @@ impl Api {
     /// credential in a slot the *unelevated* path also reads from, and a stale one there would
     /// attach an elevation to every request in the app.
     pub(crate) fn elevated_client(&self, step_up: &str) -> Client {
-        let token = self.session.token_value();
+        let token = self.session().token_value();
         let http = build_http_client_with(token.as_deref(), Some(step_up));
         Client::new_with_client(&self.base.read(), http)
     }
@@ -156,7 +160,6 @@ pub(crate) fn provide_api() {
         let base = CopyValue::new(origin());
         Api {
             base,
-            session,
             http: CopyValue::new(HttpCache {
                 token: None,
                 client: build_http_client(None),

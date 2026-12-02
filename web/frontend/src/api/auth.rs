@@ -54,6 +54,18 @@ impl SessionRefresher {
         }
     }
 
+    /// The session this refreshes.
+    pub(crate) fn session(&self) -> Session {
+        self.session
+    }
+
+    /// Takes a peer tab's word for when its token expires on this device's clock.
+    fn adopt_peer_expiry(&self, token: &str, at_ms: f64) {
+        if let Some(exp) = jwt::expires_at(token) {
+            self.shared.expiry.set(Some(LocalExpiry { exp, at_ms }));
+        }
+    }
+
     /// Records a peer tab's intent to refresh.
     fn record_claim(&self, claim: Claim) {
         self.shared
@@ -127,18 +139,37 @@ impl SessionRefresher {
         // reqwest rejects a relative path outright.
         let base = self.base.read().clone();
         let client = Client::new_with_client(&base, super::build_http_client(None));
-        let before = self.session.token.peek().clone();
-        match client.refresh().send().await {
-            Ok(response) => {
-                let token = response.into_inner().access_token;
-                adopt_refreshed(self.session, before.as_deref(), token)
-            } // Only a genuine 401 means the session is gone (expired, rotated away or
+        let changes = self.session.changes();
+        let result = client.refresh().send().await;
+        // Bound before acting: a token read guard held across the writes below would panic.
+        let meanwhile = resolve_meanwhile(
+            self.session.changes() != changes,
+            self.session.token.peek().is_some(),
+        );
+        match (result, meanwhile) {
+            (Ok(response), Meanwhile::Unchanged) => {
+                self.session.set_token(response.into_inner().access_token);
+                RefreshOutcome::Fresh
+            }
+            // Only a genuine 401 means the session is gone (expired, rotated away or
             // reuse-revoked). Anything else leaves the cookie valid and is retried.
-            Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => {
+            (Err(e), Meanwhile::Unchanged)
+                if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) =>
+            {
                 self.session.clear();
                 RefreshOutcome::SignedOut
             }
-            Err(_) => RefreshOutcome::Transient,
+            (Err(_), Meanwhile::Unchanged) => RefreshOutcome::Transient,
+            // The reader signed out while this was in flight (here or in another tab, with or
+            // without a token held). Installing the answer would sign them back in; clearing
+            // again also forgets, on desktop, the credential the response wrote back.
+            (_, Meanwhile::SignedOut) => {
+                self.session.clear();
+                RefreshOutcome::SignedOut
+            }
+            // A sign-in or a peer's token landed meanwhile and is newer than this answer, a
+            // failure included: a late 401 must not end the session that replaced it.
+            (_, Meanwhile::Replaced) => RefreshOutcome::Fresh,
         }
     }
 }
@@ -200,38 +231,19 @@ impl Refresher for SessionRefresher {
     }
 }
 
-/// Installs a refreshed token, unless the session changed while the request was in flight.
-///
-/// A sign-out that landed mid-refresh must stay a sign-out: installing the token would sign the
-/// reader back in. Clearing again also forgets, on desktop, the credential the response just
-/// wrote back into the cookie jar. A sign-in that landed meanwhile keeps its own token.
-fn adopt_refreshed(session: Session, before: Option<&str>, token: String) -> RefreshOutcome {
-    match resolve_refreshed(before, session.token.peek().as_deref()) {
-        Refreshed::Install => {
-            session.set_token(token);
-            RefreshOutcome::Fresh
-        }
-        Refreshed::SignedOutMeanwhile => {
-            session.clear();
-            RefreshOutcome::SignedOut
-        }
-        Refreshed::ReplacedMeanwhile => RefreshOutcome::Fresh,
-    }
-}
-
-/// What to do with a refreshed token, given the token held when the request left and now.
+/// How the session moved while a refresh was in flight.
 #[derive(Debug, PartialEq, Eq)]
-enum Refreshed {
-    Install,
-    SignedOutMeanwhile,
-    ReplacedMeanwhile,
+enum Meanwhile {
+    Unchanged,
+    SignedOut,
+    Replaced,
 }
 
-fn resolve_refreshed(before: Option<&str>, now: Option<&str>) -> Refreshed {
-    match (before, now) {
-        (Some(_), None) => Refreshed::SignedOutMeanwhile,
-        (before, Some(now)) if before != Some(now) => Refreshed::ReplacedMeanwhile,
-        _ => Refreshed::Install,
+fn resolve_meanwhile(changed: bool, holds_token: bool) -> Meanwhile {
+    match (changed, holds_token) {
+        (false, _) => Meanwhile::Unchanged,
+        (true, false) => Meanwhile::SignedOut,
+        (true, true) => Meanwhile::Replaced,
     }
 }
 
@@ -244,20 +256,27 @@ fn post(message: &TabMessage) {
 /// Whether a token broadcast by a peer may replace `current`.
 ///
 /// The channel is open to any script on the origin, so a peer's token is input, not truth: it
-/// must decode, and must outlive the token held, which also stops a delayed message from
-/// replacing a fresher one.
-fn adoptable(incoming: &str, current: Option<&str>) -> bool {
+/// must decode, must not have expired by the sender's own account (a message delivered after a
+/// suspended tab resumes can be stale), and must outlive the token held, which also stops a
+/// delayed message from replacing a fresher one.
+fn adoptable(incoming: &str, expires_at_ms: f64, current: Option<&str>, now_ms: f64) -> bool {
     let Some(exp) = jwt::expires_at(incoming) else {
         return false;
     };
-    current
-        .and_then(jwt::expires_at)
-        .is_none_or(|held| exp > held)
+    expires_at_ms > now_ms
+        && current
+            .and_then(jwt::expires_at)
+            .is_none_or(|held| exp > held)
 }
 
 /// What to tell the other tabs after this tab's token became `token`, given the token last
 /// exchanged with them; `None` when it came from them, so it is not echoed back.
-fn outgoing(token: Option<&str>, synced: Option<&str>, tab: u64) -> Option<TabMessage> {
+fn outgoing(
+    token: Option<&str>,
+    synced: Option<&str>,
+    tab: u64,
+    expires_at_ms: f64,
+) -> Option<TabMessage> {
     if token == synced {
         return None;
     }
@@ -265,6 +284,7 @@ fn outgoing(token: Option<&str>, synced: Option<&str>, tab: u64) -> Option<TabMe
         Some(access_token) => TabMessage::Token {
             tab,
             access_token: access_token.to_owned(),
+            expires_at_ms,
         },
         None => TabMessage::SignedOut { tab },
     })
@@ -299,20 +319,26 @@ pub(crate) fn use_tab_sync() {
             }
             match message {
                 TabMessage::Intent { tab, at_ms } => refresher.record_claim(Claim { at_ms, tab }),
-                TabMessage::Token { tab, access_token } => {
+                TabMessage::Token {
+                    tab,
+                    access_token,
+                    expires_at_ms,
+                } => {
                     let current = session.token.peek().clone();
-                    if adoptable(&access_token, current.as_deref()) {
+                    let now = platform::now_ms();
+                    if adoptable(&access_token, expires_at_ms, current.as_deref(), now) {
                         synced.set(Some(access_token.clone()));
+                        refresher.adopt_peer_expiry(&access_token, expires_at_ms);
                         session.set_token(access_token);
                         keeper.note_external_refresh();
                     }
                     refresher.peer_answered(tab);
                 }
                 TabMessage::SignedOut { tab } => {
-                    if session.token.peek().is_some() {
-                        synced.set(None);
-                        session.clear();
-                    }
+                    // Even without a token: it marks the session changed, which is what stops a
+                    // boot-time adoption already in flight from installing its answer.
+                    synced.set(None);
+                    session.clear();
                     refresher.peer_answered(tab);
                 }
             }
@@ -322,7 +348,17 @@ pub(crate) fn use_tab_sync() {
     use_effect(move || {
         let token = session.token.read().clone();
         let last = synced.peek().clone();
-        if let Some(message) = outgoing(token.as_deref(), last.as_deref(), platform::tab_id()) {
+        let expires_at_ms = api
+            .keeper()
+            .refresher()
+            .remaining_ms()
+            .map_or(0.0, |remaining| platform::now_ms() + remaining);
+        if let Some(message) = outgoing(
+            token.as_deref(),
+            last.as_deref(),
+            platform::tab_id(),
+            expires_at_ms,
+        ) {
             post(&message);
             synced.set(token);
         }
@@ -331,7 +367,7 @@ pub(crate) fn use_tab_sync() {
 
 #[cfg(test)]
 mod tests {
-    use super::{adoptable, outgoing, resolve_refreshed, Refreshed};
+    use super::{adoptable, outgoing, resolve_meanwhile, Meanwhile};
     use base64::Engine as _;
     use tessera_client::TabMessage;
 
@@ -347,56 +383,65 @@ mod tests {
     fn a_token_from_a_peer_is_not_echoed_but_local_changes_are_broadcast() {
         let peer = token(2_000);
         assert_eq!(
-            outgoing(Some(&peer), Some(&peer), 1),
+            outgoing(Some(&peer), Some(&peer), 1, 5.0),
             None,
             "adopted from a peer"
         );
 
         let signed_in = token(3_000);
         assert!(matches!(
-            outgoing(Some(&signed_in), Some(&peer), 1),
+            outgoing(Some(&signed_in), Some(&peer), 1, 5.0),
             Some(TabMessage::Token { tab: 1, .. })
         ));
         assert_eq!(
-            outgoing(None, Some(&signed_in), 1),
+            outgoing(None, Some(&signed_in), 1, 5.0),
             Some(TabMessage::SignedOut { tab: 1 })
         );
-        assert_eq!(outgoing(None, None, 1), None, "nothing happened at boot");
+        assert_eq!(
+            outgoing(None, None, 1, 5.0),
+            None,
+            "nothing happened at boot"
+        );
     }
 
     #[test]
-    fn a_peer_token_must_decode_and_outlive_the_one_held() {
-        assert!(adoptable(&token(2_000), None));
-        assert!(adoptable(&token(2_000), Some(&token(1_000))));
+    fn a_peer_token_must_decode_be_unexpired_and_outlive_the_one_held() {
+        let now = 1_000.0;
+        assert!(adoptable(&token(2_000), now + 1.0, None, now));
+        assert!(adoptable(
+            &token(2_000),
+            now + 1.0,
+            Some(&token(1_000)),
+            now
+        ));
         assert!(
-            !adoptable(&token(1_000), Some(&token(2_000))),
+            !adoptable(&token(1_000), now + 1.0, Some(&token(2_000)), now),
             "a stale delivery"
         );
-        assert!(!adoptable("not-a-jwt", None), "garbage on the channel");
+        assert!(
+            !adoptable("not-a-jwt", now + 1.0, None, now),
+            "garbage on the channel"
+        );
+        // A message delivered after a suspended tab resumed carried a token already expired,
+        // which then got a whole fresh lifetime on the receiving tab.
+        assert!(
+            !adoptable(&token(2_000), now - 1.0, None, now),
+            "expired by the sender's clock"
+        );
     }
 
-    /// The bug the security review caught: a refresh still in flight when the reader signed out
-    /// installed its token on arrival, signing them back in.
+    /// The bugs this pins: a refresh still in flight when the reader signed out installed its
+    /// token on arrival; at boot, with no token held, a peer's sign-out was invisible to a token
+    /// comparison; and a late 401 cleared the session a sign-in had just installed.
     #[test]
-    fn a_refresh_that_outlives_a_sign_out_is_discarded() {
-        let held = token(1_000);
+    fn a_refresh_answer_only_lands_on_the_session_that_sent_it() {
+        assert_eq!(resolve_meanwhile(false, true), Meanwhile::Unchanged);
         assert_eq!(
-            resolve_refreshed(Some(&held), None),
-            Refreshed::SignedOutMeanwhile
-        );
-        assert_eq!(
-            resolve_refreshed(Some(&held), Some(&held)),
-            Refreshed::Install
-        );
-        assert_eq!(
-            resolve_refreshed(None, None),
-            Refreshed::Install,
+            resolve_meanwhile(false, false),
+            Meanwhile::Unchanged,
             "boot adoption"
         );
-        assert_eq!(
-            resolve_refreshed(None, Some(&token(2_000))),
-            Refreshed::ReplacedMeanwhile,
-            "a sign-in during the refresh keeps its own token"
-        );
+        assert_eq!(resolve_meanwhile(true, false), Meanwhile::SignedOut);
+        assert_eq!(resolve_meanwhile(true, true), Meanwhile::Replaced);
     }
 }

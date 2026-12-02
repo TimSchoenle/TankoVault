@@ -48,6 +48,10 @@ pub(crate) struct Session {
     /// Whether the boot-time silent refresh has settled. Guards the sign-in flash: until
     /// this flips, "signed out" only means "we haven't looked yet".
     pub(crate) ready: Signal<bool>,
+    /// Counts sign-ins, renewals and sign-outs. A refresh captures it before its request and
+    /// discards its answer if it moved: a sign-out that lands mid-refresh stays a sign-out, even
+    /// one that arrives while no token is held yet, which comparing tokens cannot see.
+    changes: CopyValue<u64>,
 }
 
 impl Session {
@@ -64,6 +68,7 @@ impl Session {
             }),
             name: Signal::new(None),
             ready: Signal::new(false),
+            changes: CopyValue::new(0),
         }
     }
 
@@ -110,9 +115,10 @@ impl Session {
     /// authoritative, so it replaces any earlier local override.
     pub(crate) fn set_token(self, token: String) {
         let name = jwt::username(&token);
-        let (mut name_sig, mut token_sig) = (self.name, self.token);
+        let (mut name_sig, mut token_sig, mut changes) = (self.name, self.token, self.changes);
         name_sig.set(name);
         token_sig.set(Some(token));
+        *changes.write() += 1;
     }
 
     /// Clears the session (sign out).
@@ -123,11 +129,17 @@ impl Session {
     /// server all arrive through it, and a credential left behind by any one of them would sign
     /// the reader back in on the next start.
     pub(crate) fn clear(self) {
-        let (mut token, mut name) = (self.token, self.name);
+        let (mut token, mut name, mut changes) = (self.token, self.name, self.changes);
         token.set(None);
         name.set(None);
+        *changes.write() += 1;
         #[cfg(feature = "desktop")]
         crate::api::forget_session();
+    }
+
+    /// The change count; see the field.
+    pub(crate) fn changes(&self) -> u64 {
+        *self.changes.peek()
     }
 
     pub(crate) fn mark_ready(self) {

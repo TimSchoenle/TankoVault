@@ -142,11 +142,6 @@ pub(super) fn action_for(event: &Event<KeyboardData>) -> Option<Action> {
 /// Dispatch one key press against the list.
 ///
 /// `J`/`K` alongside the arrow keys (hands stay on the home row while triaging).
-#[expect(
-    clippy::large_types_passed_by_value,
-    reason = "`RowCtx` reaches a spawned future through the actions this dispatches to; see \
-              its doc comment in `row.rs`"
-)]
 pub(super) fn on_key(
     event: &Event<KeyboardData>,
     keys: Keyboard,

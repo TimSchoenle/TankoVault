@@ -43,6 +43,9 @@ pub enum TabMessage {
         tab: u64,
         /// The token itself.
         access_token: String,
+        /// When it expires, in epoch milliseconds on the sender's clock. Tabs share one device
+        /// clock, so a receiver can use it as it is, however late the message arrives.
+        expires_at_ms: f64,
     },
     /// `tab` signed out, or learned that the session is gone.
     SignedOut {
@@ -79,10 +82,13 @@ impl fmt::Debug for TabMessage {
                 .field("tab", tab)
                 .field("at_ms", at_ms)
                 .finish(),
-            Self::Token { tab, .. } => f
+            Self::Token {
+                tab, expires_at_ms, ..
+            } => f
                 .debug_struct("Token")
                 .field("tab", tab)
                 .field("access_token", &"<redacted>")
+                .field("expires_at_ms", expires_at_ms)
                 .finish(),
             Self::SignedOut { tab } => f.debug_struct("SignedOut").field("tab", tab).finish(),
         }
@@ -147,6 +153,7 @@ mod tests {
             TabMessage::Token {
                 tab: 7,
                 access_token: "a.b.c".to_owned(),
+                expires_at_ms: 9.0,
             },
             TabMessage::SignedOut { tab: 7 },
         ] {
@@ -162,6 +169,7 @@ mod tests {
         let message = TabMessage::Token {
             tab: 1,
             access_token: "secret.token.value".to_owned(),
+            expires_at_ms: 9.0,
         };
         assert!(!format!("{message:?}").contains("secret"));
     }

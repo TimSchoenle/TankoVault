@@ -186,7 +186,13 @@ fn use_token_refresh() {
         // A transient failure there keeps it owed and retried, instead of leaving a reader with a
         // valid cookie looking signed out until they reload.
         let mut adoption_owed = true;
+        let at_boot = session.changes();
         loop {
+            // A sign-in or sign-out answers the adoption: retrying it after a sign-out whose
+            // logout failed would use the cookie left behind to sign the reader back in.
+            if session.changes() != at_boot {
+                adoption_owed = false;
+            }
             let freshness = if adoption_owed {
                 keeper.ensure_fresh(Mode::Adopt).await
             } else {

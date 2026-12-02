@@ -52,6 +52,10 @@ inkstone-ui = { path = "crates/inkstone-ui" }
 # the protocol tabs share a refresh by. Renderer- and transport-free, liftable like
 # `inkstone-ui`; `src/api/auth.rs` supplies the refresh and the channel.
 tessera-client = { path = "crates/tessera-client" }
+# The `DPoP` proof key behind `src/api/dpop.rs`: `web` holds a non-extractable WebCrypto key in
+# IndexedDB, `software` a P-256 key whose scalar lives in the OS credential store. The backend
+# is picked by this crate's `web`/`desktop` features below.
+tessera-keys = { path = "crates/tessera-keys" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 gloo-net = { version = "0.8", features = ["http", "json", "eventsource"], optional = true }
@@ -303,6 +307,7 @@ web = [
     "dep:wasm-bindgen-futures",
     "dep:web-sys",
     "webauthn-rs-proto/wasm",
+    "tessera-keys/web",
 ]
 desktop = [
     "dioxus/desktop",
@@ -321,6 +326,7 @@ desktop = [
     "dep:sys-locale",
     "dep:tokio",
     "dep:tracing-subscriber",
+    "tessera-keys/software",
     # Both resolve to nothing off Windows (the dependencies are declared per-target), so these
     # enable Windows Hello and the `Run`-key autostart where there is one, and change nothing
     # where there is not. Linux gets its autostart entry from `std::fs`.

@@ -11,6 +11,7 @@ directly or through anything else.
 
 | Crate | Owns | I/O |
 |---|---|---|
-| `tessera-core` | signing-key ring, token mint and verify, the revocation cache, refresh decisions, opaque handles | none |
+| `tessera-core` | signing-key ring, token mint and verify, the revocation cache, refresh decisions, `DPoP` proofs and nonces, device labels, opaque handles | none |
+| `tessera-axum` | the refresh cookie's rules, credential headers, `WWW-Authenticate` challenges, user-agent classification | HTTP types only |
 
-The Postgres store, the change feed and the axum integration follow as sibling crates.
+The Postgres store and its change feed follow as a sibling crate.

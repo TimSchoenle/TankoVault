@@ -6920,6 +6920,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-axum"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "axum-extra",
+ "secrecy",
+ "tessera-core",
+ "time",
+]
+
+[[package]]
 name = "tessera-core"
 version = "0.1.0"
 dependencies = [

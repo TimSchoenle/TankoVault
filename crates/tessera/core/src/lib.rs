@@ -7,6 +7,7 @@
 //! be sender-constrained with `DPoP` ([`dpop`]).
 
 mod cache;
+mod device;
 pub mod dpop;
 mod keys;
 pub mod opaque;
@@ -16,6 +17,7 @@ mod subject;
 mod token;
 
 pub use cache::{Event, Health, RevocationCache, Verdict};
+pub use device::{BrowserFamily, DeviceLabel, OsFamily};
 pub use keys::{KeyError, KeyRing};
 pub use policy::Policy;
 pub use refresh::{Decision, Refusal, SessionState, TokenState, decide};

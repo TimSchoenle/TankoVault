@@ -55,7 +55,11 @@ impl World {
         Self {
             authenticator: Arc::new(Authenticator {
                 keys: Arc::new(
-                    KeyRing::new(SecretSlice::from(b"router-key".to_vec()), None).expect("ring"),
+                    KeyRing::new(
+                        SecretSlice::from(b"router-key-0123456789abcdefghijk".to_vec()),
+                        None,
+                    )
+                    .expect("ring"),
                 ),
                 cache: Arc::new(cache),
                 dpop: DpopConfig {

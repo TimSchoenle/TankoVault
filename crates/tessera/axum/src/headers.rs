@@ -16,7 +16,11 @@ pub enum Scheme {
 }
 
 /// An access token as presented, with the proof if there was one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// The token is a borrowed `&str`, not a `secrecy` type, as `tankovault_auth::verify_access_token`
+/// takes it: it is borrowed from a request header the caller can neither own nor zeroize, so a
+/// wrapper would add an allocation and no protection. `Debug` redacts it instead.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Credentials<'a> {
     /// The scheme it came under.
     pub scheme: Scheme,
@@ -24,6 +28,16 @@ pub struct Credentials<'a> {
     pub token: &'a str,
     /// The `DPoP` proof.
     pub proof: Option<&'a str>,
+}
+
+impl std::fmt::Debug for Credentials<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("scheme", &self.scheme)
+            .field("token", &"<redacted>")
+            .field("proof", &self.proof.map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 /// Credential headers that cannot be read unambiguously.
@@ -128,6 +142,16 @@ mod tests {
             }))
         );
         assert_eq!(credentials(&HeaderMap::new()), Ok(None));
+    }
+
+    #[test]
+    fn debug_output_never_contains_the_token_or_proof() {
+        let h = headers(&[
+            ("authorization", "DPoP secret.token"),
+            ("dpop", "secret-proof"),
+        ]);
+        let shown = format!("{:?}", credentials(&h));
+        assert!(!shown.contains("secret"));
     }
 
     #[test]

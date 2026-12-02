@@ -11,7 +11,9 @@ CREATE TABLE tessera.subject_epochs (
 CREATE INDEX subject_epochs_by_bumped_at ON tessera.subject_epochs (bumped_at);
 
 -- The host's contract: call this, in the transaction that changes anything a token's claims
--- depend on. SECURITY DEFINER so a host role needs only EXECUTE, not write access to this schema.
+-- depend on. Timestamps come from `clock_timestamp()`, not `now()` (the transaction's start): a
+-- bump that waited for the subject lock must not record a time earlier than tokens minted while
+-- it waited, or its marker would lapse before they expire. SECURITY DEFINER so a host role needs only EXECUTE, not write access to this schema.
 -- The notification is delivered on commit, never on rollback.
 CREATE FUNCTION tessera.bump_epoch(p_subject text, p_reason text) RETURNS bigint
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = tessera, pg_temp AS $$
@@ -19,12 +21,12 @@ DECLARE
     v_epoch bigint;
 BEGIN
     INSERT INTO tessera.subject_epochs AS e (subject, epoch, bumped_at)
-        VALUES (p_subject, 2, now())
-        ON CONFLICT (subject) DO UPDATE SET epoch = e.epoch + 1, bumped_at = now()
+        VALUES (p_subject, 2, clock_timestamp())
+        ON CONFLICT (subject) DO UPDATE SET epoch = e.epoch + 1, bumped_at = clock_timestamp()
         RETURNING e.epoch INTO v_epoch;
     PERFORM pg_notify('tessera_auth', json_build_object(
         'k', 'epoch', 's', p_subject, 'e', v_epoch, 'r', p_reason,
-        't', extract(epoch FROM now())
+        't', extract(epoch FROM clock_timestamp())
     )::text);
     RETURN v_epoch;
 END $$;
@@ -34,12 +36,15 @@ END $$;
 CREATE FUNCTION tessera.forget_subject(p_subject text) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = tessera, pg_temp AS $$
 BEGIN
-    DELETE FROM tessera.sessions WHERE subject = p_subject;
+    -- The epoch row first, as every path that also changes sessions takes it: the reverse order
+    -- deadlocks against a session being ended for the same subject.
     INSERT INTO tessera.subject_epochs AS e (subject, epoch, bumped_at)
-        VALUES (p_subject, 9223372036854775807, now())
-        ON CONFLICT (subject) DO UPDATE SET epoch = 9223372036854775807, bumped_at = now();
+        VALUES (p_subject, 9223372036854775807, clock_timestamp())
+        ON CONFLICT (subject) DO UPDATE
+            SET epoch = 9223372036854775807, bumped_at = clock_timestamp();
+    DELETE FROM tessera.sessions WHERE subject = p_subject;
     PERFORM pg_notify('tessera_auth', json_build_object(
-        'k', 'gone', 's', p_subject, 't', extract(epoch FROM now())
+        'k', 'gone', 's', p_subject, 't', extract(epoch FROM clock_timestamp())
     )::text);
 END $$;
 

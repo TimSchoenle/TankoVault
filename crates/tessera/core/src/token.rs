@@ -13,8 +13,13 @@ use uuid::Uuid;
 /// The token format this crate mints and accepts. Anything else is refused.
 pub const TOKEN_VERSION: u8 = 2;
 
-/// Claim names this crate owns; a host's claims must use none of them.
-pub const RESERVED_CLAIMS: [&str; 8] = ["ver", "sub", "sid", "uep", "cnf", "iat", "exp", "jti"];
+/// Claim names this crate owns or the JWT library acts on; a host's claims must use none of them.
+///
+/// `aud`, `iss` and `nbf` are in the list because the decoder validates them when present: a host
+/// claim named `aud` would mint tokens that no verifier accepts.
+pub const RESERVED_CLAIMS: [&str; 11] = [
+    "ver", "sub", "sid", "uep", "cnf", "iat", "exp", "jti", "aud", "iss", "nbf",
+];
 
 /// The key a token is bound to (RFC 9449 §6): only proofs signed by it may present the token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +59,9 @@ pub enum TokenError {
     /// Encoding failed.
     #[error("the access token could not be encoded")]
     Encode,
+    /// The host's claims use a reserved name ([`RESERVED_CLAIMS`]).
+    #[error("the host claims use the reserved claim name `{0}`")]
+    ReservedClaim(&'static str),
     /// Not a token this ring signed in this format: bad signature, unknown or missing `kid`,
     /// another algorithm, another version, or unparseable claims.
     #[error("the access token is invalid")]
@@ -74,7 +82,8 @@ pub enum Verified<C> {
 /// the proof key with thumbprint `jkt` when one is given.
 ///
 /// # Errors
-/// [`TokenError::Encode`] if encoding fails.
+/// [`TokenError::ReservedClaim`] if `host` uses a reserved claim name, [`TokenError::Encode`] if
+/// encoding fails.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is a distinct claim input; a builder would only rename them"
@@ -89,6 +98,9 @@ pub fn mint<C: Serialize>(
     ttl: Duration,
     now: OffsetDateTime,
 ) -> Result<SecretString, TokenError> {
+    if let Some(name) = reserved_claim_collision(host) {
+        return Err(TokenError::ReservedClaim(name));
+    }
     let claims = AccessClaims {
         ver: TOKEN_VERSION,
         sub: subject_ref.to_owned(),
@@ -148,7 +160,8 @@ pub fn verify<C: DeserializeOwned>(
     if claims.ver != TOKEN_VERSION {
         return Err(TokenError::Invalid);
     }
-    if claims.exp + leeway.whole_seconds() < now.unix_timestamp() {
+    // Exclusive (RFC 7519 §4.1.4): at `exp` itself the token has expired.
+    if claims.exp.saturating_add(leeway.whole_seconds()) <= now.unix_timestamp() {
         Ok(Verified::Stale(claims))
     } else {
         Ok(Verified::Current(claims))
@@ -212,7 +225,7 @@ mod tests {
 
     #[test]
     fn claims_round_trip_with_the_host_claims_flattened() {
-        let keys = ring(b"key-one");
+        let keys = ring(b"key-one-0123456789abcdefghijklmn");
         let token = minted(&keys, Duration::minutes(30));
         let Verified::Current(read) =
             verify::<Claims>(&keys, token.expose_secret(), Duration::seconds(30), now())
@@ -231,7 +244,7 @@ mod tests {
 
     #[test]
     fn an_expired_but_genuine_token_is_stale_not_invalid() {
-        let keys = ring(b"key-one");
+        let keys = ring(b"key-one-0123456789abcdefghijklmn");
         let token = minted(&keys, Duration::minutes(30));
         let later = now() + Duration::minutes(31);
         assert!(matches!(
@@ -252,11 +265,11 @@ mod tests {
 
     #[test]
     fn a_token_from_another_key_is_invalid_and_the_previous_key_still_verifies() {
-        let old = ring(b"old-key");
+        let old = ring(b"old-key-0123456789abcdefghijklmn");
         let token = minted(&old, Duration::minutes(30));
         assert_eq!(
             verify::<Claims>(
-                &ring(b"new-key"),
+                &ring(b"new-key-0123456789abcdefghijklmn"),
                 token.expose_secret(),
                 Duration::ZERO,
                 now()
@@ -264,8 +277,10 @@ mod tests {
             Err(TokenError::Invalid)
         );
         let rotated = KeyRing::new(
-            SecretSlice::from(b"new-key".to_vec()),
-            Some(SecretSlice::from(b"old-key".to_vec())),
+            SecretSlice::from(b"new-key-0123456789abcdefghijklmn".to_vec()),
+            Some(SecretSlice::from(
+                b"old-key-0123456789abcdefghijklmn".to_vec(),
+            )),
         )
         .expect("ring");
         assert!(verify::<Claims>(&rotated, token.expose_secret(), Duration::ZERO, now()).is_ok());
@@ -274,7 +289,7 @@ mod tests {
     /// The header's `alg` must never choose the algorithm: `none` would accept an unsigned token.
     #[test]
     fn a_header_naming_another_algorithm_or_no_kid_is_invalid() {
-        let keys = ring(b"key-one");
+        let keys = ring(b"key-one-0123456789abcdefghijklmn");
         let token = minted(&keys, Duration::minutes(30));
         let parts: Vec<&str> = token.expose_secret().split('.').collect();
         let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -309,7 +324,7 @@ mod tests {
             sub: String,
             exp: i64,
         }
-        let keys = ring(b"key-one");
+        let keys = ring(b"key-one-0123456789abcdefghijklmn");
         let (kid, secret) = keys.signing();
         let mut header = Header::new(Algorithm::HS256);
         header.kid = Some(kid.to_owned());
@@ -325,6 +340,34 @@ mod tests {
         assert_eq!(
             verify::<Claims>(&keys, &token, Duration::ZERO, now()),
             Err(TokenError::Invalid)
+        );
+    }
+
+    /// The review caught it: a host claim named `aud` minted tokens the decoder then refused,
+    /// because it validates an audience whenever one is present.
+    #[test]
+    fn a_host_claim_named_like_a_validated_claim_is_refused_at_mint() {
+        #[derive(Serialize)]
+        struct WithAudience {
+            aud: String,
+        }
+        let keys = ring(b"key-one-0123456789abcdefghijklmn");
+        let host = WithAudience {
+            aud: "elsewhere".to_owned(),
+        };
+        assert_eq!(
+            mint(
+                &keys,
+                "s",
+                Uuid::nil(),
+                1,
+                None,
+                &host,
+                Duration::minutes(5),
+                now()
+            )
+            .err(),
+            Some(TokenError::ReservedClaim("aud"))
         );
     }
 

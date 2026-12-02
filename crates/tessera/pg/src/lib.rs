@@ -9,7 +9,7 @@ mod feed;
 mod replay;
 mod store;
 
-pub use feed::{FeedConfig, run_feed};
+pub use feed::{FeedConfig, FeedError, run_feed};
 pub use replay::PgReplayGuard;
 pub use store::{PgStore, PgStoreError};
 

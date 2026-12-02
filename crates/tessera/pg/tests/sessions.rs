@@ -72,7 +72,11 @@ fn policy() -> Policy {
 }
 
 fn sessions(pool: &PgPool) -> Sessions<ToyHost, PgStore> {
-    let keys = KeyRing::new(SecretSlice::from(b"integration-key".to_vec()), None).expect("ring");
+    let keys = KeyRing::new(
+        SecretSlice::from(b"integration-key-0123456789abcdef".to_vec()),
+        None,
+    )
+    .expect("ring");
     Sessions::new(ToyHost, PgStore::new(pool.clone()), keys, policy())
 }
 
@@ -488,6 +492,36 @@ async fn a_forged_notification_changes_nothing() {
         Verdict::Current
     );
     cancel.cancel();
+}
+
+/// The review caught it: `tokio::time::interval` panics on a zero period, and both feed
+/// durations are public fields.
+#[tokio::test]
+async fn a_zero_feed_interval_is_refused_instead_of_panicking() {
+    let pool = support::fresh_pool().await;
+    for (heartbeat, poll) in [
+        (StdDuration::ZERO, StdDuration::from_secs(30)),
+        (StdDuration::from_secs(2), StdDuration::ZERO),
+    ] {
+        let config = FeedConfig {
+            heartbeat,
+            poll,
+            reconnect_delay: StdDuration::from_millis(100),
+        };
+        let cache = Arc::new(RevocationCache::new(policy(), now()));
+        let refused = run_feed(
+            pool.clone(),
+            cache,
+            policy(),
+            config,
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(matches!(
+            refused,
+            Err(tessera_pg::FeedError::ZeroInterval(_))
+        ));
+    }
 }
 
 #[tokio::test]

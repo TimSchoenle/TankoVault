@@ -148,10 +148,13 @@ where
     parts.extensions.insert(outcome);
     let mut response = next.run(Request::from_parts(parts, body)).await;
     if let Some(jkt) = jkt {
-        let nonce = authenticator
-            .dpop
-            .nonces
-            .issue(&authenticator.keys, &jkt, now);
+        // Issued at the response's time, not the request's: a handler that ran into the next
+        // bucket would otherwise hand out a nonce the client's next proof is refused with.
+        let nonce =
+            authenticator
+                .dpop
+                .nonces
+                .issue(&authenticator.keys, &jkt, OffsetDateTime::now_utc());
         if let Ok(value) = HeaderValue::from_str(&nonce) {
             response.headers_mut().insert(DPOP_NONCE, value);
         }

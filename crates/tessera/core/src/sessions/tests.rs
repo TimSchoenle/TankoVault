@@ -99,7 +99,11 @@ fn t0() -> OffsetDateTime {
 }
 
 fn keys() -> KeyRing {
-    KeyRing::new(SecretSlice::from(b"signing-key".to_vec()), None).expect("ring")
+    KeyRing::new(
+        SecretSlice::from(b"signing-key-0123456789abcdefghij".to_vec()),
+        None,
+    )
+    .expect("ring")
 }
 
 fn sessions() -> Sessions<TestHost, MemoryStore> {
@@ -182,12 +186,18 @@ fn a_raced_rotation_inside_the_grace_window_recovers_to_one_live_token() {
         .filter(|t| t.revoked_at.is_none())
         .collect();
     assert_eq!(live.len(), 1);
-    // The successor nobody took delivery of is reuse even inside the window: whoever presents
-    // it is not the reader, who never received it.
+    // The successor the recovery revoked, delivered late, is refused without ending anything
+    // inside the window: it mints nothing, and the session stays with the recovered token.
     assert!(matches!(
         block_on(sessions.refresh(&lost.refresh, None, t0() + Duration::seconds(6))),
-        Err(SessionError::ReuseDetected)
+        Err(SessionError::SessionEnded)
     ));
+    assert!(
+        block_on(sessions.list(&reader(), t0() + Duration::seconds(6)))
+            .expect("list")
+            .iter()
+            .any(|s| s.id == first.session)
+    );
     assert_eq!(retried.session, first.session);
     // The same stale token presented once more inside the window is theft: its successor was
     // revoked by the recovery, so a thief cannot keep minting fresh tokens with it.

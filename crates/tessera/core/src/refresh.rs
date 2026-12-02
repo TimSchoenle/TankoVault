@@ -83,7 +83,13 @@ pub fn decide(
         // Revoked without a successor: by its session ending, or by a race recovery that
         // revoked the successor nobody took delivery of. The session's state says which, and
         // only the second is someone presenting a token the reader never had.
-        return Decision::Refuse(if session.revoked_at.is_some() {
+        //
+        // Inside the grace window, the second is also what a client holds when a raced pair of
+        // responses arrived out of order: the recovery's answer first, the token it revoked
+        // second. That is refused quietly (the client signs in again; nothing is minted, so no
+        // thief gains anything), not read as theft that ends the session for its other holder.
+        let late = now - revoked_at <= policy.rotation_grace;
+        return Decision::Refuse(if session.revoked_at.is_some() || late {
             Refusal::SessionEnded
         } else {
             Refusal::ReuseDetected
@@ -240,13 +246,29 @@ mod tests {
     #[test]
     fn a_token_a_recovery_revoked_is_reuse_while_the_session_lives() {
         let collapsed = TokenState {
-            revoked_at: Some(now() - Duration::seconds(5)),
+            revoked_at: Some(now() - Duration::seconds(90)),
             replaced_by: None,
             ..live_token()
         };
         assert_eq!(
             decide(collapsed, live_session(), &policy(), now()),
             Decision::Refuse(Refusal::ReuseDetected)
+        );
+    }
+
+    /// The review caught it: two raced refreshes whose responses arrive out of order leave the
+    /// client holding the token the recovery revoked. Reading that as theft ended an honest
+    /// session; inside the grace window it is refused without ending anything.
+    #[test]
+    fn a_late_delivered_token_a_recovery_revoked_is_refused_quietly() {
+        let collapsed = TokenState {
+            revoked_at: Some(now() - Duration::seconds(5)),
+            replaced_by: None,
+            ..live_token()
+        };
+        assert_eq!(
+            decide(collapsed, live_session(), &policy(), now()),
+            Decision::Refuse(Refusal::SessionEnded)
         );
     }
 

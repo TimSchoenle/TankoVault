@@ -26,7 +26,11 @@ pub struct DpopConfig {
 }
 
 /// The request a proof must match.
-#[derive(Debug, Clone, Copy)]
+///
+/// The token is a borrowed `&str`, not a `secrecy` type, as `tankovault_auth::verify_access_token`
+/// takes it: it is borrowed from a request header the caller can neither own nor zeroize, so a
+/// wrapper would add an allocation and no protection. `Debug` redacts it instead.
+#[derive(Clone, Copy)]
 pub struct ProofCheck<'a> {
     /// The request method.
     pub method: &'a str,
@@ -36,6 +40,17 @@ pub struct ProofCheck<'a> {
     pub access_token: Option<&'a str>,
     /// The thumbprint the token or session is bound to, when there is one to match.
     pub bound_jkt: Option<&'a str>,
+}
+
+impl std::fmt::Debug for ProofCheck<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProofCheck")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("access_token", &self.access_token.map(|_| "<redacted>"))
+            .field("bound_jkt", &self.bound_jkt)
+            .finish()
+    }
 }
 
 /// A proof that passed every check.
@@ -100,7 +115,9 @@ pub fn verify_proof(
     if !config.nonces.accepts(keys, &jkt, nonce, now) {
         return Err(DpopError::UseNonce);
     }
-    if (now.unix_timestamp() - claims.iat).abs() > config.iat_window.whole_seconds() {
+    // `abs_diff`: `iat` is client input, and `i64::MIN` must be refused, not overflow.
+    let window = config.iat_window.whole_seconds().unsigned_abs();
+    if now.unix_timestamp().abs_diff(claims.iat) > window {
         return Err(DpopError::Clock);
     }
     match wheel.claim(&jkt, &claims.jti, config.nonces.bucket_of(now)) {
@@ -179,7 +196,11 @@ mod tests {
     }
 
     fn keys() -> KeyRing {
-        KeyRing::new(SecretSlice::from(b"signing-key".to_vec()), None).expect("ring")
+        KeyRing::new(
+            SecretSlice::from(b"signing-key-0123456789abcdefghij".to_vec()),
+            None,
+        )
+        .expect("ring")
     }
 
     fn config() -> DpopConfig {

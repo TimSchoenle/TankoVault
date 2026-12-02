@@ -26,7 +26,11 @@ impl Policy {
     /// How long a marker has to be kept: until every token minted before it has expired on its
     /// own, leeway included.
     #[must_use]
+    ///
+    /// Saturating: the fields are public, and an extreme one must not panic the cache or the
+    /// feed that call this.
     pub fn marker_window(&self) -> Duration {
-        self.access_ttl + self.leeway * 2
+        self.access_ttl
+            .saturating_add(self.leeway.saturating_mul(2))
     }
 }

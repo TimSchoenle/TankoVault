@@ -58,7 +58,8 @@ impl RefreshCookie {
             .build()
     }
 
-    /// The `Set-Cookie` that clears it, built to the same rules as the one that set it.
+    /// The `Set-Cookie` that clears it, built to the same rules as the one that set it, and
+    /// expired at once so it deletes the cookie however it is emitted.
     ///
     /// `Secure` tracks the deployment instead of being pinned to `true`: a `Secure` removal over
     /// plain HTTP is ignored, so the local-HTTP opt-out could never clear its cookie.
@@ -69,6 +70,7 @@ impl RefreshCookie {
             .secure(self.secure)
             .same_site(SameSite::Strict)
             .path(self.path())
+            .max_age(Duration::ZERO)
             .build()
     }
 
@@ -136,6 +138,18 @@ mod tests {
             !cookie.name().starts_with("__Host-"),
             "the prefix requires `Secure`, which this configuration deliberately omits"
         );
+    }
+
+    /// The review caught it: the removal carried no `Max-Age`, so emitted directly (not through
+    /// `CookieJar::remove`) it left an empty session cookie in the browser instead of deleting it.
+    #[test]
+    fn the_removal_expires_the_cookie_in_both_configurations() {
+        for secure in [true, false] {
+            assert_eq!(
+                RefreshCookie::new(secure).removal().max_age(),
+                Some(time::Duration::ZERO)
+            );
+        }
     }
 
     /// The two configurations must not share a name, or a `Secure` deployment would also

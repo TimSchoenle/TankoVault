@@ -11,10 +11,17 @@ pub enum KeyError {
     /// A key is empty.
     #[error("a signing key is empty")]
     Empty,
+    /// A key is shorter than [`MIN_KEY_BYTES`]: HS256 needs 256 bits (RFC 7518 §3.2), and the
+    /// public `kid` fingerprints the key, so a short one could be recovered by trying candidates.
+    #[error("a signing key is shorter than {MIN_KEY_BYTES} bytes")]
+    TooShort,
     /// The previous key is the current one, which would make a rotation a no-op.
     #[error("the previous signing key equals the current one")]
     Repeated,
 }
+
+/// The shortest signing key accepted, in bytes.
+pub const MIN_KEY_BYTES: usize = 32;
 
 /// A key and the id tokens name it by.
 #[derive(Debug)]
@@ -25,8 +32,12 @@ struct Key {
 
 impl Key {
     fn new(secret: SecretSlice<u8>) -> Result<Self, KeyError> {
-        if secret.expose_secret().is_empty() {
+        let length = secret.expose_secret().len();
+        if length == 0 {
             return Err(KeyError::Empty);
+        }
+        if length < MIN_KEY_BYTES {
+            return Err(KeyError::TooShort);
         }
         Ok(Self {
             id: key_id(secret.expose_secret()),
@@ -51,7 +62,8 @@ impl KeyRing {
     /// A ring that signs with `current` and also accepts tokens signed with `previous`.
     ///
     /// # Errors
-    /// [`KeyError::Empty`] for an empty key, [`KeyError::Repeated`] if both keys are the same.
+    /// [`KeyError::Empty`] or [`KeyError::TooShort`] for an unusable key, [`KeyError::Repeated`]
+    /// if both keys are the same.
     pub fn new(
         current: SecretSlice<u8>,
         previous: Option<SecretSlice<u8>>,
@@ -109,20 +121,43 @@ mod tests {
 
     #[test]
     fn the_current_key_signs_and_both_keys_verify() {
-        let ring = KeyRing::new(key(b"current-key"), Some(key(b"previous-key"))).expect("ring");
+        let ring = KeyRing::new(
+            key(b"current-key-0123456789abcdefghij"),
+            Some(key(b"previous-key-0123456789abcdefghi")),
+        )
+        .expect("ring");
         let (kid, _) = ring.signing();
         assert_eq!(kid.len(), 16);
         assert!(ring.verifying(kid).is_some());
-        let previous = KeyRing::new(key(b"previous-key"), None).expect("ring");
+        let previous = KeyRing::new(key(b"previous-key-0123456789abcdefghi"), None).expect("ring");
         assert!(ring.verifying(previous.signing().0).is_some());
         assert!(ring.verifying("0000000000000000").is_none());
+    }
+
+    /// The review caught it: a one-byte key was accepted, and its public `kid` gave it away in
+    /// at most 256 guesses.
+    #[test]
+    fn keys_shorter_than_256_bits_are_refused_in_either_slot() {
+        let long = key(b"current-0123456789abcdefghijklmnop");
+        assert_eq!(
+            KeyRing::new(key(b"short"), None).err(),
+            Some(KeyError::TooShort)
+        );
+        assert_eq!(
+            KeyRing::new(long, Some(key(b"short"))).err(),
+            Some(KeyError::TooShort)
+        );
     }
 
     #[test]
     fn empty_and_repeated_keys_are_refused() {
         assert_eq!(KeyRing::new(key(b""), None).err(), Some(KeyError::Empty));
         assert_eq!(
-            KeyRing::new(key(b"same"), Some(key(b"same"))).err(),
+            KeyRing::new(
+                key(b"same-0123456789abcdefghijklmnopq"),
+                Some(key(b"same-0123456789abcdefghijklmnopq"))
+            )
+            .err(),
             Some(KeyError::Repeated)
         );
     }

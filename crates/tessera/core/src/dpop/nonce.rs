@@ -66,7 +66,10 @@ impl Nonces {
         };
         let bucket = u64::from_be_bytes(*bucket);
         let current = self.bucket_of(now);
-        if presented.len() != TAG_BYTES || !(bucket == current || bucket + 1 == current) {
+        // `checked_add`: a nonce is client input, and `u64::MAX` as its bucket must be refused,
+        // not overflow.
+        let in_window = bucket == current || bucket.checked_add(1) == Some(current);
+        if presented.len() != TAG_BYTES || !in_window {
             return false;
         }
         keys.all().any(|secret| {
@@ -111,7 +114,7 @@ mod tests {
     #[test]
     fn a_nonce_lives_in_its_bucket_and_the_next_only() {
         let nonces = Nonces::new(Duration::seconds(120));
-        let keys = ring(b"key", None);
+        let keys = ring(b"key-0123456789abcdefghijklmnopqr", None);
         let start = at(0) - Duration::seconds(at(0).unix_timestamp() % 120);
         let nonce = nonces.issue(&keys, "jkt", start);
         assert!(nonces.accepts(&keys, "jkt", &nonce, start + Duration::seconds(119)));
@@ -122,17 +125,50 @@ mod tests {
     #[test]
     fn a_nonce_is_bound_to_its_key_and_to_the_ring() {
         let nonces = Nonces::new(Duration::seconds(120));
-        let keys = ring(b"key", None);
+        let keys = ring(b"key-0123456789abcdefghijklmnopqr", None);
         let nonce = nonces.issue(&keys, "jkt-a", at(0));
         assert!(!nonces.accepts(&keys, "jkt-b", &nonce, at(0)));
-        assert!(!nonces.accepts(&ring(b"other", None), "jkt-a", &nonce, at(0)));
+        assert!(!nonces.accepts(
+            &ring(b"other-0123456789abcdefghijklmnop", None),
+            "jkt-a",
+            &nonce,
+            at(0)
+        ));
         assert!(!nonces.accepts(&keys, "jkt-a", "not-a-nonce", at(0)));
+    }
+
+    /// The review caught it: a nonce decoding to bucket `u64::MAX` overflowed `bucket + 1` and
+    /// panicked the verifier, before the MAC was ever checked.
+    #[test]
+    fn a_nonce_at_the_largest_bucket_is_refused_without_panicking() {
+        let nonces = Nonces::new(Duration::seconds(120));
+        let mut bytes = u64::MAX.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&[0u8; TAG_BYTES]);
+        let forged = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        assert!(!nonces.accepts(
+            &ring(b"key-0123456789abcdefghijklmnopqr", None),
+            "jkt",
+            &forged,
+            at(0)
+        ));
     }
 
     #[test]
     fn nonces_under_the_previous_key_survive_a_rotation() {
         let nonces = Nonces::new(Duration::seconds(120));
-        let nonce = nonces.issue(&ring(b"old", None), "jkt", at(0));
-        assert!(nonces.accepts(&ring(b"new", Some(b"old")), "jkt", &nonce, at(0)));
+        let nonce = nonces.issue(
+            &ring(b"old-0123456789abcdefghijklmnopqr", None),
+            "jkt",
+            at(0),
+        );
+        assert!(nonces.accepts(
+            &ring(
+                b"new-0123456789abcdefghijklmnopqr",
+                Some(b"old-0123456789abcdefghijklmnopqr")
+            ),
+            "jkt",
+            &nonce,
+            at(0)
+        ));
     }
 }

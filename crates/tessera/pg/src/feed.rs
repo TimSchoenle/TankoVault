@@ -39,28 +39,48 @@ impl Default for FeedConfig {
     }
 }
 
+/// Why the feed could not run, or stopped trusting itself.
 #[derive(Debug, thiserror::Error)]
-enum FeedError {
+pub enum FeedError {
+    /// A [`FeedConfig`] duration is zero, which `tokio::time::interval` cannot take.
+    #[error("the change feed's {0} interval is zero")]
+    ZeroInterval(&'static str),
+    /// A database call outlasted the policy's revocation lag.
+    #[error("the change feed's database call outlasted the revocation lag")]
+    Deadline,
+    /// A query failed.
     #[error("the change feed's query failed")]
     Sqlx(#[from] sqlx::Error),
+    /// The listener's connection was lost.
     #[error("the change feed's connection was lost")]
     Lost,
+    /// The heartbeat did not come back in time.
     #[error("the change feed's heartbeat did not come back")]
     Stalled,
 }
 
 /// Follows the change feed into `cache` until `cancel` fires, reconnecting and reloading after
 /// every failure.
+///
+/// # Errors
+/// [`FeedError::ZeroInterval`] when a [`FeedConfig`] duration is zero; any other failure is
+/// retried, with the cache degraded meanwhile.
 pub async fn run_feed(
     pool: PgPool,
     cache: Arc<RevocationCache>,
     policy: Policy,
     config: FeedConfig,
     cancel: CancellationToken,
-) {
+) -> Result<(), FeedError> {
+    // Checked up front: `tokio::time::interval` panics on a zero period.
+    for (name, period) in [("heartbeat", config.heartbeat), ("poll", config.poll)] {
+        if period.is_zero() {
+            return Err(FeedError::ZeroInterval(name));
+        }
+    }
     loop {
         match follow(&pool, &cache, &policy, &config, &cancel).await {
-            Ok(()) => return,
+            Ok(()) => return Ok(()),
             Err(error) => {
                 tracing::warn!(
                     %error,
@@ -70,7 +90,7 @@ pub async fn run_feed(
             }
         }
         tokio::select! {
-            () = cancel.cancelled() => return,
+            () = cancel.cancelled() => return Ok(()),
             () = tokio::time::sleep(config.reconnect_delay) => {}
         }
     }
@@ -85,12 +105,14 @@ async fn follow(
 ) -> Result<(), FeedError> {
     let mut listener = PgListener::connect_with(pool).await?;
     listener.listen(CHANNEL).await?;
-    let window = policy.marker_window();
-    let mut polled_from = database_now(pool).await? - window;
-    let events = changes_since(pool, polled_from).await?;
-    cache.load(events, OffsetDateTime::now_utc());
-
     let lag = policy.revocation_lag.unsigned_abs();
+    // Every re-read covers the whole marker window, not just what is new since the last one: a
+    // change is timestamped before it commits, and one that commits late would otherwise fall
+    // behind a cursor that only moves forward. Re-applying a change merges by maximum.
+    let window = policy.marker_window();
+    let since = within(lag, database_now(pool)).await? - window;
+    let events = within(lag, changes_since(pool, since)).await?;
+    cache.load(events, OffsetDateTime::now_utc());
     let mut last_heard = Instant::now();
     let mut heartbeat = tokio::time::interval(config.heartbeat);
     let mut reread = tokio::time::interval(config.poll);
@@ -102,7 +124,7 @@ async fn follow(
                 let notification = received?.ok_or(FeedError::Lost)?;
                 last_heard = Instant::now();
                 if let Some(hint) = parse(notification.payload())
-                    && let Some(event) = confirm(pool, &hint).await?
+                    && let Some(event) = within(lag, confirm(pool, &hint)).await?
                 {
                     cache.apply(&event, OffsetDateTime::now_utc());
                 }
@@ -111,20 +133,37 @@ async fn follow(
                 if last_heard.elapsed() > lag {
                     return Err(FeedError::Stalled);
                 }
-                sqlx::query!("SELECT pg_notify($1, '{\"k\":\"hb\"}')", CHANNEL)
-                    .execute(pool)
-                    .await?;
+                within(
+                    lag,
+                    sqlx::query!("SELECT pg_notify($1, '{\"k\":\"hb\"}')", CHANNEL)
+                        .execute(pool),
+                )
+                .await?;
             }
             _ = reread.tick() => {
-                // Overlapping windows: a change applied twice merges by maximum.
-                let now = database_now(pool).await?;
-                for event in changes_since(pool, polled_from).await? {
-                    cache.apply(&event, OffsetDateTime::now_utc());
-                }
-                polled_from = now - lag;
+                let since = within(lag, database_now(pool)).await? - window;
+                let events = within(lag, changes_since(pool, since)).await?;
                 cache.sweep(OffsetDateTime::now_utc());
+                // `load`, not `apply`: it is what restores trust once the markers fit under the
+                // cap again, which `sweep` alone never does.
+                cache.load(events, OffsetDateTime::now_utc());
             }
         }
+    }
+}
+
+/// Runs `call` with the revocation lag as its deadline. Without one, a stuck query would stop the
+/// heartbeat from running while the cache still reported itself healthy.
+async fn within<T, E>(
+    lag: Duration,
+    call: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, FeedError>
+where
+    FeedError: From<E>,
+{
+    match tokio::time::timeout(lag, call).await {
+        Ok(result) => result.map_err(FeedError::from),
+        Err(_) => Err(FeedError::Deadline),
     }
 }
 

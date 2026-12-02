@@ -9,7 +9,11 @@ use serde::de::DeserializeOwned;
 use time::{Duration, OffsetDateTime};
 
 /// A presented access token and the request it came with.
-#[derive(Debug, Clone, Copy)]
+///
+/// The token is a borrowed `&str`, not a `secrecy` type, as `tankovault_auth::verify_access_token`
+/// takes it: it is borrowed from a request header the caller can neither own nor zeroize, so a
+/// wrapper would add an allocation and no protection. `Debug` redacts it instead.
+#[derive(Clone, Copy)]
 pub struct Presented<'a> {
     /// The token.
     pub token: &'a str,
@@ -23,11 +27,27 @@ pub struct Presented<'a> {
     pub path: &'a str,
 }
 
+impl std::fmt::Debug for Presented<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Presented")
+            .field("token", &"<redacted>")
+            .field("dpop", &self.dpop)
+            .field("proof", &self.proof.map(|_| "<redacted>"))
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .finish()
+    }
+}
+
 /// An admitted token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admitted<C> {
     /// Its claims.
     pub claims: AccessClaims<C>,
+    /// The proof that came with a bound token. A state-changing handler must claim
+    /// `replay_key(jkt, jti)` in the shared [`crate::dpop::ReplayGuard`] before acting: this
+    /// instance's memory alone does not stop the same proof on another instance.
+    pub proof: Option<crate::dpop::VerifiedProof>,
     /// The cache could not vouch for it: the caller must check the session and epoch against
     /// the database before acting, and refuse on a database failure.
     pub needs_database: bool,
@@ -81,6 +101,7 @@ impl Gate<'_> {
             Ok(Verified::Stale(_)) => return Err(Rejection::Stale),
             Err(_) => return Err(Rejection::Invalid),
         };
+        let mut verified = None;
         match (claims.cnf.as_ref(), presented.dpop) {
             (Some(cnf), true) => {
                 let proof = presented
@@ -92,8 +113,10 @@ impl Gate<'_> {
                     access_token: Some(presented.token),
                     bound_jkt: Some(&cnf.jkt),
                 };
-                verify_proof(proof, &check, self.dpop, self.keys, self.wheel, now)
-                    .map_err(Rejection::Proof)?;
+                verified = Some(
+                    verify_proof(proof, &check, self.dpop, self.keys, self.wheel, now)
+                        .map_err(Rejection::Proof)?,
+                );
             }
             (None, false) if !self.require_binding => {}
             // A bound token presented as a bearer token is exactly what a thief without the key
@@ -109,6 +132,7 @@ impl Gate<'_> {
         };
         Ok(Admitted {
             claims,
+            proof: verified,
             needs_database,
         })
     }
@@ -160,7 +184,11 @@ mod tests {
             let cache = RevocationCache::new(policy(), now());
             cache.load(Vec::new(), now());
             Self {
-                keys: KeyRing::new(SecretSlice::from(b"gate-key".to_vec()), None).expect("ring"),
+                keys: KeyRing::new(
+                    SecretSlice::from(b"gate-key-0123456789abcdefghijklm".to_vec()),
+                    None,
+                )
+                .expect("ring"),
                 cache,
                 dpop: DpopConfig {
                     origin: Url::parse("https://reader.example").expect("origin"),
@@ -237,6 +265,10 @@ mod tests {
             .expect("admitted");
         assert!(!admitted.needs_database);
         assert_eq!(admitted.claims.host.name, "reader");
+        // What a state-changing handler claims in the shared guard.
+        let verified = admitted.proof.expect("the proof's identifiers come back");
+        assert_eq!(verified.jkt, key.thumbprint().expect("thumbprint"));
+        assert_ne!(verified.jti.len(), 0);
     }
 
     /// A stolen bound token is useless without its key: as a bearer token, or with a proof from
@@ -318,6 +350,15 @@ mod tests {
             .admit::<Claims>(&presented(&token, false, None), now())
             .expect("admitted pending the database");
         assert!(admitted.needs_database);
+    }
+
+    #[test]
+    fn debug_output_never_contains_the_token_or_proof() {
+        let shown = format!(
+            "{:?}",
+            presented("secret.token.value", true, Some("secret-proof"))
+        );
+        assert!(!shown.contains("secret"));
     }
 
     #[test]

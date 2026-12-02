@@ -66,6 +66,11 @@ pub(super) struct Never;
 impl State {
     fn token_row(&self, hash: &str) -> Option<TokenRow> {
         self.tokens.iter().find(|t| t.hash == hash).and_then(|t| {
+            let successor_live = t.replaced_by.is_some_and(|next| {
+                self.tokens
+                    .iter()
+                    .any(|other| other.id == next && other.revoked_at.is_none())
+            });
             self.sessions.get(&t.session).map(|s| TokenRow {
                 id: t.id,
                 session: t.session,
@@ -73,6 +78,7 @@ impl State {
                 state: TokenState {
                     revoked_at: t.revoked_at,
                     replaced_by: t.replaced_by,
+                    successor_live,
                     expires_at: t.expires_at,
                 },
             })

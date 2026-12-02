@@ -64,7 +64,42 @@ impl BrowserFamily {
     }
 }
 
+impl BrowserFamily {
+    /// Parses a stored token; anything unknown is [`Self::Other`], so adding a family later
+    /// needs no migration of what is stored.
+    #[must_use]
+    pub fn parse(stored: &str) -> Self {
+        [
+            Self::Edge,
+            Self::Opera,
+            Self::Firefox,
+            Self::Chrome,
+            Self::Safari,
+            Self::App,
+        ]
+        .into_iter()
+        .find(|family| family.as_str() == stored)
+        .unwrap_or(Self::Other)
+    }
+}
+
 impl OsFamily {
+    /// Parses a stored token; anything unknown is [`Self::Other`].
+    #[must_use]
+    pub fn parse(stored: &str) -> Self {
+        [
+            Self::Ios,
+            Self::Android,
+            Self::ChromeOs,
+            Self::Windows,
+            Self::MacOs,
+            Self::Linux,
+        ]
+        .into_iter()
+        .find(|family| family.as_str() == stored)
+        .unwrap_or(Self::Other)
+    }
+
     /// The stored token.
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -77,5 +112,26 @@ impl OsFamily {
             Self::Linux => "linux",
             Self::Other => "other",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BrowserFamily, OsFamily};
+
+    #[test]
+    fn families_round_trip_and_unknown_tokens_read_as_other() {
+        for family in [
+            BrowserFamily::Edge,
+            BrowserFamily::Safari,
+            BrowserFamily::App,
+        ] {
+            assert_eq!(BrowserFamily::parse(family.as_str()), family);
+        }
+        for family in [OsFamily::Ios, OsFamily::ChromeOs, OsFamily::Linux] {
+            assert_eq!(OsFamily::parse(family.as_str()), family);
+        }
+        assert_eq!(BrowserFamily::parse("netscape"), BrowserFamily::Other);
+        assert_eq!(OsFamily::parse("beos"), OsFamily::Other);
     }
 }

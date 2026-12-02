@@ -188,6 +188,12 @@ fn a_raced_rotation_inside_the_grace_window_recovers_to_one_live_token() {
         Err(SessionError::ReuseDetected)
     ));
     assert_eq!(retried.session, first.session);
+    // The same stale token presented once more inside the window is theft: its successor was
+    // revoked by the recovery, so a thief cannot keep minting fresh tokens with it.
+    assert!(matches!(
+        block_on(sessions.refresh(&first.refresh, None, t0() + Duration::seconds(8))),
+        Err(SessionError::ReuseDetected)
+    ));
     assert!(
         sessions
             .host()

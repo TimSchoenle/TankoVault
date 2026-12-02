@@ -11,6 +11,9 @@ pub struct TokenState {
     pub revoked_at: Option<OffsetDateTime>,
     /// The token that replaced it, set only by rotation.
     pub replaced_by: Option<Uuid>,
+    /// Whether that replacement is still unrevoked: the client's lost answer is still the
+    /// session's live token, so this is the retry that answer's loss explains.
+    pub successor_live: bool,
     /// When it expires.
     pub expires_at: OffsetDateTime,
 }
@@ -80,9 +83,12 @@ pub fn decide(
         return Decision::Refuse(Refusal::SessionEnded);
     }
     // A replay into a session with no live token left is reuse even inside the grace window:
-    // the race it would recover from can no longer exist.
+    // the race it would recover from can no longer exist. So is one whose successor is gone:
+    // a recovery revokes it, so a second presentation (a thief replaying the same stolen token
+    // inside the window, minting a fresh token and revoking the reader's each time) is theft.
     let in_grace = now - revoked_at <= policy.rotation_grace;
-    if !in_grace || !session.has_live_token || session.revoked_at.is_some() {
+    if !in_grace || !token.successor_live || !session.has_live_token || session.revoked_at.is_some()
+    {
         return Decision::Refuse(Refusal::ReuseDetected);
     }
     match limits(token, session, policy, now) {
@@ -136,6 +142,7 @@ mod tests {
         TokenState {
             revoked_at: None,
             replaced_by: None,
+            successor_live: false,
             expires_at: now() + Duration::days(29),
         }
     }
@@ -144,6 +151,7 @@ mod tests {
         TokenState {
             revoked_at: Some(now() - ago),
             replaced_by: Some(Uuid::now_v7()),
+            successor_live: true,
             ..live_token()
         }
     }
@@ -201,6 +209,21 @@ mod tests {
         };
         assert_eq!(
             decide(rotated(Duration::seconds(10)), dead, &policy(), now()),
+            Decision::Refuse(Refusal::ReuseDetected)
+        );
+    }
+
+    /// The bug the security review caught: inside the grace window, a stolen rotated token could
+    /// be recovered again and again, each time revoking the reader's token and minting the
+    /// thief a fresh one. Only the predecessor of the session's live token recovers.
+    #[test]
+    fn a_rotated_token_whose_successor_is_gone_is_reuse_even_inside_the_grace_window() {
+        let recovered_before = TokenState {
+            successor_live: false,
+            ..rotated(Duration::seconds(10))
+        };
+        assert_eq!(
+            decide(recovered_before, live_session(), &policy(), now()),
             Decision::Refuse(Refusal::ReuseDetected)
         );
     }

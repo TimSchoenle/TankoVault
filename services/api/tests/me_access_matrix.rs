@@ -55,7 +55,7 @@ struct Gate {
 fn matrix_config() -> TestConfig {
     TestConfig::new()
         .without_rate_limiting()
-        .with_features_enabled(&[Feature::PrivacyAsyncExport])
+        .with_features_enabled(&[Feature::PrivacySelfExport])
 }
 
 fn empty() -> Option<Value> {

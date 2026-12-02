@@ -496,13 +496,17 @@ disabling user administration removes the only way to grant the permission that 
 Either would brick the deployment from the operator's side. The API rejects the write *and* the
 runtime ignores a stored override for them, so a hand-edited database cannot do it either.
 
-**Five ship off by default.** `notifications.webhook` and `notifications.discord`, because they
+**Seven ship off by default.** `notifications.webhook` and `notifications.discord`, because they
 send data to third parties from configuration the installer has not necessarily reviewed;
 `catalogue.adult_content`, whose default-on failure mode is showing adult material to an
-audience nobody decided to show it to; and the two *requirements*, `accounts.mfa_required` and
+audience nobody decided to show it to; the two *requirements*, `accounts.mfa_required` and
 `accounts.required`, which narrow who may use the deployment, not what it offers: see
-below. Everything else ships on: flags exist so an operator can narrow a working deployment, not
-so a fresh install arrives inert.
+below; `privacy.self_export`, which assembles a whole account's record in the API's memory per
+request, so a large account can exhaust the container and take the API down (background export
+jobs, `privacy.async_export`, deliver the same data instead and need the `privacy` service); and
+`privacy.async_erasure`, which needs the `privacy` service to finish what it freezes. Everything
+else ships on: flags exist so an operator can narrow a working deployment, not so a fresh install
+arrives inert.
 
 ### Making the deployment private
 
@@ -537,8 +541,8 @@ is merely sign-in-walled.
 
 | Endpoint | Right | Feature | Notes |
 |---|---|---|---|
-| `GET /v1/me/export` | Art. 20, portability | `privacy.self_export` | One JSON document, read one data area at a time inside a single read-only `REPEATABLE READ` transaction, so the export is a consistent snapshot. Served as an attachment. |
-| `POST/GET /v1/me/privacy/exports`, `GET/DELETE …/{id}` | Art. 15/20 | `privacy.async_export` (ships off) | Starts and follows a background export job run by the `privacy` service. One active job per account (`409` otherwise); another account's job id answers `404`. A finished job lists its volumes; `DELETE` cancels a running one or deletes a finished one's volumes at once (step-up). |
+| `GET /v1/me/export` | Art. 20, portability | `privacy.self_export` (ships off) | One JSON document, read one data area at a time inside a single read-only `REPEATABLE READ` transaction, so the export is a consistent snapshot. Served as an attachment. |
+| `POST/GET /v1/me/privacy/exports`, `GET/DELETE …/{id}` | Art. 15/20 | `privacy.async_export` | Starts and follows a background export job run by the `privacy` service. One active job per account (`409` otherwise); another account's job id answers `404`. A finished job lists its volumes; `DELETE` cancels a running one or deletes a finished one's volumes at once (step-up). |
 | `POST …/exports/{id}/volumes/{n}/ticket` | Art. 15/20 | `privacy.async_export` | Step-up. Mints a single-use, 60-second ticket for one volume. Only its digest is stored. |
 | `GET /v1/privacy/downloads/{ticket}` | Art. 15/20 | `privacy.async_export` | No bearer token: the ticket is the credential. Streams the decrypted ZIP. Unknown, spent and expired tickets all answer `404`. |
 | `DELETE /v1/me` | Art. 17, erasure | `privacy.self_erasure` | Requires the caller's own username echoed back in `{"confirm_username": "..."}`. Closes the caller's own open requests first, so the compliance record shows the erasure was carried out. With `privacy.async_erasure` on, answers `202` with an erasure job instead; see [Erasure as a job](#erasure-as-a-job). |

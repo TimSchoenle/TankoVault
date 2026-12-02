@@ -23,7 +23,7 @@ use axum::http::{Request, StatusCode, header};
 use serde_json::json;
 use tankovault_api_test_support::{TestApp, TestConfig};
 use tankovault_db::repo::users::mfa::StepUpMethod;
-use tankovault_domain::{AccountStatus, UserId};
+use tankovault_domain::{AccountStatus, Feature, UserId};
 
 /// The password every account here is registered with.
 const PASSWORD: &str = "correct horse battery staple";
@@ -34,6 +34,12 @@ const REFRESH_COOKIE: &str = "__Host-refresh_token";
 /// The canary. `GET /v1/me/export` is behind `Elevated`, takes no body, and answers `200` for an
 /// account with nothing in it, so "did the elevation count" reads off the status alone.
 const SENSITIVE: &str = "/v1/me/export";
+
+/// The harness defaults with the canary's feature on: `privacy.self_export` ships off, and a
+/// switched-off route answers `404` whatever the elevation.
+fn canary_config() -> TestConfig {
+    TestConfig::new().with_features_enabled(&[Feature::PrivacySelfExport])
+}
 
 /// Registers through the real sign-up route, so the account has a password hash the login and
 /// step-up paths can actually verify. `TestDb::seed_user` writes a placeholder.
@@ -137,7 +143,7 @@ async fn elevated_account(app: &TestApp, username: &str) -> (UserId, String, Str
 /// system has ever issued becomes permanent, silently, while every other test still passes.
 #[tokio::test]
 async fn a_lapsed_elevation_buys_nothing() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(canary_config().without_rate_limiting()).await;
     let user = register(&app, "lapsed").await;
     let bearer = app.bearer(user);
     app.seed_totp(user).await;
@@ -173,7 +179,7 @@ async fn a_lapsed_elevation_buys_nothing() {
 /// be past a deadline here is to actually be past it.
 #[tokio::test]
 async fn using_an_elevation_slides_its_window_and_leaving_it_does_not() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(canary_config().without_rate_limiting()).await;
     let user = register(&app, "working").await;
     let bearer = app.bearer(user);
     app.seed_totp(user).await;
@@ -216,7 +222,7 @@ async fn using_an_elevation_slides_its_window_and_leaving_it_does_not() {
 #[tokio::test]
 async fn no_amount_of_use_carries_an_elevation_past_its_lifetime() {
     let app = TestApp::spawn_with(
-        TestConfig::new()
+        canary_config()
             .without_rate_limiting()
             .with_step_up_lifetime(time::Duration::ZERO),
     )
@@ -251,7 +257,7 @@ async fn no_amount_of_use_carries_an_elevation_past_its_lifetime() {
 /// memory precisely because they are meant to be that short-lived.
 #[tokio::test]
 async fn signing_out_ends_the_elevation_it_leaves_behind() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(canary_config().without_rate_limiting()).await;
     let (user, session) = register_with_session(&app, "departing").await;
     let bearer = app.bearer(user);
     app.seed_totp(user).await;
@@ -290,7 +296,7 @@ async fn signing_out_ends_the_elevation_it_leaves_behind() {
 /// their own factor) for the rest of the window, from a session the owner has just killed.
 #[tokio::test]
 async fn changing_the_password_ends_every_elevation() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(canary_config().without_rate_limiting()).await;
     let (_, bearer, grant) = elevated_account(&app, "rekeyed").await;
 
     let (status, body) = app
@@ -322,7 +328,7 @@ async fn changing_the_password_ends_every_elevation() {
 /// live proof of a credential it no longer holds.
 #[tokio::test]
 async fn removing_the_factor_that_earned_it_ends_the_elevation() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(canary_config().without_rate_limiting()).await;
     let (_, bearer, grant) = elevated_account(&app, "unenrolled").await;
 
     let (status, body) = app
@@ -358,7 +364,7 @@ async fn removing_the_factor_that_earned_it_ends_the_elevation() {
 /// had confirmed themselves for on the way out.
 #[tokio::test]
 async fn a_suspended_account_cannot_spend_the_elevation_it_already_held() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(canary_config().without_rate_limiting()).await;
     let user = app.seed_user("outgoing", &[], AccountStatus::Active).await;
     let bearer = app.bearer(user);
     app.seed_totp(user).await;
@@ -392,7 +398,7 @@ async fn a_suspended_account_cannot_spend_the_elevation_it_already_held() {
 /// both must read as "no elevation": the same answer as sending nothing at all.
 #[tokio::test]
 async fn a_grant_nobody_issued_is_not_an_elevation() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(canary_config().without_rate_limiting()).await;
     let user = register(&app, "forger").await;
     let bearer = app.bearer(user);
     app.seed_totp(user).await;

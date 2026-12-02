@@ -917,7 +917,12 @@ async fn only_a_digest_of_the_ticket_is_stored() {
 /// Pins a flag that only hides the button: off, neither the mint nor the redemption route answers.
 #[tokio::test]
 async fn the_flag_closes_every_download_route() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(
+        TestConfig::new()
+            .without_rate_limiting()
+            .with_features_disabled(&[Feature::PrivacyAsyncExport]),
+    )
+    .await;
     let user = app.seed_user("off", &[], AccountStatus::Active).await;
     let grant = app.enrolled_and_elevated(user).await;
     let bearer = app.bearer(user);

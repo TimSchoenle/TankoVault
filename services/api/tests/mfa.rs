@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use tankovault_api_test_support::{TestApp, TestConfig, totp_code};
 use tankovault_db::repo::users::mfa::StepUpMethod;
-use tankovault_domain::{AccountStatus, UserId};
+use tankovault_domain::{AccountStatus, Feature, UserId};
 
 /// The password every seeded account in this file is created with.
 const PASSWORD: &str = "correct horse battery staple";
@@ -599,7 +599,12 @@ async fn a_confirmed_enrolment_cannot_be_silently_replaced() {
 /// out". The type is asserted for that reason, not the status.
 #[tokio::test]
 async fn a_sensitive_route_demands_an_elevation_and_names_the_reason() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(
+        TestConfig::new()
+            .without_rate_limiting()
+            .with_features_enabled(&[Feature::PrivacySelfExport]),
+    )
+    .await;
     let user = register(&app, "sensitive").await;
     let token = app.bearer(user);
     let secret = app.seed_totp(user).await;
@@ -634,7 +639,12 @@ async fn a_sensitive_route_demands_an_elevation_and_names_the_reason() {
 /// elevation would be worth exactly what the password is worth against someone who has it.
 #[tokio::test]
 async fn a_password_elevation_stops_counting_once_a_factor_exists() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(
+        TestConfig::new()
+            .without_rate_limiting()
+            .with_features_enabled(&[Feature::PrivacySelfExport]),
+    )
+    .await;
     let user = register(&app, "fallback").await;
     let token = app.bearer(user);
 
@@ -684,7 +694,12 @@ async fn a_password_elevation_stops_counting_once_a_factor_exists() {
 /// An elevation belongs to the account that earned it.
 #[tokio::test]
 async fn one_account_cannot_present_anothers_elevation() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let app = TestApp::spawn_with(
+        TestConfig::new()
+            .without_rate_limiting()
+            .with_features_enabled(&[Feature::PrivacySelfExport]),
+    )
+    .await;
     let owner = register(&app, "owner").await;
     let stranger = register(&app, "stranger").await;
     let elevation = app.step_up(owner, StepUpMethod::Password).await;

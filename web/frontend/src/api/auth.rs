@@ -127,12 +127,12 @@ impl SessionRefresher {
         // reqwest rejects a relative path outright.
         let base = self.base.read().clone();
         let client = Client::new_with_client(&base, super::build_http_client(None));
+        let before = self.session.token.peek().clone();
         match client.refresh().send().await {
             Ok(response) => {
-                self.session.set_token(response.into_inner().access_token);
-                RefreshOutcome::Fresh
-            }
-            // Only a genuine 401 means the session is gone (expired, rotated away or
+                let token = response.into_inner().access_token;
+                adopt_refreshed(self.session, before.as_deref(), token)
+            } // Only a genuine 401 means the session is gone (expired, rotated away or
             // reuse-revoked). Anything else leaves the cookie valid and is retried.
             Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => {
                 self.session.clear();
@@ -197,6 +197,41 @@ impl Refresher for SessionRefresher {
             pending
         };
         pending.wait().await
+    }
+}
+
+/// Installs a refreshed token, unless the session changed while the request was in flight.
+///
+/// A sign-out that landed mid-refresh must stay a sign-out: installing the token would sign the
+/// reader back in. Clearing again also forgets, on desktop, the credential the response just
+/// wrote back into the cookie jar. A sign-in that landed meanwhile keeps its own token.
+fn adopt_refreshed(session: Session, before: Option<&str>, token: String) -> RefreshOutcome {
+    match resolve_refreshed(before, session.token.peek().as_deref()) {
+        Refreshed::Install => {
+            session.set_token(token);
+            RefreshOutcome::Fresh
+        }
+        Refreshed::SignedOutMeanwhile => {
+            session.clear();
+            RefreshOutcome::SignedOut
+        }
+        Refreshed::ReplacedMeanwhile => RefreshOutcome::Fresh,
+    }
+}
+
+/// What to do with a refreshed token, given the token held when the request left and now.
+#[derive(Debug, PartialEq, Eq)]
+enum Refreshed {
+    Install,
+    SignedOutMeanwhile,
+    ReplacedMeanwhile,
+}
+
+fn resolve_refreshed(before: Option<&str>, now: Option<&str>) -> Refreshed {
+    match (before, now) {
+        (Some(_), None) => Refreshed::SignedOutMeanwhile,
+        (before, Some(now)) if before != Some(now) => Refreshed::ReplacedMeanwhile,
+        _ => Refreshed::Install,
     }
 }
 
@@ -296,7 +331,7 @@ pub(crate) fn use_tab_sync() {
 
 #[cfg(test)]
 mod tests {
-    use super::{adoptable, outgoing};
+    use super::{adoptable, outgoing, resolve_refreshed, Refreshed};
     use base64::Engine as _;
     use tessera_client::TabMessage;
 
@@ -338,5 +373,30 @@ mod tests {
             "a stale delivery"
         );
         assert!(!adoptable("not-a-jwt", None), "garbage on the channel");
+    }
+
+    /// The bug the security review caught: a refresh still in flight when the reader signed out
+    /// installed its token on arrival, signing them back in.
+    #[test]
+    fn a_refresh_that_outlives_a_sign_out_is_discarded() {
+        let held = token(1_000);
+        assert_eq!(
+            resolve_refreshed(Some(&held), None),
+            Refreshed::SignedOutMeanwhile
+        );
+        assert_eq!(
+            resolve_refreshed(Some(&held), Some(&held)),
+            Refreshed::Install
+        );
+        assert_eq!(
+            resolve_refreshed(None, None),
+            Refreshed::Install,
+            "boot adoption"
+        );
+        assert_eq!(
+            resolve_refreshed(None, Some(&token(2_000))),
+            Refreshed::ReplacedMeanwhile,
+            "a sign-in during the refresh keeps its own token"
+        );
     }
 }

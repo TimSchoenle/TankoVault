@@ -341,11 +341,12 @@ impl Feature {
                 // visitor, the installer who has not registered yet, with a sign-in wall over an
                 // empty user table. Whether an instance is public is the operator's decision.
                 | Self::AccountsRequired
-                // Ships off until a deployment runs the `privacy` service: on without it,
-                // export jobs would queue and never start.
-                | Self::PrivacyAsyncExport
-                // Ships off for the same reason: on without the service, an erasure would
-                // freeze the account and nothing would finish it.
+                // Ships off because it assembles the whole record in the API's memory in one
+                // request: a large account exceeds the container's limit and one click takes the
+                // API down for everyone. The background export job is the default instead.
+                | Self::PrivacySelfExport
+                // Ships off until a deployment runs the `privacy` service: on without it, an
+                // erasure would freeze the account and nothing would finish it.
                 | Self::PrivacyAsyncErasure
         )
     }
@@ -534,7 +535,9 @@ impl Feature {
                  traffic the day you turn it on."
             }
             Self::PrivacySelfExport => {
-                "Off: users cannot download their own data. File an access request instead."
+                "Off (the default): the immediate one-file download is gone; background export \
+                 jobs still deliver the same data. On: the whole record is assembled in the API's \
+                 memory per request, and a large account can exhaust it."
             }
             Self::PrivacySelfErasure => {
                 "Off: users cannot delete their own account directly. Erasure requests still \
@@ -545,9 +548,9 @@ impl Feature {
                  are handled entirely outside this system."
             }
             Self::PrivacyAsyncExport => {
-                "Off (the default): no export job can be started, by a user or an operator. \
-                 Jobs already queued still run if the privacy service is deployed. The \
-                 immediate download and the operator export are unaffected."
+                "Off: no export job can be started, by a user or an operator. Jobs already \
+                 queued still run if the privacy service is deployed. The immediate download \
+                 and the operator export are unaffected. Needs the privacy service running."
             }
             Self::PrivacyAsyncErasure => {
                 "Off (the default): every erasure deletes the account in the request. On: the \
@@ -745,7 +748,7 @@ mod tests {
     /// The exact set that ships off, so adding a feature cannot quietly join it.
     ///
     /// A fresh install is supposed to arrive working; every entry here is a deliberate
-    /// exception with a reason in [`Feature::default_enabled`], and a seventh one appearing
+    /// exception with a reason in [`Feature::default_enabled`], and another one appearing
     /// without that reason being written down is the failure this pins.
     #[test]
     fn only_third_party_egress_the_adult_gate_and_the_two_requirements_ship_off() {
@@ -757,7 +760,7 @@ mod tests {
                     | Feature::CatalogueAdultContent
                     | Feature::AccountsMfaRequired
                     | Feature::AccountsRequired
-                    | Feature::PrivacyAsyncExport
+                    | Feature::PrivacySelfExport
                     | Feature::PrivacyAsyncErasure
             );
             assert_eq!(!f.default_enabled(), expected_off, "{f} default");

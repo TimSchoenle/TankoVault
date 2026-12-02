@@ -100,11 +100,16 @@ async fn the_same_route_is_reachable_with_the_feature_on() {
     );
 }
 
-/// Background export jobs ship off, and off closes exactly their routes: the request queue under
-/// the same `/v1/me/privacy` prefix stays open.
+/// Background export jobs switched off close exactly their routes: the request queue under the
+/// same `/v1/me/privacy` prefix stays open.
 #[tokio::test]
-async fn export_jobs_are_off_by_default_and_leave_the_request_queue_alone() {
-    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+async fn export_jobs_off_leave_the_request_queue_alone() {
+    let app = TestApp::spawn_with(
+        TestConfig::new()
+            .without_rate_limiting()
+            .with_features_disabled(&[Feature::PrivacyAsyncExport]),
+    )
+    .await;
     let user = app.seed_user("reader", &[], AccountStatus::Active).await;
     let token = app.bearer(user);
 

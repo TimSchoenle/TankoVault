@@ -17,7 +17,7 @@ use tankovault_domain::{AccountStatus, Feature, Permission};
 fn matrix_config() -> TestConfig {
     TestConfig::new()
         .without_rate_limiting()
-        .with_features_enabled(&[Feature::PrivacyAsyncExport, Feature::PrivacyAsyncErasure])
+        .with_features_enabled(&[Feature::PrivacyAsyncErasure])
 }
 
 /// A syntactically valid UUID that names nothing, so the leg-3 outcome is a clean `404`, not a

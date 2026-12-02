@@ -106,12 +106,8 @@ async fn follow(
     let mut listener = PgListener::connect_with(pool).await?;
     listener.listen(CHANNEL).await?;
     let lag = policy.revocation_lag.unsigned_abs();
-    // Every re-read covers the whole marker window, not just what is new since the last one: a
-    // change is timestamped before it commits, and one that commits late would otherwise fall
-    // behind a cursor that only moves forward. Re-applying a change merges by maximum.
     let window = policy.marker_window();
-    let since = within(lag, database_now(pool)).await? - window;
-    let events = within(lag, changes_since(pool, since)).await?;
+    let events = within(lag, read_window(pool, window)).await?;
     cache.load(events, OffsetDateTime::now_utc());
     let mut last_heard = Instant::now();
     let mut heartbeat = tokio::time::interval(config.heartbeat);
@@ -124,25 +120,23 @@ async fn follow(
                 let notification = received?.ok_or(FeedError::Lost)?;
                 last_heard = Instant::now();
                 if let Some(hint) = parse(notification.payload())
-                    && let Some(event) = within(lag, confirm(pool, &hint)).await?
+                    && let Some(event) =
+                        within(budget(last_heard.elapsed(), lag)?, confirm(pool, &hint)).await?
                 {
                     cache.apply(&event, OffsetDateTime::now_utc());
                 }
             }
             _ = heartbeat.tick() => {
-                if last_heard.elapsed() > lag {
-                    return Err(FeedError::Stalled);
-                }
                 within(
-                    lag,
+                    budget(last_heard.elapsed(), lag)?,
                     sqlx::query!("SELECT pg_notify($1, '{\"k\":\"hb\"}')", CHANNEL)
                         .execute(pool),
                 )
                 .await?;
             }
             _ = reread.tick() => {
-                let since = within(lag, database_now(pool)).await? - window;
-                let events = within(lag, changes_since(pool, since)).await?;
+                let events =
+                    within(budget(last_heard.elapsed(), lag)?, read_window(pool, window)).await?;
                 cache.sweep(OffsetDateTime::now_utc());
                 // `load`, not `apply`: it is what restores trust once the markers fit under the
                 // cap again, which `sweep` alone never does.
@@ -152,16 +146,46 @@ async fn follow(
     }
 }
 
-/// Runs `call` with the revocation lag as its deadline. Without one, a stuck query would stop the
+/// What is left of the revocation lag `elapsed` after the feed last heard from the database;
+/// [`FeedError::Stalled`] once none is.
+///
+/// Every database call runs under this, not a fresh lag of its own: the cache claims to be at
+/// most one lag behind, and a call started late in the lag would otherwise stretch that to two.
+fn budget(elapsed: Duration, lag: Duration) -> Result<Duration, FeedError> {
+    lag.checked_sub(elapsed)
+        .filter(|left| !left.is_zero())
+        .ok_or(FeedError::Stalled)
+}
+
+/// Every change inside the marker window, read against the database's clock.
+///
+/// The whole window, not just what is new since the last read: a change is timestamped before it
+/// commits, and one that commits late would otherwise fall behind a cursor that only moves
+/// forward. Re-applying a change merges by maximum.
+async fn read_window(pool: &PgPool, window: time::Duration) -> Result<Vec<Event>, sqlx::Error> {
+    let now = database_now(pool).await?;
+    changes_since(pool, window_start(now, window)).await
+}
+
+/// The start of the window ending at `now`; never before the Unix epoch, so an extreme window
+/// neither overflows nor leaves the range Postgres stores.
+fn window_start(now: OffsetDateTime, window: time::Duration) -> OffsetDateTime {
+    now.checked_sub(window)
+        .map_or(OffsetDateTime::UNIX_EPOCH, |start| {
+            start.max(OffsetDateTime::UNIX_EPOCH)
+        })
+}
+
+/// Runs `call` with `deadline` as its deadline. Without one, a stuck query would stop the
 /// heartbeat from running while the cache still reported itself healthy.
 async fn within<T, E>(
-    lag: Duration,
+    deadline: Duration,
     call: impl std::future::Future<Output = Result<T, E>>,
 ) -> Result<T, FeedError>
 where
     FeedError: From<E>,
 {
-    match tokio::time::timeout(lag, call).await {
+    match tokio::time::timeout(deadline, call).await {
         Ok(result) => result.map_err(FeedError::from),
         Err(_) => Err(FeedError::Deadline),
     }
@@ -262,9 +286,40 @@ fn at(seconds: f64) -> Option<OffsetDateTime> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{FeedError, budget, parse, window_start};
+    use std::time::Duration;
     use tessera_core::Event;
+    use time::OffsetDateTime;
     use uuid::Uuid;
+
+    /// The review caught it: each call had a fresh lag of its own, so a heartbeat started late in
+    /// the lag could run a whole second lag before the cache degraded.
+    #[test]
+    fn a_call_started_partway_through_the_lag_gets_only_what_is_left() {
+        let lag = Duration::from_secs(5);
+        assert_eq!(budget(Duration::ZERO, lag).ok(), Some(lag));
+        assert_eq!(
+            budget(Duration::from_secs(4), lag).ok(),
+            Some(Duration::from_secs(1))
+        );
+        for spent in [lag, Duration::from_secs(9)] {
+            assert!(matches!(budget(spent, lag), Err(FeedError::Stalled)));
+        }
+    }
+
+    /// The review caught it: subtracting an extreme window from the database's time overflowed.
+    #[test]
+    fn an_extreme_window_starts_at_the_unix_epoch() {
+        let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("timestamp");
+        assert_eq!(
+            window_start(now, time::Duration::MAX),
+            OffsetDateTime::UNIX_EPOCH
+        );
+        assert_eq!(
+            window_start(now, time::Duration::hours(1)),
+            now - time::Duration::hours(1)
+        );
+    }
 
     #[test]
     fn notifications_parse_into_events_and_heartbeats_into_nothing() {

@@ -398,6 +398,96 @@ async fn a_forgotten_subject_loses_its_sessions_and_every_token() {
     ));
 }
 
+/// The review caught it: `forget_subject` deleted the subject's sessions before locking its epoch
+/// row, the reverse of every other path. Against a transaction that holds the epoch lock and then
+/// ends a session, each waited on the other's lock and Postgres aborted one as a deadlock.
+#[tokio::test]
+async fn forgetting_a_subject_waits_for_a_session_ending_under_the_lock() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let store = PgStore::new(pool.clone());
+    let subject = reader();
+    let minted = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    let mut holder = store.begin().await.expect("begin");
+    store
+        .lock_subject(&mut holder, &subject.0)
+        .await
+        .expect("lock");
+
+    let forget = tokio::spawn({
+        let pool = pool.clone();
+        let subject = subject.0.clone();
+        async move {
+            sqlx::query("SELECT tessera.forget_subject($1)")
+                .bind(subject)
+                .execute(&pool)
+                .await
+        }
+    });
+    tokio::time::sleep(StdDuration::from_millis(300)).await;
+    assert!(!forget.is_finished(), "forgetting must wait for the lock");
+    store
+        .end_session(&mut holder, minted.session, EndReason::Logout, now())
+        .await
+        .expect("end the session under the lock");
+    store.commit(holder).await.expect("commit");
+    let forgotten = tokio::time::timeout(StdDuration::from_secs(10), forget)
+        .await
+        .expect("forgetting finishes")
+        .expect("join");
+    assert!(forgotten.is_ok(), "no deadlock: {forgotten:?}");
+    assert_eq!(epoch(&pool, &subject.0).await, i64::MAX);
+}
+
+/// The review asked for both orders in which a raced pair of refresh responses can land. The
+/// recovery's token arriving last keeps the session, past the grace window too. The revoked
+/// token arriving last is refused quietly inside the window, leaving the session to the
+/// recovery's token; outside it, it is a rotated-away token presented again, which is reuse.
+#[tokio::test]
+async fn a_raced_pair_of_responses_in_either_order() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let first = sessions
+        .start(&reader(), None, None, now())
+        .await
+        .expect("start");
+    let at = now();
+    let rotated = sessions
+        .refresh(&first.refresh, None, at)
+        .await
+        .expect("rotate");
+    let recovered = sessions
+        .refresh(&first.refresh, None, at + Duration::seconds(2))
+        .await
+        .expect("recover");
+
+    assert!(matches!(
+        sessions
+            .refresh(&rotated.refresh, None, at + Duration::seconds(4))
+            .await,
+        Err(SessionError::SessionEnded)
+    ));
+    let kept = sessions
+        .refresh(&recovered.refresh, None, at + Duration::minutes(25))
+        .await
+        .expect("the recovery's token survives the late one and the grace window");
+    assert!(matches!(
+        sessions
+            .refresh(&rotated.refresh, None, at + Duration::minutes(26))
+            .await,
+        Err(SessionError::ReuseDetected)
+    ));
+    assert!(matches!(
+        sessions
+            .refresh(&kept.refresh, None, at + Duration::minutes(27))
+            .await,
+        Err(SessionError::SessionEnded)
+    ));
+}
+
 /// A host role with nothing but `EXECUTE` can bump: the function runs as its owner.
 #[tokio::test]
 async fn a_role_with_only_execute_can_bump_an_epoch() {

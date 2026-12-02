@@ -65,6 +65,11 @@ differential. CI's own command is the full set:
 cargo test -p tankovault-db -p tankovault-api -p tankovault-sync -p tessera-pg --features integration
 ```
 
+The browser tests are CI-only as well: `frontend-browser` runs `tessera-keys`' IndexedDB round
+trip under `wasm-bindgen-test-runner` in headless Chrome and Firefox. Offline gates only compile
+them (`--all-targets` on the wasm check). Its `WASM_BINDGEN_CLI_VERSION` must equal the frontend
+lockfile's `wasm-bindgen`; `xtask repo-lint` checks that.
+
 ## Ten rules you will otherwise break
 
 1. **Never widen a Content-Security-Policy to make code work.** Change the code. The SPA's access

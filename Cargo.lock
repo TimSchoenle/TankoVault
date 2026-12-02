@@ -6221,7 +6221,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-adapters"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "async-trait",
  "proptest",
@@ -6240,7 +6240,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-api"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6296,7 +6296,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-api-client"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "progenitor-client",
  "reqwest",
@@ -6309,7 +6309,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-api-test-support"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "axum",
  "reqwest",
@@ -6330,7 +6330,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-auth"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "aes-gcm",
  "argon2 0.6.0",
@@ -6354,7 +6354,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-bootstrap"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "secrecy",
@@ -6373,7 +6373,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-bus"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "async-nats",
@@ -6394,7 +6394,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-challenge-solver"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -6408,7 +6408,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-config"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "secrecy",
  "serde",
@@ -6419,7 +6419,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-config-contract"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -6439,7 +6439,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-contracts"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "proptest",
  "secrecy",
@@ -6453,7 +6453,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-control-plane"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -6481,7 +6481,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-db"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6506,7 +6506,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-domain"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "proptest",
  "serde",
@@ -6523,7 +6523,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-email"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "async-trait",
  "lettre",
@@ -6536,7 +6536,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-fetch"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "async-trait",
  "flate2",
@@ -6561,7 +6561,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-frontend"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -6580,7 +6580,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-matcher"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "proptest",
  "serde",
@@ -6591,7 +6591,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-notifier"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6618,7 +6618,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-privacy"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6652,7 +6652,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-recsys"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "proptest",
  "sha2 0.11.2",
@@ -6661,7 +6661,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-render"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6682,7 +6682,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-service"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -6720,7 +6720,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-solver"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -6740,7 +6740,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-sync"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6772,7 +6772,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-test-support"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "async-trait",
  "dsr-store-pg",
@@ -6794,7 +6794,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-worker"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -8567,7 +8567,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "anyhow",
  "dsr-blob",

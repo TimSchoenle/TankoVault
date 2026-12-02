@@ -22,6 +22,7 @@ members = [
     "crates/dsr/runtime",
     "crates/tessera/core",
     "crates/tessera/axum",
+    "crates/tessera/pg",
     "crates/api-client",
     "crates/test-support",
     "services/api",

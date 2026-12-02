@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tessera.sessions (id, subject, jkt, device_browser, device_os, created_at, absolute_expires_at, last_refreshed_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1ef3c3f558dd95f6de95505ba64200c2530c432baab00a00106c035b9f6ae870"
+}

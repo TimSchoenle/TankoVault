@@ -1,0 +1,441 @@
+//! The session flows, the epoch contract and the change feed against a real Postgres.
+#![cfg(feature = "integration")]
+
+mod support;
+
+use secrecy::SecretSlice;
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use std::borrow::Cow;
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
+use tessera_core::dpop::ReplayGuard as _;
+use tessera_core::{
+    Admission, AuditEvent, EndReason, Health, Host, KeyRing, Policy, RevocationCache, SessionError,
+    Sessions, Store, Subject, Verdict,
+};
+use tessera_pg::{FeedConfig, PgReplayGuard, PgStore, PgStoreError, run_feed};
+use time::{Duration, OffsetDateTime};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Reader(String);
+
+impl Subject for Reader {
+    fn to_ref(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.0)
+    }
+
+    fn from_ref(subject_ref: &str) -> Option<Self> {
+        Some(Self(subject_ref.to_owned()))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Claims {
+    name: String,
+}
+
+struct ToyHost;
+
+impl Host<PgStore> for ToyHost {
+    type Subject = Reader;
+    type Claims = Claims;
+    type Refusal = ();
+
+    fn load_claims(
+        &self,
+        _tx: &mut <PgStore as Store>::Tx,
+        subject: &Reader,
+    ) -> impl std::future::Future<Output = Result<Admission<Claims, ()>, PgStoreError>> + Send {
+        std::future::ready(Ok(Admission::Admit(Claims {
+            name: subject.0.clone(),
+        })))
+    }
+
+    fn audit(&self, _event: AuditEvent) -> impl std::future::Future<Output = ()> + Send {
+        std::future::ready(())
+    }
+}
+
+fn policy() -> Policy {
+    Policy {
+        access_ttl: Duration::minutes(30),
+        leeway: Duration::seconds(30),
+        idle: Duration::days(30),
+        absolute: Duration::days(90),
+        rotation_grace: Duration::seconds(60),
+        revocation_lag: Duration::seconds(5),
+        cache_cap: 10_000,
+    }
+}
+
+fn sessions(pool: &PgPool) -> Sessions<ToyHost, PgStore> {
+    let keys = KeyRing::new(SecretSlice::from(b"integration-key".to_vec()), None).expect("ring");
+    Sessions::new(ToyHost, PgStore::new(pool.clone()), keys, policy())
+}
+
+fn reader() -> Reader {
+    Reader(format!("reader-{}", Uuid::now_v7()))
+}
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+}
+
+async fn epoch(pool: &PgPool, subject: &str) -> i64 {
+    sqlx::query_scalar("SELECT epoch FROM tessera.subject_epochs WHERE subject = $1")
+        .bind(subject)
+        .fetch_one(pool)
+        .await
+        .expect("epoch")
+}
+
+/// Waits until `check` holds, for up to five seconds.
+async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn feed(pool: &PgPool, cancel: &CancellationToken) -> Arc<RevocationCache> {
+    let cache = Arc::new(RevocationCache::new(policy(), now()));
+    let config = FeedConfig {
+        heartbeat: StdDuration::from_millis(200),
+        poll: StdDuration::from_secs(30),
+        reconnect_delay: StdDuration::from_millis(100),
+    };
+    tokio::spawn(run_feed(
+        pool.clone(),
+        Arc::clone(&cache),
+        policy(),
+        config,
+        cancel.clone(),
+    ));
+    cache
+}
+
+#[tokio::test]
+async fn a_session_rotates_and_a_replayed_token_ends_it() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let subject = reader();
+    let first = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    let second = sessions
+        .refresh(&first.refresh, None, now() + Duration::minutes(2))
+        .await
+        .expect("refresh");
+    assert!(matches!(
+        sessions
+            .refresh(&first.refresh, None, now() + Duration::minutes(3))
+            .await,
+        Err(SessionError::ReuseDetected)
+    ));
+    assert!(matches!(
+        sessions
+            .refresh(&second.refresh, None, now() + Duration::minutes(3))
+            .await,
+        Err(SessionError::SessionEnded)
+    ));
+    let reason: Option<String> =
+        sqlx::query_scalar("SELECT revoked_reason FROM tessera.sessions WHERE id = $1")
+            .bind(first.session)
+            .fetch_one(&pool)
+            .await
+            .expect("reason");
+    assert_eq!(reason.as_deref(), Some("reuse_detected"));
+}
+
+/// The false theft alarm, against the real store: a token revoked by a logout is an ended
+/// session, never reuse.
+#[tokio::test]
+async fn a_refresh_after_logout_is_an_ended_session() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let minted = sessions
+        .start(&reader(), Some("jkt"), None, now())
+        .await
+        .expect("start");
+    sessions
+        .logout(&minted.refresh, now())
+        .await
+        .expect("logout");
+    assert!(matches!(
+        sessions.refresh(&minted.refresh, Some("jkt"), now()).await,
+        Err(SessionError::SessionEnded)
+    ));
+}
+
+/// The bypass the security review caught, against the real store: a raced rotation recovers
+/// once; the same stale token again inside the window is reuse.
+#[tokio::test]
+async fn a_raced_rotation_recovers_once() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let first = sessions
+        .start(&reader(), None, None, now())
+        .await
+        .expect("start");
+    let at = now();
+    sessions
+        .refresh(&first.refresh, None, at)
+        .await
+        .expect("rotate");
+    sessions
+        .refresh(&first.refresh, None, at + Duration::seconds(2))
+        .await
+        .expect("recover");
+    assert!(matches!(
+        sessions
+            .refresh(&first.refresh, None, at + Duration::seconds(4))
+            .await,
+        Err(SessionError::ReuseDetected)
+    ));
+}
+
+#[tokio::test]
+async fn ending_every_session_bumps_the_epoch_for_the_next_token() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let subject = reader();
+    sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    let store = sessions.store();
+    let mut tx = store.begin().await.expect("begin");
+    let ended = sessions
+        .end_all(&mut tx, &subject, EndReason::PasswordReset, now())
+        .await
+        .expect("end all");
+    store.commit(tx).await.expect("commit");
+    assert_eq!(ended, 2);
+    assert_eq!(epoch(&pool, &subject.0).await, 2);
+    assert_eq!(
+        sessions.list(&subject, now()).await.expect("list"),
+        Vec::new()
+    );
+}
+
+/// The ordering the whole cache rests on: a bump issued while a refresh holds the subject lock
+/// waits for it, so the token that refresh mints is stale the moment the bump commits.
+#[tokio::test]
+async fn a_bump_waits_for_a_refresh_holding_the_subject_lock() {
+    let pool = support::fresh_pool().await;
+    let store = PgStore::new(pool.clone());
+    let subject = reader().0;
+    let mut holder = store.begin().await.expect("begin");
+    assert_eq!(
+        store
+            .lock_subject(&mut holder, &subject)
+            .await
+            .expect("lock"),
+        1
+    );
+
+    let bump = tokio::spawn({
+        let pool = pool.clone();
+        let subject = subject.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT tessera.bump_epoch($1, 'test')")
+                .bind(subject)
+                .fetch_one(&pool)
+                .await
+                .expect("bump")
+        }
+    });
+    tokio::time::sleep(StdDuration::from_millis(300)).await;
+    assert!(!bump.is_finished(), "the bump must wait for the lock");
+    store.commit(holder).await.expect("commit");
+    assert_eq!(bump.await.expect("join"), 2);
+}
+
+/// The host's contract: its own trigger calls `tessera.bump_epoch`, and every instance's cache
+/// learns that tokens minted before are stale.
+#[tokio::test]
+async fn a_host_trigger_bump_reaches_every_instance() {
+    let pool = support::fresh_pool().await;
+    sqlx::raw_sql(
+        "CREATE TABLE toy_users (id text PRIMARY KEY, role text NOT NULL); \
+         CREATE FUNCTION toy_bump() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN PERFORM tessera.bump_epoch(NEW.id, 'role_changed'); RETURN NULL; END $$; \
+         CREATE TRIGGER toy_role AFTER UPDATE OF role ON toy_users \
+             FOR EACH ROW WHEN (OLD.role IS DISTINCT FROM NEW.role) EXECUTE FUNCTION toy_bump();",
+    )
+    .execute(&pool)
+    .await
+    .expect("toy schema");
+    let cancel = CancellationToken::new();
+    let (a, b) = (feed(&pool, &cancel), feed(&pool, &cancel));
+    eventually("both caches to load", || {
+        a.health() == Health::Healthy && b.health() == Health::Healthy
+    })
+    .await;
+
+    let subject = reader();
+    let sessions = sessions(&pool);
+    let minted = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    sqlx::query("INSERT INTO toy_users (id, role) VALUES ($1, 'reader')")
+        .bind(&subject.0)
+        .execute(&pool)
+        .await
+        .expect("insert");
+    sqlx::query("UPDATE toy_users SET role = 'admin' WHERE id = $1")
+        .bind(&subject.0)
+        .execute(&pool)
+        .await
+        .expect("update");
+    eventually("the bump to reach both instances", || {
+        [&a, &b]
+            .iter()
+            .all(|cache| cache.verdict(&subject.0, minted.session, 1, now()) == Verdict::Stale)
+    })
+    .await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn an_ended_session_reaches_every_instance() {
+    let pool = support::fresh_pool().await;
+    let cancel = CancellationToken::new();
+    let (a, b) = (feed(&pool, &cancel), feed(&pool, &cancel));
+    eventually("both caches to load", || {
+        a.health() == Health::Healthy && b.health() == Health::Healthy
+    })
+    .await;
+    let sessions = sessions(&pool);
+    let subject = reader();
+    let minted = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    sessions
+        .logout(&minted.refresh, now())
+        .await
+        .expect("logout");
+    eventually("the sign-out to reach both instances", || {
+        [&a, &b].iter().all(|cache| {
+            cache.verdict(&subject.0, minted.session, 1, now()) == Verdict::SessionEnded
+        })
+    })
+    .await;
+    cancel.cancel();
+}
+
+/// When the listener's connection dies the cache stops vouching, and after reconnecting it has
+/// what changed meanwhile.
+#[tokio::test]
+async fn a_killed_listener_degrades_the_cache_and_the_reload_catches_up() {
+    let pool = support::fresh_pool().await;
+    let cancel = CancellationToken::new();
+    let cache = feed(&pool, &cancel);
+    eventually("the cache to load", || cache.health() == Health::Healthy).await;
+
+    let sessions = sessions(&pool);
+    let subject = reader();
+    let minted = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    let killed: Vec<bool> = sqlx::query_scalar(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+         WHERE datname = current_database() AND query LIKE 'LISTEN%'",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("terminate");
+    assert!(!killed.is_empty(), "the listener's backend was found");
+    sessions
+        .logout(&minted.refresh, now())
+        .await
+        .expect("logout");
+
+    eventually("the reload to see the sign-out", || {
+        cache.health() == Health::Healthy
+            && cache.verdict(&subject.0, minted.session, 1, now()) == Verdict::SessionEnded
+    })
+    .await;
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_forgotten_subject_loses_its_sessions_and_every_token() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let subject = reader();
+    let minted = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    sqlx::query("SELECT tessera.forget_subject($1)")
+        .bind(&subject.0)
+        .execute(&pool)
+        .await
+        .expect("forget");
+    assert_eq!(epoch(&pool, &subject.0).await, i64::MAX);
+    assert!(matches!(
+        sessions.refresh(&minted.refresh, None, now()).await,
+        Err(SessionError::NoSession)
+    ));
+}
+
+/// A host role with nothing but `EXECUTE` can bump: the function runs as its owner.
+#[tokio::test]
+async fn a_role_with_only_execute_can_bump_an_epoch() {
+    let pool = support::fresh_pool().await;
+    let role = format!("tessera_host_{}", Uuid::now_v7().simple());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE ROLE {role}; GRANT USAGE ON SCHEMA tessera TO {role}; \
+         GRANT EXECUTE ON FUNCTION tessera.bump_epoch(text, text) TO {role};"
+    )))
+    .execute(&pool)
+    .await
+    .expect("role");
+    let mut conn = pool.acquire().await.expect("connection");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SET ROLE {role}")))
+        .execute(&mut *conn)
+        .await
+        .expect("set role");
+    let bumped: i64 = sqlx::query_scalar("SELECT tessera.bump_epoch('someone', 'test')")
+        .fetch_one(&mut *conn)
+        .await
+        .expect("bump as the host role");
+    assert_eq!(bumped, 2);
+    sqlx::raw_sql("RESET ROLE")
+        .execute(&mut *conn)
+        .await
+        .expect("reset");
+}
+
+#[tokio::test]
+async fn a_proof_is_claimed_once_across_instances_and_pruned_after_expiry() {
+    let pool = support::fresh_pool().await;
+    let (a, b) = (
+        PgReplayGuard::new(pool.clone()),
+        PgReplayGuard::new(pool.clone()),
+    );
+    let key = tessera_core::dpop::replay_key("jkt", "jti-1");
+    let expires = now() + Duration::minutes(4);
+    assert!(a.claim(key, expires).await.expect("claim"));
+    assert!(
+        !b.claim(key, expires).await.expect("claim"),
+        "another instance sees the claim"
+    );
+    assert_eq!(a.prune(now()).await.expect("prune"), 0);
+    assert_eq!(a.prune(expires + Duration::SECOND).await.expect("prune"), 1);
+}

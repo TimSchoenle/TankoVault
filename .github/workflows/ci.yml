@@ -656,9 +656,10 @@ jobs:
       - name: apply migrations
         run: sqlx migrate run --source migrations
 
-      # Also migrates the `dsr` schema the engine's queries are described against, then checks
-      # both caches: the workspace's and `dsr-store-pg`'s own. A bare `cargo sqlx prepare
-      # --workspace --check` skips that schema and fails with `relation "dsr.tasks" does not exist`.
+      # Also migrates the `tessera` and `dsr` schemas the self-cached crates' queries are described
+      # against, then checks every cache: the workspace's, `tessera-pg`'s and `dsr-store-pg`'s. A
+      # bare `cargo sqlx prepare --workspace --check` skips those schemas and fails with
+      # `relation "dsr.tasks" does not exist`.
       #
       # `xtask` itself is built offline: it links `dsr-store-pg` through the API, and the schema
       # those queries need does not exist until the command runs.
@@ -706,8 +707,8 @@ jobs:
 
       # Inherited SQLX_OFFLINE resolves the macros from the cache at compile time; the container
       # supplies the live database at runtime.
-      - name: repo + HTTP access-control + sync-reconciliation integration suites
-        run: cargo test -p tankovault-db -p tankovault-api -p tankovault-sync --features integration
+      - name: repo + HTTP access-control + sync-reconciliation + session-store integration suites
+        run: cargo test -p tankovault-db -p tankovault-api -p tankovault-sync -p tessera-pg --features integration
 
   # `openapi --check` only proves the artifacts match the code: removing an endpoint or making an
   # optional field required passes it cleanly once regenerated. The SPA ships as its own image, so

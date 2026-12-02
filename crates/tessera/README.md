@@ -13,5 +13,21 @@ directly or through anything else.
 |---|---|---|
 | `tessera-core` | signing-key ring, token mint and verify, the revocation cache, refresh decisions, `DPoP` proofs and nonces, device labels, opaque handles | none |
 | `tessera-axum` | the refresh cookie's rules, credential headers, `WWW-Authenticate` challenges, user-agent classification | HTTP types only |
+| `tessera-pg` | the `tessera` schema and its migrations, `PgStore`, the change feed, the shared `DPoP` replay guard | Postgres |
 
-The Postgres store and its change feed follow as a sibling crate.
+## Adopting it
+
+- Run `tessera_pg::migrate` **before** the host's own migrations: host triggers call
+  `tessera.bump_epoch`, and the `tessera` schema references no host table. Its history lives in
+  `tessera._sqlx_migrations`.
+- Bump a subject's epoch in the same transaction as any change its tokens' claims depend on, by
+  calling `tessera.bump_epoch(subject, reason)` from a trigger. It is `SECURITY DEFINER`, so a
+  host role needs only `EXECUTE`. The subject must be spelled exactly as `Subject::to_ref`
+  spells it.
+- Lock host rows before calling into `Sessions`, never after: the session system takes the
+  subject lock second, and `Host::load_claims` must only read.
+- Spawn `tessera_pg::run_feed` per instance before serving requests; while the cache reports
+  `Degraded`, check tokens against the database.
+
+`tessera-pg` keeps its own offline query cache in `crates/tessera/pg/.sqlx/`;
+`cargo run -p xtask -- sqlx-prepare` migrates its schema and regenerates it.

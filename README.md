@@ -270,6 +270,7 @@ separate claims that happen to agree today.
 | [Matching overhaul](docs/MATCHING_OVERHAUL.md) | The rework of automatic series merging and source attachment, which both merged different works and missed identical ones. WP0 to WP8 are implemented except WP3c and WP8c. |
 | [Observability](docs/OBSERVABILITY.md) | What this deployment measures, what is collected, which alerts exist, and what to do when each one fires. |
 | [Operations and hardening](docs/OPERATIONS.md) | The runtime every backend service shares, crates/service: what it provides and how an operator configures it. |
+| [Data-subject requests](docs/PRIVACY.md) | How TankoVault answers GDPR requests: an export of everything held about an account (Art. 15 and 20), its erasure (Art. 17), and restriction of processing and objection (Art. 18 and 21). The work… |
 | [Providers](docs/PROVIDERS.md) | How a provider site is onboarded, as configuration for a layout family TankoVault already parses or as a custom SourceAdapter, and how each is pinned by fixture tests. |
 | [Reading progress and external sync](docs/READING_PROGRESS_AND_SYNC.md) | How read progress is stored for whole chapters and part releases, and how it syncs with AniList under a per-user conflict policy. |
 | [Recommendations](docs/RECOMMENDATIONS.md) | The recommendation model: item features and embeddings, the reader's taste profile, retrieval and ranking, and the tuning registry behind them. |

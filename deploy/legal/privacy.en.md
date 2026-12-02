@@ -155,8 +155,60 @@ language choices are kept in your browser's local storage and never sent anywher
 You can export your library, ask for a copy of everything held about you, and delete your account
 from Account → Privacy & data. _Name the contact address for requests here._
 
+<!-- DRAFT (legal text: needs owner review). The three subsections below describe what the
+software does; the operator decides whether they are accurate for this deployment and lawful. -->
+
+### Your data export
+
+- **What you receive:** one or more ZIP archives holding every area marked _exported_ above, one
+  file per area in a machine-readable format (JSON lines), with a manifest listing every file and
+  its checksum, and a page explaining each area.
+- **How:** the archive is prepared in the background, and you are notified in the app when it is
+  ready. Each download link is personal, single-use and valid for a short time. Downloading again,
+  or resuming an interrupted download, needs a new link.
+- **How long it is kept:** the archive is stored encrypted and deleted when it expires
+  (_state `privacy.artifact_ttl_secs` here, by default 7 days_), once it has been downloaded the
+  allowed number of times (_by default 5_), when you delete it, or when your account is deleted,
+  whichever comes first.
+
+### Deleting your account, and the erasure record
+
+When you delete your account, or an operator does so at your request, the account is frozen at
+once (you are signed out everywhere and cannot sign in again) and then erased. A small record
+that an erasure happened is kept:
+
+- **What:** a keyed, one-way pseudonym of your account id (an HMAC), and the time of the erasure.
+  It contains no name, address or content, and cannot be turned back into your id without a key
+  the operator holds separately.
+- **Why:** if the operator ever has to restore a backup taken before your erasure, this record is
+  how your account is found and erased again.
+- **Legal basis:** _for review: legal obligation, Art. 6(1)(c) with Art. 17 and Art. 5(1)(e), or
+  legitimate interest, Art. 6(1)(f)._
+- **Kept:** for as long as backups are kept, and no longer (_state `privacy.ledger_retention_days`
+  and the backup retention here_).
+- **Recipients:** none.
+
+### Restricting processing, and objecting
+
+You can ask for the use of your data for specific purposes to be restricted (Art. 18) or object
+to it (Art. 21) through a privacy request. The purposes this instance can stop are: personalised
+recommendations; new-chapter notifications in the app, or only their live delivery; notification
+email; and sending progress to, or importing from, a linked tracker.
+
+- **A restriction** keeps your data but stops using it for that purpose.
+- **An objection to personalised recommendations** also deletes the profile and recommendations
+  derived from your reading; they are rebuilt only if you later withdraw the objection.
+- **Before a restriction is lifted** you are told why and when, in the app, at least
+  _state `privacy.restriction_lift_notice_days` here, by default 14_ days in advance.
+- You can see every restriction, and when it was lifted, under Account → Privacy & data, and each
+  one is part of your data export.
+
+_For review: the recommendation profile above is stated to rest on contract, Art. 6(1)(b), while
+an objection under Art. 21 applies to processing based on Art. 6(1)(e) or (f). Decide which basis
+this instance relies on, and align both sections._
+
 ## Retention
 
-Deleting your account removes it and everything listed above, except the audit trail and the
-record of your privacy requests, which are kept without naming you. Audit records are kept for
+Deleting your account removes it and everything listed above, except the audit trail, the
+record of your privacy requests and the erasure record, which are kept without naming you. Audit records are kept for
 the operator's configured retention window; _state it here._

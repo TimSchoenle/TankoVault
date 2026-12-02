@@ -334,6 +334,62 @@ async fn a_session(
     session
 }
 
+/// What a refresh does, stopped just before its commit: the subject lock, the rotation, the
+/// successor `successor`, and the session touched. Returns the open transaction and its backend.
+async fn begin_rotation(
+    pool: &sqlx::PgPool,
+    user: tankovault_domain::UserId,
+    session: uuid::Uuid,
+    successor: &str,
+) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+    let mut rotation = pool.begin().await.expect("begin");
+    let holder = backend(&mut rotation).await;
+    sqlx::query(
+        "INSERT INTO tessera.subject_epochs (subject) VALUES ($1::uuid::text) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(user.as_uuid())
+    .execute(&mut *rotation)
+    .await
+    .expect("epoch row");
+    sqlx::query(
+        "SELECT epoch FROM tessera.subject_epochs WHERE subject = $1::uuid::text \
+         FOR NO KEY UPDATE",
+    )
+    .bind(user.as_uuid())
+    .execute(&mut *rotation)
+    .await
+    .expect("lock");
+    let successor_id = uuid::Uuid::now_v7();
+    sqlx::query(
+        "UPDATE tessera.refresh_tokens SET revoked_at = now(), replaced_by = $2 \
+         WHERE session_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(session)
+    .bind(successor_id)
+    .execute(&mut *rotation)
+    .await
+    .expect("rotate");
+    sqlx::query(
+        "INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \
+         VALUES ($1, $2, $3, now() + interval '1 day')",
+    )
+    .bind(successor_id)
+    .bind(session)
+    .bind(tankovault_auth::hash_refresh_token(
+        &successor.to_owned().into(),
+    ))
+    .execute(&mut *rotation)
+    .await
+    .expect("successor");
+    sqlx::query("UPDATE tessera.sessions SET last_refreshed_at = now() WHERE id = $1")
+        .bind(session)
+        .execute(&mut *rotation)
+        .await
+        .expect("touch");
+    (rotation, holder)
+}
+
 /// A session must not outlive its end because a refresh was rotating it at that moment.
 ///
 /// # The bug this pins
@@ -363,59 +419,15 @@ async fn ending_a_session_waits_for_a_rotation_in_flight() {
         let user = app.seed_user(end, &[], AccountStatus::Active).await;
         let token = format!("{end}-token");
         let session = a_session(&app.db.pool, user, &token).await;
-
-        // What a refresh does, stopped just before its commit: the subject lock, the rotation,
-        // the successor, and the session touched.
-        let mut rotation = app.db.pool.begin().await.expect("begin");
-        let holder = backend(&mut rotation).await;
-        let successor = format!("{end}-successor");
-        sqlx::query(
-            "INSERT INTO tessera.subject_epochs (subject) VALUES ($1::uuid::text) \
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(user.as_uuid())
-        .execute(&mut *rotation)
-        .await
-        .expect("epoch row");
-        sqlx::query(
-            "SELECT epoch FROM tessera.subject_epochs WHERE subject = $1::uuid::text \
-             FOR NO KEY UPDATE",
-        )
-        .bind(user.as_uuid())
-        .execute(&mut *rotation)
-        .await
-        .expect("lock");
-        let successor_id = uuid::Uuid::now_v7();
-        sqlx::query(
-            "UPDATE tessera.refresh_tokens SET revoked_at = now(), replaced_by = $2 \
-             WHERE session_id = $1 AND revoked_at IS NULL",
-        )
-        .bind(session)
-        .bind(successor_id)
-        .execute(&mut *rotation)
-        .await
-        .expect("rotate");
-        sqlx::query(
-            "INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \
-             VALUES ($1, $2, $3, now() + interval '1 day')",
-        )
-        .bind(successor_id)
-        .bind(session)
-        .bind(tankovault_auth::hash_refresh_token(
-            &successor.clone().into(),
-        ))
-        .execute(&mut *rotation)
-        .await
-        .expect("successor");
-        sqlx::query("UPDATE tessera.sessions SET last_refreshed_at = now() WHERE id = $1")
-            .bind(session)
-            .execute(&mut *rotation)
-            .await
-            .expect("touch");
-
+        // Before the rotation opens: enrolling a factor bumps the epoch, which waits for the
+        // subject lock the rotation is about to hold.
         let caller = if end == "operator" { operator } else { user };
         let step_up = app.enrolled_and_elevated(caller).await;
         let bearer = app.bearer(caller);
+
+        let successor = format!("{end}-successor");
+        let (rotation, holder) = begin_rotation(&app.db.pool, user, session, &successor).await;
+
         let request = {
             let app = std::sync::Arc::clone(&app);
             tokio::spawn(async move {

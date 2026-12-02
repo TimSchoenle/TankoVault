@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_jsonb(s) - 'subject' AS \"row!\" FROM tessera.sessions s WHERE s.subject = $1::uuid::text AND ($2::jsonb IS NULL OR (s.created_at, s.id) > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) AND (s.created_at, s.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) ORDER BY s.created_at, s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d2b6637e65cf2673dc0581d0c673d7faf1c65f8026786cad62a63de347926827"
+}

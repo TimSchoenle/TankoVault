@@ -15,6 +15,7 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Paged {
     Sessions,
+    SignInSessions,
     Watchlist,
     ReadProgress,
     WatchlistImportPending,
@@ -85,6 +86,7 @@ pub(super) fn keys(
                     pg_column_size(r.*)::int8 AS \"size!\" \
                FROM refresh_tokens r WHERE r.user_id = $1 ORDER BY r.created_at, r.id"
         ),
+        Paged::SignInSessions => sign_in_session_keys(conn, user),
         Paged::Watchlist => keys!(
             conn,
             user,
@@ -176,6 +178,21 @@ pub(super) fn keys(
 }
 
 /// The subject's rows of one partition, in keyset order.
+/// The subject's sessions in the session system's tables, as [`keys`] scans the others.
+fn sign_in_session_keys(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> BoxStream<'_, Result<(Json, i64), sqlx::Error>> {
+    keys!(
+        conn,
+        user,
+        "SELECT jsonb_build_array(s.created_at, s.id) AS \"key!\", \
+                pg_column_size(s.*)::int8 AS \"size!\" \
+           FROM tessera.sessions s WHERE s.subject = $1::uuid::text \
+          ORDER BY s.created_at, s.id"
+    )
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one `query!` per paged section: the length is the SQL literals, and each must stay \
@@ -201,6 +218,19 @@ pub(super) fn rows<'a>(
                      > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) \
                 AND (r.created_at, r.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) \
               ORDER BY r.created_at, r.id"
+        ),
+        Paged::SignInSessions => rows!(
+            conn,
+            user,
+            lo,
+            hi,
+            "SELECT to_jsonb(s) - 'subject' AS \"row!\" \
+               FROM tessera.sessions s \
+              WHERE s.subject = $1::uuid::text \
+                AND ($2::jsonb IS NULL OR (s.created_at, s.id) \
+                     > (($2::jsonb->>0)::timestamptz, ($2::jsonb->>1)::uuid)) \
+                AND (s.created_at, s.id) <= (($3::jsonb->>0)::timestamptz, ($3::jsonb->>1)::uuid) \
+              ORDER BY s.created_at, s.id"
         ),
         Paged::Watchlist => rows!(
             conn,

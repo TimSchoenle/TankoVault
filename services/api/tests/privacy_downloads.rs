@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
-use secrecy::ExposeSecret as _;
 use serde_json::Value;
 use tankovault_api_test_support::{TestApp, TestConfig, test_kek};
 use tankovault_config::PrivacyWorkerConfig;
@@ -618,17 +617,7 @@ async fn ending_the_sessions_voids_outstanding_tickets() {
 async fn signing_out_voids_tickets_and_a_dead_cookie_does_not() {
     let setup = Setup::new().await;
     let (owner, job) = setup.exported("logout").await;
-    let raw = tankovault_auth::generate_refresh_token();
-    tankovault_db::repo::users::insert_refresh(
-        &setup.app.db.pool,
-        owner.user,
-        Uuid::now_v7(),
-        &tankovault_auth::hash_refresh_token(&raw),
-        time::OffsetDateTime::now_utc() + time::Duration::DAY,
-    )
-    .await
-    .expect("a session");
-    let cookie = format!("__Host-refresh_token={}", raw.expose_secret());
+    let cookie = setup.app.sign_in(owner.user).await.cookie;
     for (round, after) in [(1, StatusCode::NOT_FOUND), (2, StatusCode::OK)] {
         // Signing out revokes the step-up as well.
         let owner = setup.caller(owner.user).await;
@@ -1157,7 +1146,7 @@ async fn an_operators_export_is_delivered_to_the_subject() {
 
 /// Sections added after the former export: the oracle has no key for them, and the fixture
 /// seeds none of their rows. Held to the same leak checks; the oracle itself is never edited.
-const SINCE_FORMER: &[&str] = &["processing_restrictions"];
+const SINCE_FORMER: &[&str] = &["processing_restrictions", "sign_in_sessions"];
 
 fn header<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers.get(name).and_then(|v| v.to_str().ok())

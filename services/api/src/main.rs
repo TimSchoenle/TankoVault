@@ -305,7 +305,6 @@ async fn serve_once(
         jwt_secret: Arc::new(secret_bytes(&cfg.auth.jwt_secret)),
         password_pepper: Arc::new(secret_bytes(&cfg.auth.password_pepper)),
         access_ttl: time::Duration::minutes(cfg.auth.access_ttl_minutes),
-        refresh_ttl: time::Duration::days(cfg.auth.refresh_ttl_days),
         control_plane: tankovault_api::Upstream::new(
             internal_http.clone(),
             cfg.control_plane_url.clone(),

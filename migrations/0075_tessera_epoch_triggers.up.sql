@@ -194,6 +194,8 @@ BEGIN
     GRANT EXECUTE ON FUNCTION tessera.bump_epoch(text, text) TO tankovault_privacy;
     GRANT EXECUTE ON FUNCTION tessera.forget_subject(text) TO tankovault_privacy;
     GRANT EXECUTE ON FUNCTION tessera.end_subject_sessions(text, text) TO tankovault_privacy;
+    -- The sign-in sessions section exports them.
+    GRANT SELECT ON tessera.sessions TO tankovault_privacy;
   END IF;
   RETURN true;
 END

@@ -507,15 +507,7 @@ async fn an_address_change_whose_link_cannot_be_stored_does_not_happen() {
     let user = app
         .seed_user("stuck", &[], tankovault_domain::AccountStatus::Active)
         .await;
-    tankovault_db::repo::users::insert_refresh(
-        &app.db.pool,
-        user,
-        uuid::Uuid::now_v7(),
-        "stuck-hash",
-        time::OffsetDateTime::now_utc() + time::Duration::days(1),
-    )
-    .await
-    .expect("session");
+    app.sign_in(user).await;
     let step_up = app.enrolled_and_elevated(user).await;
     app.db
         .execute(
@@ -1344,7 +1336,7 @@ async fn a_session_or_elevation_ended_during_the_wait_can_no_longer_act() {
             };
             waiting_for_the_lock(&app, 1).await;
             if ended == "session" {
-                users::revoke_all_for_user(&mut *owner, user)
+                users::revoke_all_sessions(&mut *owner, user, users::reason::PASSWORD_RESET)
                     .await
                     .expect("revoke");
             } else {

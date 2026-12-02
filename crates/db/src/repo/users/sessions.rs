@@ -56,7 +56,15 @@ pub async fn list_sessions<'e, E: PgExecutor<'e>>(
     }
     let rows = sqlx::query_as!(
         Row,
-        "SELECT s.id, s.created_at,                 least(s.absolute_expires_at, max(t.expires_at)) AS \"expires_at!\"          FROM tessera.sessions s          JOIN tessera.refresh_tokens t            ON t.session_id = s.id AND t.revoked_at IS NULL AND t.expires_at > now()          WHERE s.subject = $1::uuid::text AND s.revoked_at IS NULL            AND s.absolute_expires_at > now()          GROUP BY s.id          ORDER BY s.created_at DESC",
+        "SELECT s.id, s.created_at, \
+         least(s.absolute_expires_at, max(t.expires_at)) AS \"expires_at!\" \
+         FROM tessera.sessions s \
+         JOIN tessera.refresh_tokens t \
+         ON t.session_id = s.id AND t.revoked_at IS NULL AND t.expires_at > now() \
+         WHERE s.subject = $1::uuid::text AND s.revoked_at IS NULL \
+         AND s.absolute_expires_at > now() \
+         GROUP BY s.id \
+         ORDER BY s.created_at DESC",
         user_id.as_uuid(),
     )
     .fetch_all(exec)
@@ -106,7 +114,15 @@ pub async fn revoke_session<'e, E: PgExecutor<'e>>(
     session_id: Uuid,
 ) -> DbResult<u64> {
     let ended = sqlx::query_scalar!(
-        "WITH ended AS (              UPDATE tessera.sessions SET revoked_at = now(), revoked_reason = $3               WHERE id = $2 AND subject = $1::uuid::text AND revoked_at IS NULL              RETURNING id          ), revoked AS (              UPDATE tessera.refresh_tokens SET revoked_at = now()               WHERE session_id IN (SELECT id FROM ended) AND revoked_at IS NULL          )          SELECT count(*) AS \"ended!\" FROM ended",
+        "WITH ended AS ( \
+         UPDATE tessera.sessions SET revoked_at = now(), revoked_reason = $3 \
+         WHERE id = $2 AND subject = $1::uuid::text AND revoked_at IS NULL \
+         RETURNING id \
+         ), revoked AS ( \
+         UPDATE tessera.refresh_tokens SET revoked_at = now() \
+         WHERE session_id IN (SELECT id FROM ended) AND revoked_at IS NULL \
+         ) \
+         SELECT count(*) AS \"ended!\" FROM ended",
         user_id.as_uuid(),
         session_id,
         reason::USER_REVOKED,

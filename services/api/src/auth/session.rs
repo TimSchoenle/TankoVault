@@ -19,11 +19,11 @@ use crate::state::AppState;
 /// Refresh the access token
 ///
 /// Reads the `refresh_token` `HttpOnly` cookie, rotates it, and issues a fresh access token.
-/// Presenting a token that was already rotated (reuse) ends the whole session. The one
+/// Presenting a token that was already rotated (reuse) revokes the whole token family. The one
 /// exception is a token presented within a short grace window of its own rotation while its
-/// session is still live: that is an interrupted or raced rotation by a client that never took
-/// delivery of the successor, and it is served once (collapsing the session to the single token
-/// it issues) instead of counted as theft.
+/// family is still live: that is an interrupted or raced rotation by a client that never took
+/// delivery of the successor, and it is served (collapsing the family to the single token it
+/// issues) instead of counted as theft.
 #[utoipa::path(
     post,
     path = "/v1/auth/refresh",
@@ -59,7 +59,7 @@ pub async fn refresh(
 
 /// Log out
 ///
-/// Ends the presented refresh token's session (if any) and clears the cookie.
+/// Revokes the presented refresh-token family (if any) and clears the cookie.
 #[utoipa::path(
     post,
     path = "/v1/auth/logout",
@@ -73,7 +73,10 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<
             .sessions
             .logout(&presented, OffsetDateTime::now_utc())
             .await
-            .map_err(|_| ApiError::Internal)?;
+            .map_err(|error| {
+                tracing::error!(%error, "ending a session at logout failed");
+                ApiError::Internal
+            })?;
     }
     // The removal matches the cookie's name, path and `Secure`, or the browser keeps its copy.
     Ok(jar.remove(cookie.removal()))
@@ -108,7 +111,10 @@ pub(super) async fn issue_session_tokens(
         .await
         .map_err(|error| match error {
             SessionError::Refused(status) => ApiError::refused_status(status),
-            _ => ApiError::Internal,
+            error => {
+                tracing::error!(%error, "starting a session failed");
+                ApiError::Internal
+            }
         })?;
     let (jar, Json(resp)) = respond(state, jar, minted);
     Ok((jar, resp))

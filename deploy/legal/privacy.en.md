@@ -25,8 +25,8 @@ brackets.
 - **What:** your signed-in sessions, so you can revoke them; passkeys you registered; whether
   two-factor sign-in is on; and your recovery codes. Their secret parts (session tokens, passkey
   keys, the two-factor seed, the codes themselves) are never exported; the export shows only
-  when each was created and used. _Exported (`sessions`, `webauthn_credentials`, `two_factor`,
-  `recovery_codes`)._
+  when each was created and used. _Exported (`sessions`, `sign_in_sessions`,
+  `webauthn_credentials`, `two_factor`, `recovery_codes`)._
 - **Why:** to keep your account secure and let you manage how you sign in.
 - **Legal basis:** performance of a contract, Art. 6(1)(b), and the security of processing,
   Art. 32.

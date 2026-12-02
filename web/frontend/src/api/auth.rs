@@ -83,13 +83,33 @@ impl SessionRefresher {
     }
 
     /// Runs one refresh to completion: through a peer tab if one is about to, else the server.
+    ///
+    /// The session's change count is bound here, before any wait: a sign-in and sign-out during
+    /// the tab election must still stop this attempt from installing a token.
     async fn run(&self) -> RefreshOutcome {
+        let changes = self.session.changes();
+        if !may_refresh(self.session.token.peek().is_some(), changes) {
+            return RefreshOutcome::SignedOut;
+        }
         if platform::tabs_supported() {
             if let Some(outcome) = self.follow_peer().await {
                 return outcome;
             }
         }
-        self.refresh_from_server().await
+        if self.session.changes() != changes {
+            return self.settle_changed();
+        }
+        self.refresh_from_server(changes).await
+    }
+
+    /// The outcome for an attempt the session moved under: a newer token stands, a sign-out
+    /// stays a sign-out.
+    fn settle_changed(&self) -> RefreshOutcome {
+        if self.session.token.peek().is_some() {
+            RefreshOutcome::Fresh
+        } else {
+            RefreshOutcome::SignedOut
+        }
     }
 
     /// Announces this tab's intent and, if an earlier tab claimed the refresh, waits for its
@@ -134,12 +154,11 @@ impl SessionRefresher {
         }
     }
 
-    async fn refresh_from_server(&self) -> RefreshOutcome {
+    async fn refresh_from_server(&self, changes: u64) -> RefreshOutcome {
         // Cookie-authenticated, so no bearer token; it still needs the absolute base URL, since
         // reqwest rejects a relative path outright.
         let base = self.base.read().clone();
         let client = Client::new_with_client(&base, super::build_http_client(None));
-        let changes = self.session.changes();
         let result = client.refresh().send().await;
         // Bound before acting: a token read guard held across the writes below would panic.
         let meanwhile = resolve_meanwhile(
@@ -229,6 +248,15 @@ impl Refresher for SessionRefresher {
         };
         pending.wait().await
     }
+}
+
+/// Whether a refresh may start: with a token held, or, without one, only while the session has
+/// never changed since boot (`changes == 0`), which is the adoption from the refresh cookie.
+///
+/// Any later refresh without a token would follow a sign-out, and the cookie a failed logout
+/// left behind would sign the reader back in.
+fn may_refresh(holds_token: bool, changes: u64) -> bool {
+    holds_token || changes == 0
 }
 
 /// How the session moved while a refresh was in flight.
@@ -367,7 +395,7 @@ pub(crate) fn use_tab_sync() {
 
 #[cfg(test)]
 mod tests {
-    use super::{adoptable, outgoing, resolve_meanwhile, Meanwhile};
+    use super::{adoptable, may_refresh, outgoing, resolve_meanwhile, Meanwhile};
     use base64::Engine as _;
     use tessera_client::TabMessage;
 
@@ -443,5 +471,20 @@ mod tests {
         );
         assert_eq!(resolve_meanwhile(true, false), Meanwhile::SignedOut);
         assert_eq!(resolve_meanwhile(true, true), Meanwhile::Replaced);
+    }
+
+    /// The review follow-up: a sign-in and sign-out during the tab election, before the count
+    /// was captured, let a tokenless refresh run and install a token after the sign-out. Without
+    /// a token, only the boot adoption may refresh, and a transient boot failure keeps retrying
+    /// while nothing has changed.
+    #[test]
+    fn only_the_untouched_boot_session_may_refresh_without_a_token() {
+        assert!(
+            may_refresh(false, 0),
+            "boot adoption, and its retry after a transient failure"
+        );
+        assert!(!may_refresh(false, 2), "after a sign-in and a sign-out");
+        assert!(!may_refresh(false, 1), "after a peer's sign-out at boot");
+        assert!(may_refresh(true, 7), "a held token always may");
     }
 }

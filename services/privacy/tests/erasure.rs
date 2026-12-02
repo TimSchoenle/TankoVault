@@ -1013,8 +1013,20 @@ async fn legacy_ledger_migrates_once(blobs: Arc<dyn BlobStore>) {
         .put_stream(&later, legacy_body(&[entry(&b, june)]))
         .await
         .expect("june legacy");
+    // Pins a legacy object holding an entry from another month: it panicked debug builds,
+    // skipping every later source; it is now an error that leaves the object in place.
+    let july = legacy_object_for(time::macros::datetime!(2026-07-01 0:00 UTC)).expect("key");
+    let august = time::macros::datetime!(2026-08-02 0:00 UTC);
+    blobs
+        .put_stream(&july, legacy_body(&[entry(&c, august)]))
+        .await
+        .expect("misfiled legacy");
     assert!(ledger.migrate_legacy().await.is_err());
     assert!(blobs.head(&bad).await.expect("head").is_some());
+    assert!(
+        blobs.head(&july).await.expect("head").is_some(),
+        "the misfiled source went"
+    );
     assert_eq!(
         blobs.head(&later).await.expect("head"),
         None,

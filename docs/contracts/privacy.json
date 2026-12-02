@@ -1273,7 +1273,7 @@
         "env": "TANKOVAULT_PRIVACY__BLOB__ENDPOINT",
         "env_file": "TANKOVAULT_PRIVACY__BLOB__ENDPOINT_FILE",
         "secrets_file": "privacy__blob__endpoint",
-        "docs": "Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`. Empty uses AWS's endpoint for the region. `http://` only on a\nprivate network: the bucket holds subject data.",
+        "docs": "Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`; such a service root needs `path_style = true`, and without it the\nendpoint must be the bucket's own URL. Empty uses AWS's endpoint for the region.\n`http://` only on a private network: the bucket holds subject data.",
         "ty": "String",
         "values": [],
         "constraint": {
@@ -1342,7 +1342,7 @@
         "env": "TANKOVAULT_PRIVACY__BLOB__PATH_STYLE",
         "env_file": "TANKOVAULT_PRIVACY__BLOB__PATH_STYLE_FILE",
         "secrets_file": "privacy__blob__path_style",
-        "docs": "Address the bucket in the path instead of the host name. Most self-hosted servers need\nit.",
+        "docs": "Address the bucket in the path instead of the host name. Required when `endpoint` is a\nservice root rather than the bucket's own URL, as with most self-hosted servers.",
         "ty": "bool",
         "values": [],
         "constraint": {
@@ -2543,12 +2543,12 @@
                 "type": "string"
               },
               "endpoint": {
-                "description": "Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`. Empty uses AWS's endpoint for the region. `http://` only on a\nprivate network: the bucket holds subject data.",
+                "description": "Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`; such a service root needs `path_style = true`, and without it the\nendpoint must be the bucket's own URL. Empty uses AWS's endpoint for the region.\n`http://` only on a private network: the bucket holds subject data.",
                 "type": "string"
               },
               "path_style": {
                 "default": false,
-                "description": "Address the bucket in the path instead of the host name. Most self-hosted servers need\nit.",
+                "description": "Address the bucket in the path instead of the host name. Required when `endpoint` is a\nservice root rather than the bucket's own URL, as with most self-hosted servers.",
                 "type": "boolean"
               },
               "prefix": {

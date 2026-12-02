@@ -65,8 +65,9 @@ pub struct PrivacyBlobConfig {
     #[serde(default)]
     pub backend: BlobBackend,
     /// Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or
-    /// `http://rustfs:9000`. Empty uses AWS's endpoint for the region. `http://` only on a
-    /// private network: the bucket holds subject data.
+    /// `http://rustfs:9000`; such a service root needs `path_style = true`, and without it the
+    /// endpoint must be the bucket's own URL. Empty uses AWS's endpoint for the region.
+    /// `http://` only on a private network: the bucket holds subject data.
     #[serde(default)]
     pub endpoint: Option<String>,
     /// Signing region.
@@ -75,8 +76,8 @@ pub struct PrivacyBlobConfig {
     /// Bucket the blobs go into. It must exist. Required with `backend = "s3"`.
     #[serde(default)]
     pub bucket: String,
-    /// Address the bucket in the path instead of the host name. Most self-hosted servers need
-    /// it.
+    /// Address the bucket in the path instead of the host name. Required when `endpoint` is a
+    /// service root rather than the bucket's own URL, as with most self-hosted servers.
     #[serde(default)]
     pub path_style: bool,
     /// Access key id. Required with `backend = "s3"`.

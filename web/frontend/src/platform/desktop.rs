@@ -1247,6 +1247,45 @@ pub(crate) fn local_hour() -> u32 {
     chrono::Local::now().hour()
 }
 
+/// One window per instance (see `instance`), so there are no peers to share a refresh with.
+pub(crate) fn tab_id() -> u64 {
+    0
+}
+
+pub(crate) fn tabs_supported() -> bool {
+    false
+}
+
+pub(crate) fn tabs_post(_message: &str) {}
+
+/// Never constructed: [`tabs_listen`] has no channel to offer.
+pub(crate) struct TabListener;
+
+impl TabListener {
+    pub(crate) async fn next(&mut self) -> String {
+        std::future::pending().await
+    }
+}
+
+pub(crate) fn tabs_listen() -> Option<TabListener> {
+    None
+}
+
+/// Never constructed. An OS sleep pauses this build's timers, and the refresh loop sleeps in
+/// short slices, so the first slice after waking already finds the token expired; there is no
+/// event to wait for.
+pub(crate) struct WakeEvents;
+
+impl WakeEvents {
+    pub(crate) async fn next(&mut self) {
+        std::future::pending::<()>().await;
+    }
+}
+
+pub(crate) fn wake_events() -> Option<WakeEvents> {
+    None
+}
+
 pub(crate) async fn sleep_ms(ms: u32) {
     tokio::time::sleep(std::time::Duration::from_millis(u64::from(ms))).await;
 }

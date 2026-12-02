@@ -51,6 +51,11 @@ pub(crate) fn expires_at(token: &str) -> Option<i64> {
     payload(token)?.get("exp").and_then(Value::as_i64)
 }
 
+/// The `iat` claim as unix seconds.
+pub(crate) fn issued_at(token: &str) -> Option<i64> {
+    payload(token)?.get("iat").and_then(Value::as_i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,9 +70,10 @@ mod tests {
 
     #[test]
     fn reads_claims_from_a_well_formed_token() {
-        let t = token(r#"{"username":"kaz","exp":1700000000}"#);
+        let t = token(r#"{"username":"kaz","iat":1699999100,"exp":1700000000}"#);
         assert_eq!(username(&t).as_deref(), Some("kaz"));
         assert_eq!(expires_at(&t), Some(1_700_000_000));
+        assert_eq!(issued_at(&t), Some(1_699_999_100));
     }
 
     #[test]
@@ -105,6 +111,7 @@ mod tests {
             assert!(username(bad).is_none());
             assert!(subject(bad).is_none());
             assert!(expires_at(bad).is_none());
+            assert!(issued_at(bad).is_none());
         }
     }
 }

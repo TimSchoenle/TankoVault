@@ -136,6 +136,9 @@ pub(crate) fn App() -> Element {
     // token, and for the same reason: see `state::step_up`.
     crate::state::step_up::provide_step_up();
     crate::api::provide_api();
+    // Here, not in `Shell`: a sign-in or sign-out on a screen outside the shell must still reach
+    // the other tabs.
+    crate::api::use_tab_sync();
 
     // Applies the stored appearance choices to the document root. A no-op on web beyond
     // re-asserting what the boot script in `index.html` already wrote before first paint; on

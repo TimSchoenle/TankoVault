@@ -1,0 +1,22 @@
+[package]
+# Part of the `tessera` session family. Deliberately not named after the product and free of
+# Dioxus, `web-sys` and any HTTP client, so it can be lifted into another app by copying the
+# directory.
+name = "tessera-client"
+version = "0.1.0"
+edition = "2021"
+authors = ["TankoVault contributors"]
+publish = false
+description = "Client half of the tessera session system: single-flight token refresh, retry-once on 401, and the protocol tabs use to share one refresh."
+
+# A member of the `web/frontend` workspace by virtue of being a path dependency under its root,
+# like `inkstone-ui`, so the gates run there cover it.
+
+[dependencies]
+# `lock::Mutex`, the async mutex that makes a refresh single-flight. Already in this workspace.
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -33,20 +33,18 @@ pub(crate) fn Home() -> Element {
     let caps = use_capabilities();
     let reload = use_reload();
 
-    // Each resource subscribes to the signed-in account through `api.client()`, so the boot-time
-    // silent refresh (landing just after first paint) refetches everything, and a later renewal
-    // of the same account refetches nothing.
+    // Each resource subscribes to the signed-in account through `is_authenticated()`, so the
+    // boot-time silent refresh (landing just after first paint) refetches everything, and a later
+    // renewal of the same account refetches nothing. `api.call` refreshes an expired token before
+    // asking, which is what a screen opened straight after a laptop sleep depends on.
     let feed = use_resource(move || {
         reload.track();
-        let client = api.client();
         let authed = session.is_authenticated();
         async move {
             if !authed {
                 return Ok(Vec::new());
             }
-            client
-                .feed()
-                .send()
+            api.call(|client| async move { client.feed().send().await })
                 .await
                 .map(ResponseValue::into_inner)
                 .map_err(|e| api::friendly_error(i18n, e))
@@ -55,15 +53,12 @@ pub(crate) fn Home() -> Element {
 
     let stats = use_resource(move || {
         reload.track();
-        let client = api.client();
         let authed = session.is_authenticated();
         async move {
             if !authed {
                 return Ok(None);
             }
-            client
-                .stats()
-                .send()
+            api.call(|client| async move { client.stats().send().await })
                 .await
                 .map(|r| Some(r.into_inner()))
                 .map_err(|e| api::friendly_error(i18n, e))
@@ -72,15 +67,12 @@ pub(crate) fn Home() -> Element {
 
     let continuing = use_resource(move || {
         reload.track();
-        let client = api.client();
         let authed = session.is_authenticated();
         async move {
             if !authed {
                 return Ok(Vec::new());
             }
-            client
-                .continue_reading()
-                .send()
+            api.call(|client| async move { client.continue_reading().send().await })
                 .await
                 .map(ResponseValue::into_inner)
                 .map(|mut items| {

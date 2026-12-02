@@ -344,6 +344,193 @@ pub(crate) async fn subscribe(url: &str, events: &[&str]) -> Option<EventStream>
     })
 }
 
+/// Values a browser callback pushes, awaited from inside the Dioxus runtime.
+///
+/// The callbacks below run outside that runtime, where touching a signal is not allowed, so they
+/// only queue what happened and wake whichever task is waiting.
+struct Inbox<T> {
+    items: std::collections::VecDeque<T>,
+    waker: Option<std::task::Waker>,
+}
+
+type SharedInbox<T> = std::rc::Rc<std::cell::RefCell<Inbox<T>>>;
+
+fn inbox<T>() -> SharedInbox<T> {
+    std::rc::Rc::new(std::cell::RefCell::new(Inbox {
+        items: std::collections::VecDeque::new(),
+        waker: None,
+    }))
+}
+
+fn push<T>(inbox: &SharedInbox<T>, item: T) {
+    let waker = {
+        let mut inbox = inbox.borrow_mut();
+        inbox.items.push_back(item);
+        inbox.waker.take()
+    };
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+}
+
+async fn pop<T>(inbox: &SharedInbox<T>) -> T {
+    std::future::poll_fn(|cx| {
+        let mut inbox = inbox.borrow_mut();
+        if let Some(item) = inbox.items.pop_front() {
+            std::task::Poll::Ready(item)
+        } else {
+            inbox.waker = Some(cx.waker().clone());
+            std::task::Poll::Pending
+        }
+    })
+    .await
+}
+
+thread_local! {
+    static TAB_ID: u64 = random_tab_id();
+    /// The instance this tab posts on. A channel never receives its own posts, so this one is
+    /// kept apart from the listener's.
+    static POSTER: Option<web_sys::BroadcastChannel> =
+        web_sys::BroadcastChannel::new(tessera_client::CHANNEL).ok();
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "`Math.random()` is in [0, 1), so the product is a non-negative integer below 2^53"
+)]
+fn random_tab_id() -> u64 {
+    (js_sys::Math::random() * 9_007_199_254_740_992.0) as u64
+}
+
+pub(crate) fn tab_id() -> u64 {
+    TAB_ID.with(|id| *id)
+}
+
+pub(crate) fn tabs_supported() -> bool {
+    POSTER.with(Option::is_some)
+}
+
+pub(crate) fn tabs_post(message: &str) {
+    POSTER.with(|poster| {
+        if let Some(channel) = poster {
+            let _ = channel.post_message(&wasm_bindgen::JsValue::from_str(message));
+        }
+    });
+}
+
+/// The other tabs' messages, from a `BroadcastChannel` of its own.
+pub(crate) struct TabListener {
+    channel: web_sys::BroadcastChannel,
+    _on_message: wasm_bindgen::closure::Closure<dyn FnMut(web_sys::MessageEvent)>,
+    inbox: SharedInbox<String>,
+}
+
+impl TabListener {
+    pub(crate) async fn next(&mut self) -> String {
+        pop(&self.inbox).await
+    }
+}
+
+impl Drop for TabListener {
+    fn drop(&mut self) {
+        self.channel.set_onmessage(None);
+        self.channel.close();
+    }
+}
+
+pub(crate) fn tabs_listen() -> Option<TabListener> {
+    let channel = web_sys::BroadcastChannel::new(tessera_client::CHANNEL).ok()?;
+    let inbox = inbox();
+    let sink = inbox.clone();
+    let on_message = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
+        move |event: web_sys::MessageEvent| {
+            if let Some(text) = event.data().as_string() {
+                push(&sink, text);
+            }
+        },
+    );
+    channel.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    Some(TabListener {
+        channel,
+        _on_message: on_message,
+        inbox,
+    })
+}
+
+/// The tab becoming visible again, the network returning, or a page restored from the
+/// back-forward cache: each a moment the token may have expired unnoticed.
+pub(crate) struct WakeEvents {
+    window: web_sys::Window,
+    document: web_sys::Document,
+    on_visible: wasm_bindgen::closure::Closure<dyn FnMut()>,
+    on_return: wasm_bindgen::closure::Closure<dyn FnMut()>,
+    inbox: SharedInbox<()>,
+}
+
+const RETURN_EVENTS: [&str; 2] = ["online", "pageshow"];
+
+impl WakeEvents {
+    pub(crate) async fn next(&mut self) {
+        pop(&self.inbox).await;
+    }
+}
+
+impl Drop for WakeEvents {
+    fn drop(&mut self) {
+        let _ = self.document.remove_event_listener_with_callback(
+            "visibilitychange",
+            self.on_visible.as_ref().unchecked_ref(),
+        );
+        for event in RETURN_EVENTS {
+            let _ = self.window.remove_event_listener_with_callback(
+                event,
+                self.on_return.as_ref().unchecked_ref(),
+            );
+        }
+    }
+}
+
+pub(crate) fn wake_events() -> Option<WakeEvents> {
+    let window = web_sys::window()?;
+    let document = window.document()?;
+    let inbox = inbox();
+
+    let sink = inbox.clone();
+    let watched = document.clone();
+    let on_visible = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+        if watched.visibility_state() == web_sys::VisibilityState::Visible {
+            push(&sink, ());
+        }
+    });
+    let sink = inbox.clone();
+    let on_return = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || push(&sink, ()));
+
+    // Built before registering, so a failed registration still drops through `Drop`, which
+    // detaches whatever was attached; a listener left behind would call a freed closure.
+    let events = WakeEvents {
+        window,
+        document,
+        on_visible,
+        on_return,
+        inbox,
+    };
+    events
+        .document
+        .add_event_listener_with_callback(
+            "visibilitychange",
+            events.on_visible.as_ref().unchecked_ref(),
+        )
+        .ok()?;
+    for event in RETURN_EVENTS {
+        events
+            .window
+            .add_event_listener_with_callback(event, events.on_return.as_ref().unchecked_ref())
+            .ok()?;
+    }
+    Some(events)
+}
+
 #[cfg(test)]
 mod tests {
     use super::full_path;

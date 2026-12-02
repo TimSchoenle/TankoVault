@@ -6843,6 +6843,7 @@ dependencies = [
  "terrace-legal-dioxus",
  "terrace-legal-markdown",
  "terrace-legal-model",
+ "tessera-client",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -6979,6 +6980,15 @@ source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.4.0#64dd6962a4
 dependencies = [
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tessera-client"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

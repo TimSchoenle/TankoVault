@@ -48,6 +48,10 @@ dioxus = { version = "0.7", features = ["router"] }
 # stylesheet `input.css` imports. A path dependency under this workspace root, so it is a member
 # and every gate run here covers it.
 inkstone-ui = { path = "crates/inkstone-ui" }
+# The client half of the tessera session system: single-flight refresh, retry once on 401, and
+# the protocol tabs share a refresh by. Renderer- and transport-free, liftable like
+# `inkstone-ui`; `src/api/auth.rs` supplies the refresh and the channel.
+tessera-client = { path = "crates/tessera-client" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 gloo-net = { version = "0.8", features = ["http", "json", "eventsource"], optional = true }
@@ -82,6 +86,7 @@ web-sys = { version = "0.3", features = [
     "Storage", "HtmlElement", "HtmlInputElement",
     "Credential", "CredentialsContainer", "CredentialCreationOptions",
     "CredentialRequestOptions", "PublicKeyCredential", "DomException",
+    "BroadcastChannel", "Event", "EventTarget", "VisibilityState",
 ], optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
 # `navigator.credentials.*` returns a `Promise`; this is what awaits it. Nothing else in the app

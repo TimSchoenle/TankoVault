@@ -33,6 +33,7 @@ use crate::icons::{Ic, Icon};
 use crate::state::step_up::{use_step_up, StepUp};
 use crate::webauthn::{self, CeremonyError};
 use crate::wire::types::{MfaStatus, SecurityKeyAssertion, StepUpRequest};
+use dioxus::dioxus_core::{current_scope_id, Runtime, ScopeId};
 use dioxus::prelude::*;
 use inkstone_ui::{Button, Callout, Hint, Tone};
 use progenitor_client::ResponseValue;
@@ -451,6 +452,8 @@ pub(crate) struct StepUpGate {
     step_up: StepUp,
     prompting: Signal<bool>,
     pending: Signal<Option<PendingAction>>,
+    /// The component that owns the gate, and so the scope a replayed action runs in.
+    owner: ScopeId,
 }
 
 impl StepUpGate {
@@ -501,11 +504,15 @@ impl StepUpGate {
     ///
     /// The pending action is taken out before it runs, so a second refusal from the replay
     /// re-records instead of stacking, and a `cancel` cannot fire it a second time.
+    ///
+    /// The replay runs in the owner's scope, not the caller's. This is called from a task the
+    /// dialog spawned, and closing the prompt unmounts that dialog: a `spawn` inside the action
+    /// would belong to it and be dropped with it, aborting the request mid-flight.
     pub(crate) fn confirmed(mut self) {
         self.prompting.set(false);
         let action = self.pending.write().take();
         if let Some(action) = action {
-            (*action.borrow_mut())();
+            Runtime::current().in_scope(self.owner, || (*action.borrow_mut())());
         }
     }
 
@@ -525,13 +532,67 @@ pub(crate) fn use_step_up_gate() -> StepUpGate {
         // not be challenged before they have asked for anything.
         prompting: use_signal(|| false),
         pending: use_signal(|| None),
+        owner: current_scope_id(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{offered_factors, StepUpFactor};
+    use super::{offered_factors, use_step_up_gate, StepUpFactor, StepUpGate};
+    use crate::state::step_up::provide_step_up;
     use crate::wire::types::{MfaStatus, SecurityKeyDto};
+    use dioxus::dioxus_core::{current_scope_id, NoOpMutations, ScopeId, VirtualDom};
+    use dioxus::prelude::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    /// What the two components below report back to the test.
+    #[derive(Clone, Default)]
+    struct Probe {
+        gate: Rc<RefCell<Option<StepUpGate>>>,
+        owner: Rc<Cell<Option<ScopeId>>>,
+        dialog: Rc<Cell<Option<ScopeId>>>,
+    }
+
+    fn owner(probe: Probe) -> Element {
+        provide_step_up();
+        probe.gate.replace(Some(use_step_up_gate()));
+        probe.owner.set(Some(current_scope_id()));
+        use_context_provider(|| probe);
+        rsx! { Dialog {} }
+    }
+
+    #[component]
+    fn Dialog() -> Element {
+        use_context::<Probe>().dialog.set(Some(current_scope_id()));
+        rsx! {}
+    }
+
+    /// The bug: confirming the prompt replayed the action inside the dialog's scope, because
+    /// `confirmed` is called from a task the dialog spawned. Closing the prompt unmounts the
+    /// dialog, so the request the action spawned was dropped at once: the data export failed
+    /// with `NS_BINDING_ABORTED` every time a step-up was needed first.
+    #[test]
+    fn a_confirmed_action_replays_in_the_scope_that_owns_the_gate() {
+        let probe = Probe::default();
+        let mut dom = VirtualDom::new_with_props(owner, probe.clone());
+        dom.rebuild(&mut NoOpMutations);
+        let (Some(gate), Some(owner), Some(dialog)) =
+            (*probe.gate.borrow(), probe.owner.get(), probe.dialog.get())
+        else {
+            panic!("both components rendered");
+        };
+        assert_ne!(owner, dialog);
+
+        let ran_in = Rc::new(Cell::new(None));
+        dom.in_scope(owner, || {
+            let ran_in = Rc::clone(&ran_in);
+            gate.attempt(move || ran_in.set(Some(current_scope_id())));
+        });
+        ran_in.set(None);
+        dom.in_scope(dialog, || gate.confirmed());
+        assert_eq!(ran_in.get(), Some(owner));
+    }
 
     fn status(totp: bool, keys: usize) -> MfaStatus {
         MfaStatus {

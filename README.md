@@ -275,6 +275,7 @@ separate claims that happen to agree today.
 | [Reading progress and external sync](docs/READING_PROGRESS_AND_SYNC.md) | How read progress is stored for whole chapters and part releases, and how it syncs with AniList under a per-user conflict policy. |
 | [Recommendations](docs/RECOMMENDATIONS.md) | The recommendation model: item features and embeddings, the reader's taste profile, retrieval and ranking, and the tuning registry behind them. |
 | [Releasing](docs/RELEASING.md) | How a release is cut from conventional commits, then signed and published as multi-architecture images. |
+| [Session redesign](docs/SESSION_REDESIGN.md) | The ground-up replacement of the session and access-token system: authorization claims in a DPoP-bound token, a per-user epoch that flags stale tokens without a database read per request, and the… |
 | [Watchlist backup and restore](docs/WATCHLIST_BACKUP.md) | The watchlist backup file: its format, how an import finds each series again, and the limits on a restore. |
 | [Query latency, September 2026: progress report](docs/perf/2026-09-latency-report.md) | Which slow queries were fixed locally in September 2026, and which decisions still wait on a production measurement. |
 | [Query latency, September 2026: local measurements](docs/perf/2026-09-local-measurements.md) | Which catalogue statements are expensive by shape, and what a cold cache costs, measured on a local catalogue. |

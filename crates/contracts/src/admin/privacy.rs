@@ -45,6 +45,9 @@ pub struct AdminPrivacyRequestView {
     /// The newest erasure job started for this request, `null` when there is none.
     #[serde(default)]
     pub erasure_job: Option<AdminErasureJobView>,
+    /// The restrictions resolving this request put in force, empty for any other kind.
+    #[serde(default)]
+    pub restrictions: Vec<crate::me::ProcessingRestrictionView>,
 }
 
 /// A request's background export as the operator sees it: how far it is and whether the subject

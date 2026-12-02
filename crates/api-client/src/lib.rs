@@ -390,6 +390,9 @@ pub mod types {
         #[doc = "Operator who resolved it, if resolved."]
         #[serde(skip_serializing_if = "::std::option::Option::is_none")]
         pub resolved_by: ::std::option::Option<::std::string::String>,
+        #[doc = "The restrictions resolving this request put in force, empty for any other kind."]
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub restrictions: ::std::vec::Vec<ProcessingRestrictionView>,
         #[doc = "The subject's id, or `None` once they have been erased."]
         #[serde(skip_serializing_if = "::std::option::Option::is_none")]
         pub user_id: ::std::option::Option<::std::string::String>,
@@ -2257,6 +2260,17 @@ pub mod types {
             Default::default()
         }
     }
+    #[doc = "`LiftRestrictionRequest`"]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct LiftRestrictionRequest {
+        #[doc = "Why the restriction ends. Mandatory: the subject is shown it before the lift takes\neffect."]
+        pub note: ::std::string::String,
+    }
+    impl LiftRestrictionRequest {
+        pub fn builder() -> builder::LiftRestrictionRequest {
+            Default::default()
+        }
+    }
     #[doc = "How a page of runs is ordered, as the `sort` parameter spells it.\n\nIts own wire enum, not the repository's, so an unknown token is a 422 from the extractor\ninstead of a silent fall back to the default ordering: a sort control that quietly ignores\nwhat it was asked for reads as working."]
     #[derive(
         :: serde :: Deserialize,
@@ -3883,6 +3897,99 @@ pub mod types {
             value.parse()
         }
     }
+    #[doc = "A processing purpose a subject can restrict or object to."]
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum ProcessingPurpose {
+        #[serde(rename = "recsys.profiling")]
+        RecsysProfiling,
+        #[serde(rename = "notify.in_app")]
+        NotifyInApp,
+        #[serde(rename = "notify.push")]
+        NotifyPush,
+        #[serde(rename = "notify.email")]
+        NotifyEmail,
+        #[serde(rename = "sync.anilist.push")]
+        SyncAnilistPush,
+        #[serde(rename = "sync.anilist.pull")]
+        SyncAnilistPull,
+    }
+    impl ::std::fmt::Display for ProcessingPurpose {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::RecsysProfiling => f.write_str("recsys.profiling"),
+                Self::NotifyInApp => f.write_str("notify.in_app"),
+                Self::NotifyPush => f.write_str("notify.push"),
+                Self::NotifyEmail => f.write_str("notify.email"),
+                Self::SyncAnilistPush => f.write_str("sync.anilist.push"),
+                Self::SyncAnilistPull => f.write_str("sync.anilist.pull"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for ProcessingPurpose {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "recsys.profiling" => Ok(Self::RecsysProfiling),
+                "notify.in_app" => Ok(Self::NotifyInApp),
+                "notify.push" => Ok(Self::NotifyPush),
+                "notify.email" => Ok(Self::NotifyEmail),
+                "sync.anilist.push" => Ok(Self::SyncAnilistPush),
+                "sync.anilist.pull" => Ok(Self::SyncAnilistPull),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for ProcessingPurpose {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for ProcessingPurpose {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    #[doc = "One restriction of processing, as the subject and the operator see it."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct ProcessingRestrictionView {
+        pub basis: RestrictionBasis,
+        #[doc = "A sentence describing that processing."]
+        pub description: ::std::string::String,
+        #[doc = "The restriction, which is what a lift names."]
+        pub id: ::uuid::Uuid,
+        #[doc = "When an announced lift takes effect; `null` unless one is scheduled. Still in force\nuntil then."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub lift_due_at: ::std::option::Option<::std::string::String>,
+        #[doc = "Why it was, or will be, lifted."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub lift_note: ::std::option::Option<::std::string::String>,
+        #[doc = "When it was lifted, `null` while in force."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub lifted_at: ::std::option::Option<::std::string::String>,
+        pub purpose: ProcessingPurpose,
+        #[doc = "When it took effect."]
+        pub since: ::std::string::String,
+    }
+    impl ProcessingRestrictionView {
+        pub fn builder() -> builder::ProcessingRestrictionView {
+            Default::default()
+        }
+    }
     #[doc = "`ProfileDto`"]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct ProfileDto {
@@ -4636,11 +4743,65 @@ pub mod types {
         #[doc = "What was done, or, for a rejection, why.\n\nMandatory on a rejection: Art. 12(4) obliges the controller to give reasons for refusing\nto act, so a rejection without one is not a lawful response."]
         #[serde(skip_serializing_if = "::std::option::Option::is_none")]
         pub note: ::std::option::Option<::std::string::String>,
+        #[doc = "For a restriction or objection completed: the processing it stops. Required then, and\nrefused for any other request. The request's resolution and these restrictions are\nrecorded together or not at all."]
+        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+        pub purposes: ::std::vec::Vec<ProcessingPurpose>,
         pub status: RequestStatus,
     }
     impl ResolveRequest {
         pub fn builder() -> builder::ResolveRequest {
             Default::default()
+        }
+    }
+    #[doc = "Which right a processing restriction rests on."]
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum RestrictionBasis {
+        #[serde(rename = "restriction")]
+        Restriction,
+        #[serde(rename = "objection")]
+        Objection,
+    }
+    impl ::std::fmt::Display for RestrictionBasis {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Restriction => f.write_str("restriction"),
+                Self::Objection => f.write_str("objection"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for RestrictionBasis {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "restriction" => Ok(Self::Restriction),
+                "objection" => Ok(Self::Objection),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for RestrictionBasis {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for RestrictionBasis {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
         }
     }
     #[doc = "One in-flight run's task breakdown."]
@@ -8303,6 +8464,10 @@ pub mod types {
                 ::std::option::Option<::std::string::String>,
                 ::std::string::String,
             >,
+            restrictions: ::std::result::Result<
+                ::std::vec::Vec<super::ProcessingRestrictionView>,
+                ::std::string::String,
+            >,
             user_id: ::std::result::Result<
                 ::std::option::Option<::std::string::String>,
                 ::std::string::String,
@@ -8323,6 +8488,7 @@ pub mod types {
                     overdue: Err("no value supplied for overdue".to_string()),
                     request: Err("no value supplied for request".to_string()),
                     resolved_by: Ok(Default::default()),
+                    restrictions: Ok(Default::default()),
                     user_id: Ok(Default::default()),
                     username: Ok(Default::default()),
                 }
@@ -8409,6 +8575,16 @@ pub mod types {
                     .map_err(|e| format!("error converting supplied value for resolved_by: {e}"));
                 self
             }
+            pub fn restrictions<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::vec::Vec<super::ProcessingRestrictionView>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.restrictions = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for restrictions: {e}"));
+                self
+            }
             pub fn user_id<T>(mut self, value: T) -> Self
             where
                 T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
@@ -8444,6 +8620,7 @@ pub mod types {
                     overdue: value.overdue?,
                     request: value.request?,
                     resolved_by: value.resolved_by?,
+                    restrictions: value.restrictions?,
                     user_id: value.user_id?,
                     username: value.username?,
                 })
@@ -8460,6 +8637,7 @@ pub mod types {
                     overdue: Ok(value.overdue),
                     request: Ok(value.request),
                     resolved_by: Ok(value.resolved_by),
+                    restrictions: Ok(value.restrictions),
                     user_id: Ok(value.user_id),
                     username: Ok(value.username),
                 }
@@ -13388,6 +13566,44 @@ pub mod types {
             }
         }
         #[derive(Clone, Debug)]
+        pub struct LiftRestrictionRequest {
+            note: ::std::result::Result<::std::string::String, ::std::string::String>,
+        }
+        impl ::std::default::Default for LiftRestrictionRequest {
+            fn default() -> Self {
+                Self {
+                    note: Err("no value supplied for note".to_string()),
+                }
+            }
+        }
+        impl LiftRestrictionRequest {
+            pub fn note<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.note = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for note: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<LiftRestrictionRequest> for super::LiftRestrictionRequest {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: LiftRestrictionRequest,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self { note: value.note? })
+            }
+        }
+        impl ::std::convert::From<super::LiftRestrictionRequest> for LiftRestrictionRequest {
+            fn from(value: super::LiftRestrictionRequest) -> Self {
+                Self {
+                    note: Ok(value.note),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
         pub struct LoginRequest {
             login: ::std::result::Result<::std::string::String, ::std::string::String>,
             password: ::std::result::Result<::std::string::String, ::std::string::String>,
@@ -18123,6 +18339,153 @@ pub mod types {
             }
         }
         #[derive(Clone, Debug)]
+        pub struct ProcessingRestrictionView {
+            basis: ::std::result::Result<super::RestrictionBasis, ::std::string::String>,
+            description: ::std::result::Result<::std::string::String, ::std::string::String>,
+            id: ::std::result::Result<::uuid::Uuid, ::std::string::String>,
+            lift_due_at: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            lift_note: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            lifted_at: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
+            purpose: ::std::result::Result<super::ProcessingPurpose, ::std::string::String>,
+            since: ::std::result::Result<::std::string::String, ::std::string::String>,
+        }
+        impl ::std::default::Default for ProcessingRestrictionView {
+            fn default() -> Self {
+                Self {
+                    basis: Err("no value supplied for basis".to_string()),
+                    description: Err("no value supplied for description".to_string()),
+                    id: Err("no value supplied for id".to_string()),
+                    lift_due_at: Ok(Default::default()),
+                    lift_note: Ok(Default::default()),
+                    lifted_at: Ok(Default::default()),
+                    purpose: Err("no value supplied for purpose".to_string()),
+                    since: Err("no value supplied for since".to_string()),
+                }
+            }
+        }
+        impl ProcessingRestrictionView {
+            pub fn basis<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::RestrictionBasis>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.basis = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for basis: {e}"));
+                self
+            }
+            pub fn description<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.description = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for description: {e}"));
+                self
+            }
+            pub fn id<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::uuid::Uuid>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.id = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for id: {e}"));
+                self
+            }
+            pub fn lift_due_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.lift_due_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for lift_due_at: {e}"));
+                self
+            }
+            pub fn lift_note<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.lift_note = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for lift_note: {e}"));
+                self
+            }
+            pub fn lifted_at<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.lifted_at = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for lifted_at: {e}"));
+                self
+            }
+            pub fn purpose<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::ProcessingPurpose>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.purpose = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for purpose: {e}"));
+                self
+            }
+            pub fn since<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.since = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for since: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<ProcessingRestrictionView> for super::ProcessingRestrictionView {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: ProcessingRestrictionView,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    basis: value.basis?,
+                    description: value.description?,
+                    id: value.id?,
+                    lift_due_at: value.lift_due_at?,
+                    lift_note: value.lift_note?,
+                    lifted_at: value.lifted_at?,
+                    purpose: value.purpose?,
+                    since: value.since?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::ProcessingRestrictionView> for ProcessingRestrictionView {
+            fn from(value: super::ProcessingRestrictionView) -> Self {
+                Self {
+                    basis: Ok(value.basis),
+                    description: Ok(value.description),
+                    id: Ok(value.id),
+                    lift_due_at: Ok(value.lift_due_at),
+                    lift_note: Ok(value.lift_note),
+                    lifted_at: Ok(value.lifted_at),
+                    purpose: Ok(value.purpose),
+                    since: Ok(value.since),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
         pub struct ProfileDto {
             email: ::std::result::Result<::std::string::String, ::std::string::String>,
             id: ::std::result::Result<::uuid::Uuid, ::std::string::String>,
@@ -20242,12 +20605,17 @@ pub mod types {
                 ::std::option::Option<::std::string::String>,
                 ::std::string::String,
             >,
+            purposes: ::std::result::Result<
+                ::std::vec::Vec<super::ProcessingPurpose>,
+                ::std::string::String,
+            >,
             status: ::std::result::Result<super::RequestStatus, ::std::string::String>,
         }
         impl ::std::default::Default for ResolveRequest {
             fn default() -> Self {
                 Self {
                     note: Ok(Default::default()),
+                    purposes: Ok(Default::default()),
                     status: Err("no value supplied for status".to_string()),
                 }
             }
@@ -20261,6 +20629,16 @@ pub mod types {
                 self.note = value
                     .try_into()
                     .map_err(|e| format!("error converting supplied value for note: {e}"));
+                self
+            }
+            pub fn purposes<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::vec::Vec<super::ProcessingPurpose>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.purposes = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for purposes: {e}"));
                 self
             }
             pub fn status<T>(mut self, value: T) -> Self
@@ -20281,6 +20659,7 @@ pub mod types {
             ) -> ::std::result::Result<Self, super::error::ConversionError> {
                 Ok(Self {
                     note: value.note?,
+                    purposes: value.purposes?,
                     status: value.status?,
                 })
             }
@@ -20289,6 +20668,7 @@ pub mod types {
             fn from(value: super::ResolveRequest) -> Self {
                 Self {
                     note: Ok(value.note),
+                    purposes: Ok(value.purposes),
                     status: Ok(value.status),
                 }
             }
@@ -29252,9 +29632,13 @@ impl Client {
     pub fn fulfil_erasure(&self) -> builder::FulfilErasure<'_> {
         builder::FulfilErasure::new(self)
     }
-    #[doc = "Resolve a data-subject request\n\nMarks a request completed or rejected. Only transitions out of an open state, so a\nresolution cannot be recorded twice or rewritten later.\n\nDoes **not** perform the underlying action: completing an erasure request does not erase.\nFulfilment is [`fulfil_erasure`] and [`export_subject_data`], each with its own permission,\nso \"we said we did it\" and \"we did it\" are separate records.\n\nSends a `POST` request to `/v1/admin/privacy/requests/{id}/resolve`\n\nArguments:\n- `id`: Request id\n- `body`\n```ignore\nlet response = client.resolve_privacy_request()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
+    #[doc = "Resolve a data-subject request\n\nMarks a request completed or rejected. Only transitions out of an open state, so a\nresolution cannot be recorded twice or rewritten later.\n\nDoes **not** perform the underlying action: completing an erasure request does not erase.\nFulfilment is [`fulfil_erasure`] and [`export_subject_data`], each with its own permission,\nso \"we said we did it\" and \"we did it\" are separate records.\n\nThe exception is a restriction or objection: completing one requires `purposes`, and puts\nthose restrictions in force in the same transaction as the resolution. An objection to\n`recsys.profiling` also deletes the recommendation data derived from the subject's reading.\n\nSends a `POST` request to `/v1/admin/privacy/requests/{id}/resolve`\n\nArguments:\n- `id`: Request id\n- `body`\n```ignore\nlet response = client.resolve_privacy_request()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
     pub fn resolve_privacy_request(&self) -> builder::ResolvePrivacyRequest<'_> {
         builder::ResolvePrivacyRequest::new(self)
+    }
+    #[doc = "Lift a restriction of processing\n\nTells the subject now, with the reason, and lifts the restriction once the notice period\n(`privacy.restriction_lift_notice_days`) has passed: GDPR Art. 18(3) requires the subject to\nbe informed before a restriction is lifted. Until then the restriction stays in force and\nshows its `lift_due_at`.\n\nSends a `POST` request to `/v1/admin/privacy/restrictions/{id}/lift`\n\nArguments:\n- `id`: Restriction id\n- `body`\n```ignore\nlet response = client.lift_restriction()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
+    pub fn lift_restriction(&self) -> builder::LiftRestriction<'_> {
+        builder::LiftRestriction::new(self)
     }
     #[doc = "List providers\n\nSends a `GET` request to `/v1/admin/providers`\n\n```ignore\nlet response = client.list_providers()\n    .send()\n    .await;\n```"]
     pub fn list_providers(&self) -> builder::ListProviders<'_> {
@@ -29680,6 +30064,10 @@ impl Client {
     pub fn cancel_privacy_request(&self) -> builder::CancelPrivacyRequest<'_> {
         builder::CancelPrivacyRequest::new(self)
     }
+    #[doc = "List my restrictions of processing\n\nEvery restriction of processing (Art. 18) and objection (Art. 21) put in force for the\nauthenticated account, newest first: those in force, those with a lift announced, and those\nlifted, so the subject can see what was stopped and what has resumed.\n\nSends a `GET` request to `/v1/me/privacy/restrictions`\n\n```ignore\nlet response = client.list_processing_restrictions()\n    .send()\n    .await;\n```"]
+    pub fn list_processing_restrictions(&self) -> builder::ListProcessingRestrictions<'_> {
+        builder::ListProcessingRestrictions::new(self)
+    }
     #[doc = "Update the profile\n\nUpdates the caller's username and/or email (frontend §9.4). A duplicate email/username\nsurfaces as `409 Conflict`.\n\nRequires a **step-up**, because the address is the account's recovery channel. Without that\ncheck, anyone holding an access token for 15 minutes (a shared browser, a proxy log, a\nleaked SSE URL) could point the account at their own address, request a password reset to\nit, and take the account over; `reset_password` would then revoke the real owner's sessions\non the attacker's behalf.\n\nA `current_password` check would defend against the wrong attacker: the person most likely\nto be holding a stolen token is the person who phished the password to get it.\n`crate::step_up` carries the full argument.\n\nOn a successful change the new address starts **unverified**\n(`repo::users::update_profile` clears `email_verified_at`), a confirmation link is sent to\nit, a warning is sent to the *old* address, and every session is revoked, matching what\n`reset_password` already does for the other credential.\n\nSends a `PATCH` request to `/v1/me/profile`\n\n```ignore\nlet response = client.patch_profile()\n    .body(body)\n    .send()\n    .await;\n```"]
     pub fn patch_profile(&self) -> builder::PatchProfile<'_> {
         builder::PatchProfile::new(self)
@@ -29704,7 +30092,7 @@ impl Client {
     pub fn mark_read_to(&self) -> builder::MarkReadTo<'_> {
         builder::MarkReadTo::new(self)
     }
-    #[doc = "Get \"because you read\" recommendations\n\nA personalised shelf: content-similar to what the reader has finished or is deep into,\nfiltered against what they already track or have refused, diversified, and explained.\n\nFalls back to the catalogue's popularity prior for a reader with no history, and returns an\nempty array when the recommendation model has never been built.\n\nSends a `GET` request to `/v1/me/recommendations`\n\n```ignore\nlet response = client.recommendations()\n    .limit(limit)\n    .send()\n    .await;\n```"]
+    #[doc = "Get \"because you read\" recommendations\n\nA personalised shelf: content-similar to what the reader has finished or is deep into,\nfiltered against what they already track or have refused, diversified, and explained.\n\nFalls back to the catalogue's popularity prior for a reader with no history, and for one who\nrestricted or objected to profiling; returns an empty array when the recommendation model has\nnever been built.\n\nSends a `GET` request to `/v1/me/recommendations`\n\n```ignore\nlet response = client.recommendations()\n    .limit(limit)\n    .send()\n    .await;\n```"]
     pub fn recommendations(&self) -> builder::Recommendations<'_> {
         builder::Recommendations::new(self)
     }
@@ -32767,6 +33155,108 @@ pub mod builder {
                     ResponseValue::from_response(response).await?,
                 )),
                 409u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::lift_restriction`]\n\n[`Client::lift_restriction`]: super::Client::lift_restriction"]
+    #[derive(Debug, Clone)]
+    pub struct LiftRestriction<'a> {
+        client: &'a super::Client,
+        id: Result<::uuid::Uuid, String>,
+        body: Result<types::builder::LiftRestrictionRequest, String>,
+    }
+    impl<'a> LiftRestriction<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                id: Err("id was not initialized".to_string()),
+                body: Ok(::std::default::Default::default()),
+            }
+        }
+        pub fn id<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::uuid::Uuid>,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|_| "conversion to `:: uuid :: Uuid` for id failed".to_string());
+            self
+        }
+        pub fn body<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<types::LiftRestrictionRequest>,
+            <V as std::convert::TryInto<types::LiftRestrictionRequest>>::Error: std::fmt::Display,
+        {
+            self.body = value.try_into().map(From::from).map_err(|s| {
+                format!(
+                    "conversion to `LiftRestrictionRequest` for body failed: {}",
+                    s
+                )
+            });
+            self
+        }
+        pub fn body_map<F>(mut self, f: F) -> Self
+        where
+            F: std::ops::FnOnce(
+                    types::builder::LiftRestrictionRequest,
+                ) -> types::builder::LiftRestrictionRequest,
+        {
+            self.body = self.body.map(f);
+            self
+        }
+        #[doc = "Sends a `POST` request to `/v1/admin/privacy/restrictions/{id}/lift`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<types::ProcessingRestrictionView>, Error<types::ProblemDetails>>
+        {
+            let Self { client, id, body } = self;
+            let id = id.map_err(Error::InvalidRequest)?;
+            let body = body
+                .and_then(|v| types::LiftRestrictionRequest::try_from(v).map_err(|e| e.to_string()))
+                .map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/admin/privacy/restrictions/{}/lift",
+                client.baseurl,
+                encode_path(&id.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .post(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .json(&body)
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "lift_restriction",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                400u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),
                 _ => Err(Error::UnexpectedResponse(response)),
@@ -40572,6 +41062,58 @@ pub mod builder {
                     ResponseValue::from_response(response).await?,
                 )),
                 403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::list_processing_restrictions`]\n\n[`Client::list_processing_restrictions`]: super::Client::list_processing_restrictions"]
+    #[derive(Debug, Clone)]
+    pub struct ListProcessingRestrictions<'a> {
+        client: &'a super::Client,
+    }
+    impl<'a> ListProcessingRestrictions<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self { client: client }
+        }
+        #[doc = "Sends a `GET` request to `/v1/me/privacy/restrictions`"]
+        pub async fn send(
+            self,
+        ) -> Result<
+            ResponseValue<::std::vec::Vec<types::ProcessingRestrictionView>>,
+            Error<types::ProblemDetails>,
+        > {
+            let Self { client } = self;
+            let url = format!("{}/v1/me/privacy/restrictions", client.baseurl,);
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .get(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "list_processing_restrictions",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),
                 404u16 => Err(Error::ErrorResponse(

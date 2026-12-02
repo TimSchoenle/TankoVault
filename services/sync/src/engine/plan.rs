@@ -64,7 +64,7 @@ pub(crate) enum SeriesPlan {
 }
 
 /// Everything the three-way merge decided for one series present on both sides.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct MergePlan {
     /// Set when the series was not on the local watchlist: import the remote status first, so
     /// the status merge below compares something meaningful.
@@ -76,6 +76,56 @@ pub(crate) struct MergePlan {
     /// The refreshed common ancestor, `None` when a conflict was left pending, so the conflict
     /// is re-detected on the next run instead of silently becoming unresolvable.
     pub(crate) snapshot: Option<(f64, WatchStatus)>,
+}
+
+/// The sync directions a reconciliation may act in, after the subject's restrictions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Directions {
+    /// Writes to the provider are allowed (`sync.<provider>.push` not restricted).
+    pub(crate) push: bool,
+    /// Reads into the watchlist are allowed (`sync.<provider>.pull` not restricted).
+    pub(crate) pull: bool,
+}
+
+impl Directions {
+    /// Both directions, as when nothing is restricted.
+    pub(crate) const BOTH: Self = Self {
+        push: true,
+        pull: true,
+    };
+}
+
+impl MergePlan {
+    /// Drops the parts of the plan in a restricted direction: the remote write when push is
+    /// restricted, the import and any field pull when pull is. Anything dropped also drops the
+    /// refreshed ancestor, so the divergence is still there to reconcile once the restriction is
+    /// lifted, instead of being recorded as agreed.
+    #[must_use]
+    pub(crate) fn restricted_to(mut self, directions: Directions) -> Self {
+        let mut dropped = false;
+        if !directions.push {
+            dropped |= self.remote_write.take().is_some();
+            for action in [&mut self.progress.action, &mut self.status.action] {
+                if *action == MergeAction::PushLocal {
+                    *action = MergeAction::Noop;
+                    dropped = true;
+                }
+            }
+        }
+        if !directions.pull {
+            dropped |= self.import_status.take().is_some();
+            for action in [&mut self.progress.action, &mut self.status.action] {
+                if *action == MergeAction::PullRemote {
+                    *action = MergeAction::Noop;
+                    dropped = true;
+                }
+            }
+        }
+        if dropped {
+            self.snapshot = None;
+        }
+        self
+    }
 }
 
 /// Decides the part of the plan that needs no common-ancestor snapshot.
@@ -191,7 +241,7 @@ pub(crate) fn plan_merge(
 
 #[cfg(test)]
 mod tests {
-    use super::{Ancestor, LocalSide, MergePlan, SeriesPlan, plan_merge, plan_series};
+    use super::{Ancestor, Directions, LocalSide, MergePlan, SeriesPlan, plan_merge, plan_series};
     use crate::mapping::{ConflictPolicy, MergeAction};
     use crate::provider::{RemoteEntry, RemoteMetadata};
     use tankovault_domain::WatchStatus;
@@ -403,5 +453,69 @@ mod tests {
         );
         assert_eq!(remote_newer.progress.action, MergeAction::PullRemote);
         assert_eq!(remote_newer.snapshot, Some((30.0, WatchStatus::Reading)));
+    }
+
+    /// Pins Art. 18 on the push direction: with `sync.<provider>.push` restricted, a plan that
+    /// wanted to write local progress to the provider must not, and must not record the two
+    /// sides as agreed, or the write would never happen once the restriction is lifted.
+    #[test]
+    fn a_restricted_push_drops_the_remote_write_and_the_snapshot() {
+        let l = local(20.0, Some(WatchStatus::Reading), 300);
+        let r = remote(10.0, WatchStatus::Reading, 100);
+        let ancestor = Ancestor {
+            local_progress: Some(10.0),
+            remote_progress: Some(10.0),
+            local_status: Some(WatchStatus::Reading),
+            remote_status: Some(WatchStatus::Reading),
+        };
+        let plan = merge(&l, &r, &ancestor, ConflictPolicy::NewestWins);
+        assert!(plan.remote_write.is_some(), "the fixture pushes");
+        let restricted = plan.clone().restricted_to(Directions {
+            push: false,
+            pull: true,
+        });
+        assert_eq!(restricted.remote_write, None);
+        assert_eq!(restricted.progress.action, MergeAction::Noop);
+        assert_eq!(restricted.snapshot, None);
+        assert_eq!(
+            plan.restricted_to(Directions::BOTH).remote_write,
+            Some((WatchStatus::Reading, 20.0))
+        );
+    }
+
+    /// Pins Art. 18 on the pull direction, independently of push: with `sync.<provider>.pull`
+    /// restricted, neither a field pull nor the watchlist import happens, while a push in the
+    /// same plan still does.
+    #[test]
+    fn a_restricted_pull_drops_the_import_and_field_pulls_but_keeps_pushes() {
+        let l = local(5.0, None, 100);
+        let r = remote(12.0, WatchStatus::Reading, 300);
+        let plan = merge(&l, &r, &Ancestor::default(), ConflictPolicy::NewestWins);
+        assert!(plan.import_status.is_some(), "the fixture imports");
+        let restricted = plan.restricted_to(Directions {
+            push: true,
+            pull: false,
+        });
+        assert_eq!(restricted.import_status, None);
+        assert_ne!(restricted.progress.action, MergeAction::PullRemote);
+        assert_ne!(restricted.status.action, MergeAction::PullRemote);
+        assert_eq!(restricted.snapshot, None);
+
+        let pushing = merge(
+            &local(20.0, Some(WatchStatus::Reading), 300),
+            &remote(10.0, WatchStatus::Reading, 100),
+            &Ancestor {
+                local_progress: Some(10.0),
+                remote_progress: Some(10.0),
+                local_status: Some(WatchStatus::Reading),
+                remote_status: Some(WatchStatus::Reading),
+            },
+            ConflictPolicy::NewestWins,
+        )
+        .restricted_to(Directions {
+            push: true,
+            pull: false,
+        });
+        assert!(pushing.remote_write.is_some(), "a push is not a pull");
     }
 }

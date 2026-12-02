@@ -158,6 +158,19 @@
                     "failed": "Fehlgeschlagen",
                     "cancelled": "Abgebrochen"
                 }
+            },
+            "restrictions": {
+                "title": "Eingeschränkte Verwendungen deiner Daten",
+                "intro": "Verwendungen deiner Daten, die auf deinen Antrag hin gestoppt wurden (Einschränkung oder Widerspruch). Bevor eine Einschränkung aufgehoben wird, erfährst du, warum und wann.",
+                "empty": "Keine Verwendung deiner Daten ist eingeschränkt.",
+                "basis": {
+                    "restriction": "Einschränkung",
+                    "objection": "Widerspruch"
+                },
+                "since": "seit {date}",
+                "inForce": "in Kraft",
+                "liftDue": "wird am {date} aufgehoben",
+                "lifted": "am {date} aufgehoben"
             }
         },
         "profile": {
@@ -630,6 +643,10 @@
                     },
                     "subject": {
                         "export": "Betroffenendaten exportiert"
+                    },
+                    "restriction": {
+                        "lift": "Aufhebung einer Einschränkung angekündigt",
+                        "lifted": "Einschränkung aufgehoben"
                     }
                 },
                 "provider": {
@@ -1073,7 +1090,21 @@
                 "line": "Exportauftrag: {status}",
                 "delivered": "zugestellt am {date}",
                 "downloaded": "erstmals heruntergeladen am {date}"
-            }
+            },
+            "purposesLabel": "Das Abschließen dieses Antrags stoppt:",
+            "purpose": {
+                "recsysProfiling": "Personalisierte Empfehlungen",
+                "notifyInApp": "Kapitel-Benachrichtigungen in der App",
+                "notifyPush": "Live-Kapitel-Benachrichtigungen",
+                "notifyEmail": "Benachrichtigungs-E-Mails",
+                "syncAnilistPush": "Fortschritt an AniList senden",
+                "syncAnilistPull": "Von AniList importieren"
+            },
+            "restrictionInForce": "in Kraft",
+            "restrictionLiftDue": "Aufhebung am {date}",
+            "restrictionLifted": "aufgehoben am {date}",
+            "liftReason": "Grund der Aufhebung (wird der betroffenen Person angezeigt)",
+            "lift": "Aufheben"
         },
         "providerState": {
             "active": "aktiv",

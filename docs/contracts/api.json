@@ -3253,6 +3253,35 @@
         "reserved": false
       },
       {
+        "path": "privacy.restriction_lift_notice_days",
+        "env": "TANKOVAULT_PRIVACY__RESTRICTION_LIFT_NOTICE_DAYS",
+        "env_file": "TANKOVAULT_PRIVACY__RESTRICTION_LIFT_NOTICE_DAYS_FILE",
+        "secrets_file": "privacy__restriction_lift_notice_days",
+        "docs": "Days between telling a subject that a restriction of processing will be lifted and the\nlift taking effect (GDPR Art. 18(3)). 1 to 90.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "maximum": 90,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "14",
+        "default_value": 14,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
         "path": "privacy.kek.current",
         "env": "TANKOVAULT_PRIVACY__KEK__CURRENT",
         "env_file": "TANKOVAULT_PRIVACY__KEK__CURRENT_FILE",
@@ -3883,6 +3912,13 @@
             "description": "Attempts each task of a job gets before the job fails.",
             "maximum": 4294967295,
             "minimum": 0,
+            "type": "integer"
+          },
+          "restriction_lift_notice_days": {
+            "default": 14,
+            "description": "Days between telling a subject that a restriction of processing will be lifted and the\nlift taking effect (GDPR Art. 18(3)). 1 to 90.",
+            "maximum": 90,
+            "minimum": 1,
             "type": "integer"
           },
           "ticket_ttl_secs": {

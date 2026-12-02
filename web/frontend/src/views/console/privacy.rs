@@ -16,8 +16,8 @@ use crate::state::capabilities::use_capabilities;
 use crate::util::iso_date;
 use crate::views::console::{use_console_nav, ConsoleQuery, RefreshTick};
 use crate::wire::types::{
-    AdminExportJob, AdminRequestRow, Feature, FulfilErasure, Permission, RequestKind,
-    RequestStatus, ResolveRequest,
+    AdminExportJob, AdminRequestRow, Feature, FulfilErasure, LiftRestrictionRequest, Permission,
+    ProcessingPurpose, ProcessingRestrictionView, RequestKind, RequestStatus, ResolveRequest,
 };
 use dioxus::prelude::*;
 use inkstone_ui::{Button, Chip, Gap, Hint, Pill, Row, Size, Tone};
@@ -114,6 +114,36 @@ pub(super) fn offers(row: &AdminRequestRow, permits: QueuePermits, action: RowAc
     }
 }
 
+/// Every purpose an operator can restrict, in the order the server's registry lists them.
+const PURPOSES: [ProcessingPurpose; 6] = [
+    ProcessingPurpose::RecsysProfiling,
+    ProcessingPurpose::NotifyInApp,
+    ProcessingPurpose::NotifyPush,
+    ProcessingPurpose::NotifyEmail,
+    ProcessingPurpose::SyncAnilistPush,
+    ProcessingPurpose::SyncAnilistPull,
+];
+
+/// The translation key naming a purpose.
+fn purpose_key(purpose: ProcessingPurpose) -> &'static str {
+    match purpose {
+        ProcessingPurpose::RecsysProfiling => "console.privacy.purpose.recsysProfiling",
+        ProcessingPurpose::NotifyInApp => "console.privacy.purpose.notifyInApp",
+        ProcessingPurpose::NotifyPush => "console.privacy.purpose.notifyPush",
+        ProcessingPurpose::NotifyEmail => "console.privacy.purpose.notifyEmail",
+        ProcessingPurpose::SyncAnilistPush => "console.privacy.purpose.syncAnilistPush",
+        ProcessingPurpose::SyncAnilistPull => "console.privacy.purpose.syncAnilistPull",
+    }
+}
+
+/// Whether completing this request records restrictions, so it needs purposes chosen.
+pub(super) fn restricts(row: &AdminRequestRow) -> bool {
+    matches!(
+        row.request.kind,
+        RequestKind::Restriction | RequestKind::Objection
+    )
+}
+
 /// Whether the typed confirmation releases the erasure.
 ///
 /// A subject with no username left can never be confirmed: matching "nothing typed" against
@@ -195,9 +225,11 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
     let gate = use_step_up_gate();
     let mut confirm_erase = use_signal(|| false);
     let mut typed = use_signal(String::new);
+    let mut chosen = use_signal(Vec::<ProcessingPurpose>::new);
     let outcome = use_outcome();
 
     let id = row.request.id;
+    let needs_purposes = restricts(&row);
     let open = row.request.status.is_open();
     let can_erase = offers(&row, permits, RowAction::Erase);
     let subject = row
@@ -254,6 +286,40 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                 if let Some(job) = row.erasure_job.clone() {
                     super::erasure::ErasureJobLine { job, can_retry: permits.erase, reload }
                 }
+                for restriction in row.restrictions.iter().cloned() {
+                    RestrictionLine {
+                        key: "{restriction.id}",
+                        restriction,
+                        can_lift: permits.write,
+                        busy,
+                        reload,
+                        outcome,
+                        gate,
+                    }
+                }
+                if needs_purposes && offers(&row, permits, RowAction::Resolve) {
+                    div { class: "ik-field", style: "margin-top:8px;",
+                        span { class: "ik-muted", style: "font-size:12px;",
+                            {i18n.t("console.privacy.purposesLabel")}
+                        }
+                        for purpose in PURPOSES {
+                            label { style: "display:flex;gap:6px;align-items:center;font-size:12px;",
+                                input {
+                                    r#type: "checkbox",
+                                    checked: chosen.read().contains(&purpose),
+                                    onchange: move |e| {
+                                        let mut list = chosen.write();
+                                        list.retain(|p| *p != purpose);
+                                        if e.checked() {
+                                            list.push(purpose);
+                                        }
+                                    },
+                                }
+                                {i18n.t(purpose_key(purpose))}
+                            }
+                        }
+                    }
+                }
                 StepUpGuard { gate, intro: Some(i18n.t("console.stepUp.intro")) }
                 crate::components::OutcomeLine { outcome: outcome.read().clone() }
 
@@ -297,6 +363,8 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                         id,
                         action: QueueAction::Claim,
                         label: i18n.t("console.privacy.claim"),
+                        purposes: Vec::new(),
+                        enabled: true,
                         busy,
                         reload,
                         outcome,
@@ -321,6 +389,8 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                         id,
                         action: QueueAction::Complete,
                         label: i18n.t("console.privacy.complete"),
+                        purposes: chosen.read().clone(),
+                        enabled: !needs_purposes || !chosen.read().is_empty(),
                         busy,
                         reload,
                         outcome,
@@ -330,6 +400,8 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                         id,
                         action: QueueAction::Reject,
                         label: i18n.t("console.privacy.reject"),
+                        purposes: Vec::new(),
+                        enabled: true,
                         gate,
                         busy,
                         reload,
@@ -355,6 +427,9 @@ fn ActionButton(
     id: uuid::Uuid,
     action: QueueAction,
     label: String,
+    /// The purposes a completed restriction or objection records; empty otherwise.
+    purposes: Vec<ProcessingPurpose>,
+    enabled: bool,
     busy: Busy,
     reload: Reload,
     outcome: Signal<crate::hooks::Outcome>,
@@ -365,12 +440,14 @@ fn ActionButton(
     let mut outcome = outcome;
 
     let click = move |_| {
+        let purposes = purposes.clone();
         gate.attempt(move || {
             if !busy.claim() {
                 return;
             }
             outcome.set(None);
             let client = gate.client(api);
+            let purposes = purposes.clone();
             spawn(async move {
                 let result = match action {
                     QueueAction::Claim => client
@@ -385,6 +462,7 @@ fn ActionButton(
                         .body(ResolveRequest {
                             status: RequestStatus::Completed,
                             note: None,
+                            purposes,
                         })
                         .send()
                         .await
@@ -397,6 +475,7 @@ fn ActionButton(
                         .body(ResolveRequest {
                             status: RequestStatus::Rejected,
                             note: Some(i18n.t("console.privacy.defaultRejectionReason")),
+                            purposes: Vec::new(),
                         })
                         .send()
                         .await
@@ -417,9 +496,95 @@ fn ActionButton(
 
     rsx! {
         Button {
-            disabled: busy.is_busy(),
+            disabled: busy.is_busy() || !enabled,
             on_click: click,
             "{label}"
+        }
+    }
+}
+
+/// One restriction a resolved request put in force, with the lift an operator can announce.
+///
+/// The lift takes a reason because the subject is shown it before the lift takes effect
+/// (GDPR Art. 18(3)); the server schedules it after its notice period.
+#[component]
+fn RestrictionLine(
+    restriction: ProcessingRestrictionView,
+    can_lift: bool,
+    busy: Busy,
+    reload: Reload,
+    outcome: Signal<crate::hooks::Outcome>,
+    gate: StepUpGate,
+) -> Element {
+    let api = api::use_api();
+    let i18n = use_i18n();
+    let mut outcome = outcome;
+    let mut note = use_signal(String::new);
+    let id = restriction.id;
+    let state = if let Some(lifted) = restriction.lifted_at.as_deref() {
+        i18n.args(
+            "console.privacy.restrictionLifted",
+            &[("date", iso_date(Some(lifted)))],
+        )
+    } else if let Some(due) = restriction.lift_due_at.as_deref() {
+        i18n.args(
+            "console.privacy.restrictionLiftDue",
+            &[("date", iso_date(Some(due)))],
+        )
+    } else {
+        i18n.t("console.privacy.restrictionInForce")
+    };
+    let liftable = can_lift && restriction.lifted_at.is_none() && restriction.lift_due_at.is_none();
+
+    let lift = move |_| {
+        let reason = note.read().trim().to_owned();
+        gate.attempt(move || {
+            if !busy.claim() {
+                return;
+            }
+            outcome.set(None);
+            let client = gate.client(api);
+            let reason = reason.clone();
+            spawn(async move {
+                let result = client
+                    .lift_restriction()
+                    .id(id)
+                    .body(LiftRestrictionRequest { note: reason })
+                    .send()
+                    .await;
+                match result {
+                    Ok(_) => reload.bump(),
+                    Err(e) => {
+                        if !gate.refused(api::Refusal::of(&e)) {
+                            outcome.set(Some(Err(api::guarded_error(i18n, e))));
+                        }
+                    }
+                }
+                busy.release();
+            });
+        });
+    };
+
+    rsx! {
+        div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:4px;",
+            {i18n.t(purpose_key(restriction.purpose))}
+            " · {state}"
+        }
+        if liftable {
+            Row { class: "ik-mt-sm",
+                input {
+                    class: "ik-input",
+                    style: "max-width:320px;",
+                    placeholder: i18n.t("console.privacy.liftReason"),
+                    value: "{note}",
+                    oninput: move |e| note.set(e.value()),
+                }
+                Button {
+                    disabled: busy.is_busy() || note.read().trim().is_empty(),
+                    on_click: lift,
+                    {i18n.t("console.privacy.lift")}
+                }
+            }
         }
     }
 }
@@ -645,8 +810,26 @@ mod tests {
                 status,
             },
             resolved_by: None,
+            restrictions: Vec::new(),
             user_id: subject.map(|_| "11111111-1111-1111-1111-111111111111".to_owned()),
             username: subject.map(ToOwned::to_owned),
+        }
+    }
+
+    /// Completing a restriction or objection records restrictions, so the console asks for
+    /// purposes on exactly those two kinds, which the server requires.
+    #[test]
+    fn only_restriction_and_objection_requests_ask_for_purposes() {
+        for kind in [RequestKind::Restriction, RequestKind::Objection] {
+            assert!(restricts(&row(kind, RequestStatus::Pending, Some("u"))));
+        }
+        for kind in [
+            RequestKind::Access,
+            RequestKind::Portability,
+            RequestKind::Rectification,
+            RequestKind::Erasure,
+        ] {
+            assert!(!restricts(&row(kind, RequestStatus::Pending, Some("u"))));
         }
     }
 

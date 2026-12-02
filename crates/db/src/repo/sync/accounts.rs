@@ -209,35 +209,69 @@ pub async fn seed_account_policy<'e, E: PgExecutor<'e>>(
     Ok(())
 }
 
-/// Returns every linked account with automatic sync enabled, as `(user_id, provider)` pairs, for
-/// the scheduled reconciliation loop (design v2 §B.4). Accounts of users being erased are left out.
+/// An account due for scheduled reconciliation, with the directions its user restricted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoSyncAccount {
+    /// Whose account.
+    pub user_id: UserId,
+    /// The provider slug.
+    pub provider: String,
+    /// The user restricted `sync.<provider>.push`: nothing is written to the provider.
+    pub push_restricted: bool,
+    /// The user restricted `sync.<provider>.pull`: nothing is read into the watchlist.
+    pub pull_restricted: bool,
+}
+
+/// Lists every auto-sync account whose owner is not being erased, with its restricted directions.
 ///
-/// Always propagate the error: an empty `Vec` from a failure would silently stop sync for
-/// everyone.
+/// The restrictions are read in the same statement. An account with both directions restricted
+/// is left out: there is nothing a reconciliation may do for it.
 ///
 /// # Errors
-/// [`crate::DbError::Sqlx`] only; must propagate; an empty `Vec` from a failure would silently stop
-/// sync for everyone.
+/// [`crate::DbError::Sqlx`] only.
 pub async fn list_auto_sync_accounts<'e, E: PgExecutor<'e>>(
     exec: E,
-) -> DbResult<Vec<(UserId, String)>> {
+) -> DbResult<Vec<AutoSyncAccount>> {
     #[derive(FromRow)]
     struct Row {
         user_id: Uuid,
         provider: String,
+        push_restricted: bool,
+        pull_restricted: bool,
     }
+    // Purposes are `sync.<provider>.push` / `.pull`, `tankovault_domain::ProcessingPurpose`'s
+    // naming; a provider with none registered simply matches no restriction.
     let rows = sqlx::query_as!(
         Row,
-        "SELECT a.user_id, a.provider FROM external_accounts a \
-         JOIN users u ON u.id = a.user_id \
-         WHERE a.auto_sync_enabled AND u.status <> 'erasing' \
-         ORDER BY a.user_id, a.provider",
+        "SELECT user_id, provider, push_restricted AS \"push_restricted!\", \
+                pull_restricted AS \"pull_restricted!\" \
+         FROM ( \
+           SELECT a.user_id, a.provider, \
+                  EXISTS (SELECT 1 FROM dsr.processing_restrictions r \
+                          WHERE r.purpose = 'sync.' || a.provider || '.push' \
+                            AND r.subject_ref = a.user_id::text AND r.lifted_at IS NULL) \
+                    AS push_restricted, \
+                  EXISTS (SELECT 1 FROM dsr.processing_restrictions r \
+                          WHERE r.purpose = 'sync.' || a.provider || '.pull' \
+                            AND r.subject_ref = a.user_id::text AND r.lifted_at IS NULL) \
+                    AS pull_restricted \
+           FROM external_accounts a \
+           JOIN users u ON u.id = a.user_id \
+           WHERE a.auto_sync_enabled AND u.status <> 'erasing' \
+         ) due \
+         WHERE NOT (push_restricted AND pull_restricted) \
+         ORDER BY user_id, provider",
     )
     .fetch_all(exec)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|r| (UserId::from_uuid(r.user_id), r.provider))
+        .map(|r| AutoSyncAccount {
+            user_id: UserId::from_uuid(r.user_id),
+            provider: r.provider,
+            push_restricted: r.push_restricted,
+            pull_restricted: r.pull_restricted,
+        })
         .collect())
 }
 

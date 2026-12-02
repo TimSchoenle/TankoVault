@@ -374,6 +374,11 @@ pub struct PrivacyJobsConfig {
     #[serde(default)]
     #[config(nested)]
     pub blob: PrivacyBlobConfig,
+    /// Days between telling a subject that a restriction of processing will be lifted and the
+    /// lift taking effect (GDPR Art. 18(3)). 1 to 90.
+    #[serde(default = "PrivacyJobsConfig::default_restriction_lift_notice_days")]
+    #[config(range(min = 1, max = 90))]
+    pub restriction_lift_notice_days: u64,
     /// The keys export volumes are sealed under.
     #[config(nested)]
     pub kek: KekConfig,
@@ -386,6 +391,9 @@ impl PrivacyJobsConfig {
     fn default_ticket_ttl_secs() -> u64 {
         60
     }
+    fn default_restriction_lift_notice_days() -> u64 {
+        14
+    }
 
     /// Every default, around the key set, which has none.
     #[must_use]
@@ -395,8 +403,18 @@ impl PrivacyJobsConfig {
             ticket_ttl_secs: Self::default_ticket_ttl_secs(),
             blob_root: default_blob_root(),
             blob: PrivacyBlobConfig::default(),
+            restriction_lift_notice_days: Self::default_restriction_lift_notice_days(),
             kek,
         }
+    }
+
+    /// Returns [`Self::restriction_lift_notice_days`] as a [`Duration`].
+    #[must_use]
+    pub fn restriction_lift_notice(&self) -> Duration {
+        Duration::from_secs(
+            self.restriction_lift_notice_days
+                .saturating_mul(24 * 60 * 60),
+        )
     }
 
     /// Returns [`Self::ticket_ttl_secs`] as a [`Duration`].
@@ -413,6 +431,11 @@ impl PrivacyJobsConfig {
     // The bounds are also published by `#[config(range(…))]`; change the two together.
     pub fn validate(&self) -> Result<(), ConfigError> {
         self.blob.validate()?;
+        if !(1..=90).contains(&self.restriction_lift_notice_days) {
+            return Err(ConfigError::Invalid(
+                "privacy.restriction_lift_notice_days must be between 1 and 90".to_owned(),
+            ));
+        }
         if (1..=3600).contains(&self.ticket_ttl_secs) {
             return Ok(());
         }

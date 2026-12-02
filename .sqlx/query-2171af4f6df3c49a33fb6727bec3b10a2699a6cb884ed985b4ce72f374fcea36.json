@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_object( 'purpose', r.purpose, 'basis', r.basis, 'since', r.since, 'lift_due_at', r.lift_due_at, 'lifted_at', r.lifted_at, 'lift_note', r.lift_note) AS \"row!\" FROM dsr.processing_restrictions r WHERE r.subject_ref = ($1::uuid)::text ORDER BY r.since, r.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2171af4f6df3c49a33fb6727bec3b10a2699a6cb884ed985b4ce72f374fcea36"
+}

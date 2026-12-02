@@ -17,9 +17,12 @@ use serde::Deserialize;
 use tankovault_contracts::admin::{AdminErasureJobView, AdminPrivacyRequestView};
 use tankovault_contracts::me::{
     ErasureJobStatus, ErasureJobView, ExportJobView, PrivacyRequestStatus,
+    ProcessingRestrictionView,
 };
+use tankovault_db::repo::gdpr::RequestKind;
 use tankovault_db::repo::privacy::erasure::Origin;
-use tankovault_domain::{Feature, Permission, UserId};
+use tankovault_db::repo::privacy::restrictions;
+use tankovault_domain::{Feature, Permission, ProcessingPurpose, UserId};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -38,9 +41,20 @@ pub struct QueueQuery {
 /// The request `id` as the queue shows it.
 async fn request_view(state: &AppState, id: Uuid) -> ApiResult<AdminPrivacyRequestView> {
     let row = tankovault_db::repo::gdpr::get_admin(&state.pool, id).await?;
+    let subject = row.user_id;
     let mut views = [row.into_view()];
     attach_export_jobs(state, &mut views).await?;
-    let [view] = views;
+    let [mut view] = views;
+    if let Some(subject) = subject {
+        let request = id.to_string();
+        view.restrictions =
+            restrictions::history(&state.export_jobs.store, UserId::from_uuid(subject))
+                .await?
+                .iter()
+                .filter(|r| r.external_ref.as_deref() == Some(request.as_str()))
+                .filter_map(crate::views::restriction_view)
+                .collect();
+    }
     Ok(view)
 }
 
@@ -144,6 +158,11 @@ pub struct ResolveRequest {
     /// to act, so a rejection without one is not a lawful response.
     #[serde(default)]
     pub note: Option<String>,
+    /// For a restriction or objection completed: the processing it stops. Required then, and
+    /// refused for any other request. The request's resolution and these restrictions are
+    /// recorded together or not at all.
+    #[serde(default)]
+    pub purposes: Vec<ProcessingPurpose>,
 }
 
 /// Resolve a data-subject request
@@ -154,6 +173,10 @@ pub struct ResolveRequest {
 /// Does **not** perform the underlying action: completing an erasure request does not erase.
 /// Fulfilment is [`fulfil_erasure`] and [`export_subject_data`], each with its own permission,
 /// so "we said we did it" and "we did it" are separate records.
+///
+/// The exception is a restriction or objection: completing one requires `purposes`, and puts
+/// those restrictions in force in the same transaction as the resolution. An objection to
+/// `recsys.profiling` also deletes the recommendation data derived from the subject's reading.
 #[utoipa::path(
     post,
     path = "/v1/admin/privacy/requests/{id}/resolve",
@@ -201,19 +224,64 @@ pub async fn resolve_privacy_request(
         ));
     }
 
-    if !tankovault_db::repo::gdpr::resolve(
-        &state.pool,
-        id,
-        body.status.into_stored(),
-        Some(user.user_id),
-        note,
-    )
-    .await?
-    {
-        let _ = tankovault_db::repo::gdpr::get_admin(&state.pool, id).await?;
-        return Err(ApiError::Conflict(
-            "this request has already been resolved".to_owned(),
-        ));
+    let request = tankovault_db::repo::gdpr::get_admin(&state.pool, id).await?;
+    let restricts = matches!(
+        request.request.kind,
+        RequestKind::Restriction | RequestKind::Objection
+    );
+    let mut purposes = body.purposes.clone();
+    purposes.sort_unstable();
+    purposes.dedup();
+    if body.status == PrivacyRequestStatus::Completed && restricts {
+        if purposes.is_empty() {
+            return Err(ApiError::BadRequest(
+                "completing a restriction or objection names the purposes it stops".to_owned(),
+            ));
+        }
+        let resolution = restrictions::Resolution {
+            request: id,
+            operator: user.user_id,
+            note,
+            purposes: &purposes,
+        };
+        match restrictions::resolve_with_restrictions(
+            &state.export_jobs.store,
+            &resolution,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?
+        {
+            restrictions::ResolveOutcome::Resolved(_) => {}
+            restrictions::ResolveOutcome::AlreadyResolved => {
+                return Err(ApiError::Conflict(
+                    "this request has already been resolved".to_owned(),
+                ));
+            }
+            restrictions::ResolveOutcome::NotApplicable => {
+                return Err(ApiError::BadRequest(
+                    "the subject of this request no longer exists".to_owned(),
+                ));
+            }
+        }
+    } else {
+        if !purposes.is_empty() {
+            return Err(ApiError::BadRequest(
+                "purposes are only recorded when completing a restriction or objection".to_owned(),
+            ));
+        }
+        if !tankovault_db::repo::gdpr::resolve(
+            &state.pool,
+            id,
+            body.status.into_stored(),
+            Some(user.user_id),
+            note,
+        )
+        .await?
+        {
+            return Err(ApiError::Conflict(
+                "this request has already been resolved".to_owned(),
+            ));
+        }
     }
 
     audit(
@@ -221,10 +289,82 @@ pub async fn resolve_privacy_request(
         &user,
         "privacy.request.resolve",
         &id.to_string(),
-        &serde_json::json!({ "status": body.status, "note": note }),
+        &serde_json::json!({ "status": body.status, "note": note, "purposes": purposes }),
     )
     .await;
     Ok(Json(request_view(&state, id).await?))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct LiftRestrictionRequest {
+    /// Why the restriction ends. Mandatory: the subject is shown it before the lift takes
+    /// effect.
+    pub note: String,
+}
+
+/// Lift a restriction of processing
+///
+/// Tells the subject now, with the reason, and lifts the restriction once the notice period
+/// (`privacy.restriction_lift_notice_days`) has passed: GDPR Art. 18(3) requires the subject to
+/// be informed before a restriction is lifted. Until then the restriction stays in force and
+/// shows its `lift_due_at`.
+#[utoipa::path(
+    post,
+    path = "/v1/admin/privacy/restrictions/{id}/lift",
+    tag = ADMIN_PRIVACY_TAG,
+    params(("id" = Uuid, Path, description = "Restriction id")),
+    request_body = LiftRestrictionRequest,
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The restriction, with its lift scheduled", body = ProcessingRestrictionView),
+        (status = 400, description = "no reason given", body = crate::error::ProblemDetails),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
+        (status = 404, description = "no such restriction in force, or its lift is already scheduled", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn lift_restriction(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(body): Json<LiftRestrictionRequest>,
+) -> ApiResult<Json<ProcessingRestrictionView>> {
+    user.require(Permission::PrivacyWrite).await?;
+    let note = body.note.trim();
+    if note.is_empty() {
+        return Err(ApiError::BadRequest(
+            "a lift states its reason: the subject is told it first (GDPR Art. 18(3))".to_owned(),
+        ));
+    }
+    crate::auth::validate_free_text("note", note)?;
+    let notice =
+        time::Duration::try_from(state.export_jobs.lift_notice).map_err(|_| ApiError::Internal)?;
+    let due = time::OffsetDateTime::now_utc() + notice;
+    let outcome = restrictions::schedule_lift(
+        &state.export_jobs.store,
+        dsr_core::RestrictionId::from_uuid(id),
+        note,
+        due,
+    )
+    .await?;
+    let restrictions::LiftOutcome::Scheduled(restriction) = outcome else {
+        return Err(ApiError::NotFound);
+    };
+    audit(
+        &state,
+        &user,
+        "privacy.restriction.lift",
+        &id.to_string(),
+        &serde_json::json!({
+            "purpose": restriction.purpose.as_str(),
+            "lift_due_at": due.unix_timestamp(),
+            "note": note,
+        }),
+    )
+    .await;
+    crate::views::restriction_view(&restriction)
+        .map(Json)
+        .ok_or(ApiError::Internal)
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

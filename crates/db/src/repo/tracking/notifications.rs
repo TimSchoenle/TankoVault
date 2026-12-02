@@ -9,7 +9,8 @@ use crate::error::DbResult;
 use serde_json::Value as Json;
 use sqlx::{FromRow, PgExecutor};
 use tankovault_domain::{
-    Notification, NotificationId, NotificationPrefs, ProviderId, SeriesId, UserId, WatchStatus,
+    Notification, NotificationId, NotificationPrefs, ProcessingPurpose, ProviderId, SeriesId,
+    UserId, WatchStatus,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -365,6 +366,10 @@ pub struct Watcher {
     /// Both read frontiers, or `None` with no progress row. Use
     /// [`ReadProgress::covers`](super::ReadProgress::covers), not a hand-rolled comparison.
     pub progress: Option<ReadProgress>,
+    /// The reader restricted or objected to `notify.in_app`: no inbox row for them.
+    pub in_app_restricted: bool,
+    /// The reader restricted or objected to `notify.push`: no live push for them.
+    pub push_restricted: bool,
 }
 
 /// Returns all users watching `series_id` with `notify = true`, plus their watchlist status,
@@ -388,18 +393,29 @@ pub async fn watchers_for_series<'e, E: PgExecutor<'e>>(
         prefs: Json,
         whole: Option<f64>,
         part: Option<f64>,
+        in_app_restricted: bool,
+        push_restricted: bool,
     }
+    // The restrictions are read in the same statement, so the fan-out never asks per watcher.
     let rows = sqlx::query_as!(
         Row,
         "SELECT w.user_id, w.status AS \"status: WatchStatus\", \
                 u.notification_prefs AS \"prefs: Json\", \
                 rp.last_read_whole_number::float8 AS whole, \
-                rp.last_read_part_number::float8 AS part \
+                rp.last_read_part_number::float8 AS part, \
+                EXISTS (SELECT 1 FROM dsr.processing_restrictions r \
+                        WHERE r.purpose = $2 AND r.subject_ref = w.user_id::text \
+                          AND r.lifted_at IS NULL) AS \"in_app_restricted!\", \
+                EXISTS (SELECT 1 FROM dsr.processing_restrictions r \
+                        WHERE r.purpose = $3 AND r.subject_ref = w.user_id::text \
+                          AND r.lifted_at IS NULL) AS \"push_restricted!\" \
          FROM watchlist_entries w \
          JOIN users u ON u.id = w.user_id \
          LEFT JOIN read_progress rp ON rp.user_id = w.user_id AND rp.series_id = w.series_id \
          WHERE w.series_id = $1 AND w.notify AND u.status <> 'erasing'",
         series_id.as_uuid(),
+        ProcessingPurpose::NotifyInApp.as_str(),
+        ProcessingPurpose::NotifyPush.as_str(),
     )
     .fetch_all(exec)
     .await?;
@@ -414,6 +430,8 @@ pub async fn watchers_for_series<'e, E: PgExecutor<'e>>(
                 last_read_whole_number: whole,
                 last_read_part_number: r.part,
             }),
+            in_app_restricted: r.in_app_restricted,
+            push_restricted: r.push_restricted,
         })
         .collect())
 }

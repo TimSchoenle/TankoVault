@@ -4,6 +4,7 @@
 //! added later forces a visible change there; `privacy_coverage` fails until it does.
 
 pub mod erasure;
+pub mod restrictions;
 pub mod sections;
 
 use crate::error::DbResult;

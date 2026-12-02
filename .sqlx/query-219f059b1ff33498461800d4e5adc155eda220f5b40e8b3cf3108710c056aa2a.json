@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT w.user_id, w.status AS \"status: WatchStatus\", u.notification_prefs AS \"prefs: Json\", rp.last_read_whole_number::float8 AS whole, rp.last_read_part_number::float8 AS part FROM watchlist_entries w JOIN users u ON u.id = w.user_id LEFT JOIN read_progress rp ON rp.user_id = w.user_id AND rp.series_id = w.series_id WHERE w.series_id = $1 AND w.notify AND u.status <> 'erasing'",
+  "query": "SELECT w.user_id, w.status AS \"status: WatchStatus\", u.notification_prefs AS \"prefs: Json\", rp.last_read_whole_number::float8 AS whole, rp.last_read_part_number::float8 AS part, EXISTS (SELECT 1 FROM dsr.processing_restrictions r WHERE r.purpose = $2 AND r.subject_ref = w.user_id::text AND r.lifted_at IS NULL) AS \"in_app_restricted!\", EXISTS (SELECT 1 FROM dsr.processing_restrictions r WHERE r.purpose = $3 AND r.subject_ref = w.user_id::text AND r.lifted_at IS NULL) AS \"push_restricted!\" FROM watchlist_entries w JOIN users u ON u.id = w.user_id LEFT JOIN read_progress rp ON rp.user_id = w.user_id AND rp.series_id = w.series_id WHERE w.series_id = $1 AND w.notify AND u.status <> 'erasing'",
   "describe": {
     "columns": [
       {
@@ -60,11 +60,25 @@
         "name": "part",
         "type_info": "Float8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "in_app_restricted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "push_restricted!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -72,8 +86,10 @@
       false,
       false,
       null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "9e0ef191543bc454ec240d08d6699e88fb7e2ee3d8ff471ad97f0f34c483275f"
+  "hash": "219f059b1ff33498461800d4e5adc155eda220f5b40e8b3cf3108710c056aa2a"
 }

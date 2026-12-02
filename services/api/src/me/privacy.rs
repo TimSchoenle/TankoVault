@@ -19,6 +19,7 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use tankovault_contracts::me::{
     ErasureJobView, ExportJobView, PrivacyRequestKind, PrivacyRequestView,
+    ProcessingRestrictionView,
 };
 use tankovault_db::repo::privacy::erasure::Origin;
 use tankovault_domain::Feature;
@@ -482,6 +483,36 @@ pub async fn list_privacy_requests(
 ) -> ApiResult<Json<Vec<PrivacyRequestView>>> {
     let rows = tankovault_db::repo::gdpr::list_for_user(&state.pool, user.user_id).await?;
     Ok(Json(rows.into_view()))
+}
+
+/// List my restrictions of processing
+///
+/// Every restriction of processing (Art. 18) and objection (Art. 21) put in force for the
+/// authenticated account, newest first: those in force, those with a lift announced, and those
+/// lifted, so the subject can see what was stopped and what has resumed.
+#[utoipa::path(
+    get,
+    path = "/v1/me/privacy/restrictions",
+    tag = ME_ACCOUNT_TAG,
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The caller's restrictions", body = Vec<ProcessingRestrictionView>),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 404, description = "the data-subject request queue is switched off", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn list_processing_restrictions(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<Vec<ProcessingRestrictionView>>> {
+    let rows =
+        tankovault_db::repo::privacy::restrictions::history(&state.export_jobs.store, user.user_id)
+            .await?;
+    Ok(Json(
+        rows.iter()
+            .filter_map(crate::views::restriction_view)
+            .collect(),
+    ))
 }
 
 /// Withdraw a data-subject request

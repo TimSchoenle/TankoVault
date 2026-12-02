@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM dsr.processing_restrictions WHERE id IN ( SELECT id FROM dsr.processing_restrictions WHERE subject_ref = $1 LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c08295c1bf447a5c5959bc5029d941a89dc26754f79c216ec7ddd0be72d8c3f4"
+}

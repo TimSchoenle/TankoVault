@@ -675,6 +675,7 @@ impl IntoView for repo::gdpr::AdminRequestRow {
             // Filled in by the handler: the job queue is not part of this row.
             export_job: None,
             erasure_job: None,
+            restrictions: Vec::new(),
         }
     }
 }
@@ -708,6 +709,28 @@ impl IntoView for repo::providers::PublicProvider {
             series_count: self.series_count,
         }
     }
+}
+
+/// The view of one restriction, or `None` for a purpose this build does not know, which a
+/// downgrade could leave behind.
+pub fn restriction_view(
+    restriction: &dsr_core::Restriction,
+) -> Option<tankovault_contracts::me::ProcessingRestrictionView> {
+    use tankovault_contracts::me::{ProcessingRestrictionView, RestrictionBasis};
+    let purpose = tankovault_domain::ProcessingPurpose::parse(restriction.purpose.as_str()).ok()?;
+    Some(ProcessingRestrictionView {
+        id: restriction.id.as_uuid(),
+        purpose,
+        description: purpose.description().to_owned(),
+        basis: match restriction.basis {
+            dsr_core::RestrictionBasis::Restriction => RestrictionBasis::Restriction,
+            dsr_core::RestrictionBasis::Objection => RestrictionBasis::Objection,
+        },
+        since: restriction.since,
+        lift_due_at: restriction.lift_due_at,
+        lifted_at: restriction.lifted_at,
+        lift_note: restriction.lift_note.clone(),
+    })
 }
 
 #[cfg(test)]

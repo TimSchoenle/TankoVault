@@ -368,6 +368,8 @@ pub struct ReconcileReport {
     pub swept_objects: u64,
     /// Failed erasures audited.
     pub audited: usize,
+    /// Restrictions of processing whose announced lift took effect.
+    pub lifted: usize,
 }
 
 /// The reconciler: copies table rows into the objects, sweeps both past retention, and audits
@@ -424,6 +426,18 @@ impl Reconciler {
             }
         }
 
+        // Lifts announced to their subjects (Art. 18(3)) take effect here, at the time announced.
+        for lifted in dsr_core::RestrictionStore::lift_due(&*self.store, now).await? {
+            let event = AuditEvent::new("privacy.restriction.lifted")
+                .target(lifted.id.to_string())
+                .detail(serde_json::json!({
+                    "purpose": lifted.purpose.as_str(),
+                    "basis": lifted.basis.as_str(),
+                }));
+            self.audit.record(event).await;
+            report.lifted += 1;
+        }
+
         // Failures older than the retention were audited long ago or have aged out with it.
         for failed in self
             .store
@@ -461,6 +475,7 @@ impl Reconciler {
                     swept_rows = report.swept_rows,
                     swept_objects = report.swept_objects,
                     audited = report.audited,
+                    lifted = report.lifted,
                     "erasure ledger reconciled"
                 ),
                 Ok(_) => {}

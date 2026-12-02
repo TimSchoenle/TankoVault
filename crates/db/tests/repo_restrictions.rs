@@ -1,0 +1,455 @@
+//! Restriction of processing and objection (GDPR Art. 18 and 21): the operator's resolution,
+//! the lift the subject is told about first, and every processing site that joins the record.
+//!
+//! Gated behind the `integration` feature (requires Docker).
+#![cfg(feature = "integration")]
+
+use dsr_core::RestrictionStore as _;
+use dsr_store_pg::{PgJobStore, PgStoreConfig};
+use serde_json::json;
+use tankovault_db::repo::gdpr::{self, RequestKind, RequestStatus};
+use tankovault_db::repo::privacy::restrictions::{self, LiftOutcome, Resolution, ResolveOutcome};
+use tankovault_db::repo::privacy::sections::{self, EraseSettings};
+use tankovault_db::repo::{recsys, sync, tracking};
+use tankovault_domain::{
+    NotificationKind, ProcessingPurpose, ProviderId, SeriesId, UserId, WatchStatus,
+};
+use tankovault_test_support::{TestDb, seed};
+use time::OffsetDateTime;
+
+fn store(db: &TestDb) -> PgJobStore {
+    PgJobStore::new(db.pool.clone(), PgStoreConfig::default())
+}
+
+/// A fresh operator per resolution, so one test can resolve several requests.
+async fn operator(db: &TestDb) -> UserId {
+    let name = format!("operator-{}", uuid::Uuid::new_v4().simple());
+    seed::user(db, &name).create().await
+}
+
+/// A request of `kind` filed by `user`, resolved with `purposes`.
+async fn resolve(
+    db: &TestDb,
+    user: UserId,
+    kind: RequestKind,
+    purposes: &[ProcessingPurpose],
+) -> ResolveOutcome {
+    let request = gdpr::create(&db.pool, user, kind, None)
+        .await
+        .expect("file request");
+    let operator = operator(db).await;
+    restrictions::resolve_with_restrictions(
+        &store(db),
+        &Resolution {
+            request: request.id,
+            operator,
+            note: Some("done"),
+            purposes,
+        },
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .expect("resolve")
+}
+
+async fn request_status(db: &TestDb, user: UserId) -> RequestStatus {
+    gdpr::list_for_user(&db.pool, user)
+        .await
+        .expect("requests")
+        .first()
+        .expect("one request")
+        .status
+}
+
+async fn watch(db: &TestDb, user: UserId, series: SeriesId) {
+    tracking::watchlist_set_status(&db.pool, user, series, WatchStatus::Reading)
+        .await
+        .expect("watch");
+}
+
+async fn a_series(db: &TestDb, provider: ProviderId, title: &str) -> SeriesId {
+    seed::series(db, provider, title).create().await
+}
+
+/// Affinity, profile and shelf rows for `user`, as a rebuild would leave them.
+async fn derive(db: &TestDb, user: UserId, series: SeriesId) {
+    let now = OffsetDateTime::now_utc();
+    recsys::replace_affinity(&db.pool, user, &[series], &[0.5], &[1.0], &[now])
+        .await
+        .expect("affinity");
+    let built = recsys::write_profile(&db.pool, user, &[], &[], &[], &[], &[series], None)
+        .await
+        .expect("profile");
+    recsys::write_shelf(&db.pool, user, &json!({"items": []}), built)
+        .await
+        .expect("shelf");
+}
+
+async fn derived_rows(db: &TestDb, user: UserId) -> i64 {
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM user_series_affinity WHERE user_id = $1) \
+              + (SELECT count(*) FROM user_taste_profile WHERE user_id = $1) \
+              + (SELECT count(*) FROM user_recommendations WHERE user_id = $1)",
+    )
+    .bind(user.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("count derived rows")
+}
+
+/// Pins Art. 21 against Art. 18(2): an objection to profiling deletes the recommendation data
+/// derived from the subject's reading, which can be regenerated, while a restriction of the same
+/// purpose keeps it and only stops its use.
+#[tokio::test]
+async fn an_objection_deletes_derived_data_and_a_restriction_keeps_it() {
+    let db = TestDb::spawn().await;
+    let provider = seed::provider(&db, "restrict-derived").create().await;
+    let series = a_series(&db, provider, "Read").await;
+    let objecting = seed::user(&db, "objecting").create().await;
+    let restricting = seed::user(&db, "restricting").create().await;
+    for user in [objecting, restricting] {
+        derive(&db, user, series).await;
+        assert_eq!(derived_rows(&db, user).await, 3);
+    }
+
+    let objected = resolve(
+        &db,
+        objecting,
+        RequestKind::Objection,
+        &[ProcessingPurpose::RecsysProfiling],
+    )
+    .await;
+    assert!(matches!(objected, ResolveOutcome::Resolved(ref ids) if ids.len() == 1));
+    assert_eq!(
+        derived_rows(&db, objecting).await,
+        0,
+        "the objection kept derived data"
+    );
+
+    let restricted = resolve(
+        &db,
+        restricting,
+        RequestKind::Restriction,
+        &[ProcessingPurpose::RecsysProfiling],
+    )
+    .await;
+    assert!(matches!(restricted, ResolveOutcome::Resolved(_)));
+    assert_eq!(
+        derived_rows(&db, restricting).await,
+        3,
+        "the restriction deleted data"
+    );
+    for user in [objecting, restricting] {
+        assert!(
+            restrictions::is_restricted(&db.pool, user, ProcessingPurpose::RecsysProfiling)
+                .await
+                .expect("read")
+        );
+        assert_eq!(request_status(&db, user).await, RequestStatus::Completed);
+    }
+}
+
+/// Pins the atomic resolution: when recording a restriction fails, the request must stay open
+/// and no restriction may be in force, or the subject would be told "done" for processing that
+/// never stopped. The fault is a trigger that refuses one purpose, the second of two.
+#[tokio::test]
+async fn the_resolution_and_its_restrictions_commit_together_or_not_at_all() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "atomic").create().await;
+    db.execute(
+        "CREATE FUNCTION refuse_push() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN IF NEW.purpose = 'notify.push' THEN RAISE EXCEPTION 'injected fault'; END IF; \
+         RETURN NEW; END $$",
+    )
+    .await;
+    db.execute(
+        "CREATE TRIGGER refuse_push BEFORE INSERT ON dsr.processing_restrictions \
+         FOR EACH ROW EXECUTE FUNCTION refuse_push()",
+    )
+    .await;
+    let request = gdpr::create(&db.pool, user, RequestKind::Restriction, None)
+        .await
+        .expect("file");
+    let operator = operator(&db).await;
+    let failed = restrictions::resolve_with_restrictions(
+        &store(&db),
+        &Resolution {
+            request: request.id,
+            operator,
+            note: None,
+            purposes: &[
+                ProcessingPurpose::NotifyInApp,
+                ProcessingPurpose::NotifyPush,
+            ],
+        },
+        OffsetDateTime::now_utc(),
+    )
+    .await;
+    assert!(failed.is_err(), "the injected fault did not fire");
+    assert_eq!(request_status(&db, user).await, RequestStatus::Pending);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM dsr.processing_restrictions")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count");
+    assert_eq!(rows, 0, "a restriction outlived the failed resolution");
+}
+
+/// Pins Art. 18(3): the subject's notification is written when the lift is announced, while
+/// the restriction is still in force, and the lift takes effect only once it is due.
+#[tokio::test]
+async fn the_lift_notification_is_written_before_the_lift_takes_effect() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "lifted").create().await;
+    let ResolveOutcome::Resolved(ids) = resolve(
+        &db,
+        user,
+        RequestKind::Restriction,
+        &[ProcessingPurpose::NotifyPush],
+    )
+    .await
+    else {
+        panic!("not resolved");
+    };
+    let due = OffsetDateTime::now_utc() + time::Duration::days(14);
+    let store = store(&db);
+    let LiftOutcome::Scheduled(scheduled) =
+        restrictions::schedule_lift(&store, ids[0], "accuracy confirmed", due)
+            .await
+            .expect("schedule")
+    else {
+        panic!("not scheduled");
+    };
+    assert_eq!(
+        scheduled.lift_due_at.map(OffsetDateTime::unix_timestamp),
+        Some(due.unix_timestamp())
+    );
+
+    let told: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM notifications WHERE user_id = $1 AND kind = $2 \
+           AND payload->>'reason' = 'accuracy confirmed'",
+    )
+    .bind(user.as_uuid())
+    .bind(NotificationKind::PrivacyRestrictionLift.as_str())
+    .fetch_one(&db.pool)
+    .await
+    .expect("count notifications");
+    assert_eq!(told, 1, "the subject was not told");
+    assert!(
+        restrictions::is_restricted(&db.pool, user, ProcessingPurpose::NotifyPush)
+            .await
+            .expect("read"),
+        "the restriction stopped before the lift was due"
+    );
+    // A second announcement neither tells the subject twice nor moves the date.
+    assert_eq!(
+        restrictions::schedule_lift(&store, ids[0], "again", due)
+            .await
+            .expect("schedule"),
+        LiftOutcome::NotFound
+    );
+
+    assert_eq!(
+        store
+            .lift_due(due - time::Duration::hours(1))
+            .await
+            .expect("early")
+            .len(),
+        0
+    );
+    assert_eq!(store.lift_due(due).await.expect("due").len(), 1);
+    assert!(
+        !restrictions::is_restricted(&db.pool, user, ProcessingPurpose::NotifyPush)
+            .await
+            .expect("read")
+    );
+}
+
+/// Pins the notifier's two purposes as independent: the fan-out reads each from the same
+/// statement, and restricting one must not flag the other, nor another reader.
+#[tokio::test]
+async fn the_notifier_reads_each_purpose_independently() {
+    let db = TestDb::spawn().await;
+    let provider = seed::provider(&db, "restrict-notify").create().await;
+    let series = a_series(&db, provider, "Watched").await;
+    let in_app = seed::user(&db, "in-app").create().await;
+    let push = seed::user(&db, "push").create().await;
+    let free = seed::user(&db, "free").create().await;
+    for user in [in_app, push, free] {
+        watch(&db, user, series).await;
+    }
+    resolve(
+        &db,
+        in_app,
+        RequestKind::Restriction,
+        &[ProcessingPurpose::NotifyInApp],
+    )
+    .await;
+    resolve(
+        &db,
+        push,
+        RequestKind::Objection,
+        &[ProcessingPurpose::NotifyPush],
+    )
+    .await;
+
+    let watchers = tracking::watchers_for_series(&db.pool, series)
+        .await
+        .expect("watchers");
+    let flags = |user: UserId| {
+        let w = watchers
+            .iter()
+            .find(|w| w.user_id == user)
+            .expect("a watcher");
+        (w.in_app_restricted, w.push_restricted)
+    };
+    assert_eq!(flags(in_app), (true, false));
+    assert_eq!(flags(push), (false, true));
+    assert_eq!(flags(free), (false, false));
+}
+
+/// Pins the sync service's two directions as independent: the scheduled sweep reads both with
+/// the account list, and an account with both restricted is not reconciled at all.
+#[tokio::test]
+async fn the_sync_sweep_reads_each_direction_independently() {
+    let db = TestDb::spawn().await;
+    let mut users = Vec::new();
+    for name in ["push-only", "pull-only", "both", "free"] {
+        let user = seed::user(&db, name).create().await;
+        sqlx::query(
+            "INSERT INTO external_accounts (user_id, provider, access_token, auto_sync_enabled) \
+             VALUES ($1, 'anilist', '\\x00', true)",
+        )
+        .bind(user.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("link");
+        users.push(user);
+    }
+    let [push_restricted, pull_restricted, both, free] = users[..] else {
+        panic!("four users");
+    };
+    resolve(
+        &db,
+        push_restricted,
+        RequestKind::Restriction,
+        &[ProcessingPurpose::SyncAnilistPush],
+    )
+    .await;
+    resolve(
+        &db,
+        pull_restricted,
+        RequestKind::Restriction,
+        &[ProcessingPurpose::SyncAnilistPull],
+    )
+    .await;
+    resolve(
+        &db,
+        both,
+        RequestKind::Objection,
+        &[
+            ProcessingPurpose::SyncAnilistPush,
+            ProcessingPurpose::SyncAnilistPull,
+        ],
+    )
+    .await;
+
+    let due = sync::list_auto_sync_accounts(&db.pool).await.expect("due");
+    let of = |user: UserId| {
+        due.iter()
+            .find(|a| a.user_id == user)
+            .map(|a| (a.push_restricted, a.pull_restricted))
+    };
+    assert_eq!(of(push_restricted), Some((true, false)));
+    assert_eq!(of(pull_restricted), Some((false, true)));
+    assert_eq!(of(both), None, "nothing may be done for it");
+    assert_eq!(of(free), Some((false, false)));
+}
+
+/// Pins the recommendation build: a reader who restricted profiling is not counted among a
+/// series' watchers in the popularity prior, so their list no longer shapes it.
+#[tokio::test]
+async fn a_restricted_reader_is_absent_from_the_recommendation_build() {
+    let db = TestDb::spawn().await;
+    let provider = seed::provider(&db, "restrict-prior").create().await;
+    let series = a_series(&db, provider, "Popular").await;
+    let restricted = seed::user(&db, "restricted").create().await;
+    let counted = seed::user(&db, "counted").create().await;
+    for user in [restricted, counted] {
+        watch(&db, user, series).await;
+    }
+    let watchers = |inputs: Vec<recsys::PriorInputs>| inputs[0].watchers;
+    assert_eq!(
+        watchers(
+            recsys::prior_inputs_for(&db.pool, &[series])
+                .await
+                .expect("inputs")
+        ),
+        2
+    );
+    resolve(
+        &db,
+        restricted,
+        RequestKind::Restriction,
+        &[ProcessingPurpose::RecsysProfiling],
+    )
+    .await;
+    assert_eq!(
+        watchers(
+            recsys::prior_inputs_for(&db.pool, &[series])
+                .await
+                .expect("inputs")
+        ),
+        1
+    );
+}
+
+/// The section exports the subject's restrictions and its eraser removes them.
+#[tokio::test]
+async fn the_restrictions_section_exports_and_erases_them() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "exported").create().await;
+    resolve(
+        &db,
+        user,
+        RequestKind::Objection,
+        &[ProcessingPurpose::RecsysProfiling],
+    )
+    .await;
+    let doc = tankovault_db::repo::privacy::export_user_data(&db.pool, user)
+        .await
+        .expect("export");
+    let rows = doc["processing_restrictions"]
+        .as_array()
+        .expect("a processing_restrictions section");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["purpose"], "recsys.profiling");
+    assert_eq!(rows[0]["basis"], "objection");
+
+    let history = restrictions::history(&store(&db), user)
+        .await
+        .expect("history");
+    assert_eq!(history.len(), 1);
+
+    let eraser = sections::erasers(
+        &db.pool,
+        EraseSettings {
+            batch_rows: std::num::NonZeroU64::MIN,
+            lock_timeout: std::time::Duration::from_secs(2),
+        },
+    )
+    .into_iter()
+    .find(|e| e.name() == sections::PROCESSING_RESTRICTIONS)
+    .expect("the section has an eraser");
+    let subject = dsr_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
+    assert!(!eraser.verify_erased(&subject).await.expect("verify"));
+    let batch = dsr_core::Partition {
+        bounds: serde_json::Value::Null,
+        cost: 1,
+    };
+    while eraser.erase(&subject, &batch).await.expect("erase") > 0 {}
+    assert!(eraser.verify_erased(&subject).await.expect("verify"));
+    let left = restrictions::history(&store(&db), user)
+        .await
+        .expect("history");
+    assert_eq!(left.len(), 0);
+}

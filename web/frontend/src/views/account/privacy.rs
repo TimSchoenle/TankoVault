@@ -16,7 +16,10 @@ use crate::models::{RequestKindExt as _, RequestStatusExt as _};
 use crate::state::capabilities::use_capabilities;
 use crate::state::use_session;
 use crate::util::iso_date;
-use crate::wire::types::{DeleteAccount, Feature, NewPrivacyRequest, RequestKind, RequestRow};
+use crate::wire::types::{
+    DeleteAccount, Feature, NewPrivacyRequest, ProcessingRestrictionView, RequestKind, RequestRow,
+    RestrictionBasis,
+};
 use dioxus::prelude::*;
 use inkstone_ui::{Button, Gap, Hint, Section, Size, Tone};
 use progenitor_client::ResponseValue;
@@ -35,6 +38,7 @@ pub(crate) fn PrivacyPanel() -> Element {
         }
         if caps.has_feature(Feature::PrivacyRequests) {
             RequestsCard {}
+            RestrictionsCard {}
         }
         if caps.has_feature(Feature::PrivacySelfErasure) {
             DeleteAccountCard {}
@@ -256,6 +260,91 @@ fn RequestsCard() -> Element {
                             }
                         },
                     )
+                }
+            }
+        }
+    }
+}
+
+/// The restrictions of processing and objections in force for the reader, and those lifted
+/// (GDPR Art. 18 and 21), so they can see what was stopped and when it resumes.
+#[component]
+fn RestrictionsCard() -> Element {
+    let i18n = use_i18n();
+    let api = api::use_api();
+    let session = use_session();
+    let reload = use_reload();
+
+    let restrictions = use_resource(move || {
+        reload.track();
+        let client = api.client();
+        let authed = session.is_authenticated();
+        async move {
+            if !authed {
+                return Ok(Vec::new());
+            }
+            client
+                .list_processing_restrictions()
+                .send()
+                .await
+                .map(ResponseValue::into_inner)
+                .map_err(|e| api::friendly_error(i18n, e))
+        }
+    });
+
+    rsx! {
+        PanelCard { icon: Icon::ShieldLock, title: i18n.t("account.privacy.restrictions.title"),
+            Hint { below: Gap::Md, {i18n.t("account.privacy.restrictions.intro")} }
+            {
+                async_list(
+                    &restrictions,
+                    reload,
+                    || rsx! { SkeletonRows { count: 1 } },
+                    &i18n.t("account.privacy.restrictions.empty"),
+                    |rows| rsx! {
+                        for row in rows.iter().cloned() {
+                            RestrictionRowView { key: "{row.id}", restriction: row }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/// One restriction: what it stops, the right it rests on, and whether it is in force.
+#[component]
+fn RestrictionRowView(restriction: ProcessingRestrictionView) -> Element {
+    let i18n = use_i18n();
+    let since = iso_date(Some(&restriction.since)).to_owned();
+    let basis = match restriction.basis {
+        RestrictionBasis::Restriction => i18n.t("account.privacy.restrictions.basis.restriction"),
+        RestrictionBasis::Objection => i18n.t("account.privacy.restrictions.basis.objection"),
+    };
+    let state = if let Some(lifted) = restriction.lifted_at.as_deref() {
+        i18n.args(
+            "account.privacy.restrictions.lifted",
+            &[("date", iso_date(Some(lifted)))],
+        )
+    } else if let Some(due) = restriction.lift_due_at.as_deref() {
+        i18n.args(
+            "account.privacy.restrictions.liftDue",
+            &[("date", iso_date(Some(due)))],
+        )
+    } else {
+        i18n.t("account.privacy.restrictions.inForce")
+    };
+    rsx! {
+        div { class: "ik-row", style: "align-items:flex-start;",
+            div { class: "grow",
+                strong { style: "font-size:13px;", "{restriction.description}" }
+                div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;",
+                    "{basis} · "
+                    {i18n.args("account.privacy.restrictions.since", &[("date", &since)])}
+                    " · {state}"
+                }
+                if let Some(note) = restriction.lift_note.clone() {
+                    Hint { size: Size::Sm, above: Gap::Xs, "{note}" }
                 }
             }
         }

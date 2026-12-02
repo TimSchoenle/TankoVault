@@ -647,6 +647,37 @@ console's audit filter matches on `target`, which is how an operator follows an 
 trail (`user.delete`, `privacy.erasure.started` to `privacy.erasure.finalized`). The subject's
 export never shows a target that does not name the subject.
 
+### Restriction and objection (Art. 18 and 21)
+
+Completing a `restriction` or `objection` request in the console asks which processing it stops;
+the resolution and the restrictions commit in one transaction. The purposes, and where each is
+enforced, are `tankovault_domain::ProcessingPurpose`:
+
+| Purpose | Stops | Enforced in |
+|---|---|---|
+| `recsys.profiling` | affinity, taste profile and shelf built from the reader's list; counting them in the popularity prior | API `GET /v1/me/recommendations` (served the popularity shelf instead), control-plane prior build |
+| `notify.in_app` | new-chapter rows in the inbox (and so their live push) | notifier fan-out |
+| `notify.push` | the live push of new-chapter rows; the row is kept | notifier fan-out |
+| `notify.email` | notification email; no such channel exists yet, the restriction is recorded for one | — |
+| `sync.anilist.push` | writing progress and status to AniList | sync reconciliation, targeted push |
+| `sync.anilist.pull` | reading the AniList list into the watchlist, and keeping a copy of it | sync reconciliation |
+
+A **restriction** keeps the data and stops using it; lifting it resumes where processing stopped.
+An **objection** to `recsys.profiling` also deletes the derived recommendation data, which is
+regenerated if the objection is ever lifted; the reader's feedback is kept. Account and security
+mail, the audit trail and the erasure ledger are not restrictable here: they rest on the contract
+or a legal obligation, and such a request is answered by an operator.
+
+**Lifting** (`POST /v1/admin/privacy/restrictions/{id}/lift`) takes a reason, writes the subject a
+`privacy_restriction_lift` notification with it, and schedules the lift
+`privacy.restriction_lift_notice_days` later. The restriction stays in force until then; the
+`privacy` service's reconcile pass applies it at the announced time. This is how Art. 18(3)'s
+"informed before the restriction is lifted" is met: the notice is durable and precedes the change
+by the notice period, not by the same transaction.
+
+The record is the engine's `dsr.processing_restrictions`; each processing site joins it in the
+statement that selects whom to process, never asks per subject.
+
 ### The erasure ledger, and restoring a backup
 
 A restored backup brings back every account erased after it was taken. To erase them again, every

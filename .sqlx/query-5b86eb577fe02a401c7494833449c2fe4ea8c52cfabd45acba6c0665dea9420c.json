@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM dsr.processing_restrictions WHERE purpose = $1 AND subject_ref = $2 AND lifted_at IS NULL) AS \"restricted!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "restricted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5b86eb577fe02a401c7494833449c2fe4ea8c52cfabd45acba6c0665dea9420c"
+}

@@ -417,6 +417,13 @@
               "null"
             ]
           },
+          "restrictions": {
+            "description": "The restrictions resolving this request put in force, empty for any other kind.",
+            "items": {
+              "$ref": "#/components/schemas/ProcessingRestrictionView"
+            },
+            "type": "array"
+          },
           "user_id": {
             "description": "The subject's id, or `None` once they have been erased.",
             "type": [
@@ -2377,6 +2384,18 @@
         ],
         "type": "object"
       },
+      "LiftRestrictionRequest": {
+        "properties": {
+          "note": {
+            "description": "Why the restriction ends. Mandatory: the subject is shown it before the lift takes\neffect.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "type": "object"
+      },
       "LoginRequest": {
         "properties": {
           "login": {
@@ -4277,6 +4296,73 @@
         ],
         "type": "string"
       },
+      "ProcessingPurpose": {
+        "description": "A processing purpose a subject can restrict or object to.",
+        "enum": [
+          "recsys.profiling",
+          "notify.in_app",
+          "notify.push",
+          "notify.email",
+          "sync.anilist.push",
+          "sync.anilist.pull"
+        ],
+        "type": "string"
+      },
+      "ProcessingRestrictionView": {
+        "description": "One restriction of processing, as the subject and the operator see it.",
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/RestrictionBasis",
+            "description": "The right it rests on."
+          },
+          "description": {
+            "description": "A sentence describing that processing.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The restriction, which is what a lift names.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "lift_due_at": {
+            "description": "When an announced lift takes effect; `null` unless one is scheduled. Still in force\nuntil then.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lift_note": {
+            "description": "Why it was, or will be, lifted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lifted_at": {
+            "description": "When it was lifted, `null` while in force.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/ProcessingPurpose",
+            "description": "The processing it stops."
+          },
+          "since": {
+            "description": "When it took effect.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "purpose",
+          "description",
+          "basis",
+          "since"
+        ],
+        "type": "object"
+      },
       "ProfileDto": {
         "properties": {
           "email": {
@@ -5109,6 +5195,13 @@
               "null"
             ]
           },
+          "purposes": {
+            "description": "For a restriction or objection completed: the processing it stops. Required then, and\nrefused for any other request. The request's resolution and these restrictions are\nrecorded together or not at all.",
+            "items": {
+              "$ref": "#/components/schemas/ProcessingPurpose"
+            },
+            "type": "array"
+          },
           "status": {
             "$ref": "#/components/schemas/RequestStatus",
             "description": "How it ends. Only `completed` and `rejected` are operator decisions; `cancelled` belongs\nto the subject and is refused here."
@@ -5118,6 +5211,14 @@
           "status"
         ],
         "type": "object"
+      },
+      "RestrictionBasis": {
+        "description": "Which right a processing restriction rests on.",
+        "enum": [
+          "restriction",
+          "objection"
+        ],
+        "type": "string"
       },
       "RunActivityView": {
         "description": "One in-flight run's task breakdown.",
@@ -11086,7 +11187,7 @@
     },
     "/v1/admin/privacy/requests/{id}/resolve": {
       "post": {
-        "description": "Marks a request completed or rejected. Only transitions out of an open state, so a\nresolution cannot be recorded twice or rewritten later.\n\nDoes **not** perform the underlying action: completing an erasure request does not erase.\nFulfilment is [`fulfil_erasure`] and [`export_subject_data`], each with its own permission,\nso \"we said we did it\" and \"we did it\" are separate records.",
+        "description": "Marks a request completed or rejected. Only transitions out of an open state, so a\nresolution cannot be recorded twice or rewritten later.\n\nDoes **not** perform the underlying action: completing an erasure request does not erase.\nFulfilment is [`fulfil_erasure`] and [`export_subject_data`], each with its own permission,\nso \"we said we did it\" and \"we did it\" are separate records.\n\nThe exception is a restriction or objection: completing one requires `purposes`, and puts\nthose restrictions in force in the same transaction as the resolution. An objection to\n`recsys.profiling` also deletes the recommendation data derived from the subject's reading.",
         "operationId": "resolve_privacy_request",
         "parameters": [
           {
@@ -11178,6 +11279,95 @@
           }
         ],
         "summary": "Resolve a data-subject request",
+        "tags": [
+          "admin-privacy"
+        ]
+      }
+    },
+    "/v1/admin/privacy/restrictions/{id}/lift": {
+      "post": {
+        "description": "Tells the subject now, with the reason, and lifts the restriction once the notice period\n(`privacy.restriction_lift_notice_days`) has passed: GDPR Art. 18(3) requires the subject to\nbe informed before a restriction is lifted. Until then the restriction stays in force and\nshows its `lift_due_at`.",
+        "operationId": "lift_restriction",
+        "parameters": [
+          {
+            "description": "Restriction id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiftRestrictionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingRestrictionView"
+                }
+              }
+            },
+            "description": "The restriction, with its lift scheduled"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no reason given"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no such restriction in force, or its lift is already scheduled"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Lift a restriction of processing",
         "tags": [
           "admin-privacy"
         ]
@@ -17870,6 +18060,56 @@
         ]
       }
     },
+    "/v1/me/privacy/restrictions": {
+      "get": {
+        "description": "Every restriction of processing (Art. 18) and objection (Art. 21) put in force for the\nauthenticated account, newest first: those in force, those with a lift announced, and those\nlifted, so the subject can see what was stopped and what has resumed.",
+        "operationId": "list_processing_restrictions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProcessingRestrictionView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The caller's restrictions"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "the data-subject request queue is switched off"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "List my restrictions of processing",
+        "tags": [
+          "me-account"
+        ]
+      }
+    },
     "/v1/me/profile": {
       "patch": {
         "description": "Updates the caller's username and/or email (frontend §9.4). A duplicate email/username\nsurfaces as `409 Conflict`.\n\nRequires a **step-up**, because the address is the account's recovery channel. Without that\ncheck, anyone holding an access token for 15 minutes (a shared browser, a proxy log, a\nleaked SSE URL) could point the account at their own address, request a password reset to\nit, and take the account over; `reset_password` would then revoke the real owner's sessions\non the attacker's behalf.\n\nA `current_password` check would defend against the wrong attacker: the person most likely\nto be holding a stolen token is the person who phished the password to get it.\n`crate::step_up` carries the full argument.\n\nOn a successful change the new address starts **unverified**\n(`repo::users::update_profile` clears `email_verified_at`), a confirmation link is sent to\nit, a warning is sent to the *old* address, and every session is revoked, matching what\n`reset_password` already does for the other credential.",
@@ -18269,7 +18509,7 @@
     },
     "/v1/me/recommendations": {
       "get": {
-        "description": "A personalised shelf: content-similar to what the reader has finished or is deep into,\nfiltered against what they already track or have refused, diversified, and explained.\n\nFalls back to the catalogue's popularity prior for a reader with no history, and returns an\nempty array when the recommendation model has never been built.",
+        "description": "A personalised shelf: content-similar to what the reader has finished or is deep into,\nfiltered against what they already track or have refused, diversified, and explained.\n\nFalls back to the catalogue's popularity prior for a reader with no history, and for one who\nrestricted or objected to profiling; returns an empty array when the recommendation model has\nnever been built.",
         "operationId": "recommendations",
         "parameters": [
           {

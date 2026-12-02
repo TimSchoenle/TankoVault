@@ -20,6 +20,7 @@ members = [
     "crates/dsr/blob",
     "crates/dsr/archive",
     "crates/dsr/runtime",
+    "crates/tessera/core",
     "crates/api-client",
     "crates/test-support",
     "services/api",
@@ -136,6 +137,7 @@ tankovault-fetch = { path = "crates/fetch" }
 tankovault-solver = { path = "crates/solver" }
 tankovault-adapters = { path = "crates/adapters" }
 tankovault-auth = { path = "crates/auth" }
+tessera-core = { path = "crates/tessera/core" }
 tankovault-email = { path = "crates/email" }
 tankovault-matcher = { path = "crates/matcher" }
 tankovault-recsys = { path = "crates/recsys" }

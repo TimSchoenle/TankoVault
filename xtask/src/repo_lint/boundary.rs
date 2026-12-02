@@ -1,4 +1,5 @@
-//! Owns the rule that keeps the data-subject-request engine (`crates/dsr/*`) free of host crates.
+//! Owns the rule that keeps the extractable crate families (`crates/dsr/*`, `crates/tessera/*`)
+//! free of host crates.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -7,20 +8,38 @@ use anyhow::Context as _;
 
 use super::Finding;
 
-/// Directory holding the engine crates, relative to the workspace root.
-const ENGINE_DIR: &str = "crates/dsr";
+/// A family of crates built to leave this repository unchanged.
+struct Family {
+    /// Directory holding the family, relative to the workspace root.
+    dir: &'static str,
+    /// The rule name its findings are reported under.
+    rule: &'static str,
+}
 
-/// **No `crates/dsr/*` crate may reach a host crate, directly or through anything else.**
+/// Every extractable family. The data-subject-request engine, and the session system.
+const FAMILIES: [Family; 2] = [
+    Family {
+        dir: "crates/dsr",
+        rule: "dsr-engine-boundary",
+    },
+    Family {
+        dir: "crates/tessera",
+        rule: "tessera-boundary",
+    },
+];
+
+/// **No crate in an extractable family may reach a host crate, directly or through anything
+/// else.**
 ///
-/// The engine is built to move to its own repository unchanged. One host dependency, however
+/// Each family is built to move to its own repository unchanged. One host dependency, however
 /// convenient (the test harness, the metrics helpers), ties it to this workspace, and nothing
 /// else notices: every crate still compiles, and the coupling only surfaces on the day the move
 /// fails. Read from Cargo's resolved graph rather than the manifests' text, so a rename, a
 /// `workspace = true` entry, a path dependency, a `[target.*]` table or an edge through a third
-/// crate cannot hide one. A host crate is any local package outside `crates/dsr`, or any package
-/// whose name starts with `tankovault`; dev-dependencies count, since a test-only edge blocks the
-/// move just the same. Resolved with every feature on, so an optional dependency that no default
-/// build activates is still seen.
+/// crate cannot hide one. A host crate is any local package outside the family's directory, or any
+/// package whose name starts with `tankovault`; dev-dependencies count, since a test-only edge
+/// blocks the move just the same. Resolved with every feature on, so an optional dependency that no
+/// default build activates is still seen.
 pub(super) fn engine_depends_on_no_host_crate(root: &Path) -> anyhow::Result<Vec<Finding>> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = std::process::Command::new(cargo)
@@ -42,31 +61,32 @@ pub(super) fn engine_depends_on_no_host_crate(root: &Path) -> anyhow::Result<Vec
     );
     let metadata: serde_json::Value =
         serde_json::from_slice(&output.stdout).context("parsing `cargo metadata` output")?;
-    let engine = std::fs::canonicalize(root.join(ENGINE_DIR))
-        .with_context(|| format!("{ENGINE_DIR} does not exist"))?;
-    let violations = offenders(&metadata, &|manifest| {
-        std::fs::canonicalize(manifest).is_ok_and(|m| m.starts_with(&engine))
-    })?;
-    anyhow::ensure!(
-        violations.engine_crates > 0,
-        "no engine crate found under {ENGINE_DIR}; the rule would pass vacuously"
-    );
-    Ok(violations
-        .chains
-        .into_iter()
-        .map(|(manifest, chain)| Finding {
-            rule: "dsr-engine-boundary",
+    let mut findings = Vec::new();
+    for family in &FAMILIES {
+        let dir = std::fs::canonicalize(root.join(family.dir))
+            .with_context(|| format!("{} does not exist", family.dir))?;
+        let violations = offenders(&metadata, &|manifest| {
+            std::fs::canonicalize(manifest).is_ok_and(|m| m.starts_with(&dir))
+        })?;
+        anyhow::ensure!(
+            violations.engine_crates > 0,
+            "no crate found under {}; the rule would pass vacuously",
+            family.dir
+        );
+        findings.extend(violations.chains.into_iter().map(|(manifest, chain)| Finding {
+            rule: family.rule,
             file: manifest
                 .strip_prefix(root)
                 .map_or_else(|_| manifest.clone(), Path::to_path_buf),
             line: 1,
             detail: format!(
-                "the engine reaches a host crate: {}; `crates/dsr/*` must not depend on this \
-                 workspace, so it can leave the repository unchanged",
+                "{} reaches a host crate: {}; it must not depend on this workspace, so it can                  leave the repository unchanged",
+                family.dir,
                 chain.join(" -> ")
             ),
-        })
-        .collect())
+        }));
+    }
+    Ok(findings)
 }
 
 /// What [`offenders`] found.

@@ -184,16 +184,16 @@ pub fn verify_access_token(
 /// outlives an access token by weeks, so it is the more valuable of the two to leak.
 #[must_use]
 pub fn generate_refresh_token() -> SecretString {
-    crate::opaque::generate_handle()
+    tessera_core::opaque::generate_handle()
 }
 
 /// Returns the hex SHA-256 of a refresh token, the only form stored server-side.
 ///
-/// Delegates to [`crate::opaque::hash_handle`]: every opaque credential must share one stored
+/// Delegates to [`tessera_core::opaque::hash_handle`]: every opaque credential must share one stored
 /// encoding, so there is exactly one implementation of it.
 #[must_use]
 pub fn hash_refresh_token(raw: &SecretString) -> String {
-    crate::opaque::hash_handle(raw)
+    tessera_core::opaque::hash_handle(raw)
 }
 
 #[cfg(test)]

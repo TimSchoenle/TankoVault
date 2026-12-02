@@ -1,0 +1,24 @@
+//! The I/O-free core of the tessera session system: the signing-key ring, access-token mint and
+//! verify, the in-memory revocation cache that lets a request skip the database, and the
+//! decisions a refresh-token rotation makes.
+//!
+//! Host-agnostic: a host supplies its subject type ([`Subject`]) and its own claims, flattened
+//! beside the reserved ones (`ver`, `sub`, `sid`, `uep`, `iat`, `exp`, `jti`).
+
+mod cache;
+mod keys;
+pub mod opaque;
+mod policy;
+mod refresh;
+mod subject;
+mod token;
+
+pub use cache::{Event, Health, RevocationCache, Verdict};
+pub use keys::{KeyError, KeyRing};
+pub use policy::Policy;
+pub use refresh::{Decision, Refusal, SessionState, TokenState, decide};
+pub use subject::{Subject, valid_ref};
+pub use token::{
+    AccessClaims, RESERVED_CLAIMS, TOKEN_VERSION, TokenError, Verified, mint,
+    reserved_claim_collision, verify,
+};

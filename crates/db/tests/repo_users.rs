@@ -6,10 +6,9 @@
 //! - **Which column an identifier is routed to.** The lookup uses two branches chosen on `@`,
 //!   not `WHERE email = $1 OR username = $1`. Losing a branch, or restoring the `OR`, compiles,
 //!   and one account's password is checked against another account's row.
-//! - **Whether a revocation is scoped to its owner.** `revoke_session` scopes through a
-//!   subquery, not the outer `WHERE`; dropping the `AND user_id = $1` inside it would let any
-//!   signed-in account terminate any other account's session, and every caller would keep
-//!   working.
+//! - **Whether a revocation is scoped to its owner.** `revoke_session` matches the session id
+//!   *and* its subject; dropping the subject would let any signed-in account terminate any other
+//!   account's session, and every caller would keep working.
 //! - **Whether "single-use" is actually single-use.** `consume_*` is single-use only because of
 //!   `AND used_at IS NULL`. Without it the update still reports a row, the handler still
 //!   succeeds, and a reset link becomes replayable for its whole TTL.
@@ -41,30 +40,29 @@ fn a_hash(name: &str) -> String {
     format!("$argon2id$placeholder${name}")
 }
 
-/// Issues a refresh token and returns the row id, which `insert_refresh` does not hand back.
-async fn a_refresh(db: &TestDb, user: UserId, family: Uuid, token_hash: &str) -> Uuid {
-    users::insert_refresh(
-        &db.pool,
-        user,
-        family,
-        token_hash,
-        OffsetDateTime::now_utc() + Duration::days(30),
+/// Starts a session the way the session system does (a `tessera.sessions` row and one live
+/// refresh token) and returns its id.
+async fn a_session(db: &TestDb, user: UserId, token_hash: &str) -> Uuid {
+    let session = Uuid::now_v7();
+    sqlx::query(
+        "WITH s AS (              INSERT INTO tessera.sessions (id, subject, created_at, absolute_expires_at, last_refreshed_at)              VALUES ($1, $2::uuid::text, now(), now() + interval '90 days', now()) RETURNING id          )          INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at)          SELECT gen_random_uuid(), id, $3, now() + interval '30 days' FROM s",
     )
+    .bind(session)
+    .bind(user.as_uuid())
+    .bind(token_hash)
+    .execute(&db.pool)
     .await
-    .expect("insert refresh token");
-    users::find_refresh(&db.pool, token_hash)
-        .await
-        .expect("find refresh token")
-        .expect("the token just inserted")
-        .id
+    .expect("insert session");
+    session
 }
 
-async fn revoked_at(db: &TestDb, token_hash: &str) -> Option<OffsetDateTime> {
-    users::find_refresh(&db.pool, token_hash)
+/// When the session ended, if it has.
+async fn ended_at(db: &TestDb, session: Uuid) -> Option<OffsetDateTime> {
+    sqlx::query_scalar("SELECT revoked_at FROM tessera.sessions WHERE id = $1")
+        .bind(session)
+        .fetch_one(&db.pool)
         .await
-        .expect("find refresh token")
-        .expect("token present")
-        .revoked_at
+        .expect("session present")
 }
 
 /// Reads `email_verified_at` directly: the repository only ever exposes it as a boolean, and
@@ -301,150 +299,6 @@ async fn the_schema_refuses_a_username_containing_an_at_sign() {
 }
 
 // ---------------------------------------------------------------------------
-// Refresh-token rotation
-// ---------------------------------------------------------------------------
-
-/// Revoking one token must not touch its siblings, and must not touch another family.
-///
-/// `revoke_token` is the *normal rotation* path: it runs on every successful refresh, for a
-/// token that is about to be replaced by its successor in the same family. If its `WHERE` ever
-/// widened to the family (or to the user), every rotation would sign the user out of every
-/// device, which looks like a session-expiry bug and gets "fixed" by lengthening the TTL.
-#[tokio::test]
-async fn revoking_one_token_leaves_its_siblings_and_other_families_alone() {
-    let db = TestDb::spawn().await;
-    let user = seed::user(&db, "rotate")
-        .email("rotate@example.test")
-        .create()
-        .await;
-    let laptop = Uuid::now_v7();
-    let phone = Uuid::now_v7();
-
-    let first = a_refresh(&db, user, laptop, "laptop-1").await;
-    a_refresh(&db, user, laptop, "laptop-2").await;
-    a_refresh(&db, user, phone, "phone-1").await;
-
-    users::revoke_token(&db.pool, first)
-        .await
-        .expect("revoke token");
-
-    assert!(revoked_at(&db, "laptop-1").await.is_some());
-    assert!(
-        revoked_at(&db, "laptop-2").await.is_none(),
-        "rotating one token must not revoke its successor in the same family"
-    );
-    assert!(
-        revoked_at(&db, "phone-1").await.is_none(),
-        "rotating one token must not reach a different family"
-    );
-}
-
-/// Revoking a family kills every live token in it, only that family, and only once.
-///
-/// This is the reuse-detection response: a presented token that is already revoked means the
-/// lineage is compromised, so the whole family goes. Two properties: the blast radius is the
-/// family, not the account (a stolen laptop cookie must not sign the phone out, or nobody will
-/// report the theft), and `AND revoked_at IS NULL` stops a second call rewriting the instant the
-/// family was killed, the only record of when the compromise was detected.
-#[tokio::test]
-async fn revoking_a_family_kills_that_family_once_and_no_other() {
-    let db = TestDb::spawn().await;
-    let user = seed::user(&db, "reuse")
-        .email("reuse@example.test")
-        .create()
-        .await;
-    let compromised = Uuid::now_v7();
-    let untouched = Uuid::now_v7();
-
-    a_refresh(&db, user, compromised, "bad-1").await;
-    a_refresh(&db, user, compromised, "bad-2").await;
-    a_refresh(&db, user, untouched, "good-1").await;
-
-    users::revoke_family(&db.pool, compromised)
-        .await
-        .expect("revoke family");
-    let first_kill = revoked_at(&db, "bad-1").await.expect("bad-1 revoked");
-    assert!(revoked_at(&db, "bad-2").await.is_some());
-    assert!(
-        revoked_at(&db, "good-1").await.is_none(),
-        "an unrelated family must survive reuse detection"
-    );
-
-    users::revoke_family(&db.pool, compromised)
-        .await
-        .expect("revoke family again");
-    assert_eq!(
-        revoked_at(&db, "bad-1").await,
-        Some(first_kill),
-        "re-revoking must not move the instant the family was killed"
-    );
-}
-
-/// `find_refresh` returns revoked and expired tokens **on purpose**.
-///
-/// Filtering them, the intuitive read of "find a valid token", would silently disable reuse
-/// detection: a stolen, already rotated token would come back as `None`, indistinguishable from
-/// a garbage cookie, so `session.rs` would answer 401 and leave the family alive for the thief.
-/// The liveness filter belongs to `list_sessions`, asserted in the same test so the split is
-/// visible in one place, and to the handler's own `expires_at` and `revoked_at` checks.
-#[tokio::test]
-async fn find_refresh_returns_revoked_and_expired_tokens_for_reuse_detection() {
-    let db = TestDb::spawn().await;
-    let user = seed::user(&db, "detect")
-        .email("detect@example.test")
-        .create()
-        .await;
-    let family = Uuid::now_v7();
-
-    let live = a_refresh(&db, user, family, "live").await;
-    a_refresh(&db, user, family, "stale").await;
-    a_refresh(&db, user, Uuid::now_v7(), "expired").await;
-
-    users::revoke_token(&db.pool, live).await.expect("revoke");
-    db.execute("UPDATE refresh_tokens SET expires_at = now() - interval '1 day' WHERE token_hash = 'expired'")
-        .await;
-
-    let revoked = users::find_refresh(&db.pool, "live")
-        .await
-        .expect("lookup")
-        .expect("a revoked token is still findable");
-    assert!(revoked.revoked_at.is_some());
-    assert_eq!(revoked.user_id, user);
-    assert_eq!(revoked.family_id, family);
-
-    let expired = users::find_refresh(&db.pool, "expired")
-        .await
-        .expect("lookup")
-        .expect("an expired token is still findable");
-    assert!(
-        expired.expires_at <= OffsetDateTime::now_utc(),
-        "the caller can only refuse an expired token if it is handed the expiry"
-    );
-
-    let sessions = users::list_sessions(&db.pool, user)
-        .await
-        .expect("sessions");
-    assert_eq!(
-        sessions.iter().map(|s| s.id).collect::<Vec<_>>(),
-        vec![
-            users::find_refresh(&db.pool, "stale")
-                .await
-                .expect("lookup")
-                .expect("present")
-                .id
-        ],
-        "the session listing is where revoked and expired tokens are filtered out"
-    );
-
-    assert!(
-        users::find_refresh(&db.pool, "never-issued")
-            .await
-            .expect("lookup")
-            .is_none()
-    );
-}
-
-// ---------------------------------------------------------------------------
 // Password reset
 // ---------------------------------------------------------------------------
 
@@ -543,9 +397,9 @@ async fn an_expired_reset_token_is_reported_expired_and_cannot_be_consumed() {
 
 /// A password reset replaces the hash and invalidates every live session for that user only.
 ///
-/// `revoke_all_for_user` is the second half of a reset: the point is that a session stolen
+/// `revoke_all_sessions` is the second half of a reset: the point is that a session stolen
 /// before the reset dies with the credential it was minted from. Scoping is the risk: the
-/// statement's only predicate on identity is `user_id = $1`.
+/// statement's only predicate on identity is the subject.
 #[tokio::test]
 async fn a_password_reset_invalidates_only_the_resetting_users_sessions() {
     let db = TestDb::spawn().await;
@@ -557,13 +411,13 @@ async fn a_password_reset_invalidates_only_the_resetting_users_sessions() {
         .email("bystander@example.test")
         .create()
         .await;
-    a_refresh(&db, subject, Uuid::now_v7(), "subject-token").await;
-    a_refresh(&db, bystander, Uuid::now_v7(), "bystander-token").await;
+    let subject_session = a_session(&db, subject, "subject-token").await;
+    let bystander_session = a_session(&db, bystander, "bystander-token").await;
 
     users::update_password(&db.pool, subject, "$argon2id$rotated")
         .await
         .expect("update password");
-    users::revoke_all_for_user(&db.pool, subject)
+    users::revoke_all_sessions(&db.pool, subject, users::reason::PASSWORD_RESET)
         .await
         .expect("revoke all");
 
@@ -575,9 +429,9 @@ async fn a_password_reset_invalidates_only_the_resetting_users_sessions() {
             .password_hash,
         "$argon2id$rotated"
     );
-    assert!(revoked_at(&db, "subject-token").await.is_some());
+    assert!(ended_at(&db, subject_session).await.is_some());
     assert!(
-        revoked_at(&db, "bystander-token").await.is_none(),
+        ended_at(&db, bystander_session).await.is_none(),
         "one user's password reset must not sign another user out"
     );
     assert!(
@@ -936,11 +790,10 @@ async fn a_profile_update_onto_a_taken_identifier_is_a_conflict() {
 
 /// One user must not be able to revoke another user's session.
 ///
-/// The ownership check is inside the subquery (`WHERE id = $2 AND user_id = $1`), not in the
-/// outer `WHERE`, so it is invisible at the call site and easy to lose while "simplifying" the
-/// statement to `family_id = (SELECT family_id FROM refresh_tokens WHERE id = $2)`. That
-/// version compiles, passes every single-user test, and turns `DELETE /v1/me/sessions/{id}`
-/// into a way for any signed-in account to sign out any other.
+/// The ownership check is the `subject = $1` beside `id = $2`, easy to lose while "simplifying"
+/// the statement to the session id alone. That version compiles, passes every single-user test,
+/// and turns `DELETE /v1/me/sessions/{id}` into a way for any signed-in account to sign out any
+/// other.
 #[tokio::test]
 async fn a_session_belonging_to_another_user_cannot_be_revoked() {
     let db = TestDb::spawn().await;
@@ -952,12 +805,7 @@ async fn a_session_belonging_to_another_user_cannot_be_revoked() {
         .email("stranger@example.test")
         .create()
         .await;
-    a_refresh(&db, owner, Uuid::now_v7(), "owner-token").await;
-
-    let owner_session = users::list_sessions(&db.pool, owner)
-        .await
-        .expect("sessions")[0]
-        .id;
+    let owner_session = a_session(&db, owner, "owner-token").await;
 
     assert_eq!(
         users::revoke_session(&db.pool, stranger, owner_session)
@@ -967,7 +815,7 @@ async fn a_session_belonging_to_another_user_cannot_be_revoked() {
         "revoking a session that is not the caller's must affect no rows"
     );
     assert!(
-        revoked_at(&db, "owner-token").await.is_none(),
+        ended_at(&db, owner_session).await.is_none(),
         "the victim's session must still be live"
     );
     assert_eq!(
@@ -979,52 +827,67 @@ async fn a_session_belonging_to_another_user_cannot_be_revoked() {
     );
 }
 
-/// Revoking a session revokes its whole rotation family, and the session leaves the listing.
+/// Revoking a session ends it with every refresh token it still holds, and it leaves the listing.
 ///
-/// A "session" is a family, not a token: rotation mints a new row on every refresh, so revoking
-/// only the row the user is looking at would sign them out for exactly one request cycle and no
-/// longer. The listing is asserted in the same test because "did it work" is a question the
-/// user asks by reloading the sessions page.
+/// Rotation mints a new token on every refresh, so revoking the session row alone would leave a
+/// live token the next refresh could present. The listing is asserted in the same test because
+/// "did it work" is a question the user asks by reloading the sessions page.
 #[tokio::test]
-async fn revoking_a_session_revokes_its_family_and_it_drops_out_of_the_listing() {
+async fn revoking_a_session_revokes_its_tokens_and_it_drops_out_of_the_listing() {
     let db = TestDb::spawn().await;
     let user = seed::user(&db, "multi")
         .email("multi@example.test")
         .create()
         .await;
-    let laptop = Uuid::now_v7();
-    let phone = Uuid::now_v7();
-
-    let laptop_first = a_refresh(&db, user, laptop, "laptop-a").await;
-    a_refresh(&db, user, laptop, "laptop-b").await;
-    a_refresh(&db, user, phone, "phone-a").await;
+    let laptop = a_session(&db, user, "laptop-a").await;
+    let phone = a_session(&db, user, "phone-a").await;
+    sqlx::query(
+        "INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \
+         VALUES (gen_random_uuid(), $1, 'laptop-b', now() + interval '30 days')",
+    )
+    .bind(laptop)
+    .execute(&db.pool)
+    .await
+    .expect("second laptop token");
 
     assert_eq!(
         users::list_sessions(&db.pool, user)
             .await
             .expect("sessions")
             .len(),
-        3
+        2,
+        "a session with two live tokens is listed once"
     );
     assert_eq!(
-        users::revoke_session(&db.pool, user, laptop_first)
+        users::revoke_session(&db.pool, user, laptop)
             .await
             .expect("revoke"),
-        2,
-        "both live tokens in the rotation family must be revoked"
+        1
+    );
+    let live_tokens: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM tessera.refresh_tokens WHERE session_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(laptop)
+    .fetch_one(&db.pool)
+    .await
+    .expect("count");
+    assert_eq!(
+        live_tokens, 0,
+        "every token of the ended session is revoked"
     );
 
     let remaining = users::list_sessions(&db.pool, user)
         .await
         .expect("sessions");
     assert_eq!(
-        remaining.iter().map(|s| s.family_id).collect::<Vec<_>>(),
+        remaining.iter().map(|s| s.id).collect::<Vec<_>>(),
         vec![phone],
-        "only the untouched family may remain listed"
+        "only the untouched session may remain listed"
     );
 }
 
-/// The listing is scoped to its user, ordered newest first, and excludes dead tokens.
+/// The listing is scoped to its user, ordered newest first, and excludes ended, expired and
+/// absolutely expired sessions.
 #[tokio::test]
 async fn the_session_listing_is_scoped_ordered_and_live_only() {
     let db = TestDb::spawn().await;
@@ -1037,49 +900,49 @@ async fn the_session_listing_is_scoped_ordered_and_live_only() {
         .create()
         .await;
 
-    let oldest = a_refresh(&db, user, Uuid::now_v7(), "oldest").await;
-    a_refresh(&db, user, Uuid::now_v7(), "middle").await;
-    a_refresh(&db, user, Uuid::now_v7(), "newest").await;
-    a_refresh(&db, user, Uuid::now_v7(), "dead").await;
-    a_refresh(&db, other, Uuid::now_v7(), "someone-else").await;
+    let revoked = a_session(&db, user, "revoked").await;
+    let middle = a_session(&db, user, "middle").await;
+    let newest = a_session(&db, user, "newest").await;
+    let idle = a_session(&db, user, "idle").await;
+    let capped = a_session(&db, user, "capped").await;
+    a_session(&db, other, "someone-else").await;
 
-    // `created_at` defaults to `now()`, and four inserts inside one test can land on the same
-    // transaction timestamp, so "newest first" is only well defined once it is pinned.
+    // Several inserts inside one test can share a transaction timestamp, so "newest first" is
+    // only well defined once it is pinned.
+    sqlx::query(
+        "UPDATE tessera.sessions SET created_at = timestamptz '2024-01-01 00:00:00Z' \
+         + CASE id WHEN $1 THEN interval '1 hour' WHEN $2 THEN interval '2 hours' \
+                   ELSE interval '3 hours' END",
+    )
+    .bind(middle)
+    .bind(revoked)
+    .execute(&db.pool)
+    .await
+    .expect("pin creation order");
     db.execute(
-        "UPDATE refresh_tokens SET created_at = timestamptz '2024-01-01 00:00:00Z' \
-         + CASE token_hash \
-             WHEN 'oldest' THEN interval '1 hour' \
-             WHEN 'middle' THEN interval '2 hours' \
-             ELSE interval '3 hours' END",
+        "UPDATE tessera.refresh_tokens SET expires_at = now() - interval '1 day' \
+         WHERE token_hash = 'idle'",
     )
     .await;
     db.execute(
-        "UPDATE refresh_tokens SET expires_at = now() - interval '1 day' WHERE token_hash = 'dead'",
+        "UPDATE tessera.sessions SET absolute_expires_at = now() - interval '1 second' \
+         WHERE id = (SELECT session_id FROM tessera.refresh_tokens WHERE token_hash = 'capped')",
     )
     .await;
-    users::revoke_token(&db.pool, oldest)
+    users::revoke_session(&db.pool, user, revoked)
         .await
-        .expect("revoke oldest");
+        .expect("revoke");
 
     let listed = users::list_sessions(&db.pool, user)
         .await
         .expect("sessions");
-    let mut expected = Vec::new();
-    for hash in ["newest", "middle"] {
-        expected.push(
-            users::find_refresh(&db.pool, hash)
-                .await
-                .expect("lookup")
-                .expect("present")
-                .id,
-        );
-    }
     assert_eq!(
         listed.iter().map(|s| s.id).collect::<Vec<_>>(),
-        expected,
-        "the revoked and the expired token must both be excluded, and the survivors listed \
-         newest first"
+        vec![newest, middle],
+        "the revoked, the idle and the capped session must all be excluded, and the survivors \
+         listed newest first"
     );
+    assert!(listed.iter().all(|s| s.id != idle && s.id != capped));
     assert!(listed[0].expires_at > OffsetDateTime::now_utc());
     assert!(
         !users::list_sessions(&db.pool, other)
@@ -1090,11 +953,37 @@ async fn the_session_listing_is_scoped_ordered_and_live_only() {
     );
 }
 
+/// A session's listed expiry is its idle limit cut short by its absolute one.
+///
+/// The bug this pins: listing only the refresh token's expiry shows a session that ends in
+/// thirty days although its ninety-day cap ends it tomorrow.
+#[tokio::test]
+async fn a_listed_expiry_is_never_past_the_absolute_limit() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "capped")
+        .email("capped@example.test")
+        .create()
+        .await;
+    let session = a_session(&db, user, "capped-token").await;
+    sqlx::query(
+        "UPDATE tessera.sessions SET absolute_expires_at = now() + interval '1 day' WHERE id = $1",
+    )
+    .bind(session)
+    .execute(&db.pool)
+    .await
+    .expect("cap");
+
+    let listed = users::list_sessions(&db.pool, user)
+        .await
+        .expect("sessions");
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].expires_at < OffsetDateTime::now_utc() + Duration::days(2));
+}
+
 /// A forced sign-out reports how many sessions it ended, and ends nobody else's.
 ///
-/// The count is the whole reason `revoke_all_sessions` exists next to `revoke_all_for_user`: an
-/// operator forcing a sign-out needs to be told whether there was anything to sign out of. The
-/// second call returning `0` makes that number meaningful, not a constant.
+/// An operator forcing a sign-out needs to be told whether there was anything to sign out of.
+/// The second call returning `0` makes that number meaningful, not a constant.
 #[tokio::test]
 async fn revoking_all_sessions_reports_the_count_and_is_scoped_to_one_user() {
     let db = TestDb::spawn().await;
@@ -1106,27 +995,56 @@ async fn revoking_all_sessions_reports_the_count_and_is_scoped_to_one_user() {
         .email("sweep-other@example.test")
         .create()
         .await;
-    a_refresh(&db, user, Uuid::now_v7(), "sweep-1").await;
-    a_refresh(&db, user, Uuid::now_v7(), "sweep-2").await;
-    a_refresh(&db, bystander, Uuid::now_v7(), "sweep-other-1").await;
+    a_session(&db, user, "sweep-1").await;
+    a_session(&db, user, "sweep-2").await;
+    let other = a_session(&db, bystander, "sweep-other-1").await;
 
     assert_eq!(
-        users::revoke_all_sessions(&db.pool, user)
+        users::revoke_all_sessions(&db.pool, user, users::reason::ADMIN_REVOKED)
             .await
             .expect("revoke all"),
         2
     );
     assert_eq!(
-        users::revoke_all_sessions(&db.pool, user)
+        users::revoke_all_sessions(&db.pool, user, users::reason::ADMIN_REVOKED)
             .await
             .expect("revoke all again"),
         0,
         "a second forced sign-out has nothing left to revoke"
     );
     assert!(
-        revoked_at(&db, "sweep-other-1").await.is_none(),
+        ended_at(&db, other).await.is_none(),
         "another account's session must survive"
     );
+}
+
+/// Ending every session also makes the access tokens already handed out stale.
+///
+/// Without the epoch bump an access token minted before a password change keeps working until
+/// it expires, though its session is gone.
+#[tokio::test]
+async fn revoking_all_sessions_bumps_the_subjects_epoch() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "epoch")
+        .email("epoch@example.test")
+        .create()
+        .await;
+    a_session(&db, user, "epoch-1").await;
+    let epoch = || async {
+        sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT (SELECT epoch FROM tessera.subject_epochs WHERE subject = $1::uuid::text)",
+        )
+        .bind(user.as_uuid())
+        .fetch_one(&db.pool)
+        .await
+        .expect("epoch")
+        .unwrap_or(0)
+    };
+    let before = epoch().await;
+    users::revoke_all_sessions(&db.pool, user, users::reason::PASSWORD_CHANGED)
+        .await
+        .expect("revoke all");
+    assert!(epoch().await > before);
 }
 
 // ---------------------------------------------------------------------------
@@ -1416,6 +1334,14 @@ async fn the_username_check_is_the_complement_of_the_release() {
             "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at) \
              SELECT gen_random_uuid(), id, gen_random_uuid(), 'h', now() FROM users \
              WHERE username = 'session'",
+            true,
+        ),
+        (
+            "tessera",
+            "INSERT INTO tessera.sessions \
+                 (id, subject, created_at, absolute_expires_at, last_refreshed_at) \
+             SELECT gen_random_uuid(), id::text, now(), now(), now() FROM users \
+             WHERE username = 'tessera'",
             true,
         ),
         (

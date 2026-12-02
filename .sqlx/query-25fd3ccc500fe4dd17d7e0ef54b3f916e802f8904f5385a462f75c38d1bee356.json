@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM users u WHERE u.username = $1 AND u.email_verified_at IS NULL AND u.email_previously_verified_at IS NULL AND u.last_login_at IS NULL AND NOT EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id) RETURNING u.id",
+  "query": "DELETE FROM users u WHERE u.username = $1 AND u.email_verified_at IS NULL AND u.email_previously_verified_at IS NULL AND u.last_login_at IS NULL AND NOT EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM tessera.sessions s WHERE s.subject = u.id::text) AND NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id) RETURNING u.id",
   "describe": {
     "columns": [
       {
@@ -29,5 +29,5 @@
       false
     ]
   },
-  "hash": "f1979593a88bf56f52ee7e8b07618accdc768e40554a6ddce73518bc4ab78374"
+  "hash": "25fd3ccc500fe4dd17d7e0ef54b3f916e802f8904f5385a462f75c38d1bee356"
 }

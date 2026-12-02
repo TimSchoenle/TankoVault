@@ -1,0 +1,249 @@
+//! The API's side of the tessera session system: who a session belongs to, what its tokens
+//! carry, and where its events go.
+
+use crate::export_jobs::ExportJobs;
+use secrecy::{ExposeSecret as _, SecretSlice};
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::sync::Arc;
+use tankovault_domain::{AccountStatus, UserId};
+use tankovault_service::{AuditEvent as AuditRecord, AuditOutcome, AuditSink};
+use tessera_core::{
+    Admission, AuditEvent, Host, KeyError, KeyRing, Policy, Sessions, Store, Subject, Verified,
+};
+use tessera_pg::{PgStore, PgStoreError};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+/// The session system as the API runs it.
+pub type TankoSessions = Sessions<TankoHost, PgStore>;
+
+/// Clock skew tolerated on an access token's `exp`: replicas share the key, not a clock.
+const LEEWAY: Duration = Duration::seconds(60);
+
+/// A session's owner: a user, written as its lower-case hyphenated id, which is exactly how the
+/// epoch triggers in `migrations/0075` spell `users.id::text`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SessionSubject(pub UserId);
+
+impl Subject for SessionSubject {
+    fn to_ref(&self) -> Cow<'_, str> {
+        Cow::Owned(self.0.as_uuid().to_string())
+    }
+
+    fn from_ref(subject_ref: &str) -> Option<Self> {
+        Uuid::parse_str(subject_ref)
+            .ok()
+            .map(|id| Self(UserId::from_uuid(id)))
+    }
+}
+
+/// What every access token carries beside the session claims. The frontend reads `name`; the
+/// rest lets a later release authorize from the token instead of the database.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TankoClaims {
+    /// The username, for display.
+    pub name: String,
+    /// The permission tokens held at mint time.
+    pub perms: Vec<String>,
+    /// Whether a second factor was enrolled at mint time.
+    pub mfa: bool,
+    /// Whether adult-gated series were visible to the account at mint time.
+    pub adult: bool,
+}
+
+/// The host: reads claims from the catalogue, records session events in the audit trail, and
+/// voids the download tickets a session held when it ends.
+pub struct TankoHost {
+    pool: tankovault_db::PgPool,
+    audit: Arc<dyn AuditSink>,
+    export_jobs: ExportJobs,
+}
+
+fn store_error(error: tankovault_db::DbError) -> PgStoreError {
+    match error {
+        tankovault_db::DbError::Sqlx(error) => PgStoreError::Sqlx(error),
+        _ => PgStoreError::Corrupt("the claims lookup failed"),
+    }
+}
+
+impl Host<PgStore> for TankoHost {
+    type Subject = SessionSubject;
+    type Claims = TankoClaims;
+    type Refusal = AccountStatus;
+
+    async fn load_claims(
+        &self,
+        tx: &mut <PgStore as Store>::Tx,
+        subject: &SessionSubject,
+    ) -> Result<Admission<TankoClaims, AccountStatus>, PgStoreError> {
+        let Some(principal) = tankovault_db::repo::permissions::resolve(&mut **tx, subject.0)
+            .await
+            .map_err(store_error)?
+        else {
+            return Ok(Admission::Gone);
+        };
+        if !principal.status.may_authenticate() {
+            return Ok(Admission::Refuse(principal.status));
+        }
+        let user = match tankovault_db::repo::users::get(&mut **tx, subject.0).await {
+            Ok(user) => user,
+            Err(tankovault_db::DbError::NotFound) => return Ok(Admission::Gone),
+            Err(error) => return Err(store_error(error)),
+        };
+        Ok(Admission::Admit(TankoClaims {
+            name: user.username,
+            perms: principal
+                .permissions
+                .tokens()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            mfa: principal.mfa_enrolled,
+            adult: principal.adult_opt_in,
+        }))
+    }
+
+    async fn audit(&self, event: AuditEvent) {
+        let (subject, action, detail, outcome) = match event {
+            // The highest-signal security event this service emits: a rotated token replayed
+            // means two parties hold the same credential.
+            AuditEvent::ReuseDetected { subject, session } => {
+                tracing::warn!(%subject, %session, "refresh token reuse detected; ending the session");
+                (
+                    subject,
+                    "auth.refresh",
+                    serde_json::json!({
+                        "reason": "token_reuse_detected",
+                        "family_id": session,
+                        "action_taken": "family_revoked",
+                    }),
+                    AuditOutcome::Denied,
+                )
+            }
+            // Audited as a success, separate from theft, so `token_reuse_detected` in the log
+            // always means what it claims.
+            AuditEvent::RaceRecovered { subject, session } => (
+                subject,
+                "auth.refresh",
+                serde_json::json!({
+                    "reason": "rotation_race_recovered",
+                    "family_id": session,
+                    "action_taken": "family_collapsed_and_reissued",
+                }),
+                AuditOutcome::Success,
+            ),
+            AuditEvent::SessionEnded {
+                subject,
+                session,
+                reason,
+            } => (
+                subject,
+                "auth.session.end",
+                serde_json::json!({ "session": session, "reason": reason.as_str() }),
+                AuditOutcome::Success,
+            ),
+            AuditEvent::SessionStarted { .. } => return,
+        };
+        let actor = SessionSubject::from_ref(&subject).map(|s| s.0);
+        let mut record = AuditRecord::new(action)
+            .target(subject)
+            .detail(detail)
+            .outcome(outcome);
+        if let Some(actor) = actor {
+            record = record.actor(actor);
+        }
+        self.audit.record(record).await;
+    }
+
+    async fn sessions_ended(&self, subject: &SessionSubject) {
+        self.export_jobs.void_tickets(subject.0).await;
+        // A step-up outliving the session that earned it would leave the next holder of the
+        // browser an elevation the previous one earned. Best effort: grants expire on their own.
+        if let Err(error) =
+            tankovault_db::repo::users::mfa::revoke_step_ups(&self.pool, subject.0).await
+        {
+            tracing::warn!(%error, "revoking step-up grants after a session ended failed");
+        }
+    }
+}
+
+/// The session system for this deployment: signing with `jwt_secret`, storing in `pool`.
+///
+/// # Errors
+/// [`KeyError`] when the signing key is empty.
+pub fn sessions(
+    pool: tankovault_db::PgPool,
+    audit: Arc<dyn AuditSink>,
+    export_jobs: ExportJobs,
+    jwt_secret: &SecretSlice<u8>,
+    access_ttl: Duration,
+    refresh_ttl: Duration,
+) -> Result<TankoSessions, KeyError> {
+    let keys = KeyRing::new(SecretSlice::from(jwt_secret.expose_secret().to_vec()), None)?;
+    let policy = Policy {
+        access_ttl,
+        leeway: LEEWAY,
+        idle: refresh_ttl,
+        absolute: Duration::days(90),
+        rotation_grace: Duration::seconds(60),
+        revocation_lag: Duration::seconds(5),
+        cache_cap: 1_000_000,
+    };
+    Ok(Sessions::new(
+        TankoHost {
+            pool: pool.clone(),
+            audit,
+            export_jobs,
+        },
+        PgStore::new(pool),
+        keys,
+        policy,
+    ))
+}
+
+/// The user and session an access token names, if its signature verifies and it has not expired.
+///
+/// Tokens minted before this release, in the old format, are admitted until they expire; their
+/// session ids are the ones the session tables kept.
+pub fn verify_bearer(
+    sessions: &TankoSessions,
+    legacy_secret: &SecretSlice<u8>,
+    token: &str,
+) -> Option<(UserId, Option<Uuid>)> {
+    match tessera_core::verify::<TankoClaims>(
+        sessions.keys(),
+        token,
+        LEEWAY,
+        OffsetDateTime::now_utc(),
+    ) {
+        Ok(Verified::Current(claims)) => {
+            SessionSubject::from_ref(&claims.sub).map(|s| (s.0, Some(claims.sid)))
+        }
+        Ok(Verified::Stale(_)) => None,
+        Err(_) => {
+            let claims = tankovault_auth::verify_access_token(legacy_secret, token).ok()?;
+            Some((claims.user_id()?, claims.session_id().ok()?))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SessionSubject;
+    use tankovault_domain::UserId;
+    use tessera_core::{Subject as _, valid_ref};
+
+    /// The epoch triggers write `users.id::text`; a different spelling here would be a bump
+    /// that never reaches the tokens it should make stale.
+    #[test]
+    fn the_subject_ref_is_the_spelling_postgres_gives_a_uuid() {
+        let user = UserId::new();
+        let subject = SessionSubject(user);
+        let spelled = subject.to_ref();
+        assert_eq!(spelled, user.as_uuid().hyphenated().to_string());
+        assert!(spelled.chars().all(|c| !c.is_ascii_uppercase()));
+        assert!(valid_ref(&spelled));
+        assert_eq!(SessionSubject::from_ref(&spelled), Some(subject));
+    }
+}

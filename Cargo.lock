@@ -6278,6 +6278,9 @@ dependencies = [
  "terrace-config",
  "terrace-legal",
  "terrace-legal-axum",
+ "tessera-axum",
+ "tessera-core",
+ "tessera-pg",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -6326,6 +6329,7 @@ dependencies = [
  "terrace-legal",
  "time",
  "tower",
+ "uuid",
 ]
 
 [[package]]

@@ -140,6 +140,8 @@ tankovault-solver = { path = "crates/solver" }
 tankovault-adapters = { path = "crates/adapters" }
 tankovault-auth = { path = "crates/auth" }
 tessera-core = { path = "crates/tessera/core" }
+tessera-axum = { path = "crates/tessera/axum" }
+tessera-pg = { path = "crates/tessera/pg" }
 tankovault-email = { path = "crates/email" }
 tankovault-matcher = { path = "crates/matcher" }
 tankovault-recsys = { path = "crates/recsys" }

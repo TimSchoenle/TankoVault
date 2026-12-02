@@ -214,6 +214,7 @@ pub async fn is_username_protected<'e, E: PgExecutor<'e>>(
         "SELECT (u.email_verified_at IS NOT NULL OR u.email_previously_verified_at IS NOT NULL \
                  OR u.last_login_at IS NOT NULL \
                  OR EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = u.id) \
+                 OR EXISTS (SELECT 1 FROM tessera.sessions s WHERE s.subject = u.id::text) \
                  OR EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id)) \
                 AS \"protected!\" \
          FROM users u WHERE u.username = $1",
@@ -248,6 +249,7 @@ pub async fn release_unconfirmed_username<'e, E: PgExecutor<'e>>(
         "DELETE FROM users u WHERE u.username = $1 AND u.email_verified_at IS NULL \
          AND u.email_previously_verified_at IS NULL AND u.last_login_at IS NULL \
          AND NOT EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = u.id) \
+         AND NOT EXISTS (SELECT 1 FROM tessera.sessions s WHERE s.subject = u.id::text) \
          AND NOT EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id) \
          RETURNING u.id",
         CiText(username) as _,

@@ -188,6 +188,8 @@ pub const LINKED_ACCOUNTS: &str = "linked_accounts";
 pub const REDIS_STATE: &str = "redis_state";
 /// Name of the section whose eraser removes the subject's working files from the blob store.
 pub const JOB_BLOBS: &str = "job_blobs";
+/// Name of the section holding the subject's sessions in the session system's own tables.
+pub const SIGN_IN_SESSIONS: &str = "sign_in_sessions";
 /// Name of the section holding the subject's restrictions of processing and objections.
 pub const PROCESSING_RESTRICTIONS: &str = "processing_restrictions";
 
@@ -224,6 +226,16 @@ static SPECS: &[Spec] = &[
         [SIGN_IN, SECURITY_BASIS, SIGN_IN_KEPT, NONE],
         Erase::Cascade,
         &[("refresh_tokens", "user_id")],
+    ),
+    // Not a claim: the session system keys it by text subject reference, so it has no user
+    // column the coverage scan could find. The account's delete forgets the subject's sessions
+    // through `tessera.forget_subject`, as a cascade would.
+    exported(
+        SIGN_IN_SESSIONS,
+        Source::Paged(Paged::SignInSessions),
+        [SIGN_IN, SECURITY_BASIS, SIGN_IN_KEPT, NONE],
+        Erase::Cascade,
+        &[],
     ),
     exported(
         "webauthn_credentials",

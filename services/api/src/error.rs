@@ -178,6 +178,11 @@ pub enum ApiError {
     /// An internal service did not answer within its budget.
     #[error("upstream timed out")]
     GatewayTimeout,
+    /// A `Range` the resource cannot satisfy; the caller adds `Content-Range: bytes */<size>`.
+    /// Published as `bad_request` with status `416`: a kind of its own would add a value to the
+    /// closed `ProblemKind` vocabulary every operation's error responses carry.
+    #[error("range not satisfiable")]
+    RangeNotSatisfiable,
     #[error("internal error")]
     Internal,
 }
@@ -251,6 +256,11 @@ impl ApiError {
                 ),
             ),
             Self::BadRequest(m) => (StatusCode::BAD_REQUEST, ProblemKind::BadRequest, m.clone()),
+            Self::RangeNotSatisfiable => (
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                ProblemKind::BadRequest,
+                "the requested range starts past the end of the archive".into(),
+            ),
             Self::Unavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 ProblemKind::Unavailable,
@@ -355,6 +365,7 @@ mod tests {
             ApiError::Unavailable,
             ApiError::BadGateway,
             ApiError::GatewayTimeout,
+            ApiError::RangeNotSatisfiable,
             ApiError::Internal,
         ];
         for error in &all {
@@ -374,6 +385,7 @@ mod tests {
                 | ApiError::Unavailable
                 | ApiError::BadGateway
                 | ApiError::GatewayTimeout
+                | ApiError::RangeNotSatisfiable
                 | ApiError::Internal => {}
             }
         }

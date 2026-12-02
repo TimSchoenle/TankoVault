@@ -318,6 +318,31 @@ impl ExportJobs {
             })
     }
 
+    /// Plaintext bytes `start..end` of `download`, decrypting only the chunks that cover them.
+    /// Its first chunk is already authenticated.
+    ///
+    /// # Errors
+    /// `ApiError::Internal` when the volume is missing, altered, or sealed under an unknown key.
+    pub(crate) async fn open_range(
+        &self,
+        blobs: &dyn BlobStore,
+        download: &Download,
+        start: u64,
+        end: u64,
+    ) -> Result<ByteStream, ApiError> {
+        dsr_archive::open_volume_range(blobs, self.keys.as_ref(), &download.sealed, start, end)
+            .await
+            .map_err(|e| {
+                tracing::error!(
+                    error = %e,
+                    job = %download.job,
+                    volume = download.volume,
+                    "a range of an export volume could not be opened"
+                );
+                ApiError::Internal
+            })
+    }
+
     /// Cancels one of `subject`'s exports while it runs, or deletes its volumes once it has ended.
     /// Returns whether it was still running, with the number of volumes deleted.
     ///

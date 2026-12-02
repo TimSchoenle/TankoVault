@@ -20664,7 +20664,7 @@
     },
     "/v1/privacy/downloads/{ticket}": {
       "get": {
-        "description": "Streams one volume of a personal-data export as a ZIP archive. The single-use ticket in the\npath is the credential, from `POST /v1/me/privacy/exports/{id}/volumes/{n}/ticket`: no bearer\ntoken is read. A ticket that is unknown, spent or expired, or whose volume is gone, answers\n`404`.\n\nThe body is authenticated as it is sent. A connection that closes before `Content-Length` bytes\ndid not deliver the archive.",
+        "description": "Streams one volume of a personal-data export as a ZIP archive. The single-use ticket in the\npath is the credential, from `POST /v1/me/privacy/exports/{id}/volumes/{n}/ticket`: no bearer\ntoken is read. A ticket that is unknown, spent or expired, or whose volume is gone, answers\n`404`.\n\nThe body is authenticated as it is sent. A connection that closes before `Content-Length` bytes\ndid not deliver the archive.\n\nA single `Range: bytes=start-end`, `bytes=start-` or `bytes=-suffix` resumes an interrupted\ndownload with `206` and `Content-Range`; the ticket is spent either way, so each resume needs a\nnew ticket, and each counts as a download. A range past the end answers `416` and costs no\ndownload. Several ranges in one header are answered with the whole archive.",
         "operationId": "download_export_volume",
         "parameters": [
           {
@@ -20693,6 +20693,21 @@
             },
             "description": "The archive"
           },
+          "206": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The requested range of the archive"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -20702,6 +20717,16 @@
               }
             },
             "description": "no such ticket, or background export jobs are switched off"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "the range starts past the end of the archive"
           },
           "500": {
             "content": {

@@ -29868,7 +29868,7 @@ impl Client {
     pub fn put_sync_override(&self) -> builder::PutSyncOverride<'_> {
         builder::PutSyncOverride::new(self)
     }
-    #[doc = "Download an export volume\n\nStreams one volume of a personal-data export as a ZIP archive. The single-use ticket in the\npath is the credential, from `POST /v1/me/privacy/exports/{id}/volumes/{n}/ticket`: no bearer\ntoken is read. A ticket that is unknown, spent or expired, or whose volume is gone, answers\n`404`.\n\nThe body is authenticated as it is sent. A connection that closes before `Content-Length` bytes\ndid not deliver the archive.\n\nSends a `GET` request to `/v1/privacy/downloads/{ticket}`\n\nArguments:\n- `ticket`: Single-use download ticket\n```ignore\nlet response = client.download_export_volume()\n    .ticket(ticket)\n    .send()\n    .await;\n```"]
+    #[doc = "Download an export volume\n\nStreams one volume of a personal-data export as a ZIP archive. The single-use ticket in the\npath is the credential, from `POST /v1/me/privacy/exports/{id}/volumes/{n}/ticket`: no bearer\ntoken is read. A ticket that is unknown, spent or expired, or whose volume is gone, answers\n`404`.\n\nThe body is authenticated as it is sent. A connection that closes before `Content-Length` bytes\ndid not deliver the archive.\n\nA single `Range: bytes=start-end`, `bytes=start-` or `bytes=-suffix` resumes an interrupted\ndownload with `206` and `Content-Range`; the ticket is spent either way, so each resume needs a\nnew ticket, and each counts as a download. A range past the end answers `416` and costs no\ndownload. Several ranges in one header are answered with the whole archive.\n\nSends a `GET` request to `/v1/privacy/downloads/{ticket}`\n\nArguments:\n- `ticket`: Single-use download ticket\n```ignore\nlet response = client.download_export_volume()\n    .ticket(ticket)\n    .send()\n    .await;\n```"]
     pub fn download_export_volume(&self) -> builder::DownloadExportVolume<'_> {
         builder::DownloadExportVolume::new(self)
     }
@@ -44217,7 +44217,11 @@ pub mod builder {
             let response = result?;
             match response.status().as_u16() {
                 200u16 => Ok(ResponseValue::stream(response)),
+                206u16 => Ok(ResponseValue::stream(response)),
                 404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                416u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),
                 500u16 => Err(Error::ErrorResponse(

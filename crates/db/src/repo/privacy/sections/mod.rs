@@ -10,6 +10,7 @@
 mod erase;
 mod queries;
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Duration;
@@ -568,6 +569,143 @@ pub fn table_eraser(
         .iter()
         .find(|spec| spec.name == name)
         .map(|spec| Arc::new(SpecEraser::new(spec, pool, settings)) as Arc<dyn SectionEraser>)
+}
+
+/// A table privilege the privacy service's role holds in schema `public`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Privilege {
+    /// `SELECT`.
+    Select,
+    /// `INSERT`.
+    Insert,
+    /// `UPDATE`.
+    Update,
+    /// `DELETE`.
+    Delete,
+}
+
+impl Privilege {
+    /// The privilege as `information_schema.role_table_grants` spells it.
+    #[must_use]
+    pub const fn as_sql(self) -> &'static str {
+        match self {
+            Self::Select => "SELECT",
+            Self::Insert => "INSERT",
+            Self::Update => "UPDATE",
+            Self::Delete => "DELETE",
+        }
+    }
+}
+
+/// Tables a section's export reads beyond its own claims, by its joins.
+const SECTION_JOINS: &[(&str, &str)] = &[
+    ("source_preferences", "providers"),
+    ("early_access_sources", "providers"),
+];
+
+/// What the privacy service does outside the sections, each with why.
+const SERVICE_GRANTS: &[(&str, Privilege, &str)] = &[
+    (
+        "users",
+        Privilege::Select,
+        "the profile section and the finalize's checks",
+    ),
+    (
+        "users",
+        Privilege::Update,
+        "the profile scrub, and the finalize's row lock",
+    ),
+    (
+        "users",
+        Privilege::Delete,
+        "the finalize deletes the account",
+    ),
+    (
+        "gdpr_requests",
+        Privilege::Update,
+        "the finalize closes the subject's requests",
+    ),
+    (
+        "privacy_erasure_ledger",
+        Privilege::Select,
+        "the reconciler copies rows to the blobs",
+    ),
+    (
+        "privacy_erasure_ledger",
+        Privilege::Insert,
+        "the finalize records the erasure",
+    ),
+    (
+        "privacy_erasure_ledger",
+        Privilege::Delete,
+        "the reconciler sweeps expired entries",
+    ),
+    (
+        "audit_log",
+        Privilege::Insert,
+        "finalised, failed and purged events",
+    ),
+    (
+        "notifications",
+        Privilege::Insert,
+        "the export-ready notification",
+    ),
+    (
+        "user_taste_profile",
+        Privilege::Update,
+        "trigger: deleting watchlist rows marks it stale",
+    ),
+    (
+        "watchlist_unread",
+        Privilege::Insert,
+        "trigger: deleting progress refreshes it",
+    ),
+    (
+        "watchlist_unread",
+        Privilege::Update,
+        "trigger: deleting progress refreshes it",
+    ),
+    (
+        "series_sources",
+        Privilege::Select,
+        "trigger: the unread refresh reads sources",
+    ),
+    (
+        "chapters",
+        Privilege::Select,
+        "trigger: the unread refresh reads chapters",
+    ),
+];
+
+/// Every `public` table privilege the privacy service's role needs, derived from the sections.
+///
+/// `SELECT` on what each reads or checks, `DELETE` on what each erases, plus what the service does
+/// around them. `tankovault_grant_privacy_role()` (migration 0074) must grant exactly this.
+#[must_use]
+pub fn role_grants() -> BTreeSet<(&'static str, Privilege)> {
+    let mut grants = BTreeSet::new();
+    for spec in SPECS {
+        let erased = matches!(
+            spec.erase,
+            Erase::Cascade | Erase::Explicit | Erase::External(_)
+        );
+        for (table, _) in spec.claims {
+            // Read by the export, or by the erase check; a filtered `DELETE` needs it too.
+            grants.insert((*table, Privilege::Select));
+            if erased && erase::Table::of(table, "user_id").is_some() {
+                grants.insert((*table, Privilege::Delete));
+            }
+        }
+        for (section, table) in SECTION_JOINS {
+            if *section == spec.name {
+                grants.insert((*table, Privilege::Select));
+            }
+        }
+    }
+    for (table, privilege, _) in SERVICE_GRANTS {
+        grants.insert((*table, *privilege));
+    }
+    grants
 }
 
 /// The `(table, column)` pairs referencing a user that the registry's sections claim.

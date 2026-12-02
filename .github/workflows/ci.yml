@@ -1434,6 +1434,7 @@ jobs:
           TANKOVAULT_NATS_PASSWORD_PRIVACY: ci-validation-only
           TANKOVAULT_PRIVACY__KEK__KEYS__V1: ci-validation-only
           TANKOVAULT_PRIVACY__LEDGER_KEY: ci-validation-only
+          TANKOVAULT_PRIVACY_DB_PASSWORD: ci-validation-only
         run: docker compose -f deploy/docker-compose.yml config --quiet
 
   # `README.md` is generated from `.github/templates/README.md.hbs` (ENGINEERING_GUIDE rule 6).

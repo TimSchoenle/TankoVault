@@ -59,6 +59,7 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     rule!(frontend::resize_probes_are_siblings(root)?);
     rule!(frontend::elevated_calls_carry_the_elevation(root)?);
     rule!(secrets::published_secrets_are_refused(root)?);
+    rule!(secrets::privacy_role_is_its_own(root)?);
     rule!(deploy::dockerfile_ships_every_workspace_binary(root)?);
     rule!(deploy::deploy_blacklist_is_honoured(root)?);
     rule!(deploy::build_inputs_are_classified(root)?);

@@ -145,16 +145,28 @@ impl Session {
         // session it saw end.
         let held = token.peek().clone();
         if let Some(held) = held {
-            let mut ended = self.ended;
-            ended.set(Some(Ended {
-                sid: jwt::session_id(&held),
-            }));
+            self.note_ended(jwt::session_id(&held));
         }
         token.set(None);
         name.set(None);
         *changes.write() += 1;
         #[cfg(feature = "desktop")]
         crate::api::forget_session();
+    }
+
+    /// Records that the session `sid` ended, keeping the newest known: an older or unnamed end
+    /// must not lower the bar a peer's token has to clear.
+    pub(crate) fn note_ended(self, sid: Option<String>) {
+        let known = self.ended.peek().clone();
+        let replace = match (&known, &sid) {
+            (None, _) | (Some(Ended { sid: None }), Some(_)) => true,
+            (Some(Ended { sid: Some(old) }), Some(new)) => jwt::newer_session(new, old),
+            (Some(_), None) => false,
+        };
+        if replace {
+            let mut ended = self.ended;
+            ended.set(Some(Ended { sid }));
+        }
     }
 
     /// The session this tab last saw end; see the field.

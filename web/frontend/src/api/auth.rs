@@ -251,9 +251,10 @@ fn settle(session: Session, changes: u64, answer: Answer) -> RefreshOutcome {
 ///
 /// Even without a token held: the clear marks the session changed, which is what stops a
 /// boot-time adoption already in flight from installing its answer.
-fn apply_peer_sign_out(session: Session, mut synced: Signal<Option<String>>) {
+fn apply_peer_sign_out(session: Session, mut synced: Signal<Option<String>>, sid: Option<String>) {
     synced.set(None);
     session.clear();
+    session.note_ended(sid);
 }
 
 impl Refresher for SessionRefresher {
@@ -351,10 +352,11 @@ fn post(message: &TabMessage) {
 /// suspended tab resumes can be stale), and must outlive the token held, which also stops a
 /// delayed message from replacing a fresher one.
 ///
-/// With no token held, a tab that saw a session end takes only a token from another session: a
-/// peer's renewal posted before the sign-out can arrive after it, and while the logout request
-/// failed that token is still valid and would sign the reader back in. A token with no `sid`
-/// cannot show it is newer and is refused there; boot, before any sign-out, takes either.
+/// With no token held, a tab that saw a session end (its own, or one a peer's sign-out named)
+/// takes only a token from a session minted after it: a peer's renewal posted before the
+/// sign-out can arrive after it, and while the logout request failed that token is still valid
+/// and would sign the reader back in. A token with no `sid` cannot show it is newer and is
+/// refused there; boot, before any sign-out, takes either.
 fn adoptable(
     incoming: &str,
     expires_at_ms: f64,
@@ -366,9 +368,12 @@ fn adoptable(
         return false;
     };
     let after_sign_out = match (current, ended) {
-        (None, Some(ended)) => {
-            jwt::session_id(incoming).is_some_and(|sid| ended.sid.as_deref() != Some(sid.as_str()))
-        }
+        (None, Some(ended)) => jwt::session_id(incoming).is_some_and(|sid| {
+            ended
+                .sid
+                .as_deref()
+                .is_none_or(|old| jwt::newer_session(&sid, old))
+        }),
         _ => true,
     };
     expires_at_ms > now_ms
@@ -378,7 +383,8 @@ fn adoptable(
             .is_none_or(|held| exp > held)
 }
 
-/// Installs a peer tab's token into `session` if [`adoptable`]; whether it did.
+/// Installs a peer tab's token into `session` if [`adoptable`], then runs `adopted`; whether it
+/// did.
 ///
 /// Only an installed token answers a tab waiting on the election: counting a refused one had
 /// `follow_peer` report the token the server had just refused as fresh, and the call retried
@@ -389,6 +395,7 @@ fn take_peer_token(
     incoming: &str,
     expires_at_ms: f64,
     now_ms: f64,
+    adopted: impl FnOnce(),
 ) -> bool {
     let current = session.token.peek().clone();
     let ended = session.ended();
@@ -403,16 +410,19 @@ fn take_peer_token(
     }
     synced.set(Some(incoming.to_owned()));
     session.set_token(incoming.to_owned());
+    adopted();
     true
 }
 
 /// What to tell the other tabs after this tab's token became `token`, given the token last
-/// exchanged with them; `None` when it came from them, so it is not echoed back.
+/// exchanged with them; `None` when it came from them, so it is not echoed back. A sign-out
+/// names `ended`, the session that ended.
 fn outgoing(
     token: Option<&str>,
     synced: Option<&str>,
     tab: u64,
     expires_at_ms: f64,
+    ended: Option<&str>,
 ) -> Option<TabMessage> {
     if token == synced {
         return None;
@@ -423,7 +433,10 @@ fn outgoing(
             access_token: access_token.to_owned(),
             expires_at_ms,
         },
-        None => TabMessage::SignedOut { tab },
+        None => TabMessage::SignedOut {
+            tab,
+            sid: ended.map(str::to_owned),
+        },
     })
 }
 
@@ -462,14 +475,14 @@ pub(crate) fn use_tab_sync() {
                     expires_at_ms,
                 } => {
                     let now = platform::now_ms();
-                    if take_peer_token(session, synced, &access_token, expires_at_ms, now) {
+                    take_peer_token(session, synced, &access_token, expires_at_ms, now, || {
                         refresher.adopt_peer_expiry(&access_token, expires_at_ms);
                         keeper.note_external_refresh();
                         refresher.peer_answered(tab);
-                    }
+                    });
                 }
-                TabMessage::SignedOut { tab } => {
-                    apply_peer_sign_out(session, synced);
+                TabMessage::SignedOut { tab, sid } => {
+                    apply_peer_sign_out(session, synced, sid);
                     refresher.peer_answered(tab);
                 }
             }
@@ -484,11 +497,13 @@ pub(crate) fn use_tab_sync() {
             .refresher()
             .remaining_ms()
             .map_or(0.0, |remaining| platform::now_ms() + remaining);
+        let ended = session.ended().and_then(|ended| ended.sid);
         if let Some(message) = outgoing(
             token.as_deref(),
             last.as_deref(),
             platform::tab_id(),
             expires_at_ms,
+            ended.as_deref(),
         ) {
             post(&message);
             synced.set(token);
@@ -558,44 +573,78 @@ mod tests {
         ));
     }
 
+    const OLDER: &str = "01900000-0000-7000-8000-000000000001";
+    const ENDED: &str = "01900000-0000-7000-8000-000000000002";
+    const NEWER: &str = "01900000-0000-7000-8000-000000000003";
+
+    /// Takes a peer token into `session`, counting how often the handler's follow-up ran.
+    fn take(session: Session, incoming: &str, now: f64) -> (bool, u32) {
+        let synced = Signal::new(None::<String>);
+        let mut answered = 0;
+        let took = take_peer_token(session, synced, incoming, now + 1.0, now, || answered += 1);
+        (took, answered)
+    }
+
     /// The review caught it: a peer's renewal posted before this tab signed out arrived after
-    /// it, found no token held, and signed the reader back in.
+    /// it, found no token held, and signed the reader back in. A different session is not enough
+    /// either: only one minted after the end is a newer sign-in.
     #[test]
-    fn a_peer_renewal_of_the_session_that_ended_is_refused() {
+    fn after_a_sign_out_only_a_newer_session_is_taken() {
         in_runtime(|| {
             let now = 1_000.0;
             let session = Session::new();
-            let synced = Signal::new(None::<String>);
-            session.set_token(session_token("old", 2_000));
+            session.set_token(session_token(ENDED, 2_000));
             session.clear();
 
-            assert!(!take_peer_token(
-                session,
-                synced,
-                &session_token("old", 3_000),
-                now + 1.0,
-                now
-            ));
-            assert!(
-                !take_peer_token(session, synced, &token(3_000), now + 1.0, now),
+            assert_eq!(take(session, &session_token(ENDED, 3_000), now), (false, 0));
+            assert_eq!(take(session, &session_token(OLDER, 3_000), now), (false, 0));
+            assert_eq!(
+                take(session, &token(3_000), now),
+                (false, 0),
                 "a token that cannot name its session"
             );
             assert_eq!(session.token.peek().clone(), None);
-            assert!(
-                take_peer_token(
-                    session,
-                    synced,
-                    &session_token("new", 3_000),
-                    now + 1.0,
-                    now
-                ),
+            assert_eq!(
+                take(session, &session_token(NEWER, 3_000), now),
+                (true, 1),
                 "a newer sign-in in another tab"
             );
         });
     }
 
+    /// The review caught it: a peer's sign-out reaching a tab that held no token recorded no
+    /// ended session, so a late renewal of that session still signed the tab in. The sign-out now
+    /// names the session.
+    #[test]
+    fn a_peer_sign_out_names_the_session_a_tokenless_tab_then_refuses() {
+        in_runtime(|| {
+            let now = 1_000.0;
+            let session = Session::new();
+            let wire = super::outgoing(None, Some("t"), 9, 0.0, Some(ENDED))
+                .and_then(|message| message.encode())
+                .expect("a sign-out is broadcast");
+            let Some(TabMessage::SignedOut { sid, .. }) = TabMessage::decode(&wire) else {
+                panic!("a sign-out decodes as one");
+            };
+            apply_peer_sign_out(session, Signal::new(None), sid);
+
+            assert_eq!(take(session, &session_token(ENDED, 3_000), now), (false, 0));
+            assert_eq!(take(session, &session_token(NEWER, 3_000), now), (true, 1));
+        });
+    }
+
+    /// Boot, before any sign-out, still adopts whatever a peer holds.
+    #[test]
+    fn boot_adopts_a_peer_token() {
+        in_runtime(|| {
+            let session = Session::new();
+            assert_eq!(take(session, &token(3_000), 1_000.0), (true, 1));
+        });
+    }
+
     /// The review caught it: a refused peer token still answered the election, so `follow_peer`
-    /// reported the token the server had just refused as fresh.
+    /// reported the token the server had just refused as fresh. The handler's follow-up, which
+    /// is what answers it, runs only for an installed token.
     #[test]
     fn a_refused_peer_token_answers_nothing() {
         in_runtime(|| {
@@ -605,13 +654,16 @@ mod tests {
             let refused = token(2_000);
             session.set_token(refused.clone());
 
+            let mut answered = 0;
             assert!(!take_peer_token(
                 session,
                 synced,
                 &token(1_500),
                 now - 1.0,
-                now
+                now,
+                || answered += 1
             ));
+            assert_eq!(answered, 0);
             assert_eq!(session.token.peek().clone(), Some(refused));
         });
     }
@@ -622,22 +674,22 @@ mod tests {
     fn a_token_from_a_peer_is_not_echoed_but_local_changes_are_broadcast() {
         let peer = token(2_000);
         assert_eq!(
-            outgoing(Some(&peer), Some(&peer), 1, 5.0),
+            outgoing(Some(&peer), Some(&peer), 1, 5.0, None),
             None,
             "adopted from a peer"
         );
 
         let signed_in = token(3_000);
         assert!(matches!(
-            outgoing(Some(&signed_in), Some(&peer), 1, 5.0),
+            outgoing(Some(&signed_in), Some(&peer), 1, 5.0, None),
             Some(TabMessage::Token { tab: 1, .. })
         ));
         assert_eq!(
-            outgoing(None, Some(&signed_in), 1, 5.0),
-            Some(TabMessage::SignedOut { tab: 1 })
+            outgoing(None, Some(&signed_in), 1, 5.0, None),
+            Some(TabMessage::SignedOut { tab: 1, sid: None })
         );
         assert_eq!(
-            outgoing(None, None, 1, 5.0),
+            outgoing(None, None, 1, 5.0, None),
             None,
             "nothing happened at boot"
         );
@@ -727,11 +779,13 @@ mod tests {
             let synced = Signal::new(None::<String>);
             let changes = session.changes();
 
-            let wire = TabMessage::SignedOut { tab: 9 }.encode().expect("encodes");
+            let wire = TabMessage::SignedOut { tab: 9, sid: None }
+                .encode()
+                .expect("encodes");
             let Some(TabMessage::SignedOut { .. }) = TabMessage::decode(&wire) else {
                 panic!("a sign-out decodes as one");
             };
-            apply_peer_sign_out(session, synced);
+            apply_peer_sign_out(session, synced, None);
 
             let outcome = settle(session, changes, Answer::Token(token(2_000)));
             assert_eq!(outcome, RefreshOutcome::SignedOut);

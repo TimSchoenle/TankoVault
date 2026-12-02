@@ -51,6 +51,10 @@ pub enum TabMessage {
     SignedOut {
         /// The sending tab.
         tab: u64,
+        /// The `sid` of the session that ended, when known, so a receiver holding no token can
+        /// still refuse a late renewal of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sid: Option<String>,
     },
 }
 
@@ -58,7 +62,9 @@ impl TabMessage {
     /// The tab that sent this message.
     pub fn tab(&self) -> u64 {
         match self {
-            Self::Intent { tab, .. } | Self::Token { tab, .. } | Self::SignedOut { tab } => *tab,
+            Self::Intent { tab, .. } | Self::Token { tab, .. } | Self::SignedOut { tab, .. } => {
+                *tab
+            }
         }
     }
 
@@ -90,7 +96,11 @@ impl fmt::Debug for TabMessage {
                 .field("access_token", &"<redacted>")
                 .field("expires_at_ms", expires_at_ms)
                 .finish(),
-            Self::SignedOut { tab } => f.debug_struct("SignedOut").field("tab", tab).finish(),
+            Self::SignedOut { tab, sid } => f
+                .debug_struct("SignedOut")
+                .field("tab", tab)
+                .field("sid", sid)
+                .finish(),
         }
     }
 }
@@ -155,7 +165,11 @@ mod tests {
                 access_token: "a.b.c".to_owned(),
                 expires_at_ms: 9.0,
             },
-            TabMessage::SignedOut { tab: 7 },
+            TabMessage::SignedOut { tab: 7, sid: None },
+            TabMessage::SignedOut {
+                tab: 7,
+                sid: Some("s".to_owned()),
+            },
         ] {
             let wire = message.encode().expect("encodes");
             assert_eq!(TabMessage::decode(&wire), Some(message));

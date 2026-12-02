@@ -155,7 +155,6 @@ impl State {
         for token in &mut self.tokens {
             if token.session == successor.session && token.revoked_at.is_none() {
                 token.revoked_at = Some(now);
-                token.replaced_by = Some(successor.id);
             }
         }
         self.insert(successor);

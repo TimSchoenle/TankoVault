@@ -205,8 +205,9 @@ pub trait Store: Send + Sync {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
-    /// Revokes every live token of the session, stores `successor` and records the refresh: the
-    /// recovery from a raced rotation, leaving one live token.
+    /// Revokes every live token of the session **without** a successor link, stores `successor`
+    /// and records the refresh: the recovery from a raced rotation, leaving one live token. The
+    /// revoked tokens must not read as rotated, or one of them could be recovered in turn.
     fn collapse(
         &self,
         tx: &mut Self::Tx,

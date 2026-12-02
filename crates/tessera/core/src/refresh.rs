@@ -80,7 +80,14 @@ pub fn decide(
         };
     };
     if token.replaced_by.is_none() {
-        return Decision::Refuse(Refusal::SessionEnded);
+        // Revoked without a successor: by its session ending, or by a race recovery that
+        // revoked the successor nobody took delivery of. The session's state says which, and
+        // only the second is someone presenting a token the reader never had.
+        return Decision::Refuse(if session.revoked_at.is_some() {
+            Refusal::SessionEnded
+        } else {
+            Refusal::ReuseDetected
+        });
     }
     // A replay into a session with no live token left is reuse even inside the grace window:
     // the race it would recover from can no longer exist. So is one whose successor is gone:
@@ -224,6 +231,21 @@ mod tests {
         };
         assert_eq!(
             decide(recovered_before, live_session(), &policy(), now()),
+            Decision::Refuse(Refusal::ReuseDetected)
+        );
+    }
+
+    /// The second half of the same bypass: the successor a recovery revoked must not be
+    /// recoverable in turn, or two stolen tokens could take turns minting fresh ones.
+    #[test]
+    fn a_token_a_recovery_revoked_is_reuse_while_the_session_lives() {
+        let collapsed = TokenState {
+            revoked_at: Some(now() - Duration::seconds(5)),
+            replaced_by: None,
+            ..live_token()
+        };
+        assert_eq!(
+            decide(collapsed, live_session(), &policy(), now()),
             Decision::Refuse(Refusal::ReuseDetected)
         );
     }

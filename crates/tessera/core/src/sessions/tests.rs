@@ -182,9 +182,10 @@ fn a_raced_rotation_inside_the_grace_window_recovers_to_one_live_token() {
         .filter(|t| t.revoked_at.is_none())
         .collect();
     assert_eq!(live.len(), 1);
-    // Presented again after the grace window, the successor nobody took delivery of is reuse.
+    // The successor nobody took delivery of is reuse even inside the window: whoever presents
+    // it is not the reader, who never received it.
     assert!(matches!(
-        block_on(sessions.refresh(&lost.refresh, None, t0() + Duration::seconds(70))),
+        block_on(sessions.refresh(&lost.refresh, None, t0() + Duration::seconds(6))),
         Err(SessionError::ReuseDetected)
     ));
     assert_eq!(retried.session, first.session);

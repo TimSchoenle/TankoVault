@@ -365,7 +365,9 @@ fn prepare_workspace_cache(workspace_root: &std::path::Path, check: bool) -> any
                 Err(error) => {
                     return Err(match remove_files(&lent) {
                         Ok(()) => error,
-                        Err(cleanup) => error.context(format!("and the loan was kept: {cleanup:#}")),
+                        Err(cleanup) => {
+                            error.context(format!("and the loan was kept: {cleanup:#}"))
+                        }
                     });
                 }
             }

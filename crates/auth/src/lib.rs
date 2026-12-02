@@ -17,10 +17,10 @@ pub mod totp;
 
 pub use crypto::Sealer;
 pub use error::AuthError;
+pub use password::{hash_password, verify_password};
 /// Opaque handles live in `tessera-core` so the session system and this crate share one stored
 /// encoding; re-exported so existing callers keep their path.
 pub use tessera_core::opaque::{generate_handle, hash_handle};
-pub use password::{hash_password, verify_password};
 pub use token::{
     AccessClaims, generate_refresh_token, hash_refresh_token, issue_access_token,
     issue_session_access_token, verify_access_token,

@@ -30,15 +30,16 @@ const PART_CONCURRENCY: usize = 4;
 #[non_exhaustive]
 pub struct S3Settings {
     /// Base URL of the service, such as `https://s3.eu-central-1.amazonaws.com` or
-    /// `http://rustfs:9000`. `None` uses AWS's endpoint for the region. Plain `http://` is
-    /// accepted only when spelled out here.
+    /// `http://rustfs:9000`; such a service root needs `path_style`, and without it the endpoint
+    /// must be the bucket's own URL. `None` uses AWS's endpoint for the region. Plain `http://`
+    /// is accepted only when spelled out here.
     pub endpoint: Option<String>,
     /// Signing region.
     pub region: String,
     /// Bucket every object goes into. It must exist.
     pub bucket: String,
-    /// Addresses the bucket in the path (`endpoint/bucket/key`) instead of the host name, which
-    /// most self-hosted servers need.
+    /// Addresses the bucket in the path (`endpoint/bucket/key`) instead of the host name.
+    /// Required when `endpoint` is a service root, as with most self-hosted servers.
     pub path_style: bool,
     /// Access key id.
     pub access_key_id: SecretString,

@@ -159,38 +159,55 @@ impl SessionRefresher {
         // reqwest rejects a relative path outright.
         let base = self.base.read().clone();
         let client = Client::new_with_client(&base, super::build_http_client(None));
-        let result = client.refresh().send().await;
-        // Bound before acting: a token read guard held across the writes below would panic.
-        let meanwhile = resolve_meanwhile(
-            self.session.changes() != changes,
-            self.session.token.peek().is_some(),
-        );
-        match (result, meanwhile) {
-            (Ok(response), Meanwhile::Unchanged) => {
-                self.session.set_token(response.into_inner().access_token);
-                RefreshOutcome::Fresh
-            }
+        let answer = match client.refresh().send().await {
+            Ok(response) => Answer::Token(response.into_inner().access_token),
             // Only a genuine 401 means the session is gone (expired, rotated away or
             // reuse-revoked). Anything else leaves the cookie valid and is retried.
-            (Err(e), Meanwhile::Unchanged)
-                if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) =>
-            {
-                self.session.clear();
-                RefreshOutcome::SignedOut
-            }
-            (Err(_), Meanwhile::Unchanged) => RefreshOutcome::Transient,
-            // The reader signed out while this was in flight (here or in another tab, with or
-            // without a token held). Installing the answer would sign them back in; clearing
-            // again also forgets, on desktop, the credential the response wrote back.
-            (_, Meanwhile::SignedOut) => {
-                self.session.clear();
-                RefreshOutcome::SignedOut
-            }
-            // A sign-in or a peer's token landed meanwhile and is newer than this answer, a
-            // failure included: a late 401 must not end the session that replaced it.
-            (_, Meanwhile::Replaced) => RefreshOutcome::Fresh,
-        }
+            Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => Answer::Unauthorized,
+            Err(_) => Answer::Transient,
+        };
+        settle(self.session, changes, answer)
     }
+}
+
+/// What the refresh endpoint answered.
+enum Answer {
+    Token(String),
+    Unauthorized,
+    Transient,
+}
+
+/// Applies a refresh's `answer` to `session`, unless the session moved since `changes` was read.
+fn settle(session: Session, changes: u64, answer: Answer) -> RefreshOutcome {
+    // Bound before acting: a token read guard held across the writes below panics with
+    // `AlreadyBorrowed`.
+    let meanwhile = resolve_meanwhile(session.changes() != changes, session.token.peek().is_some());
+    match (answer, meanwhile) {
+        (Answer::Token(token), Meanwhile::Unchanged) => {
+            session.set_token(token);
+            RefreshOutcome::Fresh
+        }
+        (Answer::Transient, Meanwhile::Unchanged) => RefreshOutcome::Transient,
+        // A 401 for the session that asked, or a sign-out while this was in flight (here or in
+        // another tab, with or without a token held). Installing an answer would sign the reader
+        // back in; clearing again also forgets, on desktop, the credential it wrote back.
+        (Answer::Unauthorized, Meanwhile::Unchanged) | (_, Meanwhile::SignedOut) => {
+            session.clear();
+            RefreshOutcome::SignedOut
+        }
+        // A sign-in or a peer's token landed meanwhile and is newer than this answer, a failure
+        // included: a late 401 must not end the session that replaced it.
+        (_, Meanwhile::Replaced) => RefreshOutcome::Fresh,
+    }
+}
+
+/// Applies a peer tab's sign-out: recorded as exchanged so it is not echoed back, then cleared.
+///
+/// Even without a token held: the clear marks the session changed, which is what stops a
+/// boot-time adoption already in flight from installing its answer.
+fn apply_peer_sign_out(session: Session, mut synced: Signal<Option<String>>) {
+    synced.set(None);
+    session.clear();
 }
 
 impl Refresher for SessionRefresher {
@@ -363,10 +380,7 @@ pub(crate) fn use_tab_sync() {
                     refresher.peer_answered(tab);
                 }
                 TabMessage::SignedOut { tab } => {
-                    // Even without a token: it marks the session changed, which is what stops a
-                    // boot-time adoption already in flight from installing its answer.
-                    synced.set(None);
-                    session.clear();
+                    apply_peer_sign_out(session, synced);
                     refresher.peer_answered(tab);
                 }
             }
@@ -395,9 +409,22 @@ pub(crate) fn use_tab_sync() {
 
 #[cfg(test)]
 mod tests {
-    use super::{adoptable, may_refresh, outgoing, resolve_meanwhile, Meanwhile};
+    use super::{
+        adoptable, apply_peer_sign_out, may_refresh, outgoing, resolve_meanwhile, settle, Answer,
+        Meanwhile,
+    };
+    use crate::state::Session;
     use base64::Engine as _;
-    use tessera_client::TabMessage;
+    use dioxus::dioxus_core::{NoOpMutations, ScopeId, VirtualDom};
+    use dioxus::prelude::*;
+    use tessera_client::{RefreshOutcome, TabMessage};
+
+    /// Runs `body` where signals can be created and written, as the app's runtime would.
+    fn in_runtime(body: impl FnOnce()) {
+        let mut dom = VirtualDom::new(|| rsx! {});
+        dom.rebuild(&mut NoOpMutations);
+        dom.in_scope(ScopeId::APP, body);
+    }
 
     fn token(exp: i64) -> String {
         let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -486,5 +513,66 @@ mod tests {
         assert!(!may_refresh(false, 2), "after a sign-in and a sign-out");
         assert!(!may_refresh(false, 1), "after a peer's sign-out at boot");
         assert!(may_refresh(true, 7), "a held token always may");
+    }
+
+    /// The panic the review caught: the refresh held a read guard on the token signal while it
+    /// installed or cleared the token, and Dioxus answered with `AlreadyBorrowed` on the very
+    /// first refresh after boot. Drives the real writes, both of them.
+    #[test]
+    fn settling_a_refresh_writes_the_token_without_panicking() {
+        in_runtime(|| {
+            let session = Session::new();
+            let installed = settle(session, session.changes(), Answer::Token(token(2_000)));
+            assert_eq!(installed, RefreshOutcome::Fresh);
+            assert_eq!(session.token.peek().clone(), Some(token(2_000)));
+
+            let refused = settle(session, session.changes(), Answer::Unauthorized);
+            assert_eq!(refused, RefreshOutcome::SignedOut);
+            assert_eq!(session.token.peek().clone(), None);
+        });
+    }
+
+    /// The sequence the review asked for: a boot adoption starts with no token, another tab's
+    /// sign-out arrives on the channel, then the refresh answers with a token. Comparing tokens
+    /// saw nothing change (none before, none after) and installed it, signing the reader back in.
+    #[test]
+    fn a_peer_sign_out_during_the_boot_adoption_keeps_the_reader_signed_out() {
+        in_runtime(|| {
+            let session = Session::new();
+            let synced = Signal::new(None::<String>);
+            let changes = session.changes();
+
+            let wire = TabMessage::SignedOut { tab: 9 }.encode().expect("encodes");
+            let Some(TabMessage::SignedOut { .. }) = TabMessage::decode(&wire) else {
+                panic!("a sign-out decodes as one");
+            };
+            apply_peer_sign_out(session, synced);
+
+            let outcome = settle(session, changes, Answer::Token(token(2_000)));
+            assert_eq!(outcome, RefreshOutcome::SignedOut);
+            assert_eq!(session.token.peek().clone(), None);
+        });
+    }
+
+    /// A sign-in that lands while an older refresh is in flight keeps its own token, even when
+    /// that refresh then fails with a 401.
+    #[test]
+    fn a_late_answer_never_replaces_or_clears_a_newer_sign_in() {
+        in_runtime(|| {
+            let session = Session::new();
+            session.set_token(token(1_000));
+            let changes = session.changes();
+            session.set_token(token(3_000));
+
+            assert_eq!(
+                settle(session, changes, Answer::Unauthorized),
+                RefreshOutcome::Fresh
+            );
+            assert_eq!(
+                settle(session, changes, Answer::Token(token(2_000))),
+                RefreshOutcome::Fresh
+            );
+            assert_eq!(session.token.peek().clone(), Some(token(3_000)));
+        });
     }
 }

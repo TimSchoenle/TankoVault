@@ -1,4 +1,4 @@
-//! Hand-written request signing for the generated [`Client`](crate::Client), which carries a
+//! Hand-written request signing for the generated [`Client`], which carries a
 //! [`Signer`] as its inner type.
 //!
 //! With a signer attached, every request is handed to it just before it is sent, so each attempt

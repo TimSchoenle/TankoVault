@@ -120,6 +120,11 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         &self.store
     }
 
+    /// The signing keys, for verifying the tokens this system mints.
+    pub fn keys(&self) -> &KeyRing {
+        &self.keys
+    }
+
     /// Starts a session for `subject`, bound to the proof key `jkt` when there is one.
     ///
     /// # Errors

@@ -248,28 +248,18 @@ impl Store for PgStore {
         tx: &mut Self::Tx,
         subject: &str,
         reason: EndReason,
-        now: OffsetDateTime,
+        _now: OffsetDateTime,
     ) -> Result<u64, PgStoreError> {
+        // The SQL function a host also calls from its own transactions, so both paths end
+        // sessions, revoke tokens and bump the epoch identically, at the database's clock.
         let ended = sqlx::query_scalar!(
-            "UPDATE tessera.sessions SET revoked_at = $2, revoked_reason = $3 \
-             WHERE subject = $1 AND revoked_at IS NULL RETURNING id",
-            subject,
-            now,
-            reason.as_str(),
-        )
-        .fetch_all(&mut **tx)
-        .await?;
-        revoke_tokens(tx, &ended, now).await?;
-        // Every outstanding access token of the subject becomes stale, not only the sessions'
-        // refresh tokens: the bump reaches each instance's cache through the feed.
-        sqlx::query_scalar!(
-            "SELECT tessera.bump_epoch($1, $2) AS \"epoch!\"",
+            "SELECT tessera.end_subject_sessions($1, $2) AS \"ended!\"",
             subject,
             reason.as_str(),
         )
         .fetch_one(&mut **tx)
         .await?;
-        Ok(ended.len() as u64)
+        u64::try_from(ended).map_err(|_| PgStoreError::Corrupt("a negative session count"))
     }
 
     async fn list(

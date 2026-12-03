@@ -46,13 +46,19 @@ pub(crate) const COOKIE_REQUEST_TIMED_OUT: &str = "the server did not answer in 
 /// [`cookie_exclusive`] for an API call, bounded: a request that never answers would otherwise
 /// hold the lock and stall every sign-in, sign-out and refresh in every tab. At the deadline it
 /// answers [`TimesOut::timed_out`].
-pub(crate) async fn cookie_request<R: TimesOut>(work: impl Future<Output = R>) -> R {
-    let work = std::pin::pin!(cookie_exclusive(work));
-    let deadline = std::pin::pin!(platform::sleep_ms(COOKIE_REQUEST_DEADLINE_MS));
-    match futures_util::future::select(work, deadline).await {
-        futures_util::future::Either::Left((result, _)) => result,
-        futures_util::future::Either::Right(((), _)) => R::timed_out(),
-    }
+///
+/// Boxed: a signed API request's future is large, and every sign-in path awaits one.
+pub(crate) fn cookie_request<'a, R: TimesOut + 'a>(
+    work: impl Future<Output = R> + 'a,
+) -> std::pin::Pin<Box<dyn Future<Output = R> + 'a>> {
+    Box::pin(async move {
+        let work = std::pin::pin!(cookie_exclusive(work));
+        let deadline = std::pin::pin!(platform::sleep_ms(COOKIE_REQUEST_DEADLINE_MS));
+        match futures_util::future::select(work, deadline).await {
+            futures_util::future::Either::Left((result, _)) => result,
+            futures_util::future::Either::Right(((), _)) => R::timed_out(),
+        }
+    })
 }
 
 /// An API call's outcome that can say it ran out of time.
@@ -247,8 +253,9 @@ impl SessionRefresher {
     /// Retries an owed revocation in the background, and forgets it once the server confirms.
     fn retry_revocation(&self) {
         let base = self.base.read().clone();
+        let signer = super::dpop::signer(self.session, None);
         dioxus::dioxus_core::spawn_forever(async move {
-            let client = Client::new_with_client(&base, super::build_refresh_client());
+            let client = Client::new_with_client(&base, super::build_refresh_client(), signer);
             if cookie_request(client.logout().send()).await.is_ok() {
                 forget_owed_revocation();
             }

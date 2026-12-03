@@ -230,6 +230,24 @@ pub fn test_kek() -> tankovault_config::KekConfig {
     }
 }
 
+/// The issuer and audience the harness's access tokens carry.
+pub const TOKEN_ISSUER: &str = "http://localhost";
+
+/// Access-token keys for one harness: a fresh signing key each time, so no suite can rely on
+/// another's tokens.
+fn harness_token_keys() -> tessera_core::TokenKeys {
+    tankovault_api::session_host::token_keys(
+        &tessera_core::generate_signing_key(),
+        None,
+        None,
+        tessera_core::TokenProfile {
+            issuer: TOKEN_ISSUER.to_owned(),
+            audience: "tankovault-api".to_owned(),
+        },
+    )
+    .expect("a generated key is usable")
+}
+
 impl TestApp {
     /// Stands up an ephemeral database and the fully-wired router against it.
     pub async fn spawn() -> Self {
@@ -258,17 +276,14 @@ impl TestApp {
             },
         )
         .expect("the harness export key set validates");
-        let sessions = Arc::new(
-            tankovault_api::session_host::sessions(
-                db.pool.clone(),
-                audit.clone(),
-                export_jobs.clone(),
-                &test_jwt_secret(),
-                Duration::minutes(15),
-                Duration::days(30),
-            )
-            .expect("the harness signing key is usable"),
-        );
+        let sessions = Arc::new(tankovault_api::session_host::sessions(
+            db.pool.clone(),
+            audit.clone(),
+            export_jobs.clone(),
+            harness_token_keys(),
+            Duration::minutes(15),
+            Duration::days(30),
+        ));
         let state = AppState {
             pool: db.pool.clone(),
             export_jobs,

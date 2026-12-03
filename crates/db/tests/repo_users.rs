@@ -965,11 +965,12 @@ async fn a_listed_expiry_is_never_past_the_absolute_limit() {
         .create()
         .await;
     let session = a_session(&db, user, "capped-token").await;
-    sqlx::query(
-        "UPDATE tessera.sessions SET absolute_expires_at = now() + interval '1 day' WHERE id = $1",
+    let cap: OffsetDateTime = sqlx::query_scalar(
+        "UPDATE tessera.sessions SET absolute_expires_at = now() + interval '1 day' WHERE id = $1 \
+         RETURNING absolute_expires_at",
     )
     .bind(session)
-    .execute(&db.pool)
+    .fetch_one(&db.pool)
     .await
     .expect("cap");
 
@@ -977,7 +978,110 @@ async fn a_listed_expiry_is_never_past_the_absolute_limit() {
         .await
         .expect("sessions");
     assert_eq!(listed.len(), 1);
-    assert!(listed[0].expires_at < OffsetDateTime::now_utc() + Duration::days(2));
+    assert_eq!(listed[0].expires_at, cap);
+}
+
+/// Rolling back the session system's adoption of legacy sessions does not revive the ones it
+/// ended.
+///
+/// The bug this pins: the down migration left every adopted legacy token live, so after a
+/// rollback the previous release honoured a session that a sign-out or password reset under the
+/// session system had ended, and a stolen cookie for it worked again.
+#[tokio::test]
+async fn rolling_back_the_adoption_does_not_revive_an_ended_session() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "rollback")
+        .email("rollback@example.test")
+        .create()
+        .await;
+    let (ended, kept) = (Uuid::now_v7(), Uuid::now_v7());
+    for (family, hash) in [(ended, "ended-legacy"), (kept, "kept-legacy")] {
+        sqlx::query(
+            "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at) \
+             VALUES (gen_random_uuid(), $1, $2, $3, now() + interval '1 day')",
+        )
+        .bind(user.as_uuid())
+        .bind(family)
+        .bind(hash)
+        .execute(&db.pool)
+        .await
+        .expect("legacy token");
+    }
+    sqlx::raw_sql(include_str!(
+        "../../../migrations/0076_tessera_adopt_sessions.up.sql"
+    ))
+    .execute(&db.pool)
+    .await
+    .expect("adopt");
+    users::revoke_session(&db.pool, user, ended)
+        .await
+        .expect("end one adopted session");
+    sqlx::raw_sql(include_str!(
+        "../../../migrations/0076_tessera_adopt_sessions.down.sql"
+    ))
+    .execute(&db.pool)
+    .await
+    .expect("roll back");
+
+    let live: Vec<String> = sqlx::query_scalar(
+        "SELECT token_hash FROM refresh_tokens WHERE revoked_at IS NULL ORDER BY token_hash",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .expect("read");
+    assert_eq!(live, ["kept-legacy"]);
+}
+
+/// The operator console's session count agrees with the reader's own session list.
+///
+/// The bug this pins: the two read the same tables with separately written predicates, so a
+/// session one counted as live and the other did not (all its tokens revoked, or past its
+/// absolute limit) showed the operator a session the reader could not see or revoke.
+#[tokio::test]
+async fn the_admin_session_count_agrees_with_the_session_list() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "counted")
+        .email("counted@example.test")
+        .create()
+        .await;
+    let other = seed::user(&db, "uncounted")
+        .email("uncounted@example.test")
+        .create()
+        .await;
+    a_session(&db, user, "live").await;
+    a_session(&db, user, "tokens-revoked").await;
+    a_session(&db, user, "tokens-expired").await;
+    let revoked = a_session(&db, user, "session-revoked").await;
+    a_session(&db, user, "session-capped").await;
+    a_session(&db, other, "someone-else").await;
+    db.execute(
+        "UPDATE tessera.refresh_tokens SET revoked_at = now() WHERE token_hash = 'tokens-revoked'",
+    )
+    .await;
+    db.execute(
+        "UPDATE tessera.refresh_tokens SET expires_at = now() - interval '1 second' \
+         WHERE token_hash = 'tokens-expired'",
+    )
+    .await;
+    db.execute(
+        "UPDATE tessera.sessions SET absolute_expires_at = now() - interval '1 second' \
+         WHERE id = (SELECT session_id FROM tessera.refresh_tokens WHERE token_hash = 'session-capped')",
+    )
+    .await;
+    users::revoke_session(&db.pool, user, revoked)
+        .await
+        .expect("revoke");
+
+    let listed = users::list_sessions(&db.pool, user)
+        .await
+        .expect("sessions")
+        .len();
+    let counted = user_admin::detail(&db.pool, user)
+        .await
+        .expect("detail")
+        .active_sessions;
+    assert_eq!(listed, 1);
+    assert_eq!(counted, i64::try_from(listed).expect("small"));
 }
 
 /// A forced sign-out reports how many sessions it ended, and ends nobody else's.

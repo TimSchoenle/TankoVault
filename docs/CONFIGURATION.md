@@ -97,6 +97,7 @@ than one that surfaces during a deploy.
 | `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | api, privacy | Boot fails, also when a key is not base64 (standard alphabet) of exactly 32 bytes or is all zeroes: `openssl rand -base64 32`. The same set on both: `privacy` seals export volumes with it, `api` opens them. |
 | `TANKOVAULT_PRIVACY__LEDGER_KEY` | privacy | Boot fails, also when it is not base64 (standard alphabet) of at least 32 bytes or is a placeholder (every byte the same): `openssl rand -base64 32`. Never the password pepper. |
 | `TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS` | privacy | Boot fails: only the operator knows how long database backups are kept, and the erasure ledger's retention is checked against it. |
+| `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY` | api | Boot fails in a production profile. Elsewhere a key is generated per process, so every restart signs everyone out and replicas refuse each other's tokens. `cargo run -p xtask -- keygen`. |
 | `TANKOVAULT_AUTH__JWT_SECRET` | api | Boot fails. Minimum 32 characters; a known placeholder is refused **in every profile**, not just production, because the previous default is published in this repository and every session signed with it is forgeable. |
 | `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY` | sync | Boot fails. Base64 (standard alphabet) of exactly 32 bytes: `openssl rand -base64 32`. This key seals every user's AniList access and refresh tokens at rest, and there is no fallback key. |
 | `TANKOVAULT_ANILIST__CLIENT_ID` / `__CLIENT_SECRET` / `__REDIRECT_URI` | sync | Boot fails. |
@@ -675,7 +676,12 @@ that can disagree.
 | `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Where the `privacy` service writes sealed volumes. Mount it read-only. Opened per download, so it may be missing while `privacy.async_export` is off. |
 | `TANKOVAULT_PRIVACY__BLOB__*` | `BACKEND=filesystem` | The same blob store settings the `privacy` service has. With `s3`, `BLOB_ROOT` is unused and no volume is mounted. See [`privacy`](#privacy). |
 | `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | *(required)* | The same set the `privacy` service has. See [`privacy`](#privacy). |
-| `TANKOVAULT_AUTH__JWT_SECRET` | *(required, ≥32 chars)* | |
+| `TANKOVAULT_AUTH__JWT_SECRET` | *(required, ≥32 chars)* | Verifies access tokens minted before the session system, until they expire. New tokens are signed with the key below. |
+| `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY` | *(required in production)* | The Ed25519 key that signs access tokens: base64 (standard alphabet) PKCS#8 DER, the first line `cargo run -p xtask -- keygen` prints. Every replica holds the same one. `TOKEN_SIGNING_KEY_FILE` reads it from a mounted file instead ([§7.2](#72-from-files-kubernetes-and-anything-else-that-mounts-secrets)). |
+| `TANKOVAULT_AUTH__TOKEN_NEXT_PUBLIC_KEY` | *(unset)* | During a key rotation's **stage** phase: the new key's public JWK (the second line `keygen` prints). Every replica then accepts tokens the new key signs before any replica signs with it. See [OPERATIONS.md §3](./OPERATIONS.md#rotating-the-access-token-signing-key). |
+| `TANKOVAULT_AUTH__TOKEN_PREVIOUS_PUBLIC_KEY` | *(unset)* | During the **promote** phase: the replaced key's public JWK, which keeps verifying the tokens it signed until they expire. Remove it once one access-token lifetime has passed. |
+| `TANKOVAULT_AUTH__TOKEN_ISSUER` | *(`WEBAUTHN_ORIGIN`, then `EMAIL__BASE_URL`)* | The `iss` every token carries and must carry: this deployment's public origin. A token from another deployment is refused even if a key matches. |
+| `TANKOVAULT_AUTH__TOKEN_AUDIENCE` | `tankovault-api` | The `aud` every token carries and must carry. |
 | `TANKOVAULT_AUTH__PASSWORD_PEPPER` | `""` | Optional server-side secret mixed into every argon2id hash, so a database leak alone cannot be brute-forced offline. **Once set it must never change** or every existing password stops verifying, and it must be given to both `api` and the `seed` step with the same value. |
 | `TANKOVAULT_AUTH__ACCESS_TTL_MINUTES` | `15` | |
 | `TANKOVAULT_AUTH__REFRESH_TTL_DAYS` | `30` | |
@@ -927,6 +933,7 @@ existing installation exactly as it is, so a revoked permission stays revoked.
 
 ```bash
 openssl rand -hex 32      # TANKOVAULT_AUTH__JWT_SECRET, and one per internal caller
+cargo run -p xtask -- keygen   # TANKOVAULT_AUTH__TOKEN_SIGNING_KEY, and its public JWK
 openssl rand -base64 32   # TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY (must decode to 32 bytes)
 openssl rand -base64 32   # TANKOVAULT_PRIVACY__KEK__KEYS__V1 (must decode to 32 bytes)
 openssl rand -base64 32   # TANKOVAULT_PRIVACY__LEDGER_KEY (at least 32 bytes; never the pepper)

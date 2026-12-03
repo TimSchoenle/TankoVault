@@ -1050,6 +1050,121 @@
         "reserved": false
       },
       {
+        "path": "auth.token_signing_key",
+        "env": "TANKOVAULT_AUTH__TOKEN_SIGNING_KEY",
+        "env_file": "TANKOVAULT_AUTH__TOKEN_SIGNING_KEY_FILE",
+        "secrets_file": "auth__token_signing_key",
+        "docs": "The Ed25519 key that signs access tokens: PKCS#8 DER in base64 (standard alphabet), as\n`cargo run -p xtask -- keygen` prints it. Required in production; elsewhere an unset key\nis generated at start, and every restart signs everyone out.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "auth.token_previous_public_key",
+        "env": "TANKOVAULT_AUTH__TOKEN_PREVIOUS_PUBLIC_KEY",
+        "env_file": "TANKOVAULT_AUTH__TOKEN_PREVIOUS_PUBLIC_KEY_FILE",
+        "secrets_file": "auth__token_previous_public_key",
+        "docs": "During a key rotation's last phase: the public JWK of the key the current one replaced,\nwhich still verifies the tokens it signed until they expire.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "auth.token_next_public_key",
+        "env": "TANKOVAULT_AUTH__TOKEN_NEXT_PUBLIC_KEY",
+        "env_file": "TANKOVAULT_AUTH__TOKEN_NEXT_PUBLIC_KEY_FILE",
+        "secrets_file": "auth__token_next_public_key",
+        "docs": "During a key rotation's first phase: the public JWK of the key that will replace the\ncurrent one, so every instance accepts its tokens before any instance signs with it.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "auth.token_issuer",
+        "env": "TANKOVAULT_AUTH__TOKEN_ISSUER",
+        "env_file": "TANKOVAULT_AUTH__TOKEN_ISSUER_FILE",
+        "secrets_file": "auth__token_issuer",
+        "docs": "The `iss` every access token carries and must carry: this deployment's public origin.\nDefaults to [`Self::webauthn_origin`], then to `email.base_url`.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "auth.token_audience",
+        "env": "TANKOVAULT_AUTH__TOKEN_AUDIENCE",
+        "env_file": "TANKOVAULT_AUTH__TOKEN_AUDIENCE_FILE",
+        "secrets_file": "auth__token_audience",
+        "docs": "The `aud` every access token carries and must carry: the service tokens are for.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "tankovault-api",
+        "default_value": "tankovault-api",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
         "path": "bind_addr",
         "env": "TANKOVAULT_BIND_ADDR",
         "env_file": "TANKOVAULT_BIND_ADDR_FILE",
@@ -3421,6 +3536,28 @@
             "default": 30,
             "description": "How long a step-up elevation survives **unused** before a sensitive action prompts again.\nEvery elevated request slides it forward.",
             "type": "integer"
+          },
+          "token_audience": {
+            "default": "tankovault-api",
+            "description": "The `aud` every access token carries and must carry: the service tokens are for.",
+            "type": "string"
+          },
+          "token_issuer": {
+            "description": "The `iss` every access token carries and must carry: this deployment's public origin.\nDefaults to [`Self::webauthn_origin`], then to `email.base_url`.",
+            "type": "string"
+          },
+          "token_next_public_key": {
+            "description": "During a key rotation's first phase: the public JWK of the key that will replace the\ncurrent one, so every instance accepts its tokens before any instance signs with it.",
+            "type": "string"
+          },
+          "token_previous_public_key": {
+            "description": "During a key rotation's last phase: the public JWK of the key the current one replaced,\nwhich still verifies the tokens it signed until they expire.",
+            "type": "string"
+          },
+          "token_signing_key": {
+            "description": "The Ed25519 key that signs access tokens: PKCS#8 DER in base64 (standard alphabet), as\n`cargo run -p xtask -- keygen` prints it. Required in production; elsewhere an unset key\nis generated at start, and every restart signs everyone out.",
+            "type": "string",
+            "writeOnly": true
           },
           "totp_issuer": {
             "description": "The issuer name an authenticator app files the entry under. Defaults to\n[`Self::webauthn_rp_name`], then to the product name: one label for both prompts.",

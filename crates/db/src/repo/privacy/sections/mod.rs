@@ -68,6 +68,8 @@ const ACCOUNT: &str = "Account: to let you sign in and to contact you about your
 const SIGN_IN: &str = "Sign-in security: to keep your account secure and let you manage how \
                        you sign in";
 const SIGN_IN_KEPT: &str = "until you revoke the session or credential, or delete your account";
+const SESSION_HISTORY_KEPT: &str = "until you delete your account, including sessions that have \
+                                    ended and their renewals";
 const SHORT_LIVED: &str = "Short-lived sign-in state, which expires within minutes to hours";
 const SHORT_LIVED_KEPT: &str = "until it expires or is used, at the latest until you delete \
                                 your account";
@@ -233,7 +235,7 @@ static SPECS: &[Spec] = &[
     exported(
         SIGN_IN_SESSIONS,
         Source::Paged(Paged::SignInSessions),
-        [SIGN_IN, SECURITY_BASIS, SIGN_IN_KEPT, NONE],
+        [SIGN_IN, SECURITY_BASIS, SESSION_HISTORY_KEPT, NONE],
         Erase::Cascade,
         &[],
     ),
@@ -1088,6 +1090,19 @@ mod tests {
             cutter.push(key, size);
         }
         cutter.finish()
+    }
+
+    /// The bug this pins: the session history promised it went when a session was revoked,
+    /// though revocation only marks a session ended and its rows stay until the account goes.
+    #[test]
+    fn the_session_history_is_described_as_kept_until_the_account_goes() {
+        let spec = SPECS
+            .iter()
+            .find(|spec| spec.name == SIGN_IN_SESSIONS)
+            .expect("the section is declared");
+        let kept = spec.info[2];
+        assert!(kept.contains("delete your account"), "{kept}");
+        assert!(!kept.contains("revoke"), "{kept}");
     }
 
     /// A key that counts how many copies of it are alive, and the most there ever were.

@@ -12,7 +12,12 @@ use time::OffsetDateTime;
 use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
 
 /// Claimed `DPoP` proofs and when each claim lapses.
-pub(crate) type Claims = HashMap<[u8; 32], OffsetDateTime>;
+#[derive(Default)]
+pub(crate) struct Claims {
+    pub(crate) map: HashMap<[u8; 32], OffsetDateTime>,
+    /// The size at which the next sweep of expired claims runs.
+    pub(crate) sweep_at: usize,
+}
 use uuid::Uuid;
 
 /// How many hints a slow subscriber may fall behind before it is told it lost the feed.

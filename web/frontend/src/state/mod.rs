@@ -52,6 +52,16 @@ pub(crate) struct Session {
     /// discards its answer if it moved: a sign-out that lands mid-refresh stays a sign-out, even
     /// one that arrives while no token is held yet, which comparing tokens cannot see.
     changes: CopyValue<u64>,
+    /// The session this tab last saw end, so a peer's renewal of it that arrives late is not
+    /// taken for a new sign-in.
+    ended: CopyValue<Option<Ended>>,
+}
+
+/// A session this tab saw end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ended {
+    /// Its token's `sid`, when it carried one.
+    pub(crate) sid: Option<String>,
 }
 
 impl Session {
@@ -69,6 +79,7 @@ impl Session {
             name: Signal::new(None),
             ready: Signal::new(false),
             changes: CopyValue::new(0),
+            ended: CopyValue::new(None),
         }
     }
 
@@ -119,6 +130,9 @@ impl Session {
         name_sig.set(name);
         token_sig.set(Some(token));
         *changes.write() += 1;
+        // A held token supersedes whatever ended before it; the next end is recorded afresh.
+        let mut ended = self.ended;
+        ended.set(None);
     }
 
     /// Clears the session (sign out).
@@ -142,9 +156,36 @@ impl Session {
 
     fn end(self) {
         let (mut token, mut name, mut changes) = (self.token, self.name, self.changes);
+        // Only when a token was held: clearing an already signed-out tab must not forget which
+        // session it saw end.
+        let held = token.peek().clone();
+        if let Some(held) = held {
+            self.note_ended(jwt::session_id(&held));
+        }
         token.set(None);
         name.set(None);
         *changes.write() += 1;
+    }
+
+    /// Records that the session `sid` ended, never lowering the bar a peer's token has to clear:
+    /// an unnamed end raises it past every session until this tab holds a token again, and a
+    /// named end only ever moves it to a newer session.
+    pub(crate) fn note_ended(self, sid: Option<String>) {
+        let known = self.ended.peek().clone();
+        let replace = match (&known, &sid) {
+            (None, _) | (Some(Ended { sid: Some(_) }), None) => true,
+            (Some(Ended { sid: Some(old) }), Some(new)) => jwt::newer_session(new, old),
+            (Some(Ended { sid: None }), _) => false,
+        };
+        if replace {
+            let mut ended = self.ended;
+            ended.set(Some(Ended { sid }));
+        }
+    }
+
+    /// The session this tab last saw end; see the field.
+    pub(crate) fn ended(&self) -> Option<Ended> {
+        self.ended.peek().clone()
     }
 
     /// The change count; see the field.

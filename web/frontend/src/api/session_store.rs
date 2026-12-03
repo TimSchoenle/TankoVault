@@ -140,6 +140,9 @@ fn is_removal(cookie: &Cookie<'_>) -> bool {
 pub(crate) struct SessionJar {
     jar: Jar,
     stored: Mutex<StoredSession>,
+    /// Moves on every write and every [`Self::forget`], and is held for the length of each, so a
+    /// refresh's check and its write are one step; see [`RefreshJar`].
+    generation: Mutex<u64>,
 }
 
 impl SessionJar {
@@ -173,6 +176,7 @@ impl SessionJar {
         Self {
             jar,
             stored: Mutex::new(stored),
+            generation: Mutex::new(0),
         }
     }
 
@@ -183,10 +187,19 @@ impl SessionJar {
     /// already cleared by the server's removal cookie or a dead token the next sign-in overwrites
     /// under the same name.
     pub(crate) fn forget(&self) {
-        if let Ok(mut stored) = self.stored.lock() {
-            *stored = StoredSession::default();
-        }
-        crate::platform::credential_delete(CREDENTIAL_ACCOUNT);
+        guarded(&self.generation, None, || {
+            if let Ok(mut stored) = self.stored.lock() {
+                *stored = StoredSession::default();
+            }
+            crate::platform::credential_delete(CREDENTIAL_ACCOUNT);
+        });
+    }
+
+    /// Applies `Set-Cookie` headers to the jar and the credential store.
+    fn write(&self, headers: &[&HeaderValue], url: &reqwest::Url) {
+        self.jar.set_cookies(&mut headers.iter().copied(), url);
+        let lines: Vec<&str> = headers.iter().filter_map(|h| h.to_str().ok()).collect();
+        self.persist(&lines, url);
     }
 
     /// Folds `lines` into the stored document and writes it out if it moved.
@@ -252,15 +265,67 @@ impl CookieStore for SessionJar {
         // need it. Non-UTF-8 headers are dropped here only: the jar still receives them, since
         // what it can parse is its own business.
         let headers: Vec<&HeaderValue> = cookie_headers.collect();
-        self.jar.set_cookies(&mut headers.iter().copied(), url);
-
-        let lines: Vec<&str> = headers.iter().filter_map(|h| h.to_str().ok()).collect();
-        self.persist(&lines, url);
+        guarded(&self.generation, None, || self.write(&headers, url));
     }
 
     fn cookies(&self, url: &reqwest::Url) -> Option<HeaderValue> {
         self.jar.cookies(url)
     }
+}
+
+/// The shared jar as a refresh sees it: its `Set-Cookie` lands only if nothing else wrote the
+/// jar, or forgot the session, since the refresh started.
+pub(crate) struct RefreshJar {
+    jar: Arc<SessionJar>,
+    seen: u64,
+}
+
+impl RefreshJar {
+    /// The shared jar, as of now.
+    pub(crate) fn now() -> Self {
+        let jar = session_jar();
+        // A poisoned lock reads as a generation no write will match: the refresh's cookie is
+        // dropped, which costs a sign-in at worst and never restores a superseded session.
+        let seen = jar
+            .generation
+            .lock()
+            .map_or(u64::MAX, |generation| *generation);
+        Self { jar, seen }
+    }
+}
+
+impl CookieStore for RefreshJar {
+    fn set_cookies(
+        &self,
+        cookie_headers: &mut dyn Iterator<Item = &HeaderValue>,
+        url: &reqwest::Url,
+    ) {
+        let headers: Vec<&HeaderValue> = cookie_headers.collect();
+        guarded(&self.jar.generation, Some(self.seen), || {
+            self.jar.write(&headers, url);
+        });
+    }
+
+    fn cookies(&self, url: &reqwest::Url) -> Option<HeaderValue> {
+        self.jar.cookies(url)
+    }
+}
+
+/// Runs `write` holding `generation`, after moving it on; with `expected`, only if it still
+/// reads that. Whether `write` ran.
+///
+/// The lock is held across `write`, not just the check: otherwise a sign-in's cookie could land
+/// between a refresh's check and its write, and the refresh would overwrite it.
+fn guarded(generation: &Mutex<u64>, expected: Option<u64>, write: impl FnOnce()) -> bool {
+    let Ok(mut current) = generation.lock() else {
+        return false;
+    };
+    if expected.is_some_and(|seen| seen != *current) {
+        return false;
+    }
+    *current = current.wrapping_add(1);
+    write();
+    true
 }
 
 /// The process's one jar, shared by every client `super::build_http_client` makes.
@@ -302,9 +367,33 @@ fn normalised_origin(origin: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{StoredKey, StoredSession, SOFTWARE_KEY};
+    use super::{guarded, StoredKey, StoredSession, SOFTWARE_KEY};
     use secrecy::ExposeSecret as _;
     use secrecy::SecretString;
+    use std::sync::Mutex;
+
+    /// The review caught it: a refresh superseded by a sign-in still wrote its `Set-Cookie`,
+    /// replacing the newer session's refresh cookie with the old one; and with the check and the
+    /// write as two steps, a sign-in could still land between them.
+    #[test]
+    fn a_refresh_writes_only_if_nothing_wrote_since_it_started() {
+        let generation = Mutex::new(4);
+        assert!(guarded(&generation, Some(4), || {
+            assert!(
+                generation.try_lock().is_err(),
+                "the write runs holding the generation"
+            );
+        }));
+        assert!(
+            !guarded(&generation, Some(4), || panic!(
+                "a stale refresh must not write"
+            )),
+            "a sign-in or sign-out wrote the jar"
+        );
+        assert!(guarded(&generation, None, || {}), "an ordinary write");
+        assert!(!guarded(&generation, Some(5), || {}));
+        assert!(guarded(&generation, Some(6), || {}));
+    }
 
     const ORIGIN: &str = "https://tanko.example";
     const SET: &str = "__Host-refresh_token=first; HttpOnly; Secure; SameSite=Strict; Path=/; \

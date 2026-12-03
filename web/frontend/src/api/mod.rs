@@ -197,6 +197,26 @@ const STEP_UP_HEADER: &str = "x-step-up";
 
 /// [`build_http_client`], optionally also attaching a step-up grant.
 fn build_http_client_with(token: Option<&str>, step_up: Option<&str>) -> reqwest::Client {
+    let builder = with_headers(token, step_up);
+    // Web needs none of this: requests go through the window's own `fetch`, so the browser's
+    // cookie store handles the refresh cookie and is already scoped, persisted and protected.
+    #[cfg(feature = "desktop")]
+    let builder = builder.cookie_provider(session_store::session_jar());
+    finish(builder)
+}
+
+/// The client a refresh is sent with. On desktop its `Set-Cookie` is dropped when a sign-in or
+/// sign-out wrote the jar after it was built: a superseded refresh answering late otherwise
+/// overwrote the newer session's refresh cookie, and the next refresh restored the old session.
+fn build_refresh_client() -> reqwest::Client {
+    let builder = with_headers(None, None);
+    #[cfg(feature = "desktop")]
+    let builder = builder.cookie_provider(std::sync::Arc::new(session_store::RefreshJar::now()));
+    finish(builder)
+}
+
+/// A client builder with the bearer token and step-up grant as default headers.
+fn with_headers(token: Option<&str>, step_up: Option<&str>) -> reqwest::ClientBuilder {
     let mut builder = reqwest::ClientBuilder::new();
     let mut headers = reqwest::header::HeaderMap::new();
     if let Some(token) = token {
@@ -214,12 +234,10 @@ fn build_http_client_with(token: Option<&str>, step_up: Option<&str>) -> reqwest
     if !headers.is_empty() {
         builder = builder.default_headers(headers);
     }
-    // Web needs none of this: requests go through the window's own `fetch`, so the browser's
-    // cookie store handles the refresh cookie and is already scoped, persisted and protected.
-    #[cfg(feature = "desktop")]
-    {
-        builder = builder.cookie_provider(session_store::session_jar());
-    }
+    builder
+}
+
+fn finish(builder: reqwest::ClientBuilder) -> reqwest::Client {
     builder
         .build()
         .expect("the client is configured with headers and a cookie jar, neither of which fails")

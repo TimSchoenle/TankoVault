@@ -80,8 +80,8 @@ fn known_placeholder(value: &str) -> Option<&'static str> {
 /// weakened, not broken, so it warns instead of blocking boot.
 ///
 /// # Errors
-/// Returns an error in every profile when `jwt_secret` is a known placeholder, and in production
-/// when it is empty or shorter than [`MIN_JWT_SECRET_LEN`].
+/// Returns an error in every profile when `jwt_secret` is a known placeholder, empty, or shorter
+/// than [`MIN_JWT_SECRET_LEN`]: the session system refuses to sign with such a key.
 fn validate_auth_secrets(auth: &AuthConfig, production: bool) -> anyhow::Result<()> {
     // Checked in every profile: placeholder strings ship in the reference compose file.
     // Length is safe to log; the value never is (`expose_secret` only measures/compares).
@@ -93,29 +93,24 @@ fn validate_auth_secrets(auth: &AuthConfig, production: bool) -> anyhow::Result<
         );
     }
 
-    if !production {
-        if auth.jwt_secret.expose_secret().len() < MIN_JWT_SECRET_LEN {
-            tracing::warn!(
-                "jwt_secret is short ({} < {MIN_JWT_SECRET_LEN}); acceptable for development but \
-                 set a strong secret and TANKOVAULT_PROFILE=production before deploying",
-                auth.jwt_secret.expose_secret().len()
-            );
-        }
-        return Ok(());
-    }
-
+    // Every profile: the session system signs only with a key of at least this length, so a
+    // shorter one would fail later with a less useful message.
     if auth.jwt_secret.expose_secret().trim().is_empty() {
         anyhow::bail!(
-            "refusing to start: jwt_secret is empty in a production profile; every session could \
-             be forged. Set a strong random secret (at least {MIN_JWT_SECRET_LEN} bytes)."
+            "refusing to start: jwt_secret is empty; every session could be forged. Set a strong \
+             random secret (at least {MIN_JWT_SECRET_LEN} bytes)."
         );
     }
     if auth.jwt_secret.expose_secret().len() < MIN_JWT_SECRET_LEN {
         anyhow::bail!(
-            "refusing to start: jwt_secret is too short ({} < {MIN_JWT_SECRET_LEN}) for a \
-             production profile; it is brute-forceable. Set a strong random secret.",
+            "refusing to start: jwt_secret is too short ({} < {MIN_JWT_SECRET_LEN}); it is \
+             brute-forceable and the session system will not sign with it. Set a strong random \
+             secret.",
             auth.jwt_secret.expose_secret().len()
         );
+    }
+    if !production {
+        return Ok(());
     }
     if auth.password_pepper.expose_secret().is_empty() {
         tracing::warn!(
@@ -746,10 +741,19 @@ mod tests {
         assert!(validate_auth_secrets(&auth(&strong, ""), true).is_ok());
     }
 
+    /// The bug this pins: development accepted a short secret with a warning, then the session
+    /// system refused to sign with it and startup failed with "the session signing key is
+    /// unusable", which names neither the setting nor the rule.
     #[test]
-    fn development_never_blocks_even_an_empty_secret() {
-        // Local runs, tests and the integration harness must boot with whatever they have.
-        assert!(validate_auth_secrets(&auth("", ""), false).is_ok());
-        assert!(validate_auth_secrets(&auth("short", ""), false).is_ok());
+    fn a_secret_the_session_system_cannot_sign_with_is_refused_in_every_profile() {
+        for production in [false, true] {
+            let err = validate_auth_secrets(&auth("", ""), production).unwrap_err();
+            assert!(err.to_string().contains("empty"), "got: {err}");
+            let short = "x".repeat(MIN_JWT_SECRET_LEN - 1);
+            let err = validate_auth_secrets(&auth(&short, ""), production).unwrap_err();
+            assert!(err.to_string().contains("too short"), "got: {err}");
+        }
+        let strong = "x".repeat(MIN_JWT_SECRET_LEN);
+        assert!(validate_auth_secrets(&auth(&strong, ""), false).is_ok());
     }
 }

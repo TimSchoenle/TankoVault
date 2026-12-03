@@ -171,7 +171,8 @@ impl Host<PgStore> for TankoHost {
 /// The session system for this deployment: signing with `jwt_secret`, storing in `pool`.
 ///
 /// # Errors
-/// [`KeyError`] when the signing key is empty.
+/// [`KeyError::Empty`] or [`KeyError::TooShort`] when `jwt_secret` is empty or shorter than
+/// [`tessera_core::MIN_KEY_BYTES`].
 pub fn sessions(
     pool: tankovault_db::PgPool,
     audit: Arc<dyn AuditSink>,

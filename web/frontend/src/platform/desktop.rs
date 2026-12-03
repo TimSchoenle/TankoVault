@@ -155,6 +155,8 @@ pub(crate) fn settings_path() -> Option<PathBuf> {
     settings().read().ok()?.path.clone()
 }
 
+pub(crate) const REFRESH_CREDENTIAL_OUTLIVES_CLEAR: bool = false;
+
 pub(crate) fn store_get(key: &str) -> Option<String> {
     settings().read().ok()?.values.get(key).cloned()
 }

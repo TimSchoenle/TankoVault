@@ -119,6 +119,10 @@ pub(crate) fn store_read(key: &str) -> Result<Option<String>, ()> {
     imp::store_read(key)
 }
 
+/// Whether the refresh credential survives clearing the session here: on web it is an `HttpOnly`
+/// cookie only the server can remove; desktop deletes its stored credential on a clear.
+pub(crate) const REFRESH_CREDENTIAL_OUTLIVES_CLEAR: bool = imp::REFRESH_CREDENTIAL_OUTLIVES_CLEAR;
+
 /// Persists `value` under `key`. A refusal is silent; see the module contract.
 pub(crate) fn store_set(key: &str, value: &str) {
     imp::store_set(key, value);

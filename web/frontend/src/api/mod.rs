@@ -8,8 +8,8 @@ mod error;
 pub(crate) mod session_store;
 
 pub(crate) use auth::{
-    cookie_request, forget_owed_revocation, sign_out, use_tab_sync, SessionRefresher,
-    COOKIE_REQUEST_TIMED_OUT, REFRESH_BUFFER_MS,
+    cookie_sign_in, sign_out, use_tab_sync, SessionRefresher, COOKIE_REQUEST_TIMED_OUT,
+    REFRESH_BUFFER_MS,
 };
 pub(crate) use error::{
     accepted, admission, error_status, friendly_error, guarded_error, problem_detail, Refusal,

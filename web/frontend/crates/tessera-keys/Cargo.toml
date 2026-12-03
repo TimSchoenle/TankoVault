@@ -54,8 +54,10 @@ secrecy = { version = "0.10", optional = true }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 # The test verifies a proof with the browser's own ECDSA, which needs the import and verify APIs.
-web-sys = { version = "0.3", features = ["EcKeyImportParams"] }
+web-sys = { version = "0.3", features = ["EcKeyImportParams", "IdbFactory", "IdbOpenDbRequest"] }
 base64 = "0.23"
+# Overlapping stores, and a future dropped mid-await, in the browser tests.
+futures-util = "0.3"
 
 [lints]
 workspace = true

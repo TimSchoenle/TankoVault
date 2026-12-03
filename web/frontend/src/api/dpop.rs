@@ -41,9 +41,8 @@ struct Proofs {
     delete_pending: Cell<bool>,
     /// Bumped by every forget, so a load or create that awaited across one discards its result.
     generation: Cell<u64>,
-    /// Epoch milliseconds before which a store that failed is not asked again: a hung store
-    /// would otherwise hold each request behind the lock for a full deadline, one after another.
-    store_down_until: Cell<f64>,
+    /// Leaves a failed store alone for a while.
+    cooldown: Cooldown,
     /// Serialises loading, creating and deleting the stored key: two first requests racing
     /// would otherwise create two keys, and only one of them would be stored.
     lock: Mutex<()>,
@@ -76,52 +75,29 @@ impl Proofs {
             Slot::Ready { jkt, .. } => Some(jkt.clone()),
         };
         if needs_load(held.as_deref(), bound_to) {
-            self.store_available()?;
+            self.cooldown.available(platform::now_ms())?;
             let generation = self.generation.get();
-            let loaded = self.note_failure(within_deadline(platform::dpop_key_load()).await)?;
-            // A sign-out (here or in another tab) while this awaited: the stored key may already
-            // be another session's, so this request fails rather than read it as lost, which
-            // would sign out and delete that key.
-            if self.generation.get() != generation {
-                return Err(KeyError::Storage);
-            }
+            let outcome = within_deadline(platform::dpop_key_load()).await;
+            let loaded = settle(
+                self.generation.get() != generation,
+                self.cooldown.note(outcome, platform::now_ms()),
+            )?;
             self.install(loaded);
         }
         if create && matches!(*self.slot.borrow(), Slot::Absent) {
-            self.store_available()?;
+            self.cooldown.available(platform::now_ms())?;
             let generation = self.generation.get();
-            let created = self.note_failure(within_deadline(platform::dpop_key_create()).await)?;
-            if self.generation.get() != generation {
-                return Err(KeyError::Storage);
-            }
+            let outcome = within_deadline(platform::dpop_key_create()).await;
+            let created = settle(
+                self.generation.get() != generation,
+                self.cooldown.note(outcome, platform::now_ms()),
+            )?;
             self.install(Some(created));
         }
         Ok(match &*self.slot.borrow() {
             Slot::Ready { key, .. } => Some(Rc::clone(key)),
             Slot::Unloaded | Slot::Absent => None,
         })
-    }
-
-    /// [`KeyError::Storage`] while a recent failure's cooldown runs.
-    fn store_available(&self) -> Result<(), KeyError> {
-        if platform::now_ms() < self.store_down_until.get() {
-            Err(KeyError::Storage)
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Starts the cooldown when a store call failed or timed out.
-    fn note_failure<T>(
-        &self,
-        outcome: Result<Result<T, KeyError>, KeyError>,
-    ) -> Result<T, KeyError> {
-        let outcome = outcome.and_then(|inner| inner);
-        if matches!(outcome, Err(KeyError::Storage)) {
-            self.store_down_until
-                .set(platform::now_ms() + STORE_COOLDOWN_MS);
-        }
-        outcome
     }
 
     fn install(&self, key: Option<DpopKey>) {
@@ -188,6 +164,49 @@ async fn within_deadline<T>(operation: impl Future<Output = T>) -> Result<T, Key
 
 /// How long a store that failed is left alone.
 const STORE_COOLDOWN_MS: f64 = 30_000.0;
+
+/// When a store that failed may be asked again: a hung store would otherwise hold each request
+/// behind the lock for a full deadline, one after another.
+#[derive(Default)]
+struct Cooldown {
+    until: Cell<f64>,
+}
+
+impl Cooldown {
+    /// [`KeyError::Storage`] while a recent failure's cooldown runs at `now` (epoch ms).
+    fn available(&self, now: f64) -> Result<(), KeyError> {
+        if now < self.until.get() {
+            Err(KeyError::Storage)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Passes `outcome` on, starting the cooldown at `now` when the store failed or timed out.
+    fn note<T>(
+        &self,
+        outcome: Result<Result<T, KeyError>, KeyError>,
+        now: f64,
+    ) -> Result<T, KeyError> {
+        let outcome = outcome.and_then(|inner| inner);
+        if matches!(outcome, Err(KeyError::Storage)) {
+            self.until.set(now + STORE_COOLDOWN_MS);
+        }
+        outcome
+    }
+}
+
+/// A store call's outcome, unless a sign-out (here or in another tab) overtook it: then the
+/// stored key may already be another session's, and whatever the call returned, a key or an
+/// error, must not be read as this session's. The request fails instead of taking the key-loss
+/// path, which would sign out and delete that key.
+fn settle<T>(overtaken: bool, outcome: Result<T, KeyError>) -> Result<T, KeyError> {
+    if overtaken {
+        Err(KeyError::Storage)
+    } else {
+        outcome
+    }
+}
 
 /// Whether the store must be read: when no key is held, or the token is bound to another one.
 fn needs_load(held: Option<&str>, bound_to: Option<&str>) -> bool {
@@ -343,7 +362,22 @@ fn fresh_from_the_server(headers: &HeaderMap) -> bool {
             .get_all(WWW_AUTHENTICATE)
             .iter()
             .filter_map(|value| value.to_str().ok())
-            .any(|value| value.contains("invalid_dpop_proof"))
+            .any(refuses_the_proof)
+}
+
+/// Whether a challenge is exactly `DPoP` with `error="invalid_dpop_proof"`: a substring match
+/// would take any challenge that merely mentions it.
+fn refuses_the_proof(challenge: &str) -> bool {
+    let Some((scheme, params)) = challenge.trim_start().split_once(char::is_whitespace) else {
+        return false;
+    };
+    scheme.eq_ignore_ascii_case("DPoP")
+        && params.split(',').any(|param| {
+            param.split_once('=').is_some_and(|(name, value)| {
+                name.trim().eq_ignore_ascii_case("error")
+                    && value.trim().trim_matches('"') == "invalid_dpop_proof"
+            })
+        })
 }
 
 fn header_text<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h str> {
@@ -448,6 +482,57 @@ mod tests {
         assert!(!super::fresh_from_the_server(
             &reqwest::header::HeaderMap::new()
         ));
+        for unrelated in [
+            r#"Bearer error="invalid_dpop_proof""#,
+            r#"DPoP error="invalid_token", error_description="not invalid_dpop_proof""#,
+            r#"Basic realm="invalid_dpop_proof""#,
+        ] {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static(unrelated));
+            assert!(!super::fresh_from_the_server(&headers), "{unrelated}");
+        }
+    }
+
+    /// The review caught it: a store that hung made every request wait a full deadline behind the
+    /// lock, one after another. After a failure the store is skipped until the cooldown ends,
+    /// then asked again.
+    #[test]
+    fn a_failed_store_is_skipped_until_its_cooldown_ends() {
+        let cooldown = super::Cooldown::default();
+        assert_eq!(cooldown.available(0.0), Ok(()));
+        let timed_out: Result<Result<(), KeyError>, KeyError> = Err(KeyError::Storage);
+        assert_eq!(cooldown.note(timed_out, 1_000.0), Err(KeyError::Storage));
+        assert_eq!(
+            cooldown.available(1_001.0),
+            Err(KeyError::Storage),
+            "queued requests skip it"
+        );
+        assert_eq!(
+            cooldown.available(1_000.0 + super::STORE_COOLDOWN_MS),
+            Ok(()),
+            "asked again once the cooldown ends"
+        );
+        assert_eq!(
+            cooldown.note(Ok(Ok(7)), 50_000.0),
+            Ok(7),
+            "a success starts nothing"
+        );
+        assert_eq!(cooldown.available(50_001.0), Ok(()));
+    }
+
+    /// The review caught it: the sign-out check ran only after a successful load, so an error
+    /// from a load a peer's sign-out overtook (a malformed or gone key) still took the key-loss
+    /// path and deleted the new session's key. Any outcome a sign-out overtook now fails.
+    #[test]
+    fn an_overtaken_load_fails_whatever_it_returned() {
+        for outcome in [Ok(1), Err(KeyError::Malformed), Err(KeyError::Lost)] {
+            assert_eq!(super::settle(true, outcome), Err(KeyError::Storage));
+        }
+        assert_eq!(
+            super::settle::<i32>(false, Err(KeyError::Malformed)),
+            Err(KeyError::Malformed)
+        );
+        assert_eq!(super::settle(false, Ok(1)), Ok(1));
     }
 
     /// A bound token sent as `Bearer` is refused, and so is an unbound one sent as `DPoP`.

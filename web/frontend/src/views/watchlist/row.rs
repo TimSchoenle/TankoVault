@@ -23,9 +23,8 @@ use std::rc::Rc;
 /// A newtype, not bare `Signal<Outcome>`, so `use_context` can't match some other
 /// same-shaped slot by accident.
 ///
-/// Taken **by value** everywhere: it trips `clippy::large_types_passed_by_value` (288 vs 256
-/// bytes), but every action moves it into a `spawn`ed future, which no `&RowCtx` reference could
-/// outlive; copying it is just four pointer copies, hence the `#[expect]` on every call site.
+/// Taken **by value** everywhere: every action moves it into a `spawn`ed future, which no
+/// `&RowCtx` reference could outlive, and copying it is just a few pointer copies.
 #[derive(Clone, Copy)]
 pub(super) struct RowCtx {
     pub(super) api: api::Api,
@@ -108,10 +107,6 @@ fn index_of(board: &Signal<Board>, series_id: SeriesId) -> Option<usize> {
 }
 
 /// Flip a row's notification flag, writing the row first and restoring it on failure.
-#[expect(
-    clippy::large_types_passed_by_value,
-    reason = "`RowCtx` outlives this call inside a spawned future; see its doc comment"
-)]
 pub(super) fn toggle_mute(item: &WatchlistItem, mut board: Signal<Board>, ctx: RowCtx) {
     let series_id = item.series_id;
     let status = item.status;
@@ -147,10 +142,6 @@ pub(super) fn toggle_mute(item: &WatchlistItem, mut board: Signal<Board>, ctx: R
 ///
 /// Updated in place, but **not** removed from a filtered tab it no longer belongs to: rows
 /// vanishing mid-triage is disorienting; the next fetch drops it instead.
-#[expect(
-    clippy::large_types_passed_by_value,
-    reason = "`RowCtx` outlives this call inside a spawned future; see its doc comment"
-)]
 fn set_status(item: &WatchlistItem, next: WatchStatus, mut board: Signal<Board>, ctx: RowCtx) {
     let series_id = item.series_id;
     let notify = item.notify;
@@ -213,10 +204,6 @@ fn bucket_mut(counts: &mut WatchlistCounts, status: WatchStatus) -> &mut i64 {
 
 /// Marks every chapter of one series read, via the bulk endpoint with a single id: a second
 /// code path for "everything" is how the two definitions would drift.
-#[expect(
-    clippy::large_types_passed_by_value,
-    reason = "`RowCtx` outlives this call inside a spawned future; see its doc comment"
-)]
 fn mark_all_read(item: &WatchlistItem, mut board: Signal<Board>, ctx: RowCtx) {
     let series_id = item.series_id;
     let Some(index) = index_of(&board, series_id) else {
@@ -248,10 +235,6 @@ fn mark_all_read(item: &WatchlistItem, mut board: Signal<Board>, ctx: RowCtx) {
 }
 
 /// Untrack a series: this one does remove the row, since the entry no longer exists.
-#[expect(
-    clippy::large_types_passed_by_value,
-    reason = "`RowCtx` outlives this call inside a spawned future; see its doc comment"
-)]
 fn remove(item: &WatchlistItem, mut board: Signal<Board>, ctx: RowCtx) {
     let series_id = item.series_id;
     let Some(index) = index_of(&board, series_id) else {
@@ -569,10 +552,6 @@ impl MenuItem {
 /// Re-reads the row by id instead of closing over `WatchlistItem`: a non-`Copy` capture can't
 /// be shared by six `onclick` closures, and re-reading also acts on current state, not a stale
 /// snapshot.
-#[expect(
-    clippy::large_types_passed_by_value,
-    reason = "`RowCtx` outlives this call inside a spawned future; see its doc comment"
-)]
 fn act(
     entry: MenuItem,
     series_id: SeriesId,

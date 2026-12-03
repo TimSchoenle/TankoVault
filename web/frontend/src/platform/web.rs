@@ -11,6 +11,11 @@ pub(crate) fn store_get(key: &str) -> Option<String> {
     storage()?.get_item(key).ok().flatten()
 }
 
+/// `key`'s value, or `Err` when the store cannot be read at all (blocked, or the read threw).
+pub(crate) fn store_read(key: &str) -> Result<Option<String>, ()> {
+    storage().ok_or(())?.get_item(key).map_err(|_| ())
+}
+
 pub(crate) fn store_set(key: &str, value: &str) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(key, value);
@@ -342,6 +347,267 @@ pub(crate) async fn subscribe(url: &str, events: &[&str]) -> Option<EventStream>
         source,
         events: merged,
     })
+}
+
+/// Values a browser callback pushes, awaited from inside the Dioxus runtime.
+///
+/// The callbacks below run outside that runtime, where touching a signal is not allowed, so they
+/// only queue what happened and wake whichever task is waiting.
+struct Inbox<T> {
+    items: std::collections::VecDeque<T>,
+    waker: Option<std::task::Waker>,
+}
+
+type SharedInbox<T> = std::rc::Rc<std::cell::RefCell<Inbox<T>>>;
+
+fn inbox<T>() -> SharedInbox<T> {
+    std::rc::Rc::new(std::cell::RefCell::new(Inbox {
+        items: std::collections::VecDeque::new(),
+        waker: None,
+    }))
+}
+
+fn push<T>(inbox: &SharedInbox<T>, item: T) {
+    let waker = {
+        let mut inbox = inbox.borrow_mut();
+        inbox.items.push_back(item);
+        inbox.waker.take()
+    };
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+}
+
+async fn pop<T>(inbox: &SharedInbox<T>) -> T {
+    std::future::poll_fn(|cx| {
+        let mut inbox = inbox.borrow_mut();
+        if let Some(item) = inbox.items.pop_front() {
+            std::task::Poll::Ready(item)
+        } else {
+            inbox.waker = Some(cx.waker().clone());
+            std::task::Poll::Pending
+        }
+    })
+    .await
+}
+
+thread_local! {
+    static TAB_ID: u64 = random_tab_id();
+    /// The instance this tab posts on. A channel never receives its own posts, so this one is
+    /// kept apart from the listener's.
+    static POSTER: Option<web_sys::BroadcastChannel> =
+        web_sys::BroadcastChannel::new(tessera_client::CHANNEL).ok();
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "`Math.random()` is in [0, 1), so the product is a non-negative integer below 2^53"
+)]
+fn random_tab_id() -> u64 {
+    (js_sys::Math::random() * 9_007_199_254_740_992.0) as u64
+}
+
+pub(crate) fn tab_id() -> u64 {
+    TAB_ID.with(|id| *id)
+}
+
+pub(crate) fn tabs_supported() -> bool {
+    POSTER.with(Option::is_some)
+}
+
+pub(crate) fn tabs_post(message: &str) {
+    POSTER.with(|poster| {
+        if let Some(channel) = poster {
+            let _ = channel.post_message(&wasm_bindgen::JsValue::from_str(message));
+        }
+    });
+}
+
+/// Runs `work` holding the origin-wide Web Lock `name`, so no other tab runs work under the same
+/// name at the same time, and always under an in-tab lock as well: where the browser offers no Web
+/// Locks or refuses the request, requests in this tab still never overlap, and across tabs the
+/// refresh election and the server's rotation grace window are what remain. Failing closed
+/// instead would leave such a browser unable to sign in at all.
+///
+/// Reached through `js_sys` because web-sys exposes `navigator.locks` only behind
+/// `web_sys_unstable_apis`. The lock is held by a promise this tab resolves when `work` finishes
+/// or the caller is dropped, before or after the grant, so a cancelled caller never strands it.
+pub(crate) async fn exclusive<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
+    // The in-tab lock always, the Web Lock inside it: a request that holds the Web Lock and one
+    // whose Web Lock request was refused must still never overlap in this tab.
+    super::local_lock::exclusive(name, across_tabs(name, work)).await
+}
+
+/// `work` under the Web Lock `name` where the browser grants it, else as it is.
+async fn across_tabs<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
+    let Some((granted, settled, release)) = request_lock(name) else {
+        return work.await;
+    };
+    // Armed before the wait: a caller dropped while queued resolves the holding promise early, so
+    // the lock is handed straight on when it is granted instead of held until the page unloads.
+    let _held = Release(release);
+    let granted = wasm_bindgen_futures::JsFuture::from(granted);
+    let settled = wasm_bindgen_futures::JsFuture::from(settled);
+    match futures_util::future::select(std::pin::pin!(granted), std::pin::pin!(settled)).await {
+        futures_util::future::Either::Left((Ok(_), _)) => {}
+        // The request settled (it was refused) before the lock was ever granted.
+        _ => return work.await,
+    }
+    work.await
+}
+
+/// Resolves the promise that holds a Web Lock, when dropped.
+struct Release(js_sys::Function);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        let _ = self.0.call0(&wasm_bindgen::JsValue::NULL);
+    }
+}
+
+/// Asks for the lock `name`: a promise resolved when it is granted, the request's own promise,
+/// and the function that releases it.
+fn request_lock(name: &str) -> Option<(js_sys::Promise, js_sys::Promise, js_sys::Function)> {
+    let navigator = web_sys::window()?.navigator();
+    let locks = js_sys::Reflect::get(&navigator, &"locks".into()).ok()?;
+    if locks.is_undefined() || locks.is_null() {
+        return None;
+    }
+    let request = js_sys::Reflect::get(&locks, &"request".into())
+        .ok()?
+        .dyn_into::<js_sys::Function>()
+        .ok()?;
+    let mut grant = None;
+    let granted = js_sys::Promise::new(&mut |resolve, _| grant = Some(resolve));
+    let mut release = None;
+    let held = js_sys::Promise::new(&mut |resolve, _| release = Some(resolve));
+    let (grant, release) = (grant?, release?);
+    // Leaked only when the request is refused without ever calling it, which is rare and small.
+    let callback = wasm_bindgen::closure::Closure::once_into_js(
+        move |_lock: wasm_bindgen::JsValue| -> wasm_bindgen::JsValue {
+            let _ = grant.call0(&wasm_bindgen::JsValue::NULL);
+            held.into()
+        },
+    );
+    let settled = request
+        .call2(&locks, &wasm_bindgen::JsValue::from_str(name), &callback)
+        .ok()?
+        .dyn_into::<js_sys::Promise>()
+        .ok()?;
+    Some((granted, settled, release))
+}
+
+/// The other tabs' messages, from a `BroadcastChannel` of its own.
+pub(crate) struct TabListener {
+    channel: web_sys::BroadcastChannel,
+    _on_message: wasm_bindgen::closure::Closure<dyn FnMut(web_sys::MessageEvent)>,
+    inbox: SharedInbox<String>,
+}
+
+impl TabListener {
+    pub(crate) async fn next(&mut self) -> String {
+        pop(&self.inbox).await
+    }
+}
+
+impl Drop for TabListener {
+    fn drop(&mut self) {
+        self.channel.set_onmessage(None);
+        self.channel.close();
+    }
+}
+
+pub(crate) fn tabs_listen() -> Option<TabListener> {
+    let channel = web_sys::BroadcastChannel::new(tessera_client::CHANNEL).ok()?;
+    let inbox = inbox();
+    let sink = inbox.clone();
+    let on_message = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
+        move |event: web_sys::MessageEvent| {
+            if let Some(text) = event.data().as_string() {
+                push(&sink, text);
+            }
+        },
+    );
+    channel.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    Some(TabListener {
+        channel,
+        _on_message: on_message,
+        inbox,
+    })
+}
+
+/// The tab becoming visible again, the network returning, or a page restored from the
+/// back-forward cache: each a moment the token may have expired unnoticed.
+pub(crate) struct WakeEvents {
+    window: web_sys::Window,
+    document: web_sys::Document,
+    on_visible: wasm_bindgen::closure::Closure<dyn FnMut()>,
+    on_return: wasm_bindgen::closure::Closure<dyn FnMut()>,
+    inbox: SharedInbox<()>,
+}
+
+const RETURN_EVENTS: [&str; 2] = ["online", "pageshow"];
+
+impl WakeEvents {
+    pub(crate) async fn next(&mut self) {
+        pop(&self.inbox).await;
+    }
+}
+
+impl Drop for WakeEvents {
+    fn drop(&mut self) {
+        let _ = self.document.remove_event_listener_with_callback(
+            "visibilitychange",
+            self.on_visible.as_ref().unchecked_ref(),
+        );
+        for event in RETURN_EVENTS {
+            let _ = self.window.remove_event_listener_with_callback(
+                event,
+                self.on_return.as_ref().unchecked_ref(),
+            );
+        }
+    }
+}
+
+pub(crate) fn wake_events() -> Option<WakeEvents> {
+    let window = web_sys::window()?;
+    let document = window.document()?;
+    let inbox = inbox();
+
+    let sink = inbox.clone();
+    let watched = document.clone();
+    let on_visible = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+        if watched.visibility_state() == web_sys::VisibilityState::Visible {
+            push(&sink, ());
+        }
+    });
+    let sink = inbox.clone();
+    let on_return = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || push(&sink, ()));
+
+    // Built before registering, so a failed registration still drops through `Drop`, which
+    // detaches whatever was attached; a listener left behind would call a freed closure.
+    let events = WakeEvents {
+        window,
+        document,
+        on_visible,
+        on_return,
+        inbox,
+    };
+    events
+        .document
+        .add_event_listener_with_callback(
+            "visibilitychange",
+            events.on_visible.as_ref().unchecked_ref(),
+        )
+        .ok()?;
+    for event in RETURN_EVENTS {
+        events
+            .window
+            .add_event_listener_with_callback(event, events.on_return.as_ref().unchecked_ref())
+            .ok()?;
+    }
+    Some(events)
 }
 
 #[cfg(test)]

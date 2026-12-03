@@ -46,9 +46,28 @@ pub(crate) fn subject(token: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The `sid` claim: which server session the token belongs to, unchanged across renewals.
+pub(crate) fn session_id(token: &str) -> Option<String> {
+    payload(token)?
+        .get("sid")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// Whether session id `a` was minted after `b`. Session ids are `UUIDv7`, whose byte order is
+/// their mint order, and the hyphenated hex form keeps that order.
+pub(crate) fn newer_session(a: &str, b: &str) -> bool {
+    a.to_ascii_lowercase() > b.to_ascii_lowercase()
+}
+
 /// The `exp` claim as unix seconds.
 pub(crate) fn expires_at(token: &str) -> Option<i64> {
     payload(token)?.get("exp").and_then(Value::as_i64)
+}
+
+/// The `iat` claim as unix seconds.
+pub(crate) fn issued_at(token: &str) -> Option<i64> {
+    payload(token)?.get("iat").and_then(Value::as_i64)
 }
 
 #[cfg(test)]
@@ -65,9 +84,10 @@ mod tests {
 
     #[test]
     fn reads_claims_from_a_well_formed_token() {
-        let t = token(r#"{"username":"kaz","exp":1700000000}"#);
+        let t = token(r#"{"username":"kaz","iat":1699999100,"exp":1700000000}"#);
         assert_eq!(username(&t).as_deref(), Some("kaz"));
         assert_eq!(expires_at(&t), Some(1_700_000_000));
+        assert_eq!(issued_at(&t), Some(1_699_999_100));
     }
 
     #[test]
@@ -105,6 +125,7 @@ mod tests {
             assert!(username(bad).is_none());
             assert!(subject(bad).is_none());
             assert!(expires_at(bad).is_none());
+            assert!(issued_at(bad).is_none());
         }
     }
 }

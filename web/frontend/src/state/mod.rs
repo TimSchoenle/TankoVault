@@ -1,7 +1,10 @@
 //! Owns the client session state (`docs/ARCHITECTURE.md` §17.4).
 //!
-//! The access token lives only in memory (never `localStorage`, so an XSS foothold cannot
-//! exfiltrate it), and is re-adopted from the httpOnly refresh cookie on boot. That holds on
+//! The access token lives only in memory (never `localStorage`, so it does not survive in
+//! storage an injected script could read later), and is re-adopted from the httpOnly refresh
+//! cookie on boot. Tabs of the same browser share it over a same-origin `BroadcastChannel`
+//! (`crate::api::use_tab_sync`); a script running on the origin could read it there, but such a
+//! script can already mint one through the refresh endpoint, so the channel adds no exposure. That holds on
 //! both builds; what differs is only where the *refresh* cookie is kept between runs, which is
 //! the browser's own store on web and the OS credential store on desktop
 //! (`crate::api::session_store`).
@@ -15,7 +18,7 @@
 pub(crate) mod account_wall;
 pub(crate) mod branding;
 pub(crate) mod capabilities;
-mod jwt;
+pub(crate) mod jwt;
 pub(crate) mod legal;
 pub(crate) mod prefs;
 pub(crate) mod source_order;
@@ -45,6 +48,20 @@ pub(crate) struct Session {
     /// Whether the boot-time silent refresh has settled. Guards the sign-in flash: until
     /// this flips, "signed out" only means "we haven't looked yet".
     pub(crate) ready: Signal<bool>,
+    /// Counts sign-ins, renewals and sign-outs. A refresh captures it before its request and
+    /// discards its answer if it moved: a sign-out that lands mid-refresh stays a sign-out, even
+    /// one that arrives while no token is held yet, which comparing tokens cannot see.
+    changes: CopyValue<u64>,
+    /// The session this tab last saw end, so a peer's renewal of it that arrives late is not
+    /// taken for a new sign-in.
+    ended: CopyValue<Option<Ended>>,
+}
+
+/// A session this tab saw end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ended {
+    /// Its token's `sid`, when it carried one.
+    pub(crate) sid: Option<String>,
 }
 
 impl Session {
@@ -61,6 +78,8 @@ impl Session {
             }),
             name: Signal::new(None),
             ready: Signal::new(false),
+            changes: CopyValue::new(0),
+            ended: CopyValue::new(None),
         }
     }
 
@@ -107,9 +126,13 @@ impl Session {
     /// authoritative, so it replaces any earlier local override.
     pub(crate) fn set_token(self, token: String) {
         let name = jwt::username(&token);
-        let (mut name_sig, mut token_sig) = (self.name, self.token);
+        let (mut name_sig, mut token_sig, mut changes) = (self.name, self.token, self.changes);
         name_sig.set(name);
         token_sig.set(Some(token));
+        *changes.write() += 1;
+        // A held token supersedes whatever ended before it; the next end is recorded afresh.
+        let mut ended = self.ended;
+        ended.set(None);
     }
 
     /// Clears the session (sign out).
@@ -120,11 +143,44 @@ impl Session {
     /// server all arrive through it, and a credential left behind by any one of them would sign
     /// the reader back in on the next start.
     pub(crate) fn clear(self) {
-        let (mut token, mut name) = (self.token, self.name);
+        let (mut token, mut name, mut changes) = (self.token, self.name, self.changes);
+        // Only when a token was held: clearing an already signed-out tab must not forget which
+        // session it saw end.
+        let held = token.peek().clone();
+        if let Some(held) = held {
+            self.note_ended(jwt::session_id(&held));
+        }
         token.set(None);
         name.set(None);
+        *changes.write() += 1;
         #[cfg(feature = "desktop")]
         crate::api::forget_session();
+    }
+
+    /// Records that the session `sid` ended, never lowering the bar a peer's token has to clear:
+    /// an unnamed end raises it past every session until this tab holds a token again, and a
+    /// named end only ever moves it to a newer session.
+    pub(crate) fn note_ended(self, sid: Option<String>) {
+        let known = self.ended.peek().clone();
+        let replace = match (&known, &sid) {
+            (None, _) | (Some(Ended { sid: Some(_) }), None) => true,
+            (Some(Ended { sid: Some(old) }), Some(new)) => jwt::newer_session(new, old),
+            (Some(Ended { sid: None }), _) => false,
+        };
+        if replace {
+            let mut ended = self.ended;
+            ended.set(Some(Ended { sid }));
+        }
+    }
+
+    /// The session this tab last saw end; see the field.
+    pub(crate) fn ended(&self) -> Option<Ended> {
+        self.ended.peek().clone()
+    }
+
+    /// The change count; see the field.
+    pub(crate) fn changes(&self) -> u64 {
+        *self.changes.peek()
     }
 
     pub(crate) fn mark_ready(self) {
@@ -133,17 +189,25 @@ impl Session {
     }
 
     /// Milliseconds until the current token's `exp`, or `None` when signed out or the token
-    /// won't decode. Drives the refresh schedule in [`crate::components::Shell`]: a
-    /// client-side hint only; the server remains the authority on expiry.
+    /// won't decode. Drives the refresh schedule: a client-side hint only; the server remains
+    /// the authority on expiry.
+    ///
+    /// Untracked: it is read inside every [`crate::api::Api::call`], and subscribing there would
+    /// refetch each calling screen on every renewal, which [`Self::token_value`] exists to avoid.
     pub(crate) fn expires_in_ms(&self) -> Option<f64> {
-        let token = self.token.read().clone()?;
+        Some(self.expires_at_ms()? - crate::platform::now_ms())
+    }
+
+    /// The current token's `exp` in epoch milliseconds, read without subscribing.
+    fn expires_at_ms(&self) -> Option<f64> {
+        let token = self.token.peek().clone()?;
         let exp = jwt::expires_at(&token)?;
         #[expect(
             clippy::cast_precision_loss,
             reason = "a unix-second timestamp; the precision f64 loses there is far below the \
                       minute-scale granularity this scheduling hint is used at"
         )]
-        Some(exp as f64 * 1000.0 - crate::platform::now_ms())
+        Some(exp as f64 * 1000.0)
     }
 }
 
@@ -227,6 +291,36 @@ mod tests {
                 "a change of account"
             );
             assert!(step(None) > 0, "signing out");
+        });
+    }
+
+    /// `expires_in_ms` is read inside every `Api::call`, which runs in its screen's reactive
+    /// scope; a tracked read there would refetch every such screen on each silent refresh.
+    #[test]
+    fn reading_the_expiry_subscribes_to_nothing() {
+        let mut dom = VirtualDom::new(|| rsx! {});
+        dom.rebuild(&mut NoOpMutations);
+        dom.in_scope(ScopeId::APP, || {
+            let session = Session::new();
+            session.set_token(token("reader", 1_000));
+            let runs = Arc::new(AtomicU32::new(0));
+            let context = ReactiveContext::new_with_callback(
+                {
+                    let runs = Arc::clone(&runs);
+                    move || {
+                        runs.fetch_add(1, Ordering::Relaxed);
+                    }
+                },
+                ScopeId::APP,
+                std::panic::Location::caller(),
+            );
+            // `expires_at_ms` is the read inside `expires_in_ms`; the clock half needs a browser.
+            context.reset_and_run_in(|| {
+                let _ = session.expires_at_ms();
+            });
+            session.set_token(token("reader", 2_000));
+            session.clear();
+            assert_eq!(runs.load(Ordering::Relaxed), 0);
         });
     }
 }

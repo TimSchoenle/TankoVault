@@ -9,10 +9,7 @@ use crate::state::capabilities::use_capabilities;
 use crate::state::use_session;
 use crate::Route;
 use dioxus::prelude::*;
-
-/// How long before the access token's `exp` the background refresh fires. Comfortably inside
-/// the server's 15-minute default `access_ttl_minutes`.
-const REFRESH_BUFFER_MS: f64 = 60_000.0;
+use tessera_client::{Backoff, Freshness, Mode, Refresher as _};
 
 /// Poll cadence while signed out: there is no cookie to adopt yet, so we just check back.
 const SIGNED_OUT_POLL_MS: u32 = 15_000;
@@ -160,11 +157,15 @@ fn measure_for(route: &Route) -> &'static str {
 /// Runs once on boot (adopting a token from the httpOnly refresh cookie so a page reload
 /// stays signed in), and then again shortly before each token expires.
 ///
-/// The recurring half is not optional. Without it the in-memory token goes stale ~15 minutes
-/// after boot and every authenticated call starts 401ing until the user manually reloads.
-/// The SSE stream is the exception: it authenticates with a ticket it mints per attempt and
-/// drives its own reconnect (`crate::live`), so it does not depend on the token staying fresh,
-/// but every other authenticated call does.
+/// The recurring half is not optional. Without it the in-memory token goes stale one token
+/// lifetime after boot. Calls made through [`api::Api::call`] would still recover by refreshing
+/// first, but [`api::Api::client`] callers would 401. The SSE stream is the exception: it
+/// authenticates with a ticket it mints per attempt and drives its own reconnect (`crate::live`).
+///
+/// The wait is cut into short slices against the wall clock. A suspended laptop or a throttled
+/// background tab stops timers, and one long sleep scheduled before that would fire late, long
+/// after the token expired; a slice that ends after a sleep sees the expiry at once. Waking
+/// events (the tab shown again, the network back) cut the wait short too.
 ///
 /// Crucially, a *failed* refresh is not a sign-out. Only a genuine `401` (the refresh
 /// session really is gone: expired past its 30-day window, rotated away, or reuse-revoked)
@@ -177,62 +178,93 @@ fn use_token_refresh() {
     let api = api::use_api();
 
     use_future(move || async move {
-        // Grows on consecutive transient failures, resets on any definitive answer.
-        let mut backoff_ms = RETRY_BACKOFF_START_MS;
+        let keeper = api.keeper();
+        let refresher = keeper.refresher();
+        let mut wake = crate::platform::wake_events();
+        let mut backoff = Backoff::new(RETRY_BACKOFF_START_MS, RETRY_BACKOFF_MAX_MS);
+        // Whether the boot-time adoption from the refresh cookie still owes a definitive answer.
+        // A transient failure there keeps it owed and retried, instead of leaving a reader with a
+        // valid cookie looking signed out until they reload.
+        let mut adoption_owed = true;
+        let at_boot = session.changes();
         loop {
-            let booted = *session.ready.peek();
-            // The two `0.0` arms are not mergeable: the guarded `None if booted` arm has to
-            // sit between them, and an or-pattern would swallow it.
-            #[expect(
-                clippy::match_same_arms,
-                reason = "the guarded `None if booted` arm sits between the two `0.0` arms, so an \
-                          or-pattern would swallow it"
-            )]
-            let wait_ms = match session.expires_in_ms() {
-                Some(ms) if ms > REFRESH_BUFFER_MS => ms - REFRESH_BUFFER_MS,
-                // Already inside the buffer (or past expiry): refresh immediately.
-                Some(_) => 0.0,
-                // Signed out, or a transient boot failure left us tokenless: poll without
-                // hammering.
-                None if booted => {
-                    crate::platform::sleep_ms(SIGNED_OUT_POLL_MS).await;
+            // A sign-in or sign-out answers the adoption: retrying it after a sign-out whose
+            // logout failed would use the cookie left behind to sign the reader back in.
+            if session.changes() != at_boot {
+                adoption_owed = false;
+            }
+            let freshness = if adoption_owed {
+                keeper.ensure_fresh(Mode::Adopt).await
+            } else {
+                if refresher.remaining_ms().is_none() {
+                    // Signed out. Never refresh from here: a sign-out whose logout request
+                    // failed would be undone by the cookie it left behind.
+                    sleep_or_wake(SIGNED_OUT_POLL_MS, &mut wake).await;
                     continue;
                 }
-                None => 0.0,
+                until_due(refresher, &mut wake).await;
+                keeper.ensure_fresh(Mode::IfNeeded).await
             };
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "the wait is bounded by the token TTL (minutes) so it fits u32, and \
-                          `max(0.0)` clamps an already-expired token to an immediate refresh"
-            )]
-            crate::platform::sleep_ms(wait_ms.max(0.0) as u32).await;
-
-            // The refresh endpoint is cookie-authenticated, but it still needs a client with
-            // the real same-origin base URL: reqwest rejects a relative path outright.
-            match api.client().refresh().send().await {
-                Ok(response) => {
-                    session.set_token(response.into_inner().access_token);
-                    backoff_ms = RETRY_BACKOFF_START_MS;
+            adoption_owed =
+                adoption_still_owed(adoption_owed, session.changes() != at_boot, freshness);
+            if freshness == Freshness::Transient {
+                if *session.ready.peek() {
+                    sleep_or_wake(backoff.next_delay(), &mut wake).await;
                 }
-                Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => {
-                    session.clear();
-                    backoff_ms = RETRY_BACKOFF_START_MS;
-                }
-                Err(_) => {
-                    // On boot we skip the sleep and fall through to `mark_ready` so the UI
-                    // still paints promptly; the `None if booted` poll drives recovery.
-                    if booted {
-                        crate::platform::sleep_ms(backoff_ms).await;
-                        backoff_ms = backoff_ms.saturating_mul(2).min(RETRY_BACKOFF_MAX_MS);
-                    }
-                }
+            } else {
+                backoff.reset();
             }
-            if !booted {
+            // After the first answer either way, so the UI paints promptly even offline.
+            if !*session.ready.peek() {
                 session.mark_ready();
             }
         }
     });
+}
+
+/// Whether the boot-time adoption is still owed after an attempt answered `answer`: only a
+/// transient failure keeps it, and only while no sign-in or sign-out has answered it instead.
+fn adoption_still_owed(owed: bool, session_changed: bool, answer: Freshness) -> bool {
+    owed && !session_changed && answer == Freshness::Transient
+}
+
+/// Longest single wait in [`until_due`]: how late a refresh can be after the system wakes.
+const WAIT_SLICE_MS: f64 = 15_000.0;
+
+/// Returns once the token is inside the refresh buffer, it is gone, or something woke the app.
+async fn until_due(
+    refresher: &api::SessionRefresher,
+    wake: &mut Option<crate::platform::WakeEvents>,
+) {
+    while let Some(remaining) = refresher.remaining_ms() {
+        let due_in = remaining - api::REFRESH_BUFFER_MS;
+        if due_in <= 0.0 {
+            return;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "positive and capped at `WAIT_SLICE_MS`, so it fits u32 exactly"
+        )]
+        let slice = due_in.min(WAIT_SLICE_MS).ceil() as u32;
+        if sleep_or_wake(slice, wake).await {
+            return;
+        }
+    }
+}
+
+/// Sleeps `ms`, returning early (with `true`) if the platform reports a wake.
+async fn sleep_or_wake(ms: u32, wake: &mut Option<crate::platform::WakeEvents>) -> bool {
+    let sleep = std::pin::pin!(crate::platform::sleep_ms(ms));
+    let Some(events) = wake else {
+        sleep.await;
+        return false;
+    };
+    let next_wake = std::pin::pin!(events.next());
+    matches!(
+        futures_util::future::select(sleep, next_wake).await,
+        futures_util::future::Either::Right(_)
+    )
 }
 
 /// Keeps the reader's capabilities (their permissions and this deployment's enabled features)
@@ -394,10 +426,28 @@ fn use_unread_count() {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_reachable_signed_out, Route};
+    use super::{adoption_still_owed, is_reachable_signed_out, Route};
     use crate::views::{
         ConsoleQuery, DiscoverQuery, NotificationsQuery, SearchQuery, WatchlistQuery,
     };
+    use tessera_client::Freshness;
+
+    /// The review caught it: a boot adoption that failed transiently must be retried, or a reader
+    /// with a valid cookie looks signed out until they reload; and a sign-out in between must
+    /// stop the retry, or the cookie a failed logout left behind signs them back in.
+    #[test]
+    fn only_a_transient_failure_keeps_the_boot_adoption_owed() {
+        assert!(adoption_still_owed(true, false, Freshness::Transient));
+        assert!(!adoption_still_owed(true, true, Freshness::Transient));
+        for answer in [
+            Freshness::Current,
+            Freshness::Refreshed,
+            Freshness::SignedOut,
+        ] {
+            assert!(!adoption_still_owed(true, false, answer));
+        }
+        assert!(!adoption_still_owed(false, false, Freshness::Transient));
+    }
 
     /// Every screen the API's `account_gate` also lets through, so a private deployment still
     /// has a way in. A screen dropped from this list is a reader bounced off the very form they

@@ -30,7 +30,7 @@ use crate::state::capabilities::{use_capabilities, CapabilitySet};
 use crate::state::use_session;
 use crate::wire::types::Feature;
 use dioxus::prelude::*;
-use inkstone_ui::Button;
+use inkstone_ui::{Button, Callout, Tone};
 use std::fmt;
 use std::str::FromStr;
 
@@ -257,15 +257,17 @@ pub(crate) fn AccountSection(panel: AccountPanel) -> Element {
         landing_panel(&caps)
     };
 
+    let mut sign_out_failed = use_signal(|| false);
     let sign_out = move |_| {
         let client = api.client();
+        sign_out_failed.set(false);
         spawn(async move {
-            // Clear locally regardless of the response: the refresh cookie may already be gone,
-            // and leaving the reader "signed in" after opting out is worse than a quietly
-            // failed revocation call.
-            let _ = client.logout().send().await;
-            session.clear();
-            caps.clear();
+            // See `api::sign_out` for when a sign-out the server never confirmed still ends here.
+            if crate::api::sign_out(client, session).await {
+                caps.clear();
+            } else {
+                sign_out_failed.set(true);
+            }
         });
     };
 
@@ -276,6 +278,9 @@ pub(crate) fn AccountSection(panel: AccountPanel) -> Element {
                 on_click: sign_out,
                 {i18n.t("account.signOut")}
             }
+        }
+        if *sign_out_failed.read() {
+            Callout { tone: Tone::Danger, {i18n.t("account.signOutFailed")} }
         }
         // A sub-page nav, not a chip cloud. Ten panels would wrap into two or three ragged rows at
         // every width below a wide desktop, and the second row's left edge under the first would

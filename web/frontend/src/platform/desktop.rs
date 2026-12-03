@@ -159,6 +159,11 @@ pub(crate) fn store_get(key: &str) -> Option<String> {
     settings().read().ok()?.values.get(key).cloned()
 }
 
+/// `key`'s value, or `Err` when the settings cannot be read.
+pub(crate) fn store_read(key: &str) -> Result<Option<String>, ()> {
+    Ok(settings().read().map_err(|_| ())?.values.get(key).cloned())
+}
+
 pub(crate) fn store_set(key: &str, value: &str) {
     let Ok(mut settings) = settings().write() else {
         return;
@@ -1245,6 +1250,50 @@ pub(crate) fn format_timestamp_iso(ms: f64) -> Option<String> {
 pub(crate) fn local_hour() -> u32 {
     use chrono::Timelike as _;
     chrono::Local::now().hour()
+}
+
+/// One window per instance (see `instance`), so there are no peers to share a refresh with.
+pub(crate) fn tab_id() -> u64 {
+    0
+}
+
+pub(crate) fn tabs_supported() -> bool {
+    false
+}
+
+pub(crate) fn tabs_post(_message: &str) {}
+
+/// One instance runs, so there is no other tab to exclude; requests within it still queue.
+pub(crate) async fn exclusive<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
+    super::local_lock::exclusive(name, work).await
+}
+
+/// Never constructed: [`tabs_listen`] has no channel to offer.
+pub(crate) struct TabListener;
+
+impl TabListener {
+    pub(crate) async fn next(&mut self) -> String {
+        std::future::pending().await
+    }
+}
+
+pub(crate) fn tabs_listen() -> Option<TabListener> {
+    None
+}
+
+/// Never constructed. An OS sleep pauses this build's timers, and the refresh loop sleeps in
+/// short slices, so the first slice after waking already finds the token expired; there is no
+/// event to wait for.
+pub(crate) struct WakeEvents;
+
+impl WakeEvents {
+    pub(crate) async fn next(&mut self) {
+        std::future::pending::<()>().await;
+    }
+}
+
+pub(crate) fn wake_events() -> Option<WakeEvents> {
+    None
 }
 
 pub(crate) async fn sleep_ms(ms: u32) {

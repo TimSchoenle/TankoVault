@@ -31,6 +31,7 @@ compile_error!("exactly one of the `web` or `desktop` features must be enabled")
 mod desktop;
 #[cfg(feature = "desktop")]
 mod instance;
+mod local_lock;
 #[cfg(feature = "web")]
 mod web;
 
@@ -41,6 +42,10 @@ use web as imp;
 
 /// A live server-sent-event subscription. See [`subscribe`].
 pub(crate) use imp::EventStream;
+/// Messages from this app's other tabs. See [`tabs_listen`].
+pub(crate) use imp::TabListener;
+/// Moments the token may have expired unnoticed. See [`wake_events`].
+pub(crate) use imp::WakeEvents;
 
 #[cfg(feature = "desktop")]
 pub(crate) use desktop::{
@@ -104,6 +109,12 @@ pub(crate) use web::history_provider;
 /// Reads `key` from persistent settings, or `None` if unset or the store is unavailable.
 pub(crate) fn store_get(key: &str) -> Option<String> {
     imp::store_get(key)
+}
+
+/// Reads `key`, telling an unset key (`Ok(None)`) from a store that cannot be read (`Err`): for
+/// the rare caller that must not take the one for the other.
+pub(crate) fn store_read(key: &str) -> Result<Option<String>, ()> {
+    imp::store_read(key)
 }
 
 /// Persists `value` under `key`. A refusal is silent; see the module contract.
@@ -280,4 +291,46 @@ pub(crate) async fn download_url(url: &str, target: &DownloadTarget) -> Result<(
 /// treats that as an attempt that failed and backs off.
 pub(crate) async fn subscribe(url: &str, events: &[&str]) -> Option<EventStream> {
     imp::subscribe(url, events).await
+}
+
+// ---------------------------------------------------------------------------------------------
+// Other tabs, and waking up
+// ---------------------------------------------------------------------------------------------
+
+/// Identifies this tab in messages to the others; random per tab on web, constant on desktop.
+pub(crate) fn tab_id() -> u64 {
+    imp::tab_id()
+}
+
+/// Whether other instances of the app can hear [`tabs_post`]: a `BroadcastChannel` on web,
+/// never on the single-instance desktop build.
+pub(crate) fn tabs_supported() -> bool {
+    imp::tabs_supported()
+}
+
+/// Sends `message` to every other tab of this origin. Silent where unsupported.
+pub(crate) fn tabs_post(message: &str) {
+    imp::tabs_post(message);
+}
+
+/// Runs `work` while no other tab of this origin runs work under the same `name`: a Web Lock on
+/// web (an in-process lock where there is none), an in-process lock on the single-instance desktop
+/// build.
+pub(crate) async fn exclusive<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
+    imp::exclusive(name, work).await
+}
+
+/// Subscribes to the other tabs' messages, or `None` where there are no other tabs.
+///
+/// Also delivers this tab's own posts made through [`tabs_post`], since those go out on a
+/// separate channel instance; callers filter by [`tab_id`].
+pub(crate) fn tabs_listen() -> Option<TabListener> {
+    imp::tabs_listen()
+}
+
+/// Subscribes to the moments a token may have expired while nothing was running: the tab
+/// becoming visible, the network returning, a page restored from the back-forward cache.
+/// `None` where the platform offers no such events (desktop; see its implementation).
+pub(crate) fn wake_events() -> Option<WakeEvents> {
+    imp::wake_events()
 }

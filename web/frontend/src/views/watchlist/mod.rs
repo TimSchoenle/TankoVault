@@ -643,10 +643,6 @@ fn mark_group_blocked(i18n: Translator, count: i64) -> Option<String> {
 /// The ids come from the server, not from the rendered rows: a band is rarely fully loaded (on
 /// any list longer than one page, and on every list once the window slides), so an action limited
 /// to rendered rows would be refused nearly always, and look like a broken control.
-#[expect(
-    clippy::large_types_passed_by_value,
-    reason = "`RowCtx` outlives this call inside a spawned future; see its doc comment"
-)]
 fn mark_band_read(query: &WatchlistQuery, span: BandSpan, ctx: RowCtx) {
     if span.count <= 0 {
         return;

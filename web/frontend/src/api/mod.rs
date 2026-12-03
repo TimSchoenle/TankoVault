@@ -1,17 +1,25 @@
 //! Owns the app's API access point (`docs/ARCHITECTURE.md` §17.4): a thin, `Copy` handle over the
 //! generated `tankovault-api-client`, provided once at the router root.
 
+mod auth;
 mod error;
 #[cfg(feature = "desktop")]
 pub(crate) mod session_store;
 
+pub(crate) use auth::{
+    cookie_request, forget_owed_revocation, sign_out, use_tab_sync, SessionRefresher,
+    COOKIE_REQUEST_TIMED_OUT, REFRESH_BUFFER_MS,
+};
 pub(crate) use error::{
     accepted, admission, error_status, friendly_error, guarded_error, problem_detail, Refusal,
 };
 
 use crate::state::Session;
 use dioxus::prelude::*;
+use std::future::Future;
+use std::rc::Rc;
 use tankovault_api_client::Client;
+use tessera_client::{Classified, Keeper};
 
 /// A `Copy` handle that mints authenticated clients against the current session.
 ///
@@ -22,10 +30,10 @@ use tankovault_api_client::Client;
 pub(crate) struct Api {
     /// Absolute origin the API is served from: see [`origin`].
     base: CopyValue<String>,
-    /// The live session; read on every [`Api::client`] call for the current token.
-    session: Session,
     /// The memoised HTTP client and the token it carries.
     http: CopyValue<HttpCache>,
+    /// Keeps the access token fresh, one refresh at a time.
+    keeper: CopyValue<Rc<Keeper<SessionRefresher>>>,
 }
 
 /// The single cached `reqwest` client, and the token it was built with.
@@ -43,8 +51,49 @@ impl Api {
     /// reactive scope it subscribes to the signed-in account, not to token renewals
     /// ([`Session::token_value`]).
     pub(crate) fn client(&self) -> Client {
-        let token = self.session.token_value();
+        let token = self.session().token_value();
         self.client_for(token.as_deref())
+    }
+
+    /// Runs `op` with a client carrying a fresh token, and once more after a refresh if the
+    /// server refused the token it carried.
+    ///
+    /// `op` is handed a new client on each attempt, so the retry carries the new token. Prefer
+    /// this over [`Self::client`] for anything a reader waits on: a call made after a laptop
+    /// sleep would otherwise go out with a token that expired while nothing was running.
+    ///
+    /// # Errors
+    /// Whatever `op` returned on its last attempt.
+    pub(crate) async fn call<T, Err, F, Fut>(&self, mut op: F) -> Result<T, Err>
+    where
+        F: FnMut(Client) -> Fut,
+        Fut: Future<Output = Result<T, Err>>,
+        Err: ResponseStatus,
+    {
+        let api = *self;
+        self.keeper()
+            .call_with_retry(
+                || op(api.client()),
+                |error| {
+                    if error.response_status() == Some(401) {
+                        Classified::Unauthorized
+                    } else {
+                        Classified::Other
+                    }
+                },
+            )
+            .await
+    }
+
+    /// The live session, read on every [`Api::client`] call for the current token. Held by the
+    /// refresher rather than here, so this handle stays small enough to pass by value.
+    fn session(&self) -> Session {
+        self.keeper.read().refresher().session()
+    }
+
+    /// The shared token keeper, for the refresh loop and the tab sync.
+    pub(crate) fn keeper(&self) -> Rc<Keeper<SessionRefresher>> {
+        self.keeper.read().clone()
     }
 
     /// The absolute origin every request is sent to. The SSE subscription needs it directly,
@@ -60,7 +109,7 @@ impl Api {
     /// credential in a slot the *unelevated* path also reads from, and a stale one there would
     /// attach an elevation to every request in the app.
     pub(crate) fn elevated_client(&self, step_up: &str) -> Client {
-        let token = self.session.token_value();
+        let token = self.session().token_value();
         let http = build_http_client_with(token.as_deref(), Some(step_up));
         Client::new_with_client(&self.base.read(), http)
     }
@@ -91,17 +140,38 @@ impl Api {
     }
 }
 
+/// The HTTP status of a failed call, when the server answered: what [`Api::call`] reads to
+/// decide whether a refresh could help.
+pub(crate) trait ResponseStatus {
+    /// The status of the error response, or `None` for a transport or decoding fault.
+    fn response_status(&self) -> Option<u16>;
+}
+
+/// Any response with a status counts, not only documented ones: an operation that publishes no
+/// `401` still receives one as an unexpected response, and must still be retried.
+impl<E> ResponseStatus for progenitor_client::Error<E> {
+    fn response_status(&self) -> Option<u16> {
+        self.status().map(|status| status.as_u16())
+    }
+}
+
 /// Provides the API handle. Call once, inside the component that already provided the
 /// [`Session`] this reads from.
 pub(crate) fn provide_api() {
     let session = crate::state::use_session();
-    use_context_provider(|| Api {
-        base: CopyValue::new(origin()),
-        session,
-        http: CopyValue::new(HttpCache {
-            token: None,
-            client: build_http_client(None),
-        }),
+    use_context_provider(|| {
+        let base = CopyValue::new(origin());
+        Api {
+            base,
+            http: CopyValue::new(HttpCache {
+                token: None,
+                client: build_http_client(None),
+            }),
+            keeper: CopyValue::new(Rc::new(Keeper::new(
+                SessionRefresher::new(session, base),
+                REFRESH_BUFFER_MS,
+            ))),
+        }
     });
 }
 
@@ -125,6 +195,26 @@ const STEP_UP_HEADER: &str = "x-step-up";
 
 /// [`build_http_client`], optionally also attaching a step-up grant.
 fn build_http_client_with(token: Option<&str>, step_up: Option<&str>) -> reqwest::Client {
+    let builder = with_headers(token, step_up);
+    // Web needs none of this: requests go through the window's own `fetch`, so the browser's
+    // cookie store handles the refresh cookie and is already scoped, persisted and protected.
+    #[cfg(feature = "desktop")]
+    let builder = builder.cookie_provider(session_store::session_jar());
+    finish(builder)
+}
+
+/// The client a refresh is sent with. On desktop its `Set-Cookie` is dropped when a sign-in or
+/// sign-out wrote the jar after it was built: a superseded refresh answering late otherwise
+/// overwrote the newer session's refresh cookie, and the next refresh restored the old session.
+fn build_refresh_client() -> reqwest::Client {
+    let builder = with_headers(None, None);
+    #[cfg(feature = "desktop")]
+    let builder = builder.cookie_provider(std::sync::Arc::new(session_store::RefreshJar::now()));
+    finish(builder)
+}
+
+/// A client builder with the bearer token and step-up grant as default headers.
+fn with_headers(token: Option<&str>, step_up: Option<&str>) -> reqwest::ClientBuilder {
     let mut builder = reqwest::ClientBuilder::new();
     let mut headers = reqwest::header::HeaderMap::new();
     if let Some(token) = token {
@@ -142,12 +232,10 @@ fn build_http_client_with(token: Option<&str>, step_up: Option<&str>) -> reqwest
     if !headers.is_empty() {
         builder = builder.default_headers(headers);
     }
-    // Web needs none of this: requests go through the window's own `fetch`, so the browser's
-    // cookie store handles the refresh cookie and is already scoped, persisted and protected.
-    #[cfg(feature = "desktop")]
-    {
-        builder = builder.cookie_provider(session_store::session_jar());
-    }
+    builder
+}
+
+fn finish(builder: reqwest::ClientBuilder) -> reqwest::Client {
     builder
         .build()
         .expect("the client is configured with headers and a cookie jar, neither of which fails")

@@ -263,7 +263,7 @@ pub(crate) fn AccountSection(panel: AccountPanel) -> Element {
             // Clear locally regardless of the response: the refresh cookie may already be gone,
             // and leaving the reader "signed in" after opting out is worse than a quietly
             // failed revocation call.
-            let _ = client.logout().send().await;
+            let _ = crate::api::cookie_exclusive(client.logout().send()).await;
             session.clear();
             caps.clear();
         });

@@ -101,6 +101,8 @@ jobs:
       image: ${{ steps.imagescope.outputs.image }}
       image_frontend: ${{ steps.imagescope.outputs.frontend }}
       narrow: ${{ steps.decide.outputs.narrow }}
+      # `false` only in the middle of a pull-request stack; `stack tier` says why.
+      heavy: ${{ steps.decide.outputs.full == 'true' || steps.stack.outputs.heavy == 'true' }}
       notices: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.notices == 'true' }}
       compose: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.compose == 'true' }}
       readme: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.readme == 'true' }}
@@ -154,6 +156,37 @@ jobs:
           else
             echo 'images=["api","bootstrap","worker","control-plane","notifier","privacy","sync","challenge-solver","render"]' >> "$GITHUB_OUTPUT"
             echo "narrow=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Every pull request in a stack runs this workflow, so one push near the bottom of an
+      # eleven-PR stack re-runs every gate eleven times. The expensive tier (integration suites,
+      # coverage, MSRV, feature powerset, image builds) runs only where its verdict decides
+      # something: on the lowest unmerged pull request, which is the one that merges next, and
+      # on the top one, which carries the whole change. The middle of the stack keeps every fast
+      # correctness gate.
+      #
+      # **Safe only because a stack merges bottom-up.** Each pull request becomes the lowest
+      # before it can merge, and landing the one below rebases it onto the stack's base, a push
+      # that re-runs this workflow with the full tier. Outside a stack `stack` is absent and the
+      # full tier always runs.
+      - name: stack tier
+        id: stack
+        env:
+          STACKED: ${{ github.event.pull_request.stack != null }}
+          LOWEST: ${{ github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref }}
+          TOP: ${{ github.event.pull_request.stack.position == github.event.pull_request.stack.size }}
+          POSITION: ${{ github.event.pull_request.stack.position }}
+          SIZE: ${{ github.event.pull_request.stack.size }}
+        run: |
+          set -euo pipefail
+          if [ "$STACKED" != "true" ] || [ "$LOWEST" = "true" ] || [ "$TOP" = "true" ]; then
+            heavy=true
+          else
+            heavy=false
+          fi
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          if [ "$STACKED" = "true" ]; then
+            echo "::notice::stacked pull request $POSITION of $SIZE: expensive tier $heavy"
           fi
 
       # The only place that reads these manifests. It fails loudly instead of defaulting: a silent
@@ -538,7 +571,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true'
     permissions:
       contents: read # to check out the code
     steps:
@@ -681,7 +714,7 @@ jobs:
     # `!cancelled() && !failure()`, not the default: it still refuses to run when `lint` or
     # `test` failed, but does not inherit their *skip*. Written this way everywhere a job has
     # more than one `needs`.
-    if: ${{ !cancelled() && !failure() && needs.changes.outputs.rust == 'true' }}
+    if: ${{ !cancelled() && !failure() && needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true' }}
     permissions:
       contents: read # to check out the code
     steps:
@@ -938,7 +971,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true'
     permissions:
       contents: read # to check out the code
     steps:
@@ -987,7 +1020,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true'
     permissions:
       contents: read # to check out the code
       id-token: write # to authenticate the Codecov upload with OIDC
@@ -1543,7 +1576,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     needs: [changes]
-    if: ${{ !cancelled() && !failure() && needs.changes.outputs.docker == 'true' && needs.changes.outputs.deps_scope != '' }}
+    if: ${{ !cancelled() && !failure() && needs.changes.outputs.docker == 'true' && needs.changes.outputs.deps_scope != '' && needs.changes.outputs.heavy == 'true' }}
     permissions:
       contents: read # to check out the build context
       packages: write # to export the layer cache to ghcr.io; never granted on a pull request, see above
@@ -1604,7 +1637,7 @@ jobs:
     # build the whole `builder` chain themselves. `render` came in at 38m against the old 45.
     timeout-minutes: 60
     needs: [changes, lint, docker-deps]
-    if: ${{ !cancelled() && !failure() && needs.changes.outputs.image == 'true' }}
+    if: ${{ !cancelled() && !failure() && needs.changes.outputs.image == 'true' && needs.changes.outputs.heavy == 'true' }}
     permissions:
       contents: read # to check out the build context
       packages: read # to import the layer cache from ghcr.io
@@ -1768,7 +1801,7 @@ jobs:
     # `backend-deps-arm64` at this commit for these legs to import. Without the second test they
     # would not skip; they would cook their own arm64 dependency graph, the 30 minutes the
     # pull-request architecture set exists to save.
-    if: ${{ !cancelled() && !failure() && needs.changes.outputs.image == 'true' && needs.changes.outputs.arm64 == 'true' }}
+    if: ${{ !cancelled() && !failure() && needs.changes.outputs.image == 'true' && needs.changes.outputs.arm64 == 'true' && needs.changes.outputs.heavy == 'true' }}
     permissions:
       contents: read # to check out the build context
       packages: read # to import the layer cache from ghcr.io
@@ -1873,7 +1906,7 @@ jobs:
     # for a correct build on that path.
     timeout-minutes: 90
     needs: [changes, lint, docker-deps]
-    if: ${{ !cancelled() && !failure() && needs.changes.outputs.image_frontend == 'true' }}
+    if: ${{ !cancelled() && !failure() && needs.changes.outputs.image_frontend == 'true' && needs.changes.outputs.heavy == 'true' }}
     permissions:
       contents: read # to check out the build context
       packages: read # to import the layer cache from ghcr.io

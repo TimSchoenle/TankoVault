@@ -40,6 +40,12 @@ pub trait Refresher {
 
     /// Obtains and installs a new token.
     fn refresh(&self) -> impl Future<Output = RefreshOutcome>;
+
+    /// What the current token belongs to (a session or an account), so a retry can tell a
+    /// renewal from a different sign-in; `None` when there is no token or no way to tell.
+    fn session_key(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Counts successful refreshes, so a caller can tell whether one happened since it looked.
@@ -189,13 +195,20 @@ impl<R: Refresher> Keeper<R> {
     {
         let before = self.ensure_fresh(Mode::IfNeeded).await;
         let seen = self.generation();
+        let sent_as = self.refresher.session_key();
         let may_retry = self.refresher.remaining_ms().is_some()
             && matches!(before, Freshness::Current | Freshness::Refreshed);
         match op().await {
             Err(error) if may_retry && classify(&error) == Classified::Unauthorized => {
                 match self.ensure_fresh(Mode::After(seen)).await {
-                    Freshness::Current | Freshness::Refreshed => op().await,
-                    Freshness::SignedOut | Freshness::Transient => Err(error),
+                    // Only a renewal of the session that sent it: replaying the call as another
+                    // sign-in would act for an account that never asked.
+                    Freshness::Current | Freshness::Refreshed
+                        if self.refresher.session_key() == sent_as =>
+                    {
+                        op().await
+                    }
+                    _ => Err(error),
                 }
             }
             result => result,
@@ -218,6 +231,7 @@ mod tests {
         remaining: Cell<Option<f64>>,
         script: RefCell<VecDeque<RefreshOutcome>>,
         calls: Cell<u32>,
+        key: RefCell<Option<String>>,
     }
 
     impl FakeRefresher {
@@ -226,6 +240,7 @@ mod tests {
                 remaining: Cell::new(remaining),
                 script: RefCell::new(script.iter().copied().collect()),
                 calls: Cell::new(0),
+                key: RefCell::new(None),
             }
         }
     }
@@ -233,6 +248,10 @@ mod tests {
     impl Refresher for FakeRefresher {
         fn remaining_ms(&self) -> Option<f64> {
             self.remaining.get()
+        }
+
+        fn session_key(&self) -> Option<String> {
+            self.key.borrow().clone()
         }
 
         async fn refresh(&self) -> RefreshOutcome {
@@ -360,6 +379,25 @@ mod tests {
         assert_eq!(result, Err(401));
         assert_eq!(attempts.get(), 2, "one retry, never a loop");
         assert_eq!(keeper.refresher().calls.get(), 1);
+    }
+
+    /// The review caught it: a call refused for session A was replayed as session B, which the
+    /// tab had adopted meanwhile, acting for an account that never asked.
+    #[test]
+    fn a_401_is_not_retried_as_a_different_session() {
+        let keeper = keeper(Some(FRESH_TTL), &[RefreshOutcome::Fresh]);
+        keeper.refresher().key.replace(Some("a".to_owned()));
+        let attempts = Cell::new(0);
+        let result: Result<(), u16> = block_on(keeper.call_with_retry(
+            || {
+                attempts.set(attempts.get() + 1);
+                keeper.refresher().key.replace(Some("b".to_owned()));
+                async { Err(401) }
+            },
+            by_status(),
+        ));
+        assert_eq!(result, Err(401));
+        assert_eq!(attempts.get(), 1, "replayed under another session");
     }
 
     #[test]

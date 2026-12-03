@@ -30,3 +30,32 @@ async fn a_second_transaction_waits_for_the_first_and_sees_its_writes() {
     store.commit(first).await.expect("commit");
     assert_eq!(waiting.await.expect("join"), 3, "both bumps count");
 }
+
+/// The review caught it: the change source and the replay guard read through the lock a
+/// transaction holds for its whole life, so a transaction held across slow host I/O stalled
+/// every confirmation past the lag and degraded the cache, and queued every proof claim.
+#[tokio::test]
+async fn reads_and_claims_do_not_wait_for_an_open_transaction() {
+    use tessera_core::dpop::ReplayGuard as _;
+    use tessera_feed::ChangeSource as _;
+
+    let store = MemoryStore::new();
+    let _open = store.begin().await.expect("begin");
+    let source = tessera_memory::MemoryChangeSource::new(store.clone());
+    let guard = tessera_memory::MemoryReplayGuard::new(store.clone());
+    let reads = async {
+        source
+            .changes_since(time::OffsetDateTime::UNIX_EPOCH)
+            .await
+            .expect("read");
+        guard
+            .claim([1; 32], time::OffsetDateTime::now_utc())
+            .await
+            .expect("claim")
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), reads)
+            .await
+            .expect("waited for the transaction")
+    );
+}

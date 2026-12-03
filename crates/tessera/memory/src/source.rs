@@ -51,11 +51,17 @@ impl ChangeSource for MemoryChangeSource {
         ready(Ok(OffsetDateTime::now_utc()))
     }
 
-    async fn changes_since(&self, since: OffsetDateTime) -> Result<Vec<Event>, Infallible> {
-        Ok(self.store.read(|state| state.changes_since(since)).await)
+    fn changes_since(
+        &self,
+        since: OffsetDateTime,
+    ) -> impl Future<Output = Result<Vec<Event>, Infallible>> + Send {
+        ready(Ok(self.store.read(|state| state.changes_since(since))))
     }
 
-    async fn confirm(&self, hint: &Event) -> Result<Option<Event>, Infallible> {
-        Ok(self.store.read(|state| state.confirm(hint)).await)
+    fn confirm(
+        &self,
+        hint: &Event,
+    ) -> impl Future<Output = Result<Option<Event>, Infallible>> + Send {
+        ready(Ok(self.store.read(|state| state.confirm(hint))))
     }
 }

@@ -58,6 +58,7 @@ macro_rules! feed_suite {
     ($make:expr) => {
         $crate::feed_suite!(@cases $make;
             a_bump_reaches_every_follower,
+            a_bump_reaches_a_follower_by_hint_alone,
             an_ended_session_reaches_every_follower,
             a_forged_hint_changes_nothing,
             a_reload_after_subscribing_sees_what_happened_before,

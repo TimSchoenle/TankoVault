@@ -2,6 +2,7 @@
 
 use crate::MemoryStore;
 use std::convert::Infallible;
+use std::future::{Future, ready};
 use tessera_core::dpop::ReplayGuard;
 use time::OffsetDateTime;
 
@@ -19,30 +20,30 @@ impl MemoryReplayGuard {
     }
 
     /// Deletes claims that have expired, returning how many.
-    pub async fn prune(&self, now: OffsetDateTime) -> u64 {
-        self.store
-            .read(|state| {
-                let before = state.jti.len();
-                state.jti.retain(|_, expires_at| *expires_at > now);
-                (before - state.jti.len()) as u64
-            })
-            .await
+    #[must_use]
+    pub fn prune(&self, now: OffsetDateTime) -> u64 {
+        self.store.claims(|claims| {
+            let before = claims.len();
+            claims.retain(|_, expires_at| *expires_at > now);
+            (before - claims.len()) as u64
+        })
     }
 }
 
 impl ReplayGuard for MemoryReplayGuard {
     type Error = Infallible;
 
-    async fn claim(&self, key: [u8; 32], expires_at: OffsetDateTime) -> Result<bool, Infallible> {
-        Ok(self
-            .store
-            .read(|state| match state.jti.entry(key) {
-                std::collections::hash_map::Entry::Occupied(_) => false,
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(expires_at);
-                    true
-                }
-            })
-            .await)
+    fn claim(
+        &self,
+        key: [u8; 32],
+        expires_at: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
+        ready(Ok(self.store.claims(|claims| match claims.entry(key) {
+            std::collections::hash_map::Entry::Occupied(_) => false,
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(expires_at);
+                true
+            }
+        })))
     }
 }

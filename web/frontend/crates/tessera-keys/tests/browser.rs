@@ -6,6 +6,7 @@
 
 use tessera_client::ProofState;
 use tessera_keys::{ProofSigner, WebKey};
+use wasm_bindgen::JsCast as _;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
@@ -181,7 +182,7 @@ async fn a_cancelled_first_open_still_creates_the_store() {
 }
 
 /// The review caught it: when `success` fired before the cancelled open was polled again, the
-/// guard set its closing handler after the event, so that connection stayed open and blocked
+/// guard set its closing handler after the event, so that connection stayed open and held off
 /// deleting the database. An open whose success is already in when it is dropped closes it too.
 #[wasm_bindgen_test]
 async fn an_open_cancelled_after_it_succeeded_closes_its_connection() {
@@ -197,12 +198,51 @@ async fn an_open_cancelled_after_it_succeeded_closes_its_connection() {
     delete_database().await;
 }
 
-/// Deletes the whole database, so the next open runs the upgrade. Fails on `blocked`: a
-/// connection something left open is what that event reports.
+/// The review caught it: after a failed open, `result` is `undefined` rather than a thrown
+/// error, so the guard called `close` on `undefined`, which throws and aborts the WASM instance.
+/// An open that fails before its cancellation is noticed is now left alone.
+#[wasm_bindgen_test]
+async fn an_open_cancelled_after_it_failed_is_left_alone() {
+    delete_database().await;
+    // A newer version on disk makes every version-1 open fail with a `VersionError`.
+    let factory = web_sys::window()
+        .expect("a window")
+        .indexed_db()
+        .expect("IndexedDB")
+        .expect("IndexedDB");
+    let newer = factory
+        .open_with_u32(tessera_keys::DATABASE, 2)
+        .expect("open is callable");
+    let opened = js_sys::Promise::new(&mut |resolve, reject| {
+        newer.set_onsuccess(Some(&resolve));
+        newer.set_onerror(Some(&reject));
+    });
+    JsFuture::from(opened).await.expect("version 2 opens");
+    newer
+        .result()
+        .expect("a database")
+        .unchecked_into::<web_sys::IdbDatabase>()
+        .close();
+
+    let mut first = Box::pin(WebKey::load());
+    assert!(
+        futures_util::FutureExt::now_or_never(&mut first).is_none(),
+        "the open is issued"
+    );
+    assert!(WebKey::load().await.is_err(), "a version-1 open fails");
+    drop(first);
+    delete_database().await;
+}
+
+/// Deletes the whole database, so the next open runs the upgrade.
+///
+/// Waits for `success`, not `blocked`: a cancelled open may still be settling when the delete
+/// starts, and closes once it does. A connection never closed holds the delete off for good,
+/// which the deadline turns into a failure.
 async fn delete_database() {
     use js_sys::Promise;
-    let request = web_sys::window()
-        .expect("a window")
+    let window = web_sys::window().expect("a window");
+    let request = window
         .indexed_db()
         .expect("IndexedDB")
         .expect("IndexedDB")
@@ -211,9 +251,11 @@ async fn delete_database() {
     let done = Promise::new(&mut |resolve, reject| {
         request.set_onsuccess(Some(&resolve));
         request.set_onerror(Some(&reject));
-        request.set_onblocked(Some(&reject));
+        window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&reject, 5_000)
+            .expect("a timer");
     });
     JsFuture::from(done)
         .await
-        .expect("the database is deleted, with no connection left open to block it");
+        .expect("the database is deleted, with no connection left open to hold it off");
 }

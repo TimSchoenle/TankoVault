@@ -233,20 +233,32 @@ impl Drop for Upgrade<'_> {
             handler.forget();
             // `success` may have fired already, with the open's future not yet polled again: then
             // the connection is here to close, and a handler set now would never run.
-            if let Ok(db) = self.request.result() {
-                db.unchecked_into::<IdbDatabase>().close();
+            if close_opened(self.request) {
                 return;
             }
             let request = self.request.clone();
             let close = Closure::<dyn FnMut()>::new(move || {
-                if let Ok(db) = request.result() {
-                    db.unchecked_into::<IdbDatabase>().close();
-                }
+                close_opened(&request);
             });
             self.request
                 .set_onsuccess(Some(close.as_ref().unchecked_ref()));
             close.forget();
         }
+    }
+}
+
+/// Closes the connection `request` yielded, if it has one; `false` while it is pending or after
+/// it failed, when its result is an error or `undefined` rather than a database.
+fn close_opened(request: &web_sys::IdbOpenDbRequest) -> bool {
+    match request
+        .result()
+        .map(wasm_bindgen::JsCast::dyn_into::<IdbDatabase>)
+    {
+        Ok(Ok(db)) => {
+            db.close();
+            true
+        }
+        _ => false,
     }
 }
 

@@ -1258,6 +1258,11 @@ pub(crate) fn tabs_supported() -> bool {
 
 pub(crate) fn tabs_post(_message: &str) {}
 
+/// One instance runs, so there is no other tab to exclude.
+pub(crate) async fn exclusive<T>(_name: &str, work: impl std::future::Future<Output = T>) -> T {
+    work.await
+}
+
 /// Never constructed: [`tabs_listen`] has no channel to offer.
 pub(crate) struct TabListener;
 

@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 use tankovault_api_client::Client;
-use tessera_client::{Claim, Election, Pending, RefreshOutcome, Refresher, TabMessage};
+use tessera_client::{Claim, Election, Keeper, Pending, RefreshOutcome, Refresher, TabMessage};
 
 /// How long before the access token's `exp` it is refreshed: comfortably inside any configured
 /// `auth.access_ttl_minutes`.
@@ -356,7 +356,13 @@ fn post(message: &TabMessage) {
 /// takes only a token from a session minted after it: a peer's renewal posted before the
 /// sign-out can arrive after it, and while the logout request failed that token is still valid
 /// and would sign the reader back in. A token with no `sid` cannot show it is newer and is
-/// refused there; boot, before any sign-out, takes either.
+/// refused there, and so is every token after an end that named no session, since nothing can
+/// be shown newer than it; boot, before any sign-out, takes either.
+///
+/// "Newer" compares session ids, which are `UUIDv7`s minted when each session began, not at
+/// renewal: a renewal of the ended session carries its own id and is refused by equality, and a
+/// different session sorting after it was begun after it, give or take the clock skew between
+/// API replicas, which is far below a session's age.
 fn adoptable(
     incoming: &str,
     expires_at_ms: f64,
@@ -372,7 +378,7 @@ fn adoptable(
             ended
                 .sid
                 .as_deref()
-                .is_none_or(|old| jwt::newer_session(&sid, old))
+                .is_some_and(|old| jwt::newer_session(&sid, old))
         }),
         _ => true,
     };
@@ -440,6 +446,65 @@ fn outgoing(
     })
 }
 
+/// What a peer's message does besides changing the session.
+trait PeerEffects {
+    /// A peer announced it is about to refresh.
+    fn claim(&self, claim: Claim);
+    /// This tab installed a peer's token.
+    fn adopted(&self, token: &str, expires_at_ms: f64);
+    /// A peer answered a tab waiting on the election.
+    fn answered(&self, tab: u64);
+}
+
+impl PeerEffects for Keeper<SessionRefresher> {
+    fn claim(&self, claim: Claim) {
+        self.refresher().record_claim(claim);
+    }
+
+    fn adopted(&self, token: &str, expires_at_ms: f64) {
+        self.refresher().adopt_peer_expiry(token, expires_at_ms);
+        self.note_external_refresh();
+    }
+
+    fn answered(&self, tab: u64) {
+        self.refresher().peer_answered(tab);
+    }
+}
+
+/// Applies one message from another tab to `session`.
+fn receive(
+    message: TabMessage,
+    session: Session,
+    synced: Signal<Option<String>>,
+    now_ms: f64,
+    effects: &impl PeerEffects,
+) {
+    match message {
+        TabMessage::Intent { tab, at_ms } => effects.claim(Claim { at_ms, tab }),
+        TabMessage::Token {
+            tab,
+            access_token,
+            expires_at_ms,
+        } => {
+            take_peer_token(
+                session,
+                synced,
+                &access_token,
+                expires_at_ms,
+                now_ms,
+                || {
+                    effects.adopted(&access_token, expires_at_ms);
+                    effects.answered(tab);
+                },
+            );
+        }
+        TabMessage::SignedOut { tab, sid } => {
+            apply_peer_sign_out(session, synced, sid);
+            effects.answered(tab);
+        }
+    }
+}
+
 /// Keeps this tab's session in step with the others: adopts a token or a sign-out another tab
 /// broadcast, records their refresh intents, and broadcasts this tab's own changes.
 ///
@@ -458,7 +523,6 @@ pub(crate) fn use_tab_sync() {
             return;
         };
         let keeper = api.keeper();
-        let refresher = keeper.refresher();
         loop {
             let text = listener.next().await;
             let Some(message) = TabMessage::decode(&text) else {
@@ -467,25 +531,7 @@ pub(crate) fn use_tab_sync() {
             if message.tab() == platform::tab_id() {
                 continue;
             }
-            match message {
-                TabMessage::Intent { tab, at_ms } => refresher.record_claim(Claim { at_ms, tab }),
-                TabMessage::Token {
-                    tab,
-                    access_token,
-                    expires_at_ms,
-                } => {
-                    let now = platform::now_ms();
-                    take_peer_token(session, synced, &access_token, expires_at_ms, now, || {
-                        refresher.adopt_peer_expiry(&access_token, expires_at_ms);
-                        keeper.note_external_refresh();
-                        refresher.peer_answered(tab);
-                    });
-                }
-                TabMessage::SignedOut { tab, sid } => {
-                    apply_peer_sign_out(session, synced, sid);
-                    refresher.peer_answered(tab);
-                }
-            }
+            receive(message, session, synced, platform::now_ms(), &*keeper);
         }
     });
 
@@ -514,8 +560,8 @@ pub(crate) fn use_tab_sync() {
 #[cfg(test)]
 mod tests {
     use super::{
-        adoptable, apply_peer_sign_out, attempt, may_refresh, outgoing, resolve_meanwhile, settle,
-        take_peer_token, within_deadline, Answer, Meanwhile,
+        adoptable, apply_peer_sign_out, attempt, may_refresh, outgoing, receive, resolve_meanwhile,
+        settle, take_peer_token, within_deadline, Answer, Meanwhile, PeerEffects,
     };
     use crate::state::Session;
     use base64::Engine as _;
@@ -630,6 +676,75 @@ mod tests {
 
             assert_eq!(take(session, &session_token(ENDED, 3_000), now), (false, 0));
             assert_eq!(take(session, &session_token(NEWER, 3_000), now), (true, 1));
+        });
+    }
+
+    /// The review caught it: a sign-out that named no session (an older tab's) left a tokenless
+    /// tab taking any token with a `sid`, a late renewal of the ended session included.
+    #[test]
+    fn after_an_unnamed_sign_out_no_peer_token_is_taken() {
+        in_runtime(|| {
+            let session = Session::new();
+            apply_peer_sign_out(session, Signal::new(None), None);
+            assert_eq!(
+                take(session, &session_token(NEWER, 3_000), 1_000.0),
+                (false, 0)
+            );
+        });
+    }
+
+    /// Records what the handler did besides the session.
+    #[derive(Default)]
+    struct Recorded {
+        adopted: std::cell::Cell<u32>,
+        answered: std::cell::Cell<u32>,
+    }
+
+    impl PeerEffects for Recorded {
+        fn claim(&self, _claim: tessera_client::Claim) {}
+        fn adopted(&self, _token: &str, _expires_at_ms: f64) {
+            self.adopted.set(self.adopted.get() + 1);
+        }
+        fn answered(&self, _tab: u64) {
+            self.answered.set(self.answered.get() + 1);
+        }
+    }
+
+    /// The review caught it: the tab-sync handler counted a refused peer token as an answer, so
+    /// `follow_peer` reported the token the server had just refused as fresh.
+    #[test]
+    fn the_handler_answers_only_for_an_installed_token_or_a_sign_out() {
+        in_runtime(|| {
+            let now = 1_000.0;
+            let session = Session::new();
+            let synced = Signal::new(None::<String>);
+            session.set_token(token(2_000));
+            let effects = Recorded::default();
+
+            let stale = TabMessage::Token {
+                tab: 3,
+                access_token: token(1_500),
+                expires_at_ms: now - 1.0,
+            };
+            receive(stale, session, synced, now, &effects);
+            assert_eq!((effects.adopted.get(), effects.answered.get()), (0, 0));
+
+            let fresh = TabMessage::Token {
+                tab: 3,
+                access_token: token(3_000),
+                expires_at_ms: now + 1.0,
+            };
+            receive(fresh, session, synced, now, &effects);
+            assert_eq!((effects.adopted.get(), effects.answered.get()), (1, 1));
+
+            receive(
+                TabMessage::SignedOut { tab: 3, sid: None },
+                session,
+                synced,
+                now,
+                &effects,
+            );
+            assert_eq!(effects.answered.get(), 2);
         });
     }
 

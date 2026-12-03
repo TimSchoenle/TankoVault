@@ -1084,6 +1084,11 @@ fixture table.
 | 42 | Backends | Postgres, SQLite, in-memory, and a Redis change feed, behind `Store`, `ReplayGuard` and `ChangeSource` |
 | 43 | Adapters and clients | A generic tower layer, the axum extractor, and non-browser clients through a DPoP-bound header refresh transport |
 | 44 | New dependencies | `ed25519-dalek` (direct; already in the build), sqlx `sqlite`, `redis` with tokio |
+| 45 | Windows CNG `unsafe` (§17.1) | Approved, confined to `tessera-keys/src/windows.rs` under a narrow `#[expect]` |
+| 46 | macOS Secure Enclave (§17.2) | Later: compile-only until a signed macOS build exists |
+| 47 | Desktop key and refresh cookie in memory | `secrecy` types in the frontend workspace (new dependency, approved) |
+| 48 | Step 11 timing | Built now as a ready PR held until 30 days after step 8 is deployed |
+| 49 | Recurring CodeQL false positives | Restructure the code (explicit `set_secure(true)`, random test keys); no CodeQL config change |
 
 Decisions 1-26 and 38 were made by the project owner; 27-37 are planning recommendations adopted
 without objection.

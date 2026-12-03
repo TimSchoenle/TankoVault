@@ -12,6 +12,7 @@ use std::sync::Arc;
 use tessera_core::{Event, Policy, RevocationCache};
 use tessera_feed::{ChangeSource, FeedConfig, Message, Subscription};
 use time::OffsetDateTime;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 /// Why the feed could not run, or stopped trusting itself.
@@ -48,16 +49,58 @@ impl PgChangeSource {
     }
 }
 
-/// A `LISTEN` on [`CHANNEL`].
-pub struct PgSubscription(PgListener);
+/// A `LISTEN` on [`CHANNEL`], read by a task of its own.
+///
+/// `PgListener::try_recv` is not cancel-safe while it reconnects: dropped during the `LISTEN`
+/// it re-issues, it loses its notification buffer, and hints arriving then are lost. The feed
+/// drops `recv` whenever a timer fires first, so the listener runs in a task no timer cancels,
+/// and `recv` reads a channel, which is cancel-safe.
+pub struct PgSubscription {
+    messages: mpsc::Receiver<Result<Option<Message>, sqlx::Error>>,
+    pump: tokio::task::JoinHandle<()>,
+}
+
+impl PgSubscription {
+    fn spawn(listener: PgListener) -> Self {
+        let (sender, messages) = mpsc::channel(16);
+        Self {
+            messages,
+            pump: tokio::spawn(pump(listener, sender)),
+        }
+    }
+}
+
+impl Drop for PgSubscription {
+    fn drop(&mut self) {
+        self.pump.abort();
+    }
+}
+
+/// Forwards every `try_recv` outcome until one fails or the subscription is dropped.
+async fn pump(
+    mut listener: PgListener,
+    sender: mpsc::Sender<Result<Option<Message>, sqlx::Error>>,
+) {
+    loop {
+        let next = listener.try_recv().await.map(|notification| {
+            notification.map(|notification| {
+                tessera_feed::hint::decode(notification.payload())
+                    .map_or(Message::Heard, Message::Hint)
+            })
+        });
+        let failed = next.is_err();
+        if sender.send(next).await.is_err() || failed {
+            return;
+        }
+    }
+}
 
 impl Subscription for PgSubscription {
     type Error = sqlx::Error;
 
     async fn recv(&mut self) -> Result<Option<Message>, sqlx::Error> {
-        Ok(self.0.try_recv().await?.map(|notification| {
-            tessera_feed::hint::decode(notification.payload()).map_or(Message::Heard, Message::Hint)
-        }))
+        // A closed channel is a pump that already delivered its failure: the subscription is lost.
+        Ok(self.messages.recv().await.transpose()?.flatten())
     }
 }
 
@@ -68,7 +111,7 @@ impl ChangeSource for PgChangeSource {
     async fn subscribe(&self) -> Result<PgSubscription, sqlx::Error> {
         let mut listener = PgListener::connect_with(&self.pool).await?;
         listener.listen(CHANNEL).await?;
-        Ok(PgSubscription(listener))
+        Ok(PgSubscription::spawn(listener))
     }
 
     async fn heartbeat(&self) -> Result<(), sqlx::Error> {

@@ -11,7 +11,7 @@ use tankovault_domain::{AccountStatus, Feature, Permission};
 use tessera_core::dpop::ProofKey;
 
 /// A read every signed-in account may make.
-const ME: &str = "/v1/me/capabilities";
+const ME: &str = "/v1/me/sessions";
 
 /// A request to `path` presenting `authorization`, a proof when given, and a JSON body.
 fn request(
@@ -64,7 +64,7 @@ fn cookie_of(response: &Response<Body>) -> String {
         .to_owned()
 }
 
-/// `GET /v1/me/capabilities` as the holder of a bound `token` and `key`.
+/// `GET /v1/me/sessions` as the holder of a bound `token` and `key`.
 async fn me_with_proof(app: &TestApp, key: &ProofKey, token: &str) -> StatusCode {
     let proof = app.proof(key, "GET", ME, Some(token));
     app.request(request(
@@ -290,7 +290,7 @@ async fn a_proof_sent_twice_at_once_is_served_once() {
     );
 }
 
-/// Waits up to five seconds for `GET /v1/me/capabilities` with `bearer` to answer `expected`
+/// Waits up to five seconds for `GET /v1/me/sessions` with `bearer` to answer `expected`
 /// from the revocation cache: an answer counts only while the cache is healthy on both sides of
 /// the request, so the database fallback cannot stand in for a change the feed never delivered.
 async fn eventually_cached(app: &TestApp, bearer: &str, expected: (StatusCode, Option<&str>)) {

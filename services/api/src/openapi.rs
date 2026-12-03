@@ -35,7 +35,7 @@ pub const ME_PROGRESS_TAG: &str = "me-progress";
 /// `crate::me::notifications`.
 pub const ME_DASHBOARD_TAG: &str = "me-dashboard";
 /// Tags `crate::me::account` and the routes beside it that act on the signed-in user: MFA,
-/// passkeys, capabilities, content filters, source preferences and privacy requests.
+/// passkeys, content filters, source preferences and privacy requests.
 pub const ME_ACCOUNT_TAG: &str = "me-account";
 /// Tags `crate::me::notifications`, and the delivery-channel settings in `crate::me::account`.
 pub const ME_NOTIFICATIONS_TAG: &str = "me-notifications";
@@ -236,7 +236,6 @@ impl Modify for SecurityAddon {
     crate::me::SyncOpts,
     crate::me::SyncSettingsPatch,
     crate::me::ResolveConflict,
-    crate::me::Capabilities,
     crate::me::DeleteAccount,
     crate::me::NewPrivacyRequest,
     // --- admin ---

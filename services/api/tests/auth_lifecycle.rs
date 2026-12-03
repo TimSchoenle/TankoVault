@@ -780,7 +780,7 @@ async fn signed_in(app: &TestApp, mailer: &RecordingMailer, username: &str) -> (
 async fn me_status(app: &TestApp, access: &str) -> StatusCode {
     app.request(
         Request::builder()
-            .uri("/v1/me/capabilities")
+            .uri("/v1/me/sessions")
             .header(header::AUTHORIZATION, format!("Bearer {access}"))
             .body(Body::empty())
             .expect("build request"),

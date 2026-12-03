@@ -369,7 +369,7 @@ offer at any price.
 | Storage | `user_permissions` (one row per user × capability, with `granted_by` provenance) |
 | Resolution | `tankovault_db::repo::permissions::resolve` |
 | Enforcement | `AuthUser::require` / `require_all`: a refusal is audited as `authz.denied` |
-| What a caller may do | `GET /v1/me/capabilities` (also carries the enabled feature list) |
+| What a caller may do | the access token's `perms` claim (`AccessTokenClaims` in `openapi.json`); enabled features from `GET /v1/features` |
 | Catalogue + preset bundles for the admin UI | `GET /v1/admin/permissions` |
 
 **Presets are not roles.** The console offers Reader / Operator / Administrator bundles as a
@@ -608,7 +608,7 @@ to the sign-in screen instead of showing a page of failed panels.
 What stays open is the surface a visitor needs in order to *get* an account: everything under
 `/v1/auth` (sign-in, registration, password reset, email confirmation, both legs of a passkey or
 second-factor sign-in) and `/v1/legal` (registering is the act of accepting the Terms). Nothing
-else is open, including the public catalogue and `/v1/me/capabilities`. The refusals are counted by
+else is open, including the public catalogue and `/v1/features`. The refusals are counted by
 `http_account_required_total`, which stays at zero on a public deployment.
 
 Turning it on does not create accounts. Pair it with `accounts.registration` **off** for a

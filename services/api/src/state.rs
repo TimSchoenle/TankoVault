@@ -58,7 +58,7 @@ pub struct AppState {
     /// disabled auditing, so no handler ever branches on the toggle.
     pub audit: Arc<dyn AuditSink>,
     /// Which features are currently switched on. Held here, not just in the middleware layer,
-    /// because the flag-write handler has to refresh it, and `/v1/me/capabilities` has to
+    /// because the flag-write handler has to refresh it, and `/v1/features` has to
     /// report it.
     pub features: FeatureGate,
     /// The recommender's tuning, resolved from the compiled registry plus stored overrides.
@@ -518,8 +518,8 @@ pub(crate) async fn admit(
 
 /// Routes an unenrolled account may still reach while `accounts.mfa_required` is on.
 ///
-/// Exactly the surface needed to *become* enrolled, plus the probe the client uses to discover
-/// that it must. Without this the flag is a deployment-wide lockout: every account without a
+/// Exactly the surface needed to *become* enrolled; the client learns that it must from the
+/// token's `mfa` claim and from the refusal itself. Without this the flag is a deployment-wide lockout: every account without a
 /// factor is refused everywhere, including the page that would give them one, and the only
 /// recovery is a database edit.
 ///
@@ -528,9 +528,7 @@ pub(crate) async fn admit(
 /// falls behind the router. Nothing outside `/v1/me/mfa` and `/v1/me/step-up` is exempt, and
 /// neither prefix carries a route that does anything but enrol or elevate.
 fn exempt_from_mandatory_mfa(path: &str) -> bool {
-    path.starts_with("/v1/me/mfa")
-        || path.starts_with("/v1/me/step-up")
-        || path == "/v1/me/capabilities"
+    path.starts_with("/v1/me/mfa") || path.starts_with("/v1/me/step-up")
 }
 
 /// Extracts an [`AuthUser`] on a route that also serves anonymous callers.

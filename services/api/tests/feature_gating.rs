@@ -303,9 +303,7 @@ async fn self_erasure_follows_the_async_erasure_flag() {
             assert_eq!(body["status"], "queued");
             assert_eq!(body["sessions_revoked"], true);
             assert_eq!(account_status(&app, user).await.as_deref(), Some("erasing"));
-            let (status, body) = app
-                .call("GET", "/v1/me/capabilities", Some(&token), None)
-                .await;
+            let (status, body) = app.call("GET", "/v1/me/sessions", Some(&token), None).await;
             assert_eq!(status, StatusCode::FORBIDDEN);
             assert_eq!(body["title"], "account_erasing");
         } else {

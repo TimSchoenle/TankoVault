@@ -111,7 +111,7 @@ pub(crate) async fn enforce(State(state): State<AppState>, req: Request, next: N
 /// - `/v1/privacy/downloads/{ticket}`: the ticket is an account's credential, and a browser
 ///   download cannot carry the bearer token beside it.
 ///
-/// `/v1/me/capabilities` is deliberately **not** here. It is the probe the web app gates its UI
+/// `/v1/features` is deliberately **not** here. It is the probe the web app gates its UI
 /// on, and its refusal is how a signed-out client learns this deployment is private at all: a
 /// `401 account_required` there is the signal to show the sign-in screen, where a plain
 /// `401 unauthorized` means only that this particular session has ended. Exempting it would
@@ -176,10 +176,10 @@ mod tests {
         }
     }
 
-    /// The capability probe carries the answer the signed-out client needs, so it has to be
+    /// The features probe carries the answer the signed-out client needs, so it has to be
     /// refused, not exempted; see [`is_sign_in_surface`].
     #[test]
-    fn the_capability_probe_is_not_exempt() {
-        assert!(!is_sign_in_surface("/v1/me/capabilities"));
+    fn the_features_probe_is_not_exempt() {
+        assert!(!is_sign_in_surface("/v1/features"));
     }
 }

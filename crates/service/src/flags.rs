@@ -178,8 +178,7 @@ impl FeatureGate {
         }
     }
 
-    /// Returns the enabled features, for the `/v1/me/capabilities` payload the frontend gates its
-    /// UI on.
+    /// Returns the enabled features, for the `/v1/features` payload the frontend gates its UI on.
     #[must_use]
     pub fn enabled_features(&self) -> Vec<Feature> {
         let guard = match self.snapshot.read() {

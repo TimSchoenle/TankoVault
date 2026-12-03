@@ -8,6 +8,7 @@
 use base64::Engine as _;
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
+use secrecy::{ExposeSecret as _, SecretString};
 use std::future::Future;
 use tessera_client::{KeyError, ProofSigner, PublicJwk};
 
@@ -43,16 +44,18 @@ impl SoftwareKey {
     ///
     /// # Errors
     /// [`KeyError::Malformed`] unless `secret` is base64url of a valid P-256 scalar.
-    pub fn from_secret(secret: &str) -> Result<Self, KeyError> {
-        let mut scalar = B64.decode(secret).map_err(|_| KeyError::Malformed)?;
+    pub fn from_secret(secret: &SecretString) -> Result<Self, KeyError> {
+        let mut scalar = B64
+            .decode(secret.expose_secret())
+            .map_err(|_| KeyError::Malformed)?;
         let key = SigningKey::from_slice(&scalar);
         scalar.fill(0);
         Self::from_signing_key(key.map_err(|_| KeyError::Malformed)?)
     }
 
     /// The scalar as base64url, for the credential store and nowhere else.
-    pub fn export_secret(&self) -> String {
-        B64.encode(self.key.to_bytes())
+    pub fn export_secret(&self) -> SecretString {
+        SecretString::from(B64.encode(self.key.to_bytes()))
     }
 
     fn from_signing_key(key: SigningKey) -> Result<Self, KeyError> {
@@ -163,15 +166,15 @@ mod tests {
     #[test]
     fn a_malformed_secret_is_refused() {
         assert_eq!(
-            SoftwareKey::from_secret("not base64!").err(),
+            SoftwareKey::from_secret(&SecretString::from("not base64!")).err(),
             Some(KeyError::Malformed)
         );
         assert_eq!(
-            SoftwareKey::from_secret("").err(),
+            SoftwareKey::from_secret(&SecretString::from("")).err(),
             Some(KeyError::Malformed)
         );
         assert_eq!(
-            SoftwareKey::from_secret(&B64.encode([0u8; 32])).err(),
+            SoftwareKey::from_secret(&SecretString::from(B64.encode([0u8; 32]))).err(),
             Some(KeyError::Malformed),
             "zero is not a scalar"
         );
@@ -180,6 +183,6 @@ mod tests {
     #[test]
     fn debug_never_shows_the_scalar() {
         let key = SoftwareKey::generate().expect("generates");
-        assert!(!format!("{key:?}").contains(&key.export_secret()));
+        assert!(!format!("{key:?}").contains(key.export_secret().expose_secret()));
     }
 }

@@ -6192,6 +6192,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "secrecy"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
+dependencies = [
+ "serde",
+ "zeroize",
+]
+
+[[package]]
 name = "secret-service"
 version = "5.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6872,6 +6882,7 @@ dependencies = [
  "qrcode",
  "reqwest 0.13.5",
  "rfd 0.18.0",
+ "secrecy",
  "semver",
  "serde",
  "serde_json",
@@ -7040,6 +7051,7 @@ dependencies = [
  "getrandom 0.3.4",
  "js-sys",
  "p256",
+ "secrecy",
  "tessera-client",
  "wasm-bindgen",
  "wasm-bindgen-futures",

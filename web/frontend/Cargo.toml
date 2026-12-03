@@ -202,6 +202,10 @@ keyring = { version = "4", optional = true }
 # mis-read a quoted value. A credential that round-trips wrong signs the reader out on the next
 # start, which is the one failure this whole path exists to prevent.
 cookie = { version = "0.18", optional = true }
+# Holds the credential-store document's secrets, the refresh cookie and the proof key's scalar
+# (rule 9): redacted in `Debug`, zeroized on drop. `serde` to read them back; writing them out is
+# opted into per field.
+secrecy = { version = "0.10", features = ["serde"], optional = true }
 # The four below back `crate::update`, which downloads a release installer and runs it. That is
 # the most dangerous thing this app does, so read `src/update/discover.rs` before touching any of
 # them.
@@ -321,6 +325,7 @@ desktop = [
     "dep:notify-rust",
     "dep:open",
     "dep:rfd",
+    "dep:secrecy",
     "dep:semver",
     "dep:sha2",
     "dep:sys-locale",

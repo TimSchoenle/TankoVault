@@ -19,7 +19,7 @@ web = [
     "dep:wasm-bindgen-futures",
     "dep:web-sys",
 ]
-software = ["dep:base64", "dep:getrandom", "dep:p256"]
+software = ["dep:base64", "dep:getrandom", "dep:p256", "dep:secrecy"]
 
 [dependencies]
 # The `ProofSigner` contract and `PublicJwk` these backends implement.
@@ -45,6 +45,8 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa"], optio
 getrandom = { version = "0.3", optional = true }
 # The exported scalar is carried as base64url text in the credential-store document.
 base64 = { version = "0.23", optional = true }
+# The exported scalar never travels as a plain `String` (rule 9).
+secrecy = { version = "0.10", optional = true }
 
 # The browser round trip in `tests/browser.rs`, run by CI's `frontend-browser` job. Approved in
 # `docs/SESSION_REDESIGN.md` §4.2; it must stay on the line matching this lockfile's

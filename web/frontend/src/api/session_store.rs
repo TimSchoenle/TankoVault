@@ -17,12 +17,14 @@
 //! credential in seconds and persisting it would widen the window a stolen copy is useful for,
 //! for nothing.
 //!
-//! Nothing in this module derives `Debug`. The values it holds are credentials, and a derived
-//! impl is how one reaches a log.
+//! Every credential here (the `Set-Cookie` lines, the proof key's scalar) is a `SecretString`:
+//! redacted in `Debug`, zeroized when dropped, and read only through `expose_secret`. The one
+//! place they are written out in the clear is the document handed to the credential store.
 
 use cookie::Cookie;
 use reqwest::cookie::{CookieStore, Jar};
 use reqwest::header::HeaderValue;
+use secrecy::{ExposeSecret as _, SecretString};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -39,14 +41,15 @@ const CREDENTIAL_ACCOUNT: &str = "session";
 /// setting (`__Host-refresh_token` at `/` when it is on, an unprefixed name at `/v1/auth` when
 /// it is not), and a frontend that hard-coded either would be mirroring a constant it has no
 /// compile-time relationship with. Replaying the line the server sent needs to know none of that.
-#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
 struct StoredSession {
     /// Serialised origin of the server these came from, so a document left behind by a server
     /// the reader has since re-pointed away from is discarded instead of replayed.
     origin: String,
     /// `Set-Cookie` lines by cookie name. Empty means "signed out", and is never written: the
     /// entry is deleted instead.
-    cookies: BTreeMap<String, String>,
+    #[serde(serialize_with = "expose_map")]
+    cookies: BTreeMap<String, SecretString>,
     /// The `DPoP` proof key the session is bound to. Kept in this document so key and cookie are
     /// written together, cleared together and dropped together on a server switch: a cookie
     /// without its key is a session the server refuses as key loss.
@@ -56,11 +59,25 @@ struct StoredSession {
 
 /// A proof key as stored. `kind` names the backend, so a later one (a hardware key, which
 /// stores a handle instead) can tell its entries from this one's.
-#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 struct StoredKey {
     kind: String,
     /// The software key's scalar, base64url.
-    secret: String,
+    #[serde(serialize_with = "expose")]
+    secret: SecretString,
+}
+
+/// Writes a secret in the clear: only for the document the credential store keeps.
+fn expose<S: serde::Serializer>(secret: &SecretString, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(secret.expose_secret())
+}
+
+/// [`expose`] for each value of a map.
+fn expose_map<S: serde::Serializer>(
+    map: &BTreeMap<String, SecretString>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(map.iter().map(|(name, line)| (name, line.expose_secret())))
 }
 
 /// [`StoredKey::kind`] for `tessera_keys::SoftwareKey`.
@@ -96,7 +113,9 @@ impl StoredSession {
             changed |= if is_removal(&cookie) {
                 self.cookies.remove(&name).is_some()
             } else {
-                self.cookies.insert(name, (*line).to_owned()).as_deref() != Some(*line)
+                self.cookies
+                    .insert(name, SecretString::from(*line))
+                    .is_none_or(|previous| previous.expose_secret() != *line)
             };
         }
         changed
@@ -148,7 +167,7 @@ impl SessionJar {
         };
         if let Ok(url) = reqwest::Url::parse(&stored.origin) {
             for line in stored.cookies.values() {
-                jar.add_cookie_str(line, &url);
+                jar.add_cookie_str(line.expose_secret(), &url);
             }
         }
         Self {
@@ -186,7 +205,7 @@ impl SessionJar {
     }
 
     /// The stored software proof key's scalar, if one is on file.
-    pub(crate) fn dpop_secret(&self) -> Option<String> {
+    pub(crate) fn dpop_secret(&self) -> Option<SecretString> {
         let stored = self.stored.lock().ok()?;
         stored
             .dpop
@@ -197,7 +216,7 @@ impl SessionJar {
 
     /// Records a new software proof key. Written out with the cookie: before sign-in has set
     /// one there is no session for the key to outlive the process with.
-    pub(crate) fn set_dpop_secret(&self, secret: String) {
+    pub(crate) fn set_dpop_secret(&self, secret: SecretString) {
         let Ok(mut stored) = self.stored.lock() else {
             return;
         };
@@ -255,17 +274,18 @@ pub(crate) fn session_jar() -> Arc<SessionJar> {
     Arc::clone(JAR.get_or_init(|| Arc::new(SessionJar::restore())))
 }
 
-/// Writes `stored` to the credential store.
+/// Writes `stored` to the credential store. The serialised document holds every credential in
+/// the clear, so it is wrapped at once and dropped (zeroized) as soon as the store has it.
 fn write_document(stored: &StoredSession) {
-    if let Ok(document) = serde_json::to_string(stored) {
-        crate::platform::credential_set(CREDENTIAL_ACCOUNT, &document);
+    if let Ok(document) = serde_json::to_string(stored).map(SecretString::from) {
+        crate::platform::credential_set(CREDENTIAL_ACCOUNT, document.expose_secret());
     }
 }
 
 /// The stored document, if the credential store has one that still parses.
 fn read_document() -> Option<StoredSession> {
-    let document = crate::platform::credential_get(CREDENTIAL_ACCOUNT)?;
-    serde_json::from_str(&document).ok()
+    let document = SecretString::from(crate::platform::credential_get(CREDENTIAL_ACCOUNT)?);
+    serde_json::from_str(document.expose_secret()).ok()
 }
 
 /// `origin` as a URL origin, or `None` when it is empty or unparseable: first run, or a settings
@@ -283,6 +303,8 @@ fn normalised_origin(origin: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{StoredKey, StoredSession, SOFTWARE_KEY};
+    use secrecy::ExposeSecret as _;
+    use secrecy::SecretString;
 
     const ORIGIN: &str = "https://tanko.example";
     const SET: &str = "__Host-refresh_token=first; HttpOnly; Secure; SameSite=Strict; Path=/; \
@@ -296,7 +318,7 @@ mod tests {
         let mut stored = StoredSession::default();
         assert!(stored.record(ORIGIN, &[SET]));
         assert_eq!(stored.origin, ORIGIN);
-        assert_eq!(stored.cookies["__Host-refresh_token"], SET);
+        assert_eq!(stored.cookies["__Host-refresh_token"].expose_secret(), SET);
     }
 
     /// Rotation is the case that decides whether the reader is still signed in tomorrow: the
@@ -309,7 +331,10 @@ mod tests {
         stored.record(ORIGIN, &[SET]);
         assert!(stored.record(ORIGIN, &[ROTATED]));
         assert_eq!(stored.cookies.len(), 1);
-        assert_eq!(stored.cookies["__Host-refresh_token"], ROTATED);
+        assert_eq!(
+            stored.cookies["__Host-refresh_token"].expose_secret(),
+            ROTATED
+        );
     }
 
     /// Re-recording the same line must not report a change, or every response would rewrite the
@@ -350,7 +375,10 @@ mod tests {
         assert!(stored.record("https://other.example", &[ROTATED]));
         assert_eq!(stored.origin, "https://other.example");
         assert_eq!(stored.cookies.len(), 1);
-        assert_eq!(stored.cookies["__Host-refresh_token"], ROTATED);
+        assert_eq!(
+            stored.cookies["__Host-refresh_token"].expose_secret(),
+            ROTATED
+        );
     }
 
     fn with_key() -> StoredSession {
@@ -358,7 +386,7 @@ mod tests {
         stored.record(ORIGIN, &[SET]);
         stored.dpop = Some(StoredKey {
             kind: SOFTWARE_KEY.to_owned(),
-            secret: "scalar".to_owned(),
+            secret: SecretString::from("scalar"),
         });
         stored
     }
@@ -403,7 +431,10 @@ mod tests {
         assert!(old.dpop.is_none());
         let written = serde_json::to_string(&with_key()).expect("serialises");
         let read: StoredSession = serde_json::from_str(&written).expect("parses");
-        assert!(read.dpop == with_key().dpop);
+        assert_eq!(
+            read.dpop.map(|key| key.secret.expose_secret().to_owned()),
+            Some("scalar".to_owned())
+        );
     }
 
     /// Most responses carry no `Set-Cookie` at all; they must not be mistaken for a server
@@ -415,5 +446,23 @@ mod tests {
         assert!(!stored.record("https://other.example", &[]));
         assert_eq!(stored.origin, ORIGIN);
         assert_eq!(stored.cookies.len(), 1);
+    }
+
+    /// Rule 9: the refresh cookie and the proof key's scalar sat in this document as plain
+    /// `String`s, which nothing redacted or zeroized. As secrets they print as redacted, and the
+    /// stored form is still exactly what a document written before this change holds, so an
+    /// installed app keeps its session across the upgrade.
+    #[test]
+    fn credentials_are_redacted_in_memory_and_stored_unchanged() {
+        let written = serde_json::to_string(&with_key()).expect("serialises");
+        assert!(!format!("{:?}", with_key()).contains("scalar"));
+        assert!(!format!("{:?}", with_key()).contains("first"));
+        let before = format!(
+            r#"{{"origin":"{ORIGIN}","cookies":{{"__Host-refresh_token":{}}},"dpop":{{"kind":"software","secret":"scalar"}}}}"#,
+            serde_json::to_string(SET).expect("a JSON string")
+        );
+        assert_eq!(written, before);
+        let read: StoredSession = serde_json::from_str(&before).expect("parses");
+        assert_eq!(read.cookies["__Host-refresh_token"].expose_secret(), SET);
     }
 }

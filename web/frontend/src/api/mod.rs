@@ -2,6 +2,7 @@
 //! generated `tankovault-api-client`, provided once at the router root.
 
 mod auth;
+mod dpop;
 mod error;
 #[cfg(feature = "desktop")]
 pub(crate) mod session_store;
@@ -111,7 +112,11 @@ impl Api {
     pub(crate) fn elevated_client(&self, step_up: &str) -> Client {
         let token = self.session().token_value();
         let http = build_http_client_with(token.as_deref(), Some(step_up));
-        Client::new_with_client(&self.base.read(), http)
+        Client::new_with_client(
+            &self.base.read(),
+            http,
+            dpop::signer(self.session(), token.as_deref()),
+        )
     }
 
     /// A client carrying an explicit token: for the rare call that must pin one.
@@ -126,7 +131,7 @@ impl Api {
             }
             cache.client.clone()
         };
-        Client::new_with_client(&self.base.read(), http)
+        Client::new_with_client(&self.base.read(), http, dpop::signer(self.session(), token))
     }
 
     /// Points this handle at `origin`, once the reader has chosen a server.
@@ -241,15 +246,22 @@ fn finish(builder: reqwest::ClientBuilder) -> reqwest::Client {
         .expect("the client is configured with headers and a cookie jar, neither of which fails")
 }
 
-/// Forgets the persisted refresh credential, because there is no longer a session it belongs to.
+/// Forgets the proof key and, on desktop, the persisted refresh credential, because there is no
+/// longer a session they belong to.
 ///
 /// Called from [`crate::state::Session::clear`]: the one place in the app that means "this
 /// session is over", whether that was a sign-out, a `401` from refresh, a deleted account or a
 /// re-pointed server. Hooking each of those instead would be four chances to miss one, and a
 /// missed one leaves a live credential in the OS store after the reader believes they signed out.
-#[cfg(feature = "desktop")]
 pub(crate) fn forget_session() {
+    dpop::forget_key();
+    #[cfg(feature = "desktop")]
     session_store::session_jar().forget();
+}
+
+/// Drops this tab's copy of the proof key after another tab signed out.
+pub(crate) fn drop_proof_key() {
+    dpop::drop_key();
 }
 
 /// Absolute base URL for API calls (`docs/ARCHITECTURE.md` §19: same origin as the API on web, the

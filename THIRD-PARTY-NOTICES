@@ -7291,7 +7291,7 @@ Ships as: the WebAssembly bundle the frontend image serves, which executes in th
 
 Licences in this section, by number of crates:
 
-  Apache License 2.0 (Apache-2.0) — 440 crates, 31 distinct notices
+  Apache License 2.0 (Apache-2.0) — 441 crates, 31 distinct notices
   MIT License (MIT) — 143 crates, 70 distinct notices
   Unicode License v3 (Unicode-3.0) — 20 crates, 2 distinct notices
   BSD 3-Clause "New" or "Revised" License (BSD-3-Clause) — 9 crates, 6 distinct notices
@@ -7753,6 +7753,7 @@ by the block naming that crate.
   - scopeguard 1.2.0
   - scrypt 0.12.0
   - sec1 0.8.1
+  - secrecy 0.10.3
   - secret-service 5.2.0
   - semver 1.0.28
   - send_wrapper 0.6.0

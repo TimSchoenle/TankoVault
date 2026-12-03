@@ -1,0 +1,63 @@
+[package]
+# Part of the `tessera` session family, like `tessera-client`: free of Dioxus and of anything
+# named after the product, so it can be lifted into another app by copying the directory.
+name = "tessera-keys"
+version = "0.1.0"
+edition = "2021"
+authors = ["TankoVault contributors"]
+publish = false
+description = "DPoP proof keys for the tessera session system: a non-extractable WebCrypto key in IndexedDB, or a software P-256 key for native clients."
+
+# A member of the `web/frontend` workspace by virtue of being a path dependency under its root,
+# like `tessera-client`, so the gates run there cover it. The app turns on `web` for the SPA and
+# `software` for the desktop build.
+
+[features]
+web = [
+    "dep:js-sys",
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+    "dep:web-sys",
+]
+software = ["dep:base64", "dep:getrandom", "dep:p256", "dep:secrecy"]
+
+[dependencies]
+# The `ProofSigner` contract and `PublicJwk` these backends implement.
+tessera-client = { path = "../tessera-client" }
+
+js-sys = { version = "0.3", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+# WebCrypto (key generation, export of the public half, signing, randomness) and IndexedDB (where
+# the non-extractable private key is stored by structured clone). None of these is behind
+# `web_sys_unstable_apis`.
+web-sys = { version = "0.3", features = [
+    "Window", "Crypto", "SubtleCrypto", "CryptoKey", "CryptoKeyPair", "EcKeyGenParams",
+    "EcdsaParams", "JsonWebKey",
+    "IdbFactory", "IdbDatabase", "IdbObjectStore", "IdbTransaction", "IdbTransactionMode",
+    "IdbRequest", "IdbOpenDbRequest",
+], optional = true }
+
+# The desktop phase-1 key (approved in `docs/SESSION_REDESIGN.md` §4.2): signing is native
+# because the desktop HTTP client is native `reqwest`. Both are already in this lockfile.
+# `SigningKey` zeroizes on drop.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"], optional = true }
+getrandom = { version = "0.3", optional = true }
+# The exported scalar is carried as base64url text in the credential-store document.
+base64 = { version = "0.23", optional = true }
+# The exported scalar never travels as a plain `String` (rule 9).
+secrecy = { version = "0.10", optional = true }
+
+# The browser round trip in `tests/browser.rs`, run by CI's `frontend-browser` job. Approved in
+# `docs/SESSION_REDESIGN.md` §4.2; it must stay on the line matching this lockfile's
+# `wasm-bindgen`. wasm32-only, so host test runs do not build it.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+# The test verifies a proof with the browser's own ECDSA, which needs the import and verify APIs.
+web-sys = { version = "0.3", features = ["EcKeyImportParams", "IdbFactory", "IdbOpenDbRequest"] }
+base64 = "0.23"
+# Overlapping stores, and a future dropped mid-await, in the browser tests.
+futures-util = "0.3"
+
+[lints]
+workspace = true

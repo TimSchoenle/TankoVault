@@ -137,12 +137,24 @@ impl Session {
 
     /// Clears the session (sign out).
     ///
-    /// On desktop this also forgets the refresh credential in the OS credential store. That
-    /// belongs here instead of at the call sites because this is what "the session is over"
-    /// means in this app: a sign-out, a `401` from refresh, a deleted account and a re-pointed
-    /// server all arrive through it, and a credential left behind by any one of them would sign
-    /// the reader back in on the next start.
+    /// Also deletes the `DPoP` proof key and, on desktop, forgets the refresh credential in the
+    /// OS credential store. That belongs here instead of at the call sites because this is what
+    /// "the session is over" means in this app: a sign-out, a `401` from refresh, a deleted
+    /// account and a re-pointed server all arrive through it, and a credential left behind by any
+    /// one of them would sign the reader back in on the next start.
     pub(crate) fn clear(self) {
+        self.end();
+        crate::api::forget_session();
+    }
+
+    /// Clears the session because another tab signed out. That tab deletes the shared proof key;
+    /// this one only drops its copy, so a late message cannot delete the key of a newer sign-in.
+    pub(crate) fn clear_after_peer(self) {
+        self.end();
+        crate::api::drop_proof_key();
+    }
+
+    fn end(self) {
         let (mut token, mut name, mut changes) = (self.token, self.name, self.changes);
         // Only when a token was held: clearing an already signed-out tab must not forget which
         // session it saw end.
@@ -153,8 +165,6 @@ impl Session {
         token.set(None);
         name.set(None);
         *changes.write() += 1;
-        #[cfg(feature = "desktop")]
-        crate::api::forget_session();
     }
 
     /// Records that the session `sid` ended, never lowering the bar a peer's token has to clear:

@@ -40,6 +40,8 @@ use desktop as imp;
 #[cfg(feature = "web")]
 use web as imp;
 
+/// The `DPoP` proof key this build holds. See [`dpop_key_load`].
+pub(crate) use imp::DpopKey;
 /// A live server-sent-event subscription. See [`subscribe`].
 pub(crate) use imp::EventStream;
 /// Messages from this app's other tabs. See [`tabs_listen`].
@@ -333,4 +335,34 @@ pub(crate) fn tabs_listen() -> Option<TabListener> {
 /// `None` where the platform offers no such events (desktop; see its implementation).
 pub(crate) fn wake_events() -> Option<WakeEvents> {
     imp::wake_events()
+}
+
+// ---------------------------------------------------------------------------------------------
+// The DPoP proof key
+// ---------------------------------------------------------------------------------------------
+
+/// The stored proof key, or `None` when there is none.
+///
+/// # Errors
+/// [`tessera_client::KeyError::Malformed`] for an unreadable entry; others when the store fails.
+///
+/// Web: a non-extractable `WebCrypto` key in `IndexedDB`. Desktop: a P-256 key whose scalar is in
+/// the OS credential store document beside the refresh cookie, written and cleared with it.
+pub(crate) async fn dpop_key_load() -> Result<Option<DpopKey>, tessera_client::KeyError> {
+    imp::dpop_key_load().await
+}
+
+/// A new proof key, stored where [`dpop_key_load`] finds it. Where it cannot be stored (a private
+/// window without `IndexedDB`) it is still returned and lives as long as the tab.
+///
+/// # Errors
+/// When no key can be made at all, for example without `WebCrypto` or randomness.
+pub(crate) async fn dpop_key_create() -> Result<DpopKey, tessera_client::KeyError> {
+    imp::dpop_key_create().await
+}
+
+/// Deletes the stored proof key. A failure is logged, not returned: the session it was bound to
+/// has already ended, and the next sign-in replaces it.
+pub(crate) async fn dpop_key_delete() {
+    imp::dpop_key_delete().await;
 }

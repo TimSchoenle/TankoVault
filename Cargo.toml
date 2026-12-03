@@ -22,6 +22,7 @@ members = [
     "crates/dsr/runtime",
     "crates/tessera/core",
     "crates/tessera/axum",
+    "crates/tessera/tower",
     "crates/tessera/pg",
     "crates/api-client",
     "crates/test-support",
@@ -140,6 +141,7 @@ tankovault-solver = { path = "crates/solver" }
 tankovault-adapters = { path = "crates/adapters" }
 tankovault-auth = { path = "crates/auth" }
 tessera-core = { path = "crates/tessera/core" }
+tessera-tower = { path = "crates/tessera/tower" }
 tankovault-email = { path = "crates/email" }
 tankovault-matcher = { path = "crates/matcher" }
 tankovault-recsys = { path = "crates/recsys" }
@@ -181,6 +183,9 @@ futures = "0.3"
 axum = { version = "0.8", features = ["macros", "json", "query"] }
 axum-extra = { version = "0.12", features = ["cookie", "typed-header", "query"] }
 tower = { version = "0.5", features = ["util", "timeout", "limit"] }
+# Already in the graph through axum and hyper; named for `tessera-tower`, which takes no
+# framework.
+http = "1"
 # `catch-panic`: turns a panicking handler into a 500 for that one request instead of a
 # process abort. See the `panic = "unwind"` note in the release profile at the end of this file.
 tower-http = { version = "0.7", features = ["trace", "cors", "compression-full", "timeout", "request-id", "set-header", "catch-panic"] }

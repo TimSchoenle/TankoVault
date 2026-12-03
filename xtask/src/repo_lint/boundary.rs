@@ -16,7 +16,8 @@ struct Family {
     rule: &'static str,
 }
 
-/// Every extractable family. The data-subject-request engine, and the session system.
+/// Every extractable family, by directory, so a crate added to one is covered without an edit: the
+/// data-subject-request engine, and the session system (`tessera-core`, `-pg`, `-tower`, `-axum`).
 const FAMILIES: [Family; 2] = [
     Family {
         dir: "crates/dsr",

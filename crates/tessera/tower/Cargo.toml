@@ -1,0 +1,26 @@
+[package]
+name = "tessera-tower"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Framework-neutral HTTP glue for the tessera session system: a tower layer that authenticates a request once, the credential headers, and the WWW-Authenticate challenges."
+# Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
+publish = false
+
+[dependencies]
+tessera-core = { workspace = true }
+http = { workspace = true }
+serde = { workspace = true }
+time = { workspace = true }
+tower = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }
+secrecy = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

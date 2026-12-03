@@ -693,6 +693,27 @@ mod tests {
         });
     }
 
+    /// The review caught it: after a named end, a later unnamed sign-out kept the older name, so
+    /// a late renewal of the session that unnamed sign-out ended still cleared the bar.
+    #[test]
+    fn an_unnamed_sign_out_after_a_named_end_refuses_every_peer_token() {
+        in_runtime(|| {
+            let session = Session::new();
+            apply_peer_sign_out(session, Signal::new(None), Some(ENDED.to_owned()));
+            apply_peer_sign_out(session, Signal::new(None), None);
+            assert_eq!(
+                take(session, &session_token(NEWER, 3_000), 1_000.0),
+                (false, 0)
+            );
+            apply_peer_sign_out(session, Signal::new(None), Some(NEWER.to_owned()));
+            assert_eq!(
+                take(session, &session_token(NEWER, 3_000), 1_000.0),
+                (false, 0),
+                "a named end does not lift an unnamed one"
+            );
+        });
+    }
+
     /// Records what the handler did besides the session.
     #[derive(Default)]
     struct Recorded {

@@ -130,6 +130,9 @@ impl Session {
         name_sig.set(name);
         token_sig.set(Some(token));
         *changes.write() += 1;
+        // A held token supersedes whatever ended before it; the next end is recorded afresh.
+        let mut ended = self.ended;
+        ended.set(None);
     }
 
     /// Clears the session (sign out).
@@ -154,14 +157,15 @@ impl Session {
         crate::api::forget_session();
     }
 
-    /// Records that the session `sid` ended, keeping the newest known: an older or unnamed end
-    /// must not lower the bar a peer's token has to clear.
+    /// Records that the session `sid` ended, never lowering the bar a peer's token has to clear:
+    /// an unnamed end raises it past every session until this tab holds a token again, and a
+    /// named end only ever moves it to a newer session.
     pub(crate) fn note_ended(self, sid: Option<String>) {
         let known = self.ended.peek().clone();
         let replace = match (&known, &sid) {
-            (None, _) | (Some(Ended { sid: None }), Some(_)) => true,
+            (None, _) | (Some(Ended { sid: Some(_) }), None) => true,
             (Some(Ended { sid: Some(old) }), Some(new)) => jwt::newer_session(new, old),
-            (Some(_), None) => false,
+            (Some(Ended { sid: None }), _) => false,
         };
         if replace {
             let mut ended = self.ended;

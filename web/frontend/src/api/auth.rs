@@ -71,15 +71,29 @@ impl<T, E> TimesOut for Result<T, Error<E>> {
 /// again. Shared by every tab and kept across reloads.
 const REVOCATION_OWED: &str = "tessera.revocation_owed";
 
-/// Whether a sign-out is still owed its server-side revocation. A store that cannot be read
-/// counts as owed: it cannot show that no sign-out is waiting.
-fn revocation_owed() -> bool {
+/// What the store says about an owed revocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owed {
+    /// A sign-out is recorded and waits for the server.
+    Recorded,
+    /// No sign-out is waiting.
+    Nothing,
+    /// The store cannot be read, so it cannot show that none is waiting.
+    Unknown,
+}
+
+/// Whether a sign-out is still owed its server-side revocation.
+fn revocation_owed() -> Owed {
     owed_from(&platform::store_read(REVOCATION_OWED))
 }
 
 /// [`revocation_owed`] over a read of the record.
-fn owed_from(read: &Result<Option<String>, ()>) -> bool {
-    !matches!(read, Ok(None))
+fn owed_from(read: &Result<Option<String>, ()>) -> Owed {
+    match read {
+        Ok(Some(_)) => Owed::Recorded,
+        Ok(None) => Owed::Nothing,
+        Err(()) => Owed::Unknown,
+    }
 }
 
 /// Forgets an owed revocation, once a sign-in has started a new session; called there rather
@@ -97,7 +111,7 @@ pub(crate) fn forget_owed_revocation() {
 pub(crate) async fn sign_out(client: Client, session: Session) -> bool {
     platform::store_set(REVOCATION_OWED, "1");
     // Read back, not trusted: a refused write leaves a reload nothing to stand down on.
-    let recorded = matches!(platform::store_read(REVOCATION_OWED), Ok(Some(_)));
+    let recorded = revocation_owed() == Owed::Recorded;
     let confirmed = cookie_request(client.logout().send()).await.is_ok();
     if confirmed {
         forget_owed_revocation();
@@ -116,10 +130,24 @@ fn sign_out_ends(confirmed: bool, recorded: bool, cookie_outlives_clear: bool) -
     confirmed || recorded || !cookie_outlives_clear
 }
 
-/// Whether a refresh without a token, the boot adoption, must stand down: a sign-out it would
-/// undo is still owed its revocation.
-fn adoption_blocked(holds_token: bool, owed: bool) -> bool {
-    !holds_token && owed
+/// What a refresh without a token, the boot adoption, does about an owed revocation.
+#[derive(Debug, PartialEq, Eq)]
+enum Adoption {
+    /// Nothing owed, or a token is held: refresh as usual.
+    Proceed,
+    /// A sign-out it would undo is recorded: stand down and retry its revocation.
+    RetryRevocation,
+    /// The store cannot be read: stand down, but revoke nothing, since no sign-out may be owed
+    /// and a logout would end a session nobody ended.
+    StandDown,
+}
+
+fn adoption(holds_token: bool, owed: Owed) -> Adoption {
+    match (holds_token, owed) {
+        (true, _) | (false, Owed::Nothing) => Adoption::Proceed,
+        (false, Owed::Recorded) => Adoption::RetryRevocation,
+        (false, Owed::Unknown) => Adoption::StandDown,
+    }
 }
 
 /// Refreshes through `POST /v1/auth/refresh`, letting another tab do it where one is already
@@ -193,9 +221,13 @@ impl SessionRefresher {
     /// The session's change count is bound here, before any wait: a sign-in and sign-out during
     /// the tab election must still stop this attempt from installing a token.
     async fn run(&self) -> RefreshOutcome {
-        if adoption_blocked(self.session.token.peek().is_some(), revocation_owed()) {
-            self.retry_revocation();
-            return RefreshOutcome::SignedOut;
+        match adoption(self.session.token.peek().is_some(), revocation_owed()) {
+            Adoption::Proceed => {}
+            Adoption::RetryRevocation => {
+                self.retry_revocation();
+                return RefreshOutcome::SignedOut;
+            }
+            Adoption::StandDown => return RefreshOutcome::SignedOut,
         }
         attempt(
             self.session,
@@ -1358,13 +1390,16 @@ mod tests {
     /// `HttpOnly` refresh cookie behind, and a reload adopted it and restored the session.
     #[test]
     fn a_reload_does_not_adopt_while_a_sign_out_is_owed() {
-        assert!(super::adoption_blocked(false, true));
-        assert!(
-            !super::adoption_blocked(false, false),
+        use super::{adoption, Adoption, Owed};
+        assert_eq!(adoption(false, Owed::Recorded), Adoption::RetryRevocation);
+        assert_eq!(
+            adoption(false, Owed::Nothing),
+            Adoption::Proceed,
             "an ordinary boot adopts"
         );
-        assert!(
-            !super::adoption_blocked(true, true),
+        assert_eq!(
+            adoption(true, Owed::Recorded),
+            Adoption::Proceed,
             "a held token refreshes; only the tokenless adoption stands down"
         );
     }
@@ -1393,9 +1428,22 @@ mod tests {
     /// one with no record in it.
     #[test]
     fn an_unreadable_store_counts_as_an_owed_sign_out() {
-        assert!(super::owed_from(&Err(())), "the read failed at boot");
-        assert!(super::owed_from(&Ok(Some("1".to_owned()))));
-        assert!(!super::owed_from(&Ok(None)), "nothing owed: boot adopts");
-        assert!(super::adoption_blocked(false, super::owed_from(&Err(()))));
+        use super::{adoption, owed_from, Adoption, Owed};
+        assert_eq!(
+            owed_from(&Err(())),
+            Owed::Unknown,
+            "the read failed at boot"
+        );
+        assert_eq!(owed_from(&Ok(Some("1".to_owned()))), Owed::Recorded);
+        assert_eq!(owed_from(&Ok(None)), Owed::Nothing);
+        assert_ne!(adoption(false, Owed::Unknown), Adoption::Proceed);
+    }
+
+    /// The review caught it: an ordinary reload with unreadable storage, and no sign-out ever
+    /// made, sent a logout that revoked the very session the reader was still using.
+    #[test]
+    fn an_unreadable_store_with_no_sign_out_revokes_nothing() {
+        use super::{adoption, Adoption, Owed};
+        assert_eq!(adoption(false, Owed::Unknown), Adoption::StandDown);
     }
 }

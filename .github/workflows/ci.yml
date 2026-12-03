@@ -651,13 +651,14 @@ jobs:
 
       # Version-pinned: the CLI writes the cache this workspace has to read back.
       - name: install sqlx-cli
-        run: cargo install sqlx-cli --no-default-features --features rustls,postgres --locked --version "$SQLX_CLI_VERSION"
+        run: cargo install sqlx-cli --no-default-features --features rustls,postgres,sqlite --locked --version "$SQLX_CLI_VERSION"
 
       - name: apply migrations
         run: sqlx migrate run --source migrations
 
       # Also migrates the `tessera` and `dsr` schemas the self-cached crates' queries are described
-      # against, then checks every cache: the workspace's, `tessera-pg`'s and `dsr-store-pg`'s. A
+      # against, and a scratch SQLite file for `tessera-sqlite`'s, then checks every cache: the
+      # workspace's, `tessera-pg`'s, `dsr-store-pg`'s and `tessera-sqlite`'s. A
       # bare `cargo sqlx prepare --workspace --check` skips those schemas and fails with
       # `relation "dsr.tasks" does not exist`.
       #
@@ -707,8 +708,9 @@ jobs:
 
       # Inherited SQLX_OFFLINE resolves the macros from the cache at compile time; the container
       # supplies the live database at runtime.
+      # `tessera-sqlite` needs no container; `tessera-redis` starts its own Redis.
       - name: repo + HTTP access-control + sync-reconciliation + session-store integration suites
-        run: cargo test -p tankovault-db -p tankovault-api -p tankovault-sync -p tessera-pg --features integration
+        run: cargo test -p tankovault-db -p tankovault-api -p tankovault-sync -p tessera-pg -p tessera-sqlite -p tessera-redis --features integration
 
   # `openapi --check` only proves the artifacts match the code: removing an endpoint or making an
   # optional field required passes it cleanly once regenerated. The SPA ships as its own image, so

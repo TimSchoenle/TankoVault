@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tessera_epoch_bumps (subject) VALUES ($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "be24b7fe5a5e0d9a53fb22b8ba2c15bb2c7aec97264c6e46455abb643ef07d7e"
+}

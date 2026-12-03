@@ -11,8 +11,9 @@ directly or through anything else.
 
 | Crate | Owns | I/O |
 |---|---|---|
-| `tessera-core` | signing-key ring, token mint and verify, the request gate, the revocation cache, refresh decisions and the session flows over a `Store`, `DPoP` proofs and nonces, device labels, opaque handles | none |
-| `tessera-axum` | the authenticating middleware and `Authenticated` extractor, the refresh cookie's rules, credential headers, `WWW-Authenticate` challenges, user-agent classification | HTTP types only |
+| `tessera-core` | Ed25519 token keys with issuer and audience, `at+jwt` token mint and verify, the request gate, the revocation cache, refresh decisions and the session flows over a `Store`, `DPoP` proofs and nonces, device labels, opaque handles | none |
+| `tessera-tower` | `AuthLayer`, a tower layer over `http::Request` that authenticates once and leaves the `Outcome` in the extensions (adding `DPoP-Nonce` for bound tokens); credential headers; `WWW-Authenticate` challenges | HTTP types only |
+| `tessera-axum` | the `Authenticated` extractor, the configurable refresh cookie (`__Host-` rules enforced at construction), refresh transports for browsers (cookie) and native clients (a header, accepted only with a `DPoP` proof and delivered only to bound sessions), user-agent classification; re-exports `tessera-tower` | HTTP types only |
 | `tessera-pg` | the `tessera` schema and its migrations, `PgStore`, the change feed, the shared `DPoP` replay guard | Postgres |
 
 ## Adopting it

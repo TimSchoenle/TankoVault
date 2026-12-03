@@ -96,15 +96,20 @@ impl Snapshot {
 
     fn record(&mut self, event: Event, policy: &Policy) {
         let window = policy.marker_window();
+        // Saturating: an extreme window keeps a marker until the end of time, never panics.
         match event {
-            Event::Epoch { subject, epoch, at } => self.raise(subject, epoch, at + window),
-            Event::SubjectGone { subject, at } => self.raise(subject, TOMBSTONE, at + window),
+            Event::Epoch { subject, epoch, at } => {
+                self.raise(subject, epoch, at.saturating_add(window));
+            }
+            Event::SubjectGone { subject, at } => {
+                self.raise(subject, TOMBSTONE, at.saturating_add(window));
+            }
             Event::SessionEnded { session, at } => {
                 self.ended.insert(
                     session,
                     Marker {
                         value: (),
-                        evict_at: at + window,
+                        evict_at: at.saturating_add(window),
                     },
                 );
             }
@@ -281,6 +286,24 @@ mod tests {
         let cache = RevocationCache::new(policy(100), t0());
         cache.load(events, t0());
         cache
+    }
+
+    /// The review caught it: the policy's fields are public, and a window of `Duration::MAX`
+    /// added to an event's time overflowed and panicked the cache.
+    #[test]
+    fn an_extreme_window_keeps_the_marker_instead_of_panicking() {
+        let extreme = Policy {
+            access_ttl: Duration::MAX,
+            leeway: Duration::MAX,
+            ..policy(100)
+        };
+        let cache = RevocationCache::new(extreme, t0());
+        cache.load(vec![epoch("u", 5)], t0());
+        cache.sweep(t0() + Duration::days(36_500));
+        assert_eq!(
+            cache.verdict("u", Uuid::nil(), 4, t0() + Duration::days(36_500)),
+            Verdict::Stale
+        );
     }
 
     /// Before its first load the cache knows nothing, and "nothing known" must not read as

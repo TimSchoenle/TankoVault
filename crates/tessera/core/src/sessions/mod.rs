@@ -8,12 +8,12 @@ pub use host::{Admission, AuditEvent, Host};
 pub use store::{EndReason, NewSession, NewToken, SessionInfo, SessionRow, Store, TokenRow};
 
 use crate::device::DeviceLabel;
-use crate::keys::KeyRing;
 use crate::opaque::{generate_handle, hash_handle};
 use crate::policy::Policy;
 use crate::refresh::{Decision, Refusal, decide};
 use crate::subject::{Subject, valid_ref};
 use crate::token::{TokenError, mint};
+use crate::token_keys::TokenKeys;
 use secrecy::SecretString;
 use std::marker::PhantomData;
 use time::{Duration, OffsetDateTime};
@@ -33,6 +33,8 @@ pub struct Minted {
     pub refresh_max_age: Duration,
     /// The session.
     pub session: Uuid,
+    /// The thumbprint of the `DPoP` key the session is bound to; `None` for a bearer session.
+    pub jkt: Option<String>,
 }
 
 /// Why a session operation failed.
@@ -93,14 +95,14 @@ type Result<T, S, H> =
 pub struct Sessions<H, S> {
     host: H,
     store: S,
-    keys: KeyRing,
+    keys: TokenKeys,
     policy: Policy,
     _marker: PhantomData<fn() -> S>,
 }
 
 impl<S: Store, H: Host<S>> Sessions<H, S> {
     /// A session system signing with `keys` under `policy`.
-    pub fn new(host: H, store: S, keys: KeyRing, policy: Policy) -> Self {
+    pub fn new(host: H, store: S, keys: TokenKeys, policy: Policy) -> Self {
         Self {
             host,
             store,
@@ -180,16 +182,18 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             .insert_token(&mut tx, &token)
             .await
             .map_err(SessionError::Store)?;
-        let minted = self.mint(
-            &subject_ref,
-            session,
-            epoch,
-            jkt,
-            &claims,
-            refresh,
-            absolute_expires_at,
-            now,
-        )?;
+        let minted = self
+            .mint(
+                &subject_ref,
+                session,
+                epoch,
+                jkt,
+                &claims,
+                refresh,
+                absolute_expires_at,
+                now,
+            )
+            .await?;
         self.store.commit(tx).await.map_err(SessionError::Store)?;
         self.host
             .audit(AuditEvent::SessionStarted {
@@ -257,16 +261,18 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         let refresh = self
             .successor(&mut tx, session.id, token.id, recovered, now)
             .await?;
-        let minted = self.mint(
-            &session.subject,
-            session.id,
-            epoch,
-            session.jkt.as_deref(),
-            &claims,
-            refresh,
-            session.state.absolute_expires_at,
-            now,
-        )?;
+        let minted = self
+            .mint(
+                &session.subject,
+                session.id,
+                epoch,
+                session.jkt.as_deref(),
+                &claims,
+                refresh,
+                session.state.absolute_expires_at,
+                now,
+            )
+            .await?;
         self.store.commit(tx).await.map_err(SessionError::Store)?;
         if recovered {
             self.host
@@ -491,7 +497,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         clippy::too_many_arguments,
         reason = "each is a distinct input to the minted pair"
     )]
-    fn mint(
+    async fn mint(
         &self,
         subject_ref: &str,
         session: Uuid,
@@ -512,6 +518,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             self.policy.access_ttl,
             now,
         )
+        .await
         .map_err(SessionError::Mint)?;
         Ok(Minted {
             access,
@@ -519,6 +526,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             refresh,
             refresh_max_age: self.policy.idle.min(absolute_expires_at - now),
             session,
+            jkt: jkt.map(str::to_owned),
         })
     }
 }

@@ -71,9 +71,15 @@ impl<T, E> TimesOut for Result<T, Error<E>> {
 /// again. Shared by every tab and kept across reloads.
 const REVOCATION_OWED: &str = "tessera.revocation_owed";
 
-/// Whether a sign-out is still owed its server-side revocation.
+/// Whether a sign-out is still owed its server-side revocation. A store that cannot be read
+/// counts as owed: it cannot show that no sign-out is waiting.
 fn revocation_owed() -> bool {
-    platform::store_get(REVOCATION_OWED).is_some()
+    owed_from(&platform::store_read(REVOCATION_OWED))
+}
+
+/// [`revocation_owed`] over a read of the record.
+fn owed_from(read: &Result<Option<String>, ()>) -> bool {
+    !matches!(read, Ok(None))
 }
 
 /// Forgets an owed revocation, once a sign-in has started a new session; called there rather
@@ -90,9 +96,8 @@ pub(crate) fn forget_owed_revocation() {
 /// either, nothing would stop that reload, so the reader stays signed in and is told.
 pub(crate) async fn sign_out(client: Client, session: Session) -> bool {
     platform::store_set(REVOCATION_OWED, "1");
-    // Read back, not trusted: a refused write and an unreadable store look alike from here, and
-    // both leave a reload nothing to stand down on.
-    let recorded = revocation_owed();
+    // Read back, not trusted: a refused write leaves a reload nothing to stand down on.
+    let recorded = matches!(platform::store_read(REVOCATION_OWED), Ok(Some(_)));
     let confirmed = cookie_request(client.logout().send()).await.is_ok();
     if confirmed {
         forget_owed_revocation();
@@ -1381,5 +1386,16 @@ mod tests {
             super::sign_out_ends(false, false, false),
             "desktop: clearing deletes the credential itself"
         );
+    }
+
+    /// The review caught it: a sign-out recorded as owed, with the server unreachable, was
+    /// adopted back by a reload whose storage read failed, since an unreadable store looked like
+    /// one with no record in it.
+    #[test]
+    fn an_unreadable_store_counts_as_an_owed_sign_out() {
+        assert!(super::owed_from(&Err(())), "the read failed at boot");
+        assert!(super::owed_from(&Ok(Some("1".to_owned()))));
+        assert!(!super::owed_from(&Ok(None)), "nothing owed: boot adopts");
+        assert!(super::adoption_blocked(false, super::owed_from(&Err(()))));
     }
 }

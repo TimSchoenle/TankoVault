@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tessera_subject_epochs (subject, epoch, bumped_at) VALUES ($1, 9223372036854775807, CAST(unixepoch('subsec') * 1000000 AS INTEGER)) ON CONFLICT (subject) DO UPDATE SET epoch = 9223372036854775807, bumped_at = excluded.bumped_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "6774d429a32044d51b197385d7243e223687c410a45ad982838d674d0826c948"
+}

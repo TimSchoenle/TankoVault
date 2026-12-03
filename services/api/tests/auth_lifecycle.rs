@@ -14,9 +14,6 @@ use tankovault_test_support::RecordingMailer;
 /// The `__Host-` cookie a deployment marking cookies `Secure` issues, matching production.
 const REFRESH_COOKIE: &str = "__Host-refresh_token";
 
-/// The unprefixed name the local-HTTP development opt-out keeps, at the narrow path.
-const DEV_REFRESH_COOKIE: &str = "refresh_token";
-
 /// Stands up a router whose mailer is configured, and the recorder to read messages from.
 ///
 /// Rate limiting is off: `/v1/auth`'s budget (10/min, burst 5) is smaller than one full
@@ -507,15 +504,7 @@ async fn an_address_change_whose_link_cannot_be_stored_does_not_happen() {
     let user = app
         .seed_user("stuck", &[], tankovault_domain::AccountStatus::Active)
         .await;
-    tankovault_db::repo::users::insert_refresh(
-        &app.db.pool,
-        user,
-        uuid::Uuid::now_v7(),
-        "stuck-hash",
-        time::OffsetDateTime::now_utc() + time::Duration::days(1),
-    )
-    .await
-    .expect("session");
+    app.sign_in(user).await;
     let step_up = app.enrolled_and_elevated(user).await;
     app.db
         .execute(
@@ -974,30 +963,6 @@ async fn the_refresh_cookie_carries_every_attribute_the_host_prefix_requires() {
 }
 
 #[tokio::test]
-async fn the_local_http_opt_out_keeps_the_unprefixed_cookie_at_the_narrow_path() {
-    // A `__Host-` name without `Secure` is refused, not downgraded, so dev keeps the unprefixed
-    // name; the read side must accept only the name this deployment issues, never both.
-    let app = TestApp::spawn_with(
-        TestConfig::new()
-            .without_rate_limiting()
-            .with_insecure_cookies(),
-    )
-    .await;
-    let resp = register(&app, "localdev").await;
-
-    assert!(
-        set_cookie_named(&resp, REFRESH_COOKIE).is_none(),
-        "the insecure configuration must not issue a `__Host-` cookie the browser would drop"
-    );
-    let line = set_cookie_named(&resp, DEV_REFRESH_COOKIE).expect("the development cookie");
-    assert!(
-        line.contains("Path=/v1/auth"),
-        "the unprefixed cookie keeps the narrow path, got {line}"
-    );
-    assert!(!line.contains("Secure"), "opted out of Secure, got {line}");
-}
-
-#[tokio::test]
 async fn logging_out_clears_the_cookie_and_revokes_the_whole_family() {
     let app = app_without_mail().await;
     let session = refresh_token(&register(&app, "departing").await).expect("a session");
@@ -1281,7 +1246,7 @@ async fn elevated_session(
     mailer: &RecordingMailer,
     name: &str,
 ) -> (tankovault_domain::UserId, String, String) {
-    let (access, _cookie) = signed_in(app, mailer, name).await;
+    let (_, cookie) = signed_in(app, mailer, name).await;
     let user = tankovault_db::repo::users::find_credentials(&app.db.pool, name)
         .await
         .expect("query")
@@ -1289,6 +1254,15 @@ async fn elevated_session(
         .user
         .id;
     let step_up = app.enrolled_and_elevated(user).await;
+    // Enrolling a factor makes the sign-in's token stale; the refresh is what a client does next.
+    let resp = app
+        .request(post("/v1/auth/refresh", Some(&cookie), None))
+        .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let access = json_body(resp).await["access_token"]
+        .as_str()
+        .expect("a refreshed access token")
+        .to_owned();
     (user, format!("Bearer {access}"), step_up)
 }
 
@@ -1344,7 +1318,7 @@ async fn a_session_or_elevation_ended_during_the_wait_can_no_longer_act() {
             };
             waiting_for_the_lock(&app, 1).await;
             if ended == "session" {
-                users::revoke_all_for_user(&mut *owner, user)
+                users::revoke_all_sessions(&mut *owner, user, users::reason::PASSWORD_RESET)
                     .await
                     .expect("revoke");
             } else {

@@ -25,6 +25,7 @@ use tankovault_domain::{AccountStatus, Permission, UserId};
 use tankovault_email::EmailService;
 use tankovault_service::{FeatureGate, Health, MetricsRegistry};
 use tankovault_test_support::{RecordingAuditSink, TestDb, bearer, test_jwt_secret};
+use tessera_core::dpop::ProofKey;
 use time::Duration;
 use tower::ServiceExt as _;
 
@@ -35,7 +36,6 @@ use tower::ServiceExt as _;
 pub struct TestConfig {
     mailer: Arc<dyn EmailService>,
     rate_limit: RateLimitConfig,
-    cookie_secure: bool,
     features: FeatureGate,
     tunables: tankovault_service::TunableSet,
     webauthn: Option<tankovault_api::SharedRelyingParty>,
@@ -44,6 +44,27 @@ pub struct TestConfig {
     client: tankovault_config::ClientConfig,
     step_up_max_ttl: Duration,
     export_blob_root: String,
+    revocation_feed: bool,
+    dpop_required: bool,
+}
+
+/// The origin `DPoP` proofs name in the harness.
+pub const DPOP_ORIGIN: &str = "http://localhost";
+
+/// Throwaway P-256 keys (PKCS#8 DER, base64) for signing proofs. They protect nothing.
+const PROOF_KEYS: [&str; 2] = [
+    "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgo/bg2K0F/NAbYH5esUsjRn9eEHtwj5bjmUCPKY1XtwihRANCAARA8CQxf9TtU0MNXuKmpFMbYa6CF7NBrYsx4GY0fmOCAGLhQWlIf4GUJlgD3NJe8q89wTLfFTptFp0rwLnCtDHF",
+    "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgI+nMdASBt/qh+DPwkRD9S2zDJRMko5bD/BtRTYBj2M2hRANCAAT4JfO4CO+M8YYAYyGvSKEUFRcPu12k9231m8x8VwcNTiO6Yaaeuu8t3ZJbeTnQEk6Y+31P9l31V0XS12ekHU7J",
+];
+
+/// The `index`th throwaway proof key (0 or 1).
+#[must_use]
+pub fn proof_key(index: usize) -> ProofKey {
+    use base64::Engine as _;
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(PROOF_KEYS[index])
+        .expect("the test key decodes");
+    ProofKey::from_pkcs8_der(&der).expect("the test key loads")
 }
 
 impl Default for TestConfig {
@@ -51,8 +72,6 @@ impl Default for TestConfig {
         Self {
             mailer: tankovault_email::build(&tankovault_config::EmailConfig::default()),
             rate_limit: RateLimitConfig::default(),
-            // Matches production, so the suite exercises the real `__Host-refresh_token` shape.
-            cookie_secure: true,
             features: FeatureGate::defaults(),
             tunables: tankovault_service::TunableSet::defaults(),
             webauthn: Some(Arc::new(
@@ -76,6 +95,8 @@ impl Default for TestConfig {
             step_up_max_ttl: Duration::hours(1),
             // Nowhere: only a suite that downloads an export names a directory.
             export_blob_root: "/nonexistent".to_owned(),
+            revocation_feed: false,
+            dpop_required: false,
         }
     }
 }
@@ -85,6 +106,20 @@ impl TestConfig {
     #[must_use]
     pub fn with_export_blob_root(mut self, root: &std::path::Path) -> Self {
         self.export_blob_root = root.to_string_lossy().into_owned();
+        self
+    }
+
+    /// Runs the revocation change feed, so tokens are admitted from the cache once it loads.
+    #[must_use]
+    pub fn with_revocation_feed(mut self) -> Self {
+        self.revocation_feed = true;
+        self
+    }
+
+    /// Refuses every token not bound to a `DPoP` key (`auth.dpop = "required"`).
+    #[must_use]
+    pub fn with_dpop_required(mut self) -> Self {
+        self.dpop_required = true;
         self
     }
 
@@ -154,14 +189,6 @@ impl TestConfig {
         self
     }
 
-    /// Wires the local-HTTP development cookie shape: no `Secure`, no `__Host-` prefix, and the
-    /// narrow `Path=/v1/auth`.
-    #[must_use]
-    pub fn with_insecure_cookies(mut self) -> Self {
-        self.cookie_secure = false;
-        self
-    }
-
     /// Switches `disabled` off, as an operator would on the feature-flag page.
     ///
     /// Lets a test drive a route whose feature is off: `flags.rs`'s unit tests cover resolution
@@ -201,6 +228,22 @@ pub struct TestApp {
     router: axum::Router,
     /// The same store the router was built with, so [`Self::stream_ticket`] can mint one.
     stream_tickets: Arc<MemoryStreamTickets>,
+    /// The session system the router issues through, so [`Self::sign_in`] can start one.
+    sessions: Arc<tankovault_api::session_host::TankoSessions>,
+    /// The gate the router admits through, for nonces and the revocation cache.
+    access_gate: Arc<tankovault_api::session_host::AccessGate>,
+}
+
+/// A session started as a sign-in starts one.
+pub struct SignedIn {
+    /// The session's id.
+    pub session: uuid::Uuid,
+    /// An `Authorization` header value carrying its access token as a bearer token.
+    pub bearer: String,
+    /// The access token alone, for a `DPoP` header or proof.
+    pub token: String,
+    /// A `Cookie` header value carrying its refresh token.
+    pub cookie: String,
 }
 
 /// The key set the harness opens export volumes with; a suite that writes volumes seals them
@@ -215,6 +258,69 @@ pub fn test_kek() -> tankovault_config::KekConfig {
         current: "test".to_owned(),
         keys: [("test".to_owned(), key)].into(),
     }
+}
+
+/// The issuer and audience the harness's access tokens carry.
+pub const TOKEN_ISSUER: &str = "http://localhost";
+
+/// Access-token keys for one harness: a fresh signing key each time, so no suite can rely on
+/// another's tokens.
+fn harness_token_keys() -> tessera_core::TokenKeys {
+    tankovault_api::session_host::token_keys(
+        &tessera_core::generate_signing_key(),
+        None,
+        None,
+        tessera_core::TokenProfile {
+            issuer: TOKEN_ISSUER.to_owned(),
+            audience: "tankovault-api".to_owned(),
+        },
+    )
+    .expect("a generated key is usable")
+}
+
+/// The session system and access gate the harness router runs, with the change feed when
+/// `revocation_feed` is set.
+fn session_system(
+    db: &TestDb,
+    audit: &Arc<RecordingAuditSink>,
+    export_jobs: &tankovault_api::ExportJobs,
+    revocation_feed: bool,
+    dpop_required: bool,
+) -> (
+    Arc<tankovault_api::session_host::TankoSessions>,
+    Arc<tankovault_api::session_host::AccessGate>,
+) {
+    let policy = tankovault_api::session_host::policy(Duration::minutes(30), Duration::days(30));
+    let sessions = Arc::new(tankovault_api::session_host::sessions(
+        db.pool.clone(),
+        audit.clone(),
+        export_jobs.clone(),
+        harness_token_keys(),
+        policy,
+    ));
+    // The harness runs no change feed unless asked: the cache stays degraded and every
+    // request is checked against the database, as before the feed first loads.
+    let access_gate = Arc::new(tankovault_api::session_host::AccessGate::new(
+        policy,
+        url::Url::parse(DPOP_ORIGIN).expect("the harness origin parses"),
+        Duration::seconds(120),
+        tessera_core::NonceKeys::new(
+            secrecy::SecretSlice::from(b"harness-dpop-nonce-key-0123456789".to_vec()),
+            None,
+        )
+        .expect("the harness nonce key is usable"),
+        dpop_required,
+        db.pool.clone(),
+    ));
+    if revocation_feed {
+        tankovault_api::session_host::spawn_feed(
+            db.pool.clone(),
+            access_gate.cache(),
+            policy,
+            tokio_util::sync::CancellationToken::new(),
+        );
+    }
+    (sessions, access_gate)
 }
 
 impl TestApp {
@@ -237,22 +343,31 @@ impl TestApp {
         // suspended one the mint endpoint itself would refuse. See `Self::stream_ticket`.
         let stream_tickets = Arc::new(MemoryStreamTickets::new());
 
+        let export_jobs = tankovault_api::ExportJobs::new(
+            db.pool.clone(),
+            &tankovault_config::PrivacyJobsConfig {
+                blob_root: cfg.export_blob_root,
+                ..tankovault_config::PrivacyJobsConfig::with_kek(test_kek())
+            },
+        )
+        .expect("the harness export key set validates");
+        let (sessions, access_gate) = session_system(
+            &db,
+            &audit,
+            &export_jobs,
+            cfg.revocation_feed,
+            cfg.dpop_required,
+        );
         let state = AppState {
             pool: db.pool.clone(),
-            export_jobs: tankovault_api::ExportJobs::new(
-                db.pool.clone(),
-                &tankovault_config::PrivacyJobsConfig {
-                    blob_root: cfg.export_blob_root,
-                    ..tankovault_config::PrivacyJobsConfig::with_kek(test_kek())
-                },
-            )
-            .expect("the harness export key set validates"),
+            export_jobs,
+            sessions: Arc::clone(&sessions),
+            access_gate: Arc::clone(&access_gate),
             jwt_secret: Arc::new(test_jwt_secret()),
             // Empty: the harness hashes un-peppered, matching a deployment that configured
             // no pepper. `SecretSlice::default()` is an empty slice, not a missing one.
             password_pepper: Arc::new(secrecy::SecretSlice::default()),
             access_ttl: Duration::minutes(15),
-            refresh_ttl: Duration::days(30),
             control_plane: tankovault_api::Upstream::new(
                 reqwest::Client::new(),
                 "http://control-plane.invalid",
@@ -276,7 +391,6 @@ impl TestApp {
             audit: audit.clone(),
             features: cfg.features.clone(),
             tunables: cfg.tunables.clone(),
-            cookie_secure: cfg.cookie_secure,
             // A real relying party, so passkey routes answer their genuine statuses instead of
             // a blanket `503`. No test drives a browser, so nothing here verifies a signature;
             // only the surrounding surface (auth gates, feature flags, ownership scoping) is
@@ -321,6 +435,62 @@ impl TestApp {
             audit,
             router,
             stream_tickets,
+            sessions,
+            access_gate,
+        }
+    }
+
+    /// Starts a session for `user` through the session system, bypassing the sign-in endpoints.
+    pub async fn sign_in(&self, user: UserId) -> SignedIn {
+        self.start_session(user, None).await
+    }
+
+    /// As [`Self::sign_in`], with the session bound to `key`.
+    pub async fn sign_in_bound(&self, user: UserId, key: &ProofKey) -> SignedIn {
+        let jkt = key.thumbprint().expect("the test key has a thumbprint");
+        self.start_session(user, Some(&jkt)).await
+    }
+
+    /// A proof by `key` for `method` `path`, bound to `token` when one is presented, carrying a
+    /// current nonce.
+    #[must_use]
+    pub fn proof(&self, key: &ProofKey, method: &str, path: &str, token: Option<&str>) -> String {
+        let jkt = key.thumbprint().expect("the test key has a thumbprint");
+        let nonce = self.access_gate.nonce(&jkt);
+        key.sign(
+            method,
+            &format!("{DPOP_ORIGIN}{path}"),
+            token,
+            Some(&nonce),
+            time::OffsetDateTime::now_utc(),
+        )
+        .expect("the test key signs")
+    }
+
+    /// Whether this instance's revocation cache has loaded and is following the feed.
+    #[must_use]
+    pub fn revocation_cache_healthy(&self) -> bool {
+        self.access_gate.cache().health() == tessera_core::Health::Healthy
+    }
+
+    async fn start_session(&self, user: UserId, jkt: Option<&str>) -> SignedIn {
+        let minted = self
+            .sessions
+            .start(
+                &tankovault_api::session_host::SessionSubject(user),
+                jkt,
+                None,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await
+            .expect("the harness starts a session");
+        let name = tessera_axum::RefreshCookie::default().name().to_owned();
+        // Unwrapped here because both values are going into headers a test will send.
+        SignedIn {
+            session: minted.session,
+            bearer: format!("Bearer {}", minted.access.expose_secret()),
+            token: minted.access.expose_secret().to_owned(),
+            cookie: format!("{name}={}", minted.refresh.expose_secret()),
         }
     }
 
@@ -331,7 +501,7 @@ impl TestApp {
     pub async fn stream_ticket(&self, user: UserId) -> String {
         // Unwrapped here because a test's next move is to put it in a query string.
         self.stream_tickets
-            .mint(user)
+            .mint(tankovault_api::stream_tickets::StreamGrant::account(user))
             .await
             .expect("the in-memory ticket store cannot fail")
             .expose_secret()

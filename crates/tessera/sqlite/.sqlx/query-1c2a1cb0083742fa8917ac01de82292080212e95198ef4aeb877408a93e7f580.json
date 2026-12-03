@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO tessera_subject_epochs (subject, epoch, bumped_at) VALUES ($1, 1, CAST(unixepoch('subsec') * 1000000 AS INTEGER))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "1c2a1cb0083742fa8917ac01de82292080212e95198ef4aeb877408a93e7f580"
+}

@@ -598,9 +598,11 @@ async fn the_freeze_revokes_sessions_and_the_job_cancels_exports() {
     let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
     let u = user.as_uuid();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO refresh_tokens (user_id, family_id, token_hash, expires_at) \
-           VALUES ('{u}', gen_random_uuid(), 'a', now() + interval '1 day'), \
-                  ('{u}', gen_random_uuid(), 'b', now() + interval '1 day'); \
+        "INSERT INTO tessera.sessions (id, subject, created_at, absolute_expires_at, last_refreshed_at) \
+           VALUES ('{u}', '{u}', now(), now() + interval '90 days', now()); \
+         INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \
+           VALUES (gen_random_uuid(), '{u}', 'a', now() + interval '1 day'), \
+                  (gen_random_uuid(), '{u}', 'b', now() + interval '1 day'); \
          INSERT INTO step_up_grants (user_id, token_hash, method, expires_at) \
            VALUES ('{u}', 'g', 'totp', now() + interval '1 hour');"
     )))
@@ -631,7 +633,8 @@ async fn the_freeze_revokes_sessions_and_the_job_cancels_exports() {
 
     let job = h.freeze(user, None, 3).await;
     let live: i64 = sqlx::query_scalar(
-        "SELECT (SELECT count(*) FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL) \
+        "SELECT (SELECT count(*) FROM tessera.refresh_tokens WHERE session_id = $1 AND revoked_at IS NULL) \
+              + (SELECT count(*) FROM tessera.sessions WHERE id = $1 AND revoked_at IS NULL) \
               + (SELECT count(*) FROM step_up_grants WHERE user_id = $1 AND revoked_at IS NULL)",
     )
     .bind(u)

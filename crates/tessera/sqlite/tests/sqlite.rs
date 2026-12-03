@@ -1,0 +1,278 @@
+//! What the SQLite store promises beyond the shared cases.
+
+#![cfg(feature = "integration")]
+
+mod support;
+
+use std::time::Duration;
+use tessera_core::Store as _;
+use tessera_sqlite::SqliteStore;
+
+async fn epoch(store: &SqliteStore, subject: &str) -> Option<i64> {
+    sqlx::query_scalar("SELECT epoch FROM tessera_subject_epochs WHERE subject = $1")
+        .bind(subject)
+        .fetch_optional(store.pool())
+        .await
+        .expect("read the epoch")
+}
+
+/// A bump from another connection waits for a transaction that has locked the subject, so a
+/// token minted under it is current or stale the moment the bump commits.
+#[tokio::test]
+async fn a_bump_waits_for_a_transaction_holding_the_subject_lock() {
+    let store = SqliteStore::new(support::fresh_pool().await);
+    let mut holder = store.begin().await.expect("begin");
+    assert_eq!(
+        store
+            .lock_subject(&mut holder, "reader-1")
+            .await
+            .expect("lock"),
+        1
+    );
+
+    let bump = {
+        let store = store.clone();
+        tokio::spawn(async move {
+            let mut tx = store.begin().await.expect("begin");
+            let epoch = store.bump_epoch(&mut tx, "reader-1").await.expect("bump");
+            store.commit(tx).await.expect("commit");
+            epoch
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !bump.is_finished(),
+        "the bump ran beside the transaction holding the lock"
+    );
+    store.commit(holder).await.expect("commit");
+    assert_eq!(bump.await.expect("join"), 2);
+}
+
+/// Why every transaction begins `IMMEDIATE`: a refresh reads the token before it writes. Begun
+/// deferred, two refreshes both read, the first commits its write, and the second's write then
+/// fails at once with `SQLITE_BUSY_SNAPSHOT` (no busy timeout applies to it): a raced refresh
+/// errors instead of waiting its turn. Begun `IMMEDIATE`, the second waits at `BEGIN`.
+#[tokio::test]
+async fn transactions_that_read_before_they_write_wait_their_turn_instead_of_failing() {
+    let store = SqliteStore::new(support::fresh_pool().await);
+    let sessions = tessera_testkit::sessions::sessions(store.clone());
+    let now = tessera_testkit::sessions::t0();
+    let reader = tessera_testkit::sessions::reader();
+    let first = sessions
+        .start(&reader, None, None, now)
+        .await
+        .expect("start");
+    let second = sessions
+        .start(&reader, None, None, now)
+        .await
+        .expect("start");
+
+    let mut holder = store.begin().await.expect("begin");
+    assert!(
+        store
+            .session(&mut holder, first.session)
+            .await
+            .expect("read")
+            .is_some()
+    );
+    let other = {
+        let store = store.clone();
+        tokio::spawn(async move {
+            let mut tx = store.begin().await?;
+            store.session(&mut tx, second.session).await?;
+            store
+                .end_session(
+                    &mut tx,
+                    second.session,
+                    tessera_core::EndReason::Logout,
+                    now,
+                )
+                .await?;
+            store.commit(tx).await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !other.is_finished(),
+        "the second transaction did not wait for the first"
+    );
+    store
+        .end_session(
+            &mut holder,
+            first.session,
+            tessera_core::EndReason::Logout,
+            now,
+        )
+        .await
+        .expect("the first transaction's write");
+    store.commit(holder).await.expect("commit");
+    other
+        .await
+        .expect("join")
+        .expect("the second transaction, after waiting");
+}
+
+/// The host's contract, from its own trigger: inserting into `tessera_epoch_bumps` bumps the
+/// subject in the host's transaction, from 1 to 2 for a subject never seen.
+#[tokio::test]
+async fn a_host_trigger_bumps_the_epoch_through_the_view() {
+    let store = SqliteStore::new(support::fresh_pool().await);
+    for statement in [
+        "CREATE TABLE users (id TEXT PRIMARY KEY, role TEXT NOT NULL)",
+        "CREATE TRIGGER users_role_changed AFTER UPDATE OF role ON users \
+         BEGIN INSERT INTO tessera_epoch_bumps (subject) VALUES (NEW.id); END",
+        "INSERT INTO users (id, role) VALUES ('reader-1', 'reader')",
+    ] {
+        sqlx::query(statement)
+            .execute(store.pool())
+            .await
+            .expect(statement);
+    }
+    assert_eq!(epoch(&store, "reader-1").await, None);
+    for expected in [2, 3] {
+        sqlx::query("UPDATE users SET role = role || '+' WHERE id = 'reader-1'")
+            .execute(store.pool())
+            .await
+            .expect("change the role");
+        assert_eq!(epoch(&store, "reader-1").await, Some(expected));
+    }
+}
+
+/// A forgotten subject loses its sessions, and its epoch becomes unreachable.
+#[tokio::test]
+async fn a_forgotten_subject_loses_its_sessions_and_every_token() {
+    let store = SqliteStore::new(support::fresh_pool().await);
+    let sessions = tessera_testkit::sessions::sessions(store.clone());
+    let now = tessera_testkit::sessions::t0();
+    let minted = sessions
+        .start(&tessera_testkit::sessions::reader(), None, None, now)
+        .await
+        .expect("start");
+    let mut tx = store.begin().await.expect("begin");
+    store
+        .forget_subject(&mut tx, "reader-1")
+        .await
+        .expect("forget");
+    store.commit(tx).await.expect("commit");
+    assert_eq!(epoch(&store, "reader-1").await, Some(i64::MAX));
+    assert!(matches!(
+        sessions.refresh(&minted.refresh, None, now).await,
+        Err(tessera_core::SessionError::NoSession)
+    ));
+}
+
+/// The review caught it: the poller's cursor ran on the database's clock while an ended session
+/// was stamped with the caller's `now`, so an end written with a clock behind the database's
+/// fell behind the cursor and reached no follower until the next full re-read. The feed now
+/// follows a stamp the database writes.
+#[tokio::test]
+async fn an_end_stamped_by_a_slow_clock_still_reaches_the_follower() {
+    use std::sync::Arc;
+    use tessera_core::{Health, RevocationCache, Verdict};
+    use tessera_feed::{FeedConfig, run_feed};
+    use time::OffsetDateTime;
+
+    let pool = support::fresh_pool().await;
+    let store = SqliteStore::new(pool.clone());
+    let policy = tessera_testkit::sessions::policy();
+    let cache = Arc::new(RevocationCache::new(policy, OffsetDateTime::now_utc()));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    tokio::spawn(run_feed(
+        tessera_sqlite::SqliteChangeSource::new(pool, Duration::from_millis(100)).expect("source"),
+        Arc::clone(&cache),
+        policy,
+        // Hints only: a re-read an hour away cannot be what delivers it.
+        FeedConfig {
+            heartbeat: Duration::from_millis(100),
+            poll: Duration::from_secs(3600),
+            reconnect_delay: Duration::from_millis(100),
+        },
+        cancel.clone(),
+    ));
+    let sessions = tessera_testkit::sessions::sessions(store);
+    let slow = OffsetDateTime::now_utc() - time::Duration::minutes(10);
+    let minted = sessions
+        .start(&tessera_testkit::sessions::reader(), None, None, slow)
+        .await
+        .expect("start");
+    for _ in 0..100 {
+        if cache.health() == Health::Healthy {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sessions
+        .logout(&minted.refresh, slow)
+        .await
+        .expect("logout");
+    let mut seen = false;
+    for _ in 0..150 {
+        if cache.verdict("reader-1", minted.session, 1, OffsetDateTime::now_utc())
+            == Verdict::SessionEnded
+        {
+            seen = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    cancel.cancel();
+    assert!(seen, "the end never reached the follower");
+}
+
+/// The review caught it: the poller slept inside `recv`, which the feed drops whenever its
+/// heartbeat fires first, so with a poll slower than the heartbeat no read ever finished and the
+/// cache went `Stalled` every lag, forever.
+#[tokio::test]
+async fn a_poll_slower_than_the_heartbeat_keeps_the_cache_healthy() {
+    use std::sync::Arc;
+    use tessera_core::{Health, RevocationCache};
+    use tessera_feed::{FeedConfig, run_feed};
+    use time::OffsetDateTime;
+
+    let pool = support::fresh_pool().await;
+    let mut policy = tessera_testkit::sessions::policy();
+    policy.revocation_lag = time::Duration::seconds(1);
+    let cache = Arc::new(RevocationCache::new(policy, OffsetDateTime::now_utc()));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    tokio::spawn(run_feed(
+        tessera_sqlite::SqliteChangeSource::new(pool, Duration::from_millis(300)).expect("source"),
+        Arc::clone(&cache),
+        policy,
+        FeedConfig {
+            heartbeat: Duration::from_millis(100),
+            poll: Duration::from_secs(3600),
+            // Long, so a degrade would still be visible when the cache is looked at.
+            reconnect_delay: Duration::from_secs(3600),
+        },
+        cancel.clone(),
+    ));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..12 {
+        assert_eq!(cache.health(), Health::Healthy, "the poller went silent");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_zero_poll_interval_is_refused() {
+    let pool = support::fresh_pool().await;
+    assert!(tessera_sqlite::SqliteChangeSource::new(pool, Duration::ZERO).is_err());
+}
+
+/// A host trigger that bumps a subject the same transaction forgot used to overflow the epoch
+/// (a REAL the `STRICT` table refuses), failing the host's statement. It now stays at the maximum.
+#[tokio::test]
+async fn bumping_a_forgotten_subject_keeps_it_at_the_maximum() {
+    let store = SqliteStore::new(support::fresh_pool().await);
+    let mut tx = store.begin().await.expect("begin");
+    store
+        .forget_subject(&mut tx, "reader-1")
+        .await
+        .expect("forget");
+    assert_eq!(
+        store.bump_epoch(&mut tx, "reader-1").await.expect("bump"),
+        i64::MAX
+    );
+    store.commit(tx).await.expect("commit");
+}

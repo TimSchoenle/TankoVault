@@ -9,9 +9,10 @@ mod feed;
 mod replay;
 mod store;
 
-pub use feed::{FeedConfig, FeedError, run_feed};
+pub use feed::{FeedError, PgChangeSource, PgSubscription, run_feed};
 pub use replay::PgReplayGuard;
 pub use store::{PgStore, PgStoreError};
+pub use tessera_feed::FeedConfig;
 
 /// The schema everything lives in.
 pub const SCHEMA: &str = "tessera";

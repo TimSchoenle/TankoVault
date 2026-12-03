@@ -135,6 +135,11 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
         return sqlx_prepare(check).await;
     }
 
+    // Offline: prints a key, touches nothing.
+    if cmd == "keygen" {
+        return keygen();
+    }
+
     // Offline: reads an exported file, never the database.
     if cmd == "matching-replay" {
         let args: Vec<String> = std::env::args().skip(2).collect();
@@ -190,7 +195,7 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
                  privacy reapply-erasures --blob-root <dir>|\
                  repair-series [--split <series-id>] [--apply]|\
                  matching-replay --input <jsonl> [--out <jsonl>]|\
-                 openapi [--check]|\
+                 openapi [--check]|keygen|\
                  config-contract|config-docs [--check]|notices [--check|--json <path>]|\
                  sqlx-prepare [--check]|\
                  release-plan <bases.json>|--all>"
@@ -273,30 +278,72 @@ fn load_privacy_blob() -> anyhow::Result<tankovault_config::PrivacyBlobConfig> {
 struct SelfCached {
     package: &'static str,
     dir: &'static str,
-    schema: &'static str,
+    database: OwnDatabase,
+}
+
+/// What a [`SelfCached`] crate's queries are described against.
+#[cfg(feature = "full")]
+#[derive(Clone, Copy)]
+enum OwnDatabase {
+    /// Its own schema in the `DATABASE_URL` database, migrated there first.
+    Postgres { schema: &'static str },
+    /// A scratch SQLite file this command creates, migrates and deletes. No host crate compiles
+    /// its queries, so its entries are never lent to the workspace cache.
+    Sqlite,
 }
 
 /// Every self-cached crate, in migration order: `tessera` first, because host migrations call
 /// its functions, then `dsr`, which a host migration grants on.
 #[cfg(feature = "full")]
-const SELF_CACHED: [SelfCached; 2] = [
+const SELF_CACHED: [SelfCached; 3] = [
     SelfCached {
         package: "tessera-pg",
         dir: "crates/tessera/pg",
-        schema: "tessera",
+        database: OwnDatabase::Postgres { schema: "tessera" },
     },
     SelfCached {
         package: "dsr-store-pg",
         dir: "crates/dsr/store-pg",
-        schema: "dsr",
+        database: OwnDatabase::Postgres { schema: "dsr" },
+    },
+    SelfCached {
+        package: "tessera-sqlite",
+        dir: "crates/tessera/sqlite",
+        database: OwnDatabase::Sqlite,
     },
 ];
 
+/// Prints a new access-token signing key and its public JWK.
+///
+/// The private key goes in `auth.token_signing_key` (or a file `auth.token_signing_key_file`
+/// names); the public JWK is what the other instances get as `auth.token_next_public_key` while
+/// the key is staged, and as `auth.token_previous_public_key` once it has been replaced.
+///
+/// # Errors
+/// None in practice: a freshly generated key always parses.
+#[cfg(feature = "full")]
+fn keygen() -> anyhow::Result<()> {
+    use base64::Engine as _;
+    use tessera_core::TokenSigner as _;
+
+    let key = tessera_core::generate_signing_key();
+    let public = tessera_core::Ed25519Signer::from_pkcs8_der(&key)?
+        .public_key()
+        .jwk();
+    // The one place this key is shown: printing it is the command's whole purpose.
+    let private = base64::engine::general_purpose::STANDARD.encode(key.expose_secret());
+    println!("# private key: TANKOVAULT_AUTH__TOKEN_SIGNING_KEY (keep it secret)");
+    println!("{private}");
+    println!("# public JWK: TANKOVAULT_AUTH__TOKEN_NEXT_PUBLIC_KEY, later _PREVIOUS_PUBLIC_KEY");
+    println!("{public}");
+    Ok(())
+}
+
 /// Regenerates (or, with `check = true`, verify) the committed sqlx offline query caches via
 /// `cargo sqlx prepare`: the workspace's in `.sqlx/`, and each [`SELF_CACHED`] crate's in its own
-/// `.sqlx/`. Needs `DATABASE_URL` pointing at a migrated database and `sqlx-cli` installed. The
-/// crates' own schemas are migrated here even under `check`, because their queries cannot be
-/// described without them: point it at a disposable database.
+/// `.sqlx/`. Needs `DATABASE_URL` and `sqlx-cli`. Every schema is migrated here, even under
+/// `check`, in the order a deployment applies them: the crates' own first, then the host's, whose
+/// migrations call into `tessera` and copy rows into it. Point it at a disposable database.
 ///
 /// This binary links `dsr-store-pg` through the API, so on a database without that schema build it
 /// with `SQLX_OFFLINE=true`.
@@ -316,18 +363,29 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
             .map_err(|_| anyhow::anyhow!("DATABASE_URL is not valid UTF-8"))?,
     );
     for crate_ in &SELF_CACHED {
-        let dir = workspace_root.join(crate_.dir);
-        migrate_own_schema(&url, &dir.join("migrations"), crate_.schema).await?;
+        if let OwnDatabase::Postgres { schema } = crate_.database {
+            let dir = workspace_root.join(crate_.dir);
+            migrate_own_schema(&url, &dir.join("migrations"), schema).await?;
+        }
     }
+    let pool = tankovault_db::connect(&url, tankovault_db::PoolSettings::new(1, 10)).await?;
+    tankovault_db::migrate(&pool).await?;
+    pool.close().await;
 
     // First, because the workspace run reads these caches. Their integration tests use checked
     // queries too.
     for crate_ in &SELF_CACHED {
-        run_sqlx_prepare(
-            &workspace_root.join(crate_.dir),
-            check,
-            &["--", "--all-targets", "--features", "integration"],
-        )?;
+        let dir = workspace_root.join(crate_.dir);
+        let args = ["--", "--all-targets", "--features", "integration"];
+        match crate_.database {
+            OwnDatabase::Postgres { .. } => run_sqlx_prepare(&dir, check, &args, None)?,
+            OwnDatabase::Sqlite => {
+                let scratch = scratch_sqlite(&dir.join("migrations"), crate_.package).await?;
+                let prepared = run_sqlx_prepare(&dir, check, &args, Some(&scratch.url));
+                scratch.remove();
+                prepared?;
+            }
+        }
     }
     prepare_workspace_cache(workspace_root, check)?;
     println!(
@@ -355,6 +413,7 @@ fn prepare_workspace_cache(workspace_root: &std::path::Path, check: bool) -> any
     let cache = workspace_root.join(".sqlx");
     let own_caches: Vec<_> = SELF_CACHED
         .iter()
+        .filter(|crate_| matches!(crate_.database, OwnDatabase::Postgres { .. }))
         .map(|crate_| workspace_root.join(crate_.dir).join(".sqlx"))
         .collect();
     let mut lent = Vec::new();
@@ -378,7 +437,7 @@ fn prepare_workspace_cache(workspace_root: &std::path::Path, check: bool) -> any
     for crate_ in &SELF_CACHED {
         args.extend(["--exclude", crate_.package]);
     }
-    let prepared = run_sqlx_prepare(workspace_root, check, &args);
+    let prepared = run_sqlx_prepare(workspace_root, check, &args, None);
 
     let dropped = if check {
         remove_files(&lent)
@@ -486,11 +545,67 @@ async fn migrate_own_schema(
     Ok(())
 }
 
-/// Runs one `cargo sqlx prepare` in `dir`.
+/// A migrated SQLite file to describe a crate's queries against, deleted after use.
 #[cfg(feature = "full")]
-fn run_sqlx_prepare(dir: &std::path::Path, check: bool, args: &[&str]) -> anyhow::Result<()> {
+struct ScratchSqlite {
+    path: std::path::PathBuf,
+    url: String,
+}
+
+#[cfg(feature = "full")]
+impl ScratchSqlite {
+    fn remove(self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut path = self.path.clone().into_os_string();
+            path.push(suffix);
+            // Best effort: a leftover file in the temp directory harms nothing.
+            let _removed = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Creates a scratch SQLite database for `package` and runs `migrations` on it.
+#[cfg(feature = "full")]
+async fn scratch_sqlite(
+    migrations: &std::path::Path,
+    package: &str,
+) -> anyhow::Result<ScratchSqlite> {
+    // Unique per run: a file left by a crashed run under a reused pid, migrated by older
+    // migrations, would fail this run's checksums.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let path = std::env::temp_dir().join(format!(
+        "xtask-sqlx-{package}-{}-{nonce}.db",
+        std::process::id()
+    ));
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    sqlx::migrate::Migrator::new(migrations)
+        .await?
+        .run(&pool)
+        .await?;
+    pool.close().await;
+    let url = format!("sqlite:{}", path.display()).replace('\\', "/");
+    Ok(ScratchSqlite { path, url })
+}
+
+/// Runs one `cargo sqlx prepare` in `dir`, against `database_url` instead of the inherited
+/// `DATABASE_URL` when given.
+#[cfg(feature = "full")]
+fn run_sqlx_prepare(
+    dir: &std::path::Path,
+    check: bool,
+    args: &[&str],
+    database_url: Option<&str>,
+) -> anyhow::Result<()> {
     let mut cmd = std::process::Command::new("cargo");
     cmd.current_dir(dir).arg("sqlx").arg("prepare");
+    if let Some(url) = database_url {
+        cmd.env("DATABASE_URL", url);
+    }
     if check {
         cmd.arg("--check");
     }
@@ -499,7 +614,7 @@ fn run_sqlx_prepare(dir: &std::path::Path, check: bool, args: &[&str]) -> anyhow
     let status = cmd.status().map_err(|e| {
         anyhow::anyhow!(
             "failed to run `cargo sqlx prepare` ({e}); install sqlx-cli with \
-             `cargo install sqlx-cli --no-default-features --features rustls,postgres`"
+             `cargo install sqlx-cli --no-default-features --features rustls,postgres,sqlite`"
         )
     })?;
     if !status.success() {

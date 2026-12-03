@@ -927,6 +927,57 @@ async fn no_admin_endpoint_answers_without_a_session() {
     }
 }
 
+/// A token minted before its holder's grants changed is refused as stale on every admin route,
+/// however much it held.
+///
+/// The bug this pins: an operator whose grants were revoked kept every capability their token
+/// listed until it expired.
+#[tokio::test]
+async fn every_admin_endpoint_refuses_a_token_minted_before_a_grant_changed() {
+    let app = TestApp::spawn_with(matrix_config()).await;
+    let operator = app
+        .seed_user(
+            "stale-operator",
+            &Permission::grantable(),
+            AccountStatus::Active,
+        )
+        .await;
+    let step_up = app.enrolled_and_elevated(operator).await;
+    let session = app.sign_in(operator).await;
+    sqlx::query("DELETE FROM user_permissions WHERE user_id = $1 AND permission = 'audit.read'")
+        .bind(operator.as_uuid())
+        .execute(&app.db.pool)
+        .await
+        .expect("revoke");
+    let caller = Caller {
+        bearer: session.bearer,
+        step_up,
+    };
+    for gate in admin_gates() {
+        let response = response_of(
+            &app,
+            gate.method,
+            gate.path,
+            Some(&caller),
+            (gate.body)(),
+            Elevation::Presented,
+        )
+        .await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap_or_default();
+        let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        assert_eq!(
+            (status, body["title"].as_str()),
+            (StatusCode::UNAUTHORIZED, Some("token_stale")),
+            "{} {} must refuse a stale token",
+            gate.method,
+            gate.template
+        );
+    }
+}
+
 #[tokio::test]
 async fn every_admin_endpoint_refuses_a_caller_missing_exactly_its_own_capability() {
     let app = TestApp::spawn_with(matrix_config()).await;

@@ -130,8 +130,8 @@ impl<S: KeyStore + 'static> Proofs<S> {
             )?;
             self.install(loaded);
         }
+        // No cooldown check here: `Absent` means the load above just passed one, under this lock.
         if create && matches!(*self.slot.borrow(), Slot::Absent) {
-            self.cooldown.available(self.store.now_ms())?;
             let generation = self.generation.get();
             let outcome = self.within_deadline(self.store.create()).await;
             let created = settle(
@@ -593,11 +593,13 @@ mod tests {
         assert_eq!(authorization(true, None), None);
     }
 
-    /// A store that fails or answers on request, counting what it was asked, on a set clock.
+    /// A store whose load hangs or answers on request, whose create always fails, and whose
+    /// deadline passes on request, counting what it was asked, on a set clock.
     #[derive(Default)]
     struct ScriptedStore {
         now: std::cell::Cell<f64>,
-        failing: std::cell::Cell<bool>,
+        hanging: std::cell::Cell<bool>,
+        deadline_passed: std::cell::Cell<bool>,
         loads: std::cell::Cell<u32>,
         creates: std::cell::Cell<u32>,
     }
@@ -607,10 +609,13 @@ mod tests {
             &self,
         ) -> impl std::future::Future<Output = Result<Option<super::DpopKey>, KeyError>> {
             self.loads.set(self.loads.get() + 1);
-            std::future::ready(if self.failing.get() {
-                Err(KeyError::Storage)
-            } else {
-                Ok(None)
+            let store = std::rc::Rc::clone(self);
+            std::future::poll_fn(move |_| {
+                if store.hanging.get() {
+                    std::task::Poll::Pending
+                } else {
+                    std::task::Poll::Ready(Ok(None))
+                }
             })
         }
 
@@ -628,42 +633,78 @@ mod tests {
         }
 
         fn sleep_ms(&self, _ms: u32) -> impl std::future::Future<Output = ()> {
-            std::future::pending()
+            let store = std::rc::Rc::clone(self);
+            std::future::poll_fn(move |_| {
+                if store.deadline_passed.get() {
+                    std::task::Poll::Ready(())
+                } else {
+                    std::task::Poll::Pending
+                }
+            })
         }
     }
 
-    /// The review asked for it: the cooldown unit alone would not catch `Proofs::key` dropping
-    /// either check. Through `key` itself, with a scripted store and clock, queued requests after
-    /// a failure (a load, then a sign-in's create) do not reach the store until the cooldown
-    /// ends, and then it is asked again.
+    /// The review caught it: a store that hung made every request wait a full deadline behind
+    /// the lock, one after another. Through `Proofs::key` itself: requests queued behind a hung
+    /// load fail at once when its deadline passes, without asking the store; a failed create
+    /// starts the cooldown too; and once it ends the store is asked again.
     #[test]
     fn requests_after_a_store_failure_wait_out_the_cooldown_then_retry() {
         use futures_util::FutureExt as _;
         let store = std::rc::Rc::new(ScriptedStore::default());
-        store.failing.set(true);
         let proofs = super::Proofs::new(std::rc::Rc::clone(&store));
-        let key = |create: bool| {
-            proofs
-                .key(create, None)
-                .now_or_never()
-                .expect("ready")
-                .map(|k| k.is_some())
-        };
+        let held = |result: Result<Option<_>, KeyError>| result.map(|k| k.is_some());
 
-        assert_eq!(key(false), Err(KeyError::Storage));
-        assert_eq!(store.loads.get(), 1);
-        store.now.set(1_000.0);
-        assert_eq!(key(false), Err(KeyError::Storage), "a queued request");
-        assert_eq!(key(true), Err(KeyError::Storage), "a queued sign-in");
+        store.hanging.set(true);
+        {
+            let mut queued = std::pin::pin!(futures_util::future::join3(
+                proofs.key(false, None),
+                proofs.key(false, None),
+                proofs.key(true, None),
+            ));
+            assert!(
+                queued.as_mut().now_or_never().is_none(),
+                "the first request holds the lock on the hung load"
+            );
+            assert_eq!(store.loads.get(), 1);
+            store.now.set(f64::from(super::KEY_STORE_DEADLINE_MS));
+            store.deadline_passed.set(true);
+            let (first, request, sign_in) = queued
+                .as_mut()
+                .now_or_never()
+                .expect("the deadline ends the wait");
+            assert_eq!(held(first), Err(KeyError::Storage));
+            assert_eq!(held(request), Err(KeyError::Storage), "a queued request");
+            assert_eq!(held(sign_in), Err(KeyError::Storage), "a queued sign-in");
+        }
         assert_eq!(
             (store.loads.get(), store.creates.get()),
             (1, 0),
-            "the store was left alone"
+            "the queued requests left the store alone"
         );
 
-        store.now.set(super::STORE_COOLDOWN_MS + 1.0);
-        store.failing.set(false);
+        let key = |create: bool| held(proofs.key(create, None).now_or_never().expect("ready"));
+        store.hanging.set(false);
+        store.deadline_passed.set(false);
+        let mut now = f64::from(super::KEY_STORE_DEADLINE_MS) + super::STORE_COOLDOWN_MS;
+        store.now.set(now);
+        assert_eq!(
+            key(true),
+            Err(KeyError::Storage),
+            "loads, then the create fails"
+        );
+        assert_eq!((store.loads.get(), store.creates.get()), (2, 1));
+        store.now.set(now + 1.0);
+        assert_eq!(
+            key(true),
+            Err(KeyError::Storage),
+            "the failed create's cooldown"
+        );
+        assert_eq!((store.loads.get(), store.creates.get()), (2, 1));
+
+        now += super::STORE_COOLDOWN_MS;
+        store.now.set(now);
         assert_eq!(key(false), Ok(false), "asked again once the cooldown ended");
-        assert_eq!(store.loads.get(), 2);
+        assert_eq!(store.loads.get(), 3);
     }
 }

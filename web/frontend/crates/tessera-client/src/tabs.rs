@@ -3,8 +3,9 @@
 //! Every tab of a browser profile holds the same refresh cookie, so tabs refreshing on their
 //! own race each other's rotations. Before refreshing, a tab announces a [`TabMessage::Intent`]
 //! and waits [`ELECTION_MS`]; the earliest claim refreshes and broadcasts the new token, the
-//! others adopt it. This is best-effort, not mutual exclusion: a message lost or late only means
-//! two refreshes, which the server's rotation grace window absorbs.
+//! others adopt it. This only saves requests; it is not mutual exclusion. Overlapping refreshes
+//! can leave the browser holding a cookie the server already rotated away, so the host must also
+//! serialise the requests themselves (the web app holds a Web Lock around each).
 
 use serde::{Deserialize, Serialize};
 use std::fmt;

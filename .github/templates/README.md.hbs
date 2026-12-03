@@ -200,6 +200,7 @@ These have no working default, and the stack refuses to boot instead of starting
 - `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY` is the Ed25519 key that signs the API access tokens;
   generate it with `cargo run -p xtask -- keygen`.
 - `TANKOVAULT_AUTH__JWT_SECRET` verifies the access tokens minted before the session system.
+- `TANKOVAULT_AUTH__DPOP_NONCE_KEY` derives the `DPoP` nonces; it has to match across replicas.
 - `TANKOVAULT_AUTH__PASSWORD_PEPPER` is mixed into every argon2id hash. It is optional, but once
   set it has to stay stable and has to match across the `api` service and the seeding step.
 - `TANKOVAULT_ANILIST__CLIENT_ID`, `__CLIENT_SECRET` and `__REDIRECT_URI` are the AniList OAuth

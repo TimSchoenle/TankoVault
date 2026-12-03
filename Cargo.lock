@@ -6316,6 +6316,7 @@ name = "tankovault-api-test-support"
 version = "12.1.1"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "reqwest",
  "secrecy",
  "serde_json",
@@ -6331,7 +6332,9 @@ dependencies = [
  "tessera-axum",
  "tessera-core",
  "time",
+ "tokio-util",
  "tower",
+ "url",
  "uuid",
 ]
 

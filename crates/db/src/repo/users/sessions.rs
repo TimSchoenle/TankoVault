@@ -160,3 +160,20 @@ pub async fn revoke_all_sessions<'e, E: PgExecutor<'e>>(
     .await?;
     Ok(u64::try_from(ended).unwrap_or(0))
 }
+
+/// The user's current session epoch: an access token minted below it is stale. `1`, the first
+/// epoch, when nothing has bumped it yet.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only.
+pub async fn subject_epoch<'e, E: PgExecutor<'e>>(exec: E, user_id: UserId) -> DbResult<i64> {
+    let epoch = sqlx::query_scalar!(
+        "SELECT coalesce( \
+             (SELECT epoch FROM tessera.subject_epochs WHERE subject = $1::uuid::text), 1) \
+             AS \"epoch!\"",
+        user_id.as_uuid(),
+    )
+    .fetch_one(exec)
+    .await?;
+    Ok(epoch)
+}

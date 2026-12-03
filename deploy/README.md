@@ -78,6 +78,8 @@ The complete surface (every `TANKOVAULT_*` key, its default, and which service r
   required while those may be in circulation.
 - `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY`: the Ed25519 key that signs access tokens; generate with
   `cargo run -p xtask -- keygen` (rotation: `docs/OPERATIONS.md`).
+- `TANKOVAULT_AUTH__DPOP_NONCE_KEY`: derives the `DPoP` nonces, the same on every replica;
+  `openssl rand -hex 32`.
 - `TANKOVAULT_ANILIST__CLIENT_ID` / `__CLIENT_SECRET` / `__REDIRECT_URI`: AniList OAuth app.
 - `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY`: base64 32-byte key for tokens at rest; generate
   with `openssl rand -base64 32`.

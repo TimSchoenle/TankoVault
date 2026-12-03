@@ -40,8 +40,12 @@ reqwest = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }
 uuid = { workspace = true }
-# The harness generates its access-token signing key.
+# The harness signs tokens with a generated key and `DPoP` proofs with fixed test keys, and runs
+# the revocation feed on request.
 tessera-core = { workspace = true }
+base64 = { workspace = true }
+url = { workspace = true }
+tokio-util = { workspace = true }
 tessera-axum = { workspace = true }
 
 [lints]

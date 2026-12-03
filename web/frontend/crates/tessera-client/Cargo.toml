@@ -7,16 +7,21 @@ version = "0.1.0"
 edition = "2021"
 authors = ["TankoVault contributors"]
 publish = false
-description = "Client half of the tessera session system: single-flight token refresh, retry-once on 401, and the protocol tabs use to share one refresh."
+description = "Client half of the tessera session system: single-flight token refresh, retry-once on 401, the protocol tabs use to share one refresh, and DPoP proof building."
 
 # A member of the `web/frontend` workspace by virtue of being a path dependency under its root,
 # like `inkstone-ui`, so the gates run there cover it.
 
 [dependencies]
+# Proof segments and `jti` are unpadded base64url. The same line the app already uses.
+base64 = "0.23"
 # `lock::Mutex`, the async mutex that makes a refresh single-flight. Already in this workspace.
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# `ath` and the key thumbprint are SHA-256. `0.11` is already in this lockfile (the app's own
+# update checker and `p256` use it), so this adds an edge, not a crate.
+sha2 = "0.11"
 
 [lints]
 workspace = true

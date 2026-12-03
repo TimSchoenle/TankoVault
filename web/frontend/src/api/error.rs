@@ -94,6 +94,9 @@ impl Refusal {
             ProblemKind::NotFound
             | ProblemKind::Conflict
             | ProblemKind::Unauthorized
+            | ProblemKind::TokenStale
+            | ProblemKind::UseDpopNonce
+            | ProblemKind::InvalidDpopProof
             | ProblemKind::AccountRequired
             | ProblemKind::Forbidden
             | ProblemKind::EmailNotVerified

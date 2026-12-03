@@ -98,6 +98,7 @@ than one that surfaces during a deploy.
 | `TANKOVAULT_PRIVACY__LEDGER_KEY` | privacy | Boot fails, also when it is not base64 (standard alphabet) of at least 32 bytes or is a placeholder (every byte the same): `openssl rand -base64 32`. Never the password pepper. |
 | `TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS` | privacy | Boot fails: only the operator knows how long database backups are kept, and the erasure ledger's retention is checked against it. |
 | `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY` | api | Boot fails in a production profile. Elsewhere a key is generated per process, so every restart signs everyone out and replicas refuse each other's tokens. `cargo run -p xtask -- keygen`. |
+| `TANKOVAULT_AUTH__DPOP_NONCE_KEY` | api | Boot fails in a production profile, and in every profile when shorter than 32 bytes. Elsewhere an unset key is generated per process, so replicas refuse each other's nonces. `openssl rand -hex 32`. |
 | `TANKOVAULT_AUTH__JWT_SECRET` | api | Boot fails. Minimum 32 characters; a known placeholder is refused **in every profile**, not just production, because the previous default is published in this repository and every session signed with it is forgeable. |
 | `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY` | sync | Boot fails. Base64 (standard alphabet) of exactly 32 bytes: `openssl rand -base64 32`. This key seals every user's AniList access and refresh tokens at rest, and there is no fallback key. |
 | `TANKOVAULT_ANILIST__CLIENT_ID` / `__CLIENT_SECRET` / `__REDIRECT_URI` | sync | Boot fails. |
@@ -685,8 +686,13 @@ that can disagree.
 | `TANKOVAULT_AUTH__TOKEN_ISSUER` | *(`WEBAUTHN_ORIGIN`, then `EMAIL__BASE_URL`)* | The `iss` every token carries and must carry: this deployment's public origin. A token from another deployment is refused even if a key matches. |
 | `TANKOVAULT_AUTH__TOKEN_AUDIENCE` | `tankovault-api` | The `aud` every token carries and must carry. |
 | `TANKOVAULT_AUTH__PASSWORD_PEPPER` | `""` | Optional server-side secret mixed into every argon2id hash, so a database leak alone cannot be brute-forced offline. **Once set it must never change** or every existing password stops verifying, and it must be given to both `api` and the `seed` step with the same value. |
-| `TANKOVAULT_AUTH__ACCESS_TTL_MINUTES` | `15` | |
-| `TANKOVAULT_AUTH__REFRESH_TTL_DAYS` | `30` | |
+| `TANKOVAULT_AUTH__ACCESS_TTL_MINUTES` | `30` | 5 to 60; anything else refuses to start. A revoked session, a sign-out elsewhere or a change to what the account may do refuses a token on its next request, so the lifetime bounds only how long a token copied off the device stays usable. |
+| `TANKOVAULT_AUTH__REFRESH_TTL_DAYS` | `30` | How long a session may sit unused before it ends. However active, a session ends 90 days after its sign-in. |
+| `TANKOVAULT_AUTH__DPOP` | `optional` | Proof of possession (`DPoP`, RFC 9449). `optional`: a sign-in that proves a key gets a session bound to it, whose tokens and refreshes need that key's proof; an unbound session keeps working with bearer tokens. `required`: every token must be bound and presented with its proof; bearer tokens are refused. |
+| `TANKOVAULT_AUTH__DPOP_ORIGIN` | *(`WEBAUTHN_ORIGIN`, then `EMAIL__BASE_URL`)* | The public origin proofs name, with any path prefix a proxy strips, e.g. `https://tanko.example.com`. Never taken from the request's `Host`, which the client controls. Must be `https` in production and carry no query, or the API refuses to start. |
+| `TANKOVAULT_AUTH__DPOP_NONCE_KEY` | *(required in production)* | The key `DPoP` nonces are derived from: at least 32 bytes, the same on every replica, so a nonce one replica issues is accepted by all. Never the JWT secret or the pepper. |
+| `TANKOVAULT_AUTH__DPOP_NONCE_PREVIOUS_KEY` | *(unset)* | During a rotation of the nonce key: the key it replaced, whose nonces are still accepted. Remove it after two nonce buckets (`DPOP_NONCE_SECS` × 2). |
+| `TANKOVAULT_AUTH__DPOP_NONCE_SECS` | `120` | Length of one nonce bucket. A nonce is accepted for its bucket and the next, so it lives two to four minutes, which bounds how long a proof signed in advance stays usable. Every replica derives the same nonces from `DPOP_NONCE_KEY`, so none is stored. |
 | `TANKOVAULT_AUTH__WEBAUTHN_ORIGIN` | *(falls back to `TANKOVAULT_EMAIL__BASE_URL`)* | The public origin of the web app, e.g. `https://tanko.example.com`. Passkeys are bound to it by the browser, so it cannot be inferred from a request: a `Host` header is attacker-controlled, and trusting it would let anyone mint credentials under a domain of their choosing. Leave both this and `EMAIL__BASE_URL` unset and passkeys are simply unavailable (logged at boot); set it to something malformed and the API **refuses to start**, because the browser-side symptom is every ceremony failing with an opaque `SecurityError`. Changing it invalidates every registered passkey: a credential bound to the old origin cannot be presented at the new one, and users re-register. |
 | `TANKOVAULT_AUTH__WEBAUTHN_RP_ID` | *(the origin's host)* | The registrable domain credentials are bound to. Set it to a **parent** of the origin's host only if the app moves between subdomains and keys must survive the move: a passkey registered under a parent domain works on every child of it. It must cover the origin; if it does not, the API refuses to start. |
 | `TANKOVAULT_AUTH__WEBAUTHN_RP_NAME` | `TankoVault` | The name the authenticator shows in its prompt ("Save a passkey for …"). Cosmetic, but it is what the user reads at the moment they decide to trust the site. |
@@ -935,6 +941,7 @@ existing installation exactly as it is, so a revoked permission stays revoked.
 ```bash
 openssl rand -hex 32      # TANKOVAULT_AUTH__JWT_SECRET, and one per internal caller
 cargo run -p xtask -- keygen   # TANKOVAULT_AUTH__TOKEN_SIGNING_KEY, and its public JWK
+openssl rand -hex 32      # TANKOVAULT_AUTH__DPOP_NONCE_KEY
 openssl rand -base64 32   # TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY (must decode to 32 bytes)
 openssl rand -base64 32   # TANKOVAULT_PRIVACY__KEK__KEYS__V1 (must decode to 32 bytes)
 openssl rand -base64 32   # TANKOVAULT_PRIVACY__LEDGER_KEY (at least 32 bytes; never the pepper)

@@ -153,7 +153,11 @@ impl SessionRefresher {
         // Cookie-authenticated, so no bearer token; it still needs the absolute base URL, since
         // reqwest rejects a relative path outright.
         let base = self.base.read().clone();
-        let client = Client::new_with_client(&base, super::build_refresh_client());
+        let client = Client::new_with_client(
+            &base,
+            super::build_refresh_client(),
+            super::dpop::signer(self.session, None),
+        );
         let request = async move {
             match client.refresh().send().await {
                 Ok(response) => Answer::Token(response.into_inner().access_token),
@@ -253,7 +257,7 @@ fn settle(session: Session, changes: u64, answer: Answer) -> RefreshOutcome {
 /// boot-time adoption already in flight from installing its answer.
 fn apply_peer_sign_out(session: Session, mut synced: Signal<Option<String>>, sid: Option<String>) {
     synced.set(None);
-    session.clear();
+    session.clear_after_peer();
     session.note_ended(sid);
 }
 

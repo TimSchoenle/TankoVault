@@ -1,7 +1,7 @@
 //! Owns `xtask ci`: every offline gate CI runs, in CI's order, stopping at the first failure.
 //! Covers only what needs no Docker, no network and no database; CI alone still runs `integration`,
-//! the `sqlx` offline-cache check, `coverage`, `deny`/`audit`/`supply-chain`, and the
-//! Docker/Node/promtool/gitleaks jobs.
+//! the `sqlx` offline-cache check, `coverage`, `deny`/`audit`/`supply-chain`, the browser tests in
+//! `frontend-browser`, and the Docker/Node/promtool/gitleaks jobs.
 
 use std::process::Command;
 
@@ -159,7 +159,13 @@ const GATES: &[Gate] = &[
         name: "frontend wasm",
         step: Step::Cargo {
             dir: "web/frontend",
-            args: &["check", "--workspace", "--target", "wasm32-unknown-unknown"],
+            args: &[
+                "check",
+                "--workspace",
+                "--target",
+                "wasm32-unknown-unknown",
+                "--all-targets",
+            ],
             env: &[],
         },
     },

@@ -5,6 +5,7 @@
 //! in `services/api`. That is where they are reviewed and where their links resolve; here
 //! the same text names items this crate does not contain.
 #![allow(rustdoc::broken_intra_doc_links)]
+pub mod hooks;
 #[allow(unused_imports)]
 pub use progenitor_client::{ByteStream, ClientInfo, Error, ResponseValue};
 #[allow(unused_imports)]
@@ -3834,6 +3835,12 @@ pub mod types {
         Conflict,
         #[serde(rename = "unauthorized")]
         Unauthorized,
+        #[serde(rename = "token_stale")]
+        TokenStale,
+        #[serde(rename = "use_dpop_nonce")]
+        UseDpopNonce,
+        #[serde(rename = "invalid_dpop_proof")]
+        InvalidDpopProof,
         #[serde(rename = "account_required")]
         AccountRequired,
         #[serde(rename = "forbidden")]
@@ -3869,6 +3876,9 @@ pub mod types {
                 Self::NotFound => f.write_str("not_found"),
                 Self::Conflict => f.write_str("conflict"),
                 Self::Unauthorized => f.write_str("unauthorized"),
+                Self::TokenStale => f.write_str("token_stale"),
+                Self::UseDpopNonce => f.write_str("use_dpop_nonce"),
+                Self::InvalidDpopProof => f.write_str("invalid_dpop_proof"),
                 Self::AccountRequired => f.write_str("account_required"),
                 Self::Forbidden => f.write_str("forbidden"),
                 Self::EmailNotVerified => f.write_str("email_not_verified"),
@@ -3893,6 +3903,9 @@ pub mod types {
                 "not_found" => Ok(Self::NotFound),
                 "conflict" => Ok(Self::Conflict),
                 "unauthorized" => Ok(Self::Unauthorized),
+                "token_stale" => Ok(Self::TokenStale),
+                "use_dpop_nonce" => Ok(Self::UseDpopNonce),
+                "invalid_dpop_proof" => Ok(Self::InvalidDpopProof),
                 "account_required" => Ok(Self::AccountRequired),
                 "forbidden" => Ok(Self::Forbidden),
                 "email_not_verified" => Ok(Self::EmailNotVerified),
@@ -29591,6 +29604,7 @@ pub mod types {
 pub struct Client {
     pub(crate) baseurl: String,
     pub(crate) client: reqwest::Client,
+    pub(crate) inner: crate::hooks::Signer,
 }
 impl Client {
     #[doc = r" Create a new client."]
@@ -29601,7 +29615,7 @@ impl Client {
     #[doc = r""]
     #[doc = r" Returns an error if the `reqwest::Client` cannot be built,"]
     #[doc = r" for example when the TLS backend fails to initialize."]
-    pub fn new(baseurl: &str) -> Result<Self, reqwest::Error> {
+    pub fn new(baseurl: &str, inner: crate::hooks::Signer) -> Result<Self, reqwest::Error> {
         #[cfg(not(target_arch = "wasm32"))]
         let client = {
             let dur = ::std::time::Duration::from_secs(15u64);
@@ -29611,7 +29625,7 @@ impl Client {
         };
         #[cfg(target_arch = "wasm32")]
         let client = reqwest::ClientBuilder::new();
-        Ok(Self::new_with_client(baseurl, client.build()?))
+        Ok(Self::new_with_client(baseurl, client.build()?, inner))
     }
     #[doc = r" Construct a new client with an existing `reqwest::Client`,"]
     #[doc = r" allowing more control over its configuration."]
@@ -29619,14 +29633,19 @@ impl Client {
     #[doc = r" `baseurl` is the base URL provided to the internal"]
     #[doc = r" `reqwest::Client`, and should include a scheme and hostname,"]
     #[doc = r" as well as port and a path stem if applicable."]
-    pub fn new_with_client(baseurl: &str, client: reqwest::Client) -> Self {
+    pub fn new_with_client(
+        baseurl: &str,
+        client: reqwest::Client,
+        inner: crate::hooks::Signer,
+    ) -> Self {
         Self {
             baseurl: baseurl.to_string(),
             client,
+            inner,
         }
     }
 }
-impl ClientInfo<()> for Client {
+impl ClientInfo<crate::hooks::Signer> for Client {
     fn api_version() -> &'static str {
         "12.1.1"
     }
@@ -29636,11 +29655,18 @@ impl ClientInfo<()> for Client {
     fn client(&self) -> &reqwest::Client {
         &self.client
     }
-    fn inner(&self) -> &() {
-        &()
+    fn inner(&self) -> &crate::hooks::Signer {
+        &self.inner
     }
 }
-impl ClientHooks<()> for &Client {}
+const _: () = {
+    #[allow(dead_code)]
+    fn assert_client_hooks()
+    where
+        Client: ClientHooks<crate::hooks::Signer>,
+    {
+    }
+};
 impl Client {
     #[doc = "Get the audit log\n\nA filtered, paged window on the privileged-action trail (`docs/ARCHITECTURE.md` §16), newest\nfirst.\n\nEvery filter is applied in SQL. The console cannot filter client-side here on purpose: it\nholds one page, and a filter over one page silently answers a different question than the\none asked.\n\nSends a `GET` request to `/v1/admin/audit`\n\nArguments:\n- `action`: Exact action key, e.g. `admin.user.update`.\n- `actor`: Only actions attributed to this account. Absent matches every actor and the system.\n- `limit`\n- `offset`: Rows to skip; values above 10000 are treated as 10000.\n- `since`: Inclusive lower bound on `created_at`, RFC 3339.\n- `target`: Case-insensitive substring of the target.\n- `until`: Exclusive upper bound on `created_at`, RFC 3339.\n```ignore\nlet response = client.audit_log()\n    .action(action)\n    .actor(actor)\n    .limit(limit)\n    .offset(offset)\n    .since(since)\n    .target(target)\n    .until(until)\n    .send()\n    .await;\n```"]
     pub fn audit_log(&self) -> builder::AuditLog<'_> {

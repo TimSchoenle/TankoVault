@@ -116,6 +116,7 @@ pub struct LoginResponse {
 pub async fn login(
     State(state): State<AppState>,
     client: ClientContext,
+    crate::auth::session::ProvenKey(key): crate::auth::session::ProvenKey,
     jar: CookieJar,
     Json(req): Json<LoginRequest>,
 ) -> ApiResult<(CookieJar, Json<LoginResponse>)> {
@@ -165,7 +166,8 @@ pub async fn login(
     }
 
     let (jar, session) =
-        crate::auth::session::issue_session_tokens(&state, jar, &creds.user).await?;
+        crate::auth::session::issue_session_tokens(&state, jar, &creds.user, key.as_deref())
+            .await?;
     Ok((
         jar,
         Json(LoginResponse {

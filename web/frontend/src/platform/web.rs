@@ -11,6 +11,11 @@ pub(crate) fn store_get(key: &str) -> Option<String> {
     storage()?.get_item(key).ok().flatten()
 }
 
+/// `key`'s value, or `Err` when the store cannot be read at all (blocked, or the read threw).
+pub(crate) fn store_read(key: &str) -> Result<Option<String>, ()> {
+    storage().ok_or(())?.get_item(key).map_err(|_| ())
+}
+
 pub(crate) fn store_set(key: &str, value: &str) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(key, value);

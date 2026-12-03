@@ -192,6 +192,7 @@
             "unavailable": "Password change and two-factor auth aren't available yet."
         },
         "signOut": "Sign out",
+        "signOutFailed": "Couldn't sign out: the server didn't answer. You're still signed in; try again.",
         "sources": {
             "empty": "Nothing ranked yet — series open on whichever source carries the most chapters.",
             "intro": "Which provider a series opens on. Ranked providers win in this order; anything unranked falls back to whichever source carries the most chapters. A pin on a single series beats all of it.",

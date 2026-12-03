@@ -272,8 +272,9 @@ impl Credential {
 
 /// Why a request's credentials were refused.
 ///
-/// Cloneable, unlike [`ApiError`], so one request's verdict is reached once and reused by every
-/// extractor that asks: a proof is single-use, and a second verification of it is a replay.
+/// Cloneable, unlike the API's error type, so one request's verdict is reached once and reused
+/// by every extractor that asks: a proof is single-use, and a second verification of it is a
+/// replay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     /// Not a token this deployment signed, or its session ended.

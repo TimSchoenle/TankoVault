@@ -461,13 +461,11 @@ fn DeleteAccountCard() -> Element {
                         // The account is gone; clear locally now instead of leaving a shell whose
                         // every request 401s.
                         session.clear();
-                        caps.clear();
                     }
                     // Frozen and queued: the server already revoked every session, this one
                     // included, so clear it and show the static screen; nothing may poll.
                     Err(e) if api::accepted(&e) => {
                         session.clear();
-                        caps.clear();
                         nav.replace(crate::Route::ErasureInProgress {});
                     }
                     Err(e) => {

@@ -22,6 +22,8 @@ pub const SERIES_TAG: &str = "series";
 pub const LEGAL_TAG: &str = "legal";
 /// Tags the deployment-identity routes in `crate::branding`.
 pub const BRANDING_TAG: &str = "branding";
+/// Tags `crate::features`, the deployment's enabled features.
+pub const FEATURES_TAG: &str = "features";
 /// Tags the native client's update-channel routes in `crate::client`.
 pub const CLIENT_TAG: &str = "client";
 /// Tags `crate::me::watchlist`, and the two `/v1/me/watchlist/{series_id}/sync` routes that live
@@ -101,6 +103,7 @@ impl Modify for SecurityAddon {
         (name = SERIES_TAG, description = "Public catalogue browse/detail/chapters"),
         (name = LEGAL_TAG, description = "Operator-published legal documents; unauthenticated"),
         (name = BRANDING_TAG, description = "The deployment's own name, wordmark and copyright; unauthenticated"),
+        (name = FEATURES_TAG, description = "The features this deployment has switched on"),
         (name = CLIENT_TAG, description = "The native client's update channel and supported version range; unauthenticated"),
         (name = ME_WATCHLIST_TAG, description = "The signed-in user's watchlist"),
         (name = ME_PROGRESS_TAG, description = "Per-series reading progress"),
@@ -284,6 +287,8 @@ impl Modify for SecurityAddon {
     crate::admin::ResolveRequest,
     crate::admin::ExtendRequest,
     crate::admin::FulfilErasure,
+    // --- the access token's host claims, read by clients and referenced by no route ---
+    crate::session_host::TankoClaims,
     // --- errors ---
     crate::error::ProblemDetails,
     crate::error::ProblemKind,

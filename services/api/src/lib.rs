@@ -22,6 +22,7 @@ mod content_gate;
 mod erasure_jobs;
 mod error;
 mod export_jobs;
+mod features;
 mod legal;
 mod mailer;
 mod me;
@@ -487,6 +488,7 @@ fn reader_routes() -> OpenApiRouter<AppState> {
         // What this deployment calls itself. Unauthenticated for the same reason: the sign-in
         // card carries the wordmark, and it renders before anyone has a session.
         .routes(routes!(branding::branding))
+        .routes(routes!(features::features))
         // Which releases the native client may move to, and how far. Unauthenticated because the
         // updater runs from the moment the app starts, session or not.
         .routes(routes!(client::client_channel))
@@ -773,6 +775,7 @@ mod tests {
             "/v1/auth/refresh",
             "/v1/auth/logout",
             "/v1/me/capabilities",
+            "/v1/features",
             "/health",
             "/ready",
         ] {

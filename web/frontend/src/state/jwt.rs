@@ -1,12 +1,12 @@
 //! Owns reading claims out of an access token.
 //!
 //! Every decode here is **unverified**: the payload segment is base64-decoded and parsed,
-//! and the signature is ignored. That is safe because nothing security-relevant hangs off it,
-//! and it is safe *by construction* instead of by care: the token carries no authorization
-//! claims at all (see `tankovault_auth::AccessClaims`). What is left is a display name
-//! and an expiry, which decide who to greet and when to schedule the next silent refresh.
-//! Forging either buys nothing.
+//! and the signature is ignored. That is safe because nothing here is a security boundary: the
+//! display name, the expiry and the permissions decide what to greet, when to refresh and which
+//! controls to show, and the server authorizes every request again. Forging any of them buys
+//! nothing.
 
+use crate::wire::types::Permission;
 use base64::Engine;
 use serde_json::Value;
 
@@ -70,6 +70,22 @@ pub(crate) fn issued_at(token: &str) -> Option<i64> {
     payload(token)?.get("iat").and_then(Value::as_i64)
 }
 
+/// The `perms` claim (`AccessTokenClaims` in `openapi.json`): the grants held when the token was
+/// minted. Empty for a token without the claim or that will not decode; a permission this build
+/// does not know is skipped, so a newer server's grant cannot hide the ones this build knows.
+pub(crate) fn permissions(token: &str) -> Vec<Permission> {
+    payload(token)
+        .as_ref()
+        .and_then(|claims| claims.get("perms"))
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |perms| {
+            perms
+                .iter()
+                .filter_map(|perm| serde_json::from_value(perm.clone()).ok())
+                .collect()
+        })
+}
+
 /// The thumbprint of the proof key the token is bound to (`cnf.jkt`, RFC 9449 §6), if any.
 ///
 /// Read unverified like everything here: it only picks the `Authorization` scheme and which key
@@ -100,6 +116,49 @@ mod tests {
         assert_eq!(username(&t).as_deref(), Some("kaz"));
         assert_eq!(expires_at(&t), Some(1_700_000_000));
         assert_eq!(issued_at(&t), Some(1_699_999_100));
+    }
+
+    /// The bug this guards: capabilities were refetched on every renewal, so every screen keyed
+    /// on them reloaded every few minutes. Permissions now come from the token, through a memo
+    /// over this value: a renewal with the same grants compares equal and re-renders nothing,
+    /// while a changed grant does.
+    #[test]
+    fn a_renewal_does_not_refetch_capabilities_but_a_claims_change_does() {
+        let first = token(r#"{"sub":"x","exp":1,"perms":["merge.read","users.read"]}"#);
+        let renewed = token(r#"{"sub":"x","exp":2,"perms":["merge.read","users.read"]}"#);
+        let changed = token(r#"{"sub":"x","exp":3,"perms":["merge.read"]}"#);
+        assert_eq!(permissions(&first), permissions(&renewed));
+        assert_ne!(permissions(&renewed), permissions(&changed));
+        assert_eq!(
+            permissions(&first),
+            vec![Permission::MergeRead, Permission::UsersRead]
+        );
+    }
+
+    /// A newer server's grant this build does not know must not hide the ones it does.
+    #[test]
+    fn an_unknown_permission_is_skipped_and_a_token_without_perms_holds_none() {
+        assert_eq!(
+            permissions(&token(r#"{"perms":["from.the.future","audit.read"]}"#)),
+            vec![Permission::AuditRead]
+        );
+        assert_eq!(permissions(&token(r#"{"sub":"x"}"#)), Vec::new());
+        assert_eq!(permissions("garbage"), Vec::new());
+    }
+
+    /// `openapi.json` is the only connector between the token the API mints and this decoder
+    /// (rule 7): the claim is read under the key the published `AccessTokenClaims` declares.
+    #[test]
+    fn permissions_are_read_from_the_published_claims_shape() {
+        let claims = crate::wire::types::AccessTokenClaims {
+            adult: false,
+            mfa: true,
+            name: "kaz".to_owned(),
+            perms: vec![Permission::SystemSuperuser],
+        };
+        let t = token(&serde_json::to_string(&claims).expect("serialises"));
+        assert_eq!(permissions(&t), vec![Permission::SystemSuperuser]);
+        assert_eq!(username(&t).as_deref(), Some("kaz"));
     }
 
     /// A bound token sent as `Bearer`, or an unbound one as `DPoP`, is refused; the scheme

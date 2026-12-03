@@ -263,9 +263,7 @@ pub(crate) fn AccountSection(panel: AccountPanel) -> Element {
         sign_out_failed.set(false);
         spawn(async move {
             // See `api::sign_out` for when a sign-out the server never confirmed still ends here.
-            if crate::api::sign_out(client, session).await {
-                caps.clear();
-            } else {
+            if !crate::api::sign_out(client, session).await {
                 sign_out_failed.set(true);
             }
         });

@@ -56,13 +56,15 @@ impl Subject for SessionSubject {
     }
 }
 
-/// What every access token carries beside the session claims. The frontend reads `name`; the
-/// rest lets a later release authorize from the token instead of the database.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What every access token carries beside the session claims. Published as `AccessTokenClaims`
+/// so `openapi.json` stays the frontend's only connector to the token's shape.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[schema(as = AccessTokenClaims)]
 pub struct TankoClaims {
     /// The username, for display.
     pub name: String,
-    /// The permission tokens held at mint time.
+    /// The permission tokens held at mint time; `system.superuser` implies every other.
+    #[schema(value_type = Vec<tankovault_domain::Permission>)]
     pub perms: Vec<String>,
     /// Whether a second factor was enrolled at mint time.
     pub mfa: bool,

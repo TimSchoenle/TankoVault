@@ -1,6 +1,37 @@
 {
   "components": {
     "schemas": {
+      "AccessTokenClaims": {
+        "description": "What every access token carries beside the session claims. Published as `AccessTokenClaims`\nso `openapi.json` stays the frontend's only connector to the token's shape.",
+        "properties": {
+          "adult": {
+            "description": "Whether adult-gated series were visible to the account at mint time.",
+            "type": "boolean"
+          },
+          "mfa": {
+            "description": "Whether a second factor was enrolled at mint time.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The username, for display.",
+            "type": "string"
+          },
+          "perms": {
+            "description": "The permission tokens held at mint time; `system.superuser` implies every other.",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "perms",
+          "mfa",
+          "adult"
+        ],
+        "type": "object"
+      },
       "AccountSettings": {
         "description": "An account's persisted automatic-sync settings (design v2 §B.6/§B.8).",
         "properties": {
@@ -1371,6 +1402,22 @@
         },
         "required": [
           "confirm_username"
+        ],
+        "type": "object"
+      },
+      "DeploymentFeatures": {
+        "description": "The features switched on for this deployment.",
+        "properties": {
+          "features": {
+            "description": "Every enabled feature, in registry order. A membership list, not a map: the client asks\n\"may I show this\".",
+            "items": {
+              "$ref": "#/components/schemas/Feature"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "features"
         ],
         "type": "object"
       },
@@ -16021,6 +16068,38 @@
         ]
       }
     },
+    "/v1/features": {
+      "get": {
+        "description": "Every feature switched on here, for a client deciding which navigation and controls to\nrender. Not cacheable: an operator switching a feature off must be seen on the next fetch.\n\nAnswers anonymous callers on an open deployment; behind `accounts.required` it refuses them\nwith `account_required`.",
+        "operationId": "features",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentFeatures"
+                }
+              }
+            },
+            "description": "The enabled features"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "the deployment requires an account"
+          }
+        },
+        "summary": "Get this deployment's features",
+        "tags": [
+          "features"
+        ]
+      }
+    },
     "/v1/legal": {
       "get": {
         "description": "Only what this deployment actually publishes. An operator who configures no Imprint gets no\nImprint entry, so the footer renders no dead link instead of one that 404s.",
@@ -21465,6 +21544,10 @@
     {
       "description": "The deployment's own name, wordmark and copyright; unauthenticated",
       "name": "branding"
+    },
+    {
+      "description": "The features this deployment has switched on",
+      "name": "features"
     },
     {
       "description": "The native client's update channel and supported version range; unauthenticated",

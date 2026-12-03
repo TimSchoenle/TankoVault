@@ -9,11 +9,10 @@
 //! the browser's own store on web and the OS credential store on desktop
 //! (`crate::api::session_store`).
 //!
-//! The session carries **identity only**. What the reader is allowed to do lives in
-//! [`capabilities`], fetched from the server, not decoded from the token: the backend
-//! authorizes per capability and a grant can be revoked at any moment, neither of which a claim
-//! baked into a 15-minute token can represent. See [`jwt`] for what is still read out of the
-//! token (a display name) and why doing so unverified is safe.
+//! The token also carries the reader's permissions, which [`capabilities`] reads for the UI
+//! only; the server authorizes every request against its own state and refuses a token whose
+//! claims went stale. See [`jwt`] for what is read out of the token and why doing so unverified
+//! is safe.
 
 pub(crate) mod account_wall;
 pub(crate) mod branding;

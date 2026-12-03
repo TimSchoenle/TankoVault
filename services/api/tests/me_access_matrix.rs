@@ -596,6 +596,9 @@ fn public_gates() -> Vec<(&'static str, &'static str)> {
         // The desktop updater runs before there is a session, so it has to be able to read which
         // releases this deployment supports without one.
         ("/v1/client", "/v1/client"),
+        // What the client renders depends on it before there is a session; behind
+        // `accounts.required` the account gate refuses it like every other route.
+        ("/v1/features", "/v1/features"),
     ]
 }
 

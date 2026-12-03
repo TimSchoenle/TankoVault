@@ -112,13 +112,13 @@ pub(crate) enum Route {
 pub(crate) fn App() -> Element {
     // Order matters: the API handle reads the session for the live bearer token, so the
     // session context has to exist first.
-    use_context_provider(Session::new);
-    // Starts empty and is filled once `Shell` syncs capabilities; provided outside the router
-    // so views don't need it threaded down.
-    use_context_provider(CapabilitySet::new);
-    // Whether this deployment serves signed-out visitors at all. Observed by the same probe as
-    // the capabilities above, and read by `Shell` to decide whether a signed-out reader belongs
-    // anywhere but the sign-in screen.
+    let session = use_context_provider(Session::new);
+    // Permissions follow the session's token; features are filled once `Shell` fetches them.
+    // Provided outside the router so views don't need it threaded down.
+    use_context_provider(|| CapabilitySet::new(session));
+    // Whether this deployment serves signed-out visitors at all. Observed by the same features
+    // fetch, and read by `Shell` to decide whether a signed-out reader belongs anywhere but the
+    // sign-in screen.
     use_context_provider(AccountWall::new);
     use_context_provider(|| UnreadBadge(Signal::new(0)));
     // The reader's global source order; filled by `Shell` and re-set by the Account panel that

@@ -2,7 +2,7 @@
 //!
 //! The client half of the API's `accounts.required` flag. There is no anonymous endpoint that
 //! announces it (a private deployment publishes nothing to the public, including the fact that
-//! it is private), so the answer is *observed*: while signed out, the capability probe
+//! it is private), so the answer is *observed*: while signed out, `GET /v1/features`
 //! ([`crate::components::Shell`]) is refused with `account_required` instead of the ordinary
 //! `unauthorized`, and that is the difference between "your session ended" and "there is nothing
 //! here without an account".

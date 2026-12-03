@@ -65,6 +65,22 @@ async fn the_capability_probe_carries_the_answer_the_client_needs() {
     assert_eq!(body["title"], "account_required");
 }
 
+/// `GET /v1/features` is the client's admission probe: behind the wall it is refused with
+/// `account_required`, on an open deployment it answers an anonymous caller. Were it exempt or
+/// authenticated, a signed-out client could not tell a private deployment from a public one.
+#[tokio::test]
+async fn the_features_probe_tells_a_private_deployment_from_a_public_one() {
+    let app = walled().await;
+    let (status, body) = app.call("GET", "/v1/features", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["title"], "account_required");
+
+    let open = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
+    let (status, body) = open.call("GET", "/v1/features", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["features"].is_array());
+}
+
 /// The way in stays open, or the flag is not a private deployment but a bricked one.
 ///
 /// The sign-in assertion is about *reaching the handler*: bad credentials answer `401

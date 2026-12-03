@@ -13,7 +13,6 @@ use tessera_core::{Event, Policy, RevocationCache};
 use tessera_feed::{ChangeSource, FeedConfig, Message, Subscription};
 use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 /// Why the feed could not run, or stopped trusting itself.
 pub type FeedError = tessera_feed::FeedError<sqlx::Error>;
@@ -57,7 +56,7 @@ impl Subscription for PgSubscription {
 
     async fn recv(&mut self) -> Result<Option<Message>, sqlx::Error> {
         Ok(self.0.try_recv().await?.map(|notification| {
-            parse(notification.payload()).map_or(Message::Heard, Message::Hint)
+            tessera_feed::hint::decode(notification.payload()).map_or(Message::Heard, Message::Hint)
         }))
     }
 }
@@ -150,61 +149,5 @@ async fn confirm(pool: &PgPool, hint: &Event) -> Result<Option<Event>, sqlx::Err
             session: *session,
             at,
         })),
-    }
-}
-
-/// Reads a notification the migrations' functions and triggers send; `None` for a heartbeat or
-/// anything unrecognised.
-fn parse(payload: &str) -> Option<Event> {
-    let value: serde_json::Value = serde_json::from_str(payload).ok()?;
-    let at = at(value.get("t")?.as_f64()?)?;
-    match value.get("k")?.as_str()? {
-        "epoch" => Some(Event::Epoch {
-            subject: value.get("s")?.as_str()?.to_owned(),
-            epoch: value.get("e")?.as_i64()?,
-            at,
-        }),
-        "gone" => Some(Event::SubjectGone {
-            subject: value.get("s")?.as_str()?.to_owned(),
-            at,
-        }),
-        "session" => Some(Event::SessionEnded {
-            session: value.get("id")?.as_str()?.parse::<Uuid>().ok()?,
-            at,
-        }),
-        _ => None,
-    }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "seconds since the epoch, as Postgres's `extract(epoch …)` gives them, fit i128 \
-              nanoseconds with room to spare; sub-nanosecond digits are noise"
-)]
-fn at(seconds: f64) -> Option<OffsetDateTime> {
-    OffsetDateTime::from_unix_timestamp_nanos((seconds * 1e9) as i128).ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse;
-    use tessera_core::Event;
-    use uuid::Uuid;
-
-    #[test]
-    fn notifications_parse_into_events_and_heartbeats_into_nothing() {
-        let epoch = parse(r#"{"k":"epoch","s":"u-1","e":3,"r":"admin_revoked","t":1800000000.25}"#);
-        assert!(
-            matches!(epoch, Some(Event::Epoch { ref subject, epoch: 3, .. }) if subject == "u-1")
-        );
-        let id = Uuid::now_v7();
-        let ended = parse(&format!(r#"{{"k":"session","id":"{id}","t":1800000000}}"#));
-        assert!(matches!(ended, Some(Event::SessionEnded { session, .. }) if session == id));
-        assert!(matches!(
-            parse(r#"{"k":"gone","s":"u-1","t":1800000000}"#),
-            Some(Event::SubjectGone { .. })
-        ));
-        assert_eq!(parse(r#"{"k":"hb"}"#), None);
-        assert_eq!(parse("not json"), None);
     }
 }

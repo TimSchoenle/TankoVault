@@ -8,6 +8,8 @@
 //! A hint is only a hint: whoever can publish on the channel could forge one, so each is
 //! confirmed against the store before it changes the cache, and a forged one changes nothing.
 
+pub mod hint;
+
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

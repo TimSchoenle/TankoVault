@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM tessera_changes WHERE stamped_at < $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "2128f8175a1f181c47c4dfb04b64a826dda0df5261f8e09ff4f3e02b36428050"
+}

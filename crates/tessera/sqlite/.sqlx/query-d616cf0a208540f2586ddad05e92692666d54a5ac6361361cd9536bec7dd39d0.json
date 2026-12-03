@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT revoked_at AS \"revoked_at!\" FROM tessera_sessions WHERE id = $1 AND revoked_at IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "revoked_at!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "revoked_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "d616cf0a208540f2586ddad05e92692666d54a5ac6361361cd9536bec7dd39d0"
+}

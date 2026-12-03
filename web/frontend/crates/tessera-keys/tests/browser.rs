@@ -164,8 +164,9 @@ async fn overlapping_stores_on_two_connections_agree_on_one_key() {
 }
 
 /// The review caught it: an open dropped by its caller's deadline detached the upgrade handler,
-/// so the browser committed version 1 with no `keys` store and every later open failed. A
-/// cancelled first open must still leave a usable store.
+/// so the browser committed version 1 with no `keys` store and every later open failed; then,
+/// that the abandoned open's connection stayed open and held off deleting the database. A
+/// cancelled first open must leave a usable store and no connection behind.
 #[wasm_bindgen_test]
 async fn a_cancelled_first_open_still_creates_the_store() {
     delete_database().await;
@@ -176,12 +177,13 @@ async fn a_cancelled_first_open_still_creates_the_store() {
         .await
         .expect("the store exists and takes the key");
     WebKey::delete().await.expect("deletes");
+    delete_database().await;
 }
 
-/// Deletes the whole database, so the next open runs the upgrade.
+/// Deletes the whole database, so the next open runs the upgrade. Fails on `blocked`: a
+/// connection something left open is what that event reports.
 async fn delete_database() {
     use js_sys::Promise;
-    use wasm_bindgen::JsCast as _;
     let request = web_sys::window()
         .expect("a window")
         .indexed_db()
@@ -192,7 +194,9 @@ async fn delete_database() {
     let done = Promise::new(&mut |resolve, reject| {
         request.set_onsuccess(Some(&resolve));
         request.set_onerror(Some(&reject));
-        request.set_onblocked(Some(resolve.unchecked_ref()));
+        request.set_onblocked(Some(&reject));
     });
-    JsFuture::from(done).await.expect("the database is deleted");
+    JsFuture::from(done)
+        .await
+        .expect("the database is deleted, with no connection left open to block it");
 }

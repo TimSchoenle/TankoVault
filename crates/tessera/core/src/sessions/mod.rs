@@ -33,6 +33,8 @@ pub struct Minted {
     pub refresh_max_age: Duration,
     /// The session.
     pub session: Uuid,
+    /// The thumbprint of the `DPoP` key the session is bound to; `None` for a bearer session.
+    pub jkt: Option<String>,
 }
 
 /// Why a session operation failed.
@@ -524,6 +526,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             refresh,
             refresh_max_age: self.policy.idle.min(absolute_expires_at - now),
             session,
+            jkt: jkt.map(str::to_owned),
         })
     }
 }

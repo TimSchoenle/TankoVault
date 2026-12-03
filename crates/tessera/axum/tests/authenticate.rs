@@ -1,14 +1,14 @@
-//! The middleware and extractor, driven through a real router.
+//! The layer and the extractor, driven through a real router.
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::routing::get;
-use axum::{Router, middleware};
 use base64::Engine as _;
 use secrecy::{ExposeSecret as _, SecretSlice};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tessera_axum::{Authenticated, Authenticator, DPOP_NONCE, authenticate};
+use tessera_axum::{AuthLayer, Authenticated, Authenticator, DPOP_NONCE};
 use tessera_core::dpop::{DpopConfig, JtiWheel, Nonces, ProofKey};
 use tessera_core::{
     Ed25519Signer, Event, NonceKeys, Policy, RevocationCache, Rotation, TokenKeys, TokenProfile,
@@ -100,10 +100,7 @@ impl World {
                     },
                 ),
             )
-            .layer(middleware::from_fn_with_state(
-                Arc::clone(&self.authenticator),
-                authenticate::<Claims>,
-            ))
+            .layer(AuthLayer::<Claims>::new(Arc::clone(&self.authenticator)))
     }
 
     async fn token(&self, session: Uuid, jkt: Option<&str>) -> String {
@@ -264,7 +261,7 @@ async fn a_stale_token_is_told_to_refresh_and_an_ended_session_is_refused() {
     assert!(challenge(&response).contains("invalid_token"));
 }
 
-/// A route whose middleware was forgotten must refuse, not admit.
+/// A route whose layer was forgotten must refuse, not admit.
 #[tokio::test]
 async fn the_extractor_fails_closed_without_the_middleware() {
     let world = World::new();

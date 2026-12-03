@@ -16,6 +16,23 @@ pub mod prelude {
 #[doc = " Types used as operation parameters and responses."]
 #[allow(clippy::all)]
 pub mod types {
+    #[doc = "What every access token carries beside the session claims. Published as `AccessTokenClaims`\nso `openapi.json` stays the frontend's only connector to the token's shape."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct AccessTokenClaims {
+        #[doc = "Whether adult-gated series were visible to the account at mint time."]
+        pub adult: bool,
+        #[doc = "Whether a second factor was enrolled at mint time."]
+        pub mfa: bool,
+        #[doc = "The username, for display."]
+        pub name: ::std::string::String,
+        #[doc = "The permission tokens held at mint time; `system.superuser` implies every other."]
+        pub perms: ::std::vec::Vec<Permission>,
+    }
+    impl AccessTokenClaims {
+        pub fn builder() -> builder::AccessTokenClaims {
+            Default::default()
+        }
+    }
     #[doc = "An account's persisted automatic-sync settings (design v2 §B.6/§B.8)."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct AccountSettings {
@@ -1220,6 +1237,17 @@ pub mod types {
     }
     impl DeleteUser {
         pub fn builder() -> builder::DeleteUser {
+            Default::default()
+        }
+    }
+    #[doc = "The features switched on for this deployment."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct DeploymentFeatures {
+        #[doc = "Every enabled feature, in registry order. A membership list, not a map: the client asks\n\"may I show this\"."]
+        pub features: ::std::vec::Vec<Feature>,
+    }
+    impl DeploymentFeatures {
+        pub fn builder() -> builder::DeploymentFeatures {
             Default::default()
         }
     }
@@ -7563,6 +7591,88 @@ pub mod types {
     #[doc = " Types for composing complex structures."]
     pub mod builder {
         #[derive(Clone, Debug)]
+        pub struct AccessTokenClaims {
+            adult: ::std::result::Result<bool, ::std::string::String>,
+            mfa: ::std::result::Result<bool, ::std::string::String>,
+            name: ::std::result::Result<::std::string::String, ::std::string::String>,
+            perms: ::std::result::Result<::std::vec::Vec<super::Permission>, ::std::string::String>,
+        }
+        impl ::std::default::Default for AccessTokenClaims {
+            fn default() -> Self {
+                Self {
+                    adult: Err("no value supplied for adult".to_string()),
+                    mfa: Err("no value supplied for mfa".to_string()),
+                    name: Err("no value supplied for name".to_string()),
+                    perms: Err("no value supplied for perms".to_string()),
+                }
+            }
+        }
+        impl AccessTokenClaims {
+            pub fn adult<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<bool>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.adult = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for adult: {e}"));
+                self
+            }
+            pub fn mfa<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<bool>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.mfa = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for mfa: {e}"));
+                self
+            }
+            pub fn name<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.name = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for name: {e}"));
+                self
+            }
+            pub fn perms<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::vec::Vec<super::Permission>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.perms = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for perms: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<AccessTokenClaims> for super::AccessTokenClaims {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: AccessTokenClaims,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    adult: value.adult?,
+                    mfa: value.mfa?,
+                    name: value.name?,
+                    perms: value.perms?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::AccessTokenClaims> for AccessTokenClaims {
+            fn from(value: super::AccessTokenClaims) -> Self {
+                Self {
+                    adult: Ok(value.adult),
+                    mfa: Ok(value.mfa),
+                    name: Ok(value.name),
+                    perms: Ok(value.perms),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
         pub struct AccountSettings {
             auto_sync_enabled: ::std::result::Result<bool, ::std::string::String>,
             conflict_policy: ::std::result::Result<super::ConflictPolicy, ::std::string::String>,
@@ -11079,6 +11189,46 @@ pub mod types {
                 Self {
                     confirm_username: Ok(value.confirm_username),
                     reason: Ok(value.reason),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
+        pub struct DeploymentFeatures {
+            features: ::std::result::Result<::std::vec::Vec<super::Feature>, ::std::string::String>,
+        }
+        impl ::std::default::Default for DeploymentFeatures {
+            fn default() -> Self {
+                Self {
+                    features: Err("no value supplied for features".to_string()),
+                }
+            }
+        }
+        impl DeploymentFeatures {
+            pub fn features<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::vec::Vec<super::Feature>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.features = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for features: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<DeploymentFeatures> for super::DeploymentFeatures {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: DeploymentFeatures,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    features: value.features?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::DeploymentFeatures> for DeploymentFeatures {
+            fn from(value: super::DeploymentFeatures) -> Self {
+                Self {
+                    features: Ok(value.features),
                 }
             }
         }
@@ -29920,6 +30070,10 @@ impl Client {
     pub fn client_channel(&self) -> builder::ClientChannel<'_> {
         builder::ClientChannel::new(self)
     }
+    #[doc = "Get this deployment's features\n\nEvery feature switched on here, for a client deciding which navigation and controls to\nrender. Not cacheable: an operator switching a feature off must be seen on the next fetch.\n\nAnswers anonymous callers on an open deployment; behind `accounts.required` it refuses them\nwith `account_required`.\n\nSends a `GET` request to `/v1/features`\n\n```ignore\nlet response = client.features()\n    .send()\n    .await;\n```"]
+    pub fn features(&self) -> builder::Features<'_> {
+        builder::Features::new(self)
+    }
     #[doc = "List the legal documents\n\nOnly what this deployment actually publishes. An operator who configures no Imprint gets no\nImprint entry, so the footer renders no dead link instead of one that 404s.\n\nSends a `GET` request to `/v1/legal`\n\nArguments:\n- `lang`: Language code (`en`, `de`). Falls back to `Accept-Language`, then to the first locale\nthe operator configured.\n```ignore\nlet response = client.legal_index()\n    .lang(lang)\n    .send()\n    .await;\n```"]
     pub fn legal_index(&self) -> builder::LegalIndex<'_> {
         builder::LegalIndex::new(self)
@@ -38653,6 +38807,53 @@ pub mod builder {
             let response = result?;
             match response.status().as_u16() {
                 200u16 => ResponseValue::from_response(response).await,
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::features`]\n\n[`Client::features`]: super::Client::features"]
+    #[derive(Debug, Clone)]
+    pub struct Features<'a> {
+        client: &'a super::Client,
+    }
+    impl<'a> Features<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self { client: client }
+        }
+        #[doc = "Sends a `GET` request to `/v1/features`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<types::DeploymentFeatures>, Error<types::ProblemDetails>>
+        {
+            let Self { client } = self;
+            let url = format!("{}/v1/features", client.baseurl,);
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .get(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "features",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
                 _ => Err(Error::UnexpectedResponse(response)),
             }
         }

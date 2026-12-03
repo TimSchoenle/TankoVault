@@ -1,7 +1,7 @@
 //! Reading the credentials a request presents: `Authorization` and the `DPoP` proof.
 
-use axum::http::HeaderMap;
-use axum::http::header::AUTHORIZATION;
+use http::HeaderMap;
+use http::header::AUTHORIZATION;
 
 /// The `DPoP` proof header's name.
 pub const DPOP: &str = "dpop";
@@ -108,13 +108,13 @@ fn single<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Hea
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::HeaderValue;
+    use http::HeaderValue;
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut map = HeaderMap::new();
         for (name, value) in pairs {
             map.append(
-                axum::http::HeaderName::from_bytes(name.as_bytes()).expect("name"),
+                http::HeaderName::from_bytes(name.as_bytes()).expect("name"),
                 HeaderValue::from_str(value).expect("value"),
             );
         }

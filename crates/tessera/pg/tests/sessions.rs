@@ -3,7 +3,6 @@
 
 mod support;
 
-use secrecy::SecretSlice;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::borrow::Cow;
@@ -11,8 +10,9 @@ use std::sync::Arc;
 use std::time::Duration as StdDuration;
 use tessera_core::dpop::ReplayGuard as _;
 use tessera_core::{
-    Admission, AuditEvent, EndReason, Health, Host, KeyRing, Policy, RevocationCache, SessionError,
-    Sessions, Store, Subject, Verdict,
+    Admission, AuditEvent, Ed25519Signer, EndReason, Health, Host, Policy, RevocationCache,
+    Rotation, SessionError, Sessions, Store, Subject, TokenKeys, TokenProfile, Verdict,
+    generate_signing_key,
 };
 use tessera_pg::{FeedConfig, PgReplayGuard, PgStore, PgStoreError, run_feed};
 use time::{Duration, OffsetDateTime};
@@ -72,11 +72,15 @@ fn policy() -> Policy {
 }
 
 fn sessions(pool: &PgPool) -> Sessions<ToyHost, PgStore> {
-    let keys = KeyRing::new(
-        SecretSlice::from(b"integration-key-0123456789abcdef".to_vec()),
-        None,
+    let keys = TokenKeys::signing(
+        TokenProfile {
+            issuer: "https://reader.example".to_owned(),
+            audience: "tessera-test".to_owned(),
+        },
+        Arc::new(Ed25519Signer::from_pkcs8_der(&generate_signing_key()).expect("key")),
+        Rotation::default(),
     )
-    .expect("ring");
+    .expect("keys");
     Sessions::new(ToyHost, PgStore::new(pool.clone()), keys, policy())
 }
 
@@ -395,6 +399,141 @@ async fn a_forgotten_subject_loses_its_sessions_and_every_token() {
     assert!(matches!(
         sessions.refresh(&minted.refresh, None, now()).await,
         Err(SessionError::NoSession)
+    ));
+}
+
+/// The review caught it: `forget_subject` deleted the subject's sessions before locking its epoch
+/// row, the reverse of every other path. Against a transaction that holds the epoch lock and then
+/// ends a session, each waited on the other's lock and Postgres aborted one as a deadlock.
+#[tokio::test]
+async fn forgetting_a_subject_waits_for_a_session_ending_under_the_lock() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let store = PgStore::new(pool.clone());
+    let subject = reader();
+    let minted = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    let mut holder = store.begin().await.expect("begin");
+    store
+        .lock_subject(&mut holder, &subject.0)
+        .await
+        .expect("lock");
+
+    let forget = tokio::spawn({
+        let pool = pool.clone();
+        let subject = subject.0.clone();
+        async move {
+            sqlx::query("SELECT tessera.forget_subject($1)")
+                .bind(subject)
+                .execute(&pool)
+                .await
+        }
+    });
+    // Only once Postgres reports the forget blocked is the deadlock's ordering actually set up.
+    let mut blocked = false;
+    for _ in 0..100 {
+        blocked = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity              WHERE query LIKE '%forget_subject%' AND cardinality(pg_blocking_pids(pid)) > 0)",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("blocked");
+        if blocked {
+            break;
+        }
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+    }
+    assert!(blocked, "forgetting must wait for the lock");
+    store
+        .end_session(&mut holder, minted.session, EndReason::Logout, now())
+        .await
+        .expect("end the session under the lock");
+    store.commit(holder).await.expect("commit");
+    let forgotten = tokio::time::timeout(StdDuration::from_secs(10), forget)
+        .await
+        .expect("forgetting finishes")
+        .expect("join");
+    assert!(forgotten.is_ok(), "no deadlock: {forgotten:?}");
+    assert_eq!(epoch(&pool, &subject.0).await, i64::MAX);
+}
+
+/// The review caught it: the feed only noticed silence on a heartbeat tick, so with the tick
+/// slower than the lag, notifications that stopped just after one left the cache reporting
+/// itself healthy for the rest of the interval.
+#[tokio::test]
+async fn silence_between_heartbeats_degrades_the_cache_within_the_lag() {
+    let pool = support::fresh_pool().await;
+    let cancel = CancellationToken::new();
+    let lagging = Policy {
+        revocation_lag: Duration::seconds(1),
+        ..policy()
+    };
+    let cache = Arc::new(RevocationCache::new(lagging, now()));
+    let config = FeedConfig {
+        heartbeat: StdDuration::from_secs(60),
+        poll: StdDuration::from_secs(60),
+        reconnect_delay: StdDuration::from_secs(60),
+    };
+    tokio::spawn(run_feed(
+        pool.clone(),
+        Arc::clone(&cache),
+        lagging,
+        config,
+        cancel.clone(),
+    ));
+    eventually("the first load", || cache.health() == Health::Healthy).await;
+    eventually("silence to degrade the cache", || {
+        matches!(cache.health(), Health::Degraded { .. })
+    })
+    .await;
+    cancel.cancel();
+}
+
+/// The review asked for both orders in which a raced pair of refresh responses can land. The
+/// recovery's token arriving last keeps the session, past the grace window too. The revoked
+/// token arriving last is refused quietly inside the window, leaving the session to the
+/// recovery's token; outside it, it is a rotated-away token presented again, which is reuse.
+#[tokio::test]
+async fn a_raced_pair_of_responses_in_either_order() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let first = sessions
+        .start(&reader(), None, None, now())
+        .await
+        .expect("start");
+    let at = now();
+    let rotated = sessions
+        .refresh(&first.refresh, None, at)
+        .await
+        .expect("rotate");
+    let recovered = sessions
+        .refresh(&first.refresh, None, at + Duration::seconds(2))
+        .await
+        .expect("recover");
+
+    assert!(matches!(
+        sessions
+            .refresh(&rotated.refresh, None, at + Duration::seconds(4))
+            .await,
+        Err(SessionError::SessionEnded)
+    ));
+    let kept = sessions
+        .refresh(&recovered.refresh, None, at + Duration::minutes(25))
+        .await
+        .expect("the recovery's token survives the late one and the grace window");
+    assert!(matches!(
+        sessions
+            .refresh(&rotated.refresh, None, at + Duration::minutes(26))
+            .await,
+        Err(SessionError::ReuseDetected)
+    ));
+    assert!(matches!(
+        sessions
+            .refresh(&kept.refresh, None, at + Duration::minutes(27))
+            .await,
+        Err(SessionError::SessionEnded)
     ));
 }
 

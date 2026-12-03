@@ -357,12 +357,13 @@ async fn a_subscription_dropped_mid_reconnect_still_delivers() {
     let pool = support::fresh_pool().await;
     let source = tessera_pg::PgChangeSource::new(pool.clone());
     let mut subscription = source.subscribe().await.expect("subscribes");
-    sqlx::query(
+    let killed: Vec<bool> = sqlx::query_scalar(
         "SELECT pg_terminate_backend(pid) FROM pg_stat_activity          WHERE datname = current_database() AND query LIKE 'LISTEN%'",
     )
-    .execute(&pool)
+    .fetch_all(&pool)
     .await
     .expect("terminate");
+    assert!(killed.contains(&true), "the listener's backend was terminated");
     for _ in 0..50 {
         let _dropped = tokio::time::timeout(StdDuration::from_millis(1), subscription.recv()).await;
     }

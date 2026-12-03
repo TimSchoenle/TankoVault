@@ -385,3 +385,26 @@ fn an_unknown_token_and_an_invalid_subject_are_refused() {
     ));
     block_on(sessions.logout(&SecretString::from("nope"), t0())).expect("logout is idempotent");
 }
+
+/// A renewed key takes effect without a restart: tokens minted after `replace_keys` verify under
+/// the new keys, and `keys()` hands the gate the same set.
+#[test]
+fn replaced_keys_sign_the_next_token() {
+    let sessions = sessions();
+    let first = block_on(sessions.start(&reader(), None, None, t0())).expect("start");
+    let renewed = crate::token_keys::tests::keys_from_seed(42);
+    let renewed_kid = renewed.current().kid().to_owned();
+    sessions.replace_keys(renewed);
+    assert_eq!(sessions.keys().current().kid(), renewed_kid);
+    let next = block_on(sessions.refresh(&first.refresh, None, t0() + Duration::minutes(1)))
+        .expect("refresh");
+    assert!(matches!(
+        crate::verify::<serde_json::Value>(
+            &sessions.keys(),
+            next.access.expose_secret(),
+            Duration::ZERO,
+            t0() + Duration::minutes(1)
+        ),
+        Ok(crate::Verified::Current(_))
+    ));
+}

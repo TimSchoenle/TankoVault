@@ -419,6 +419,71 @@ pub(crate) fn tabs_post(message: &str) {
     });
 }
 
+/// Runs `work` holding the origin-wide Web Lock `name`, so no other tab runs work under the same
+/// name at the same time. Runs it unlocked where the browser offers no Web Locks, or refuses the
+/// request.
+///
+/// Reached through `js_sys` because web-sys exposes `navigator.locks` only behind
+/// `web_sys_unstable_apis`. The lock is held by a promise this tab resolves when `work` finishes
+/// or the caller is dropped, before or after the grant, so a cancelled caller never strands it.
+pub(crate) async fn exclusive<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
+    let Some((granted, settled, release)) = request_lock(name) else {
+        return work.await;
+    };
+    // Armed before the wait: a caller dropped while queued resolves the holding promise early, so
+    // the lock is handed straight on when it is granted instead of held until the page unloads.
+    let _held = Release(release);
+    let granted = wasm_bindgen_futures::JsFuture::from(granted);
+    let settled = wasm_bindgen_futures::JsFuture::from(settled);
+    match futures_util::future::select(std::pin::pin!(granted), std::pin::pin!(settled)).await {
+        futures_util::future::Either::Left((Ok(_), _)) => {}
+        // The request settled (it was refused) before the lock was ever granted.
+        _ => return work.await,
+    }
+    work.await
+}
+
+/// Resolves the promise that holds a Web Lock, when dropped.
+struct Release(js_sys::Function);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        let _ = self.0.call0(&wasm_bindgen::JsValue::NULL);
+    }
+}
+
+/// Asks for the lock `name`: a promise resolved when it is granted, the request's own promise,
+/// and the function that releases it.
+fn request_lock(name: &str) -> Option<(js_sys::Promise, js_sys::Promise, js_sys::Function)> {
+    let navigator = web_sys::window()?.navigator();
+    let locks = js_sys::Reflect::get(&navigator, &"locks".into()).ok()?;
+    if locks.is_undefined() || locks.is_null() {
+        return None;
+    }
+    let request = js_sys::Reflect::get(&locks, &"request".into())
+        .ok()?
+        .dyn_into::<js_sys::Function>()
+        .ok()?;
+    let mut grant = None;
+    let granted = js_sys::Promise::new(&mut |resolve, _| grant = Some(resolve));
+    let mut release = None;
+    let held = js_sys::Promise::new(&mut |resolve, _| release = Some(resolve));
+    let (grant, release) = (grant?, release?);
+    // Leaked only when the request is refused without ever calling it, which is rare and small.
+    let callback = wasm_bindgen::closure::Closure::once_into_js(
+        move |_lock: wasm_bindgen::JsValue| -> wasm_bindgen::JsValue {
+            let _ = grant.call0(&wasm_bindgen::JsValue::NULL);
+            held.into()
+        },
+    );
+    let settled = request
+        .call2(&locks, &wasm_bindgen::JsValue::from_str(name), &callback)
+        .ok()?
+        .dyn_into::<js_sys::Promise>()
+        .ok()?;
+    Some((granted, settled, release))
+}
+
 /// The other tabs' messages, from a `BroadcastChannel` of its own.
 pub(crate) struct TabListener {
     channel: web_sys::BroadcastChannel,

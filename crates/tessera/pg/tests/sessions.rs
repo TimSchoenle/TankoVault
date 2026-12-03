@@ -363,7 +363,10 @@ async fn a_subscription_dropped_mid_reconnect_still_delivers() {
     .fetch_all(&pool)
     .await
     .expect("terminate");
-    assert!(killed.contains(&true), "the listener's backend was terminated");
+    assert!(
+        killed.contains(&true),
+        "the listener's backend was terminated"
+    );
     for _ in 0..50 {
         let _dropped = tokio::time::timeout(StdDuration::from_millis(1), subscription.recv()).await;
     }

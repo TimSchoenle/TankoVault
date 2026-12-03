@@ -337,11 +337,7 @@ fn bearer_principal_resolver(
     jwt_secret: std::sync::Arc<secrecy::SecretSlice<u8>>,
 ) -> tankovault_service::http::PrincipalResolver {
     std::sync::Arc::new(move |headers: &axum::http::HeaderMap| {
-        let token = headers
-            .get(axum::http::header::AUTHORIZATION)?
-            .to_str()
-            .ok()?
-            .strip_prefix("Bearer ")?;
+        let token = crate::session_host::presented_token(headers)?;
         let (user, _) = crate::session_host::verify_bearer(&sessions, &jwt_secret, token)?;
         Some(user.as_uuid().to_string())
     })

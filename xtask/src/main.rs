@@ -21,7 +21,7 @@ mod repo_lint;
 #[cfg(feature = "full")]
 use progenitor_impl::typify::typespace::TypespaceTrait;
 #[cfg(feature = "full")]
-use progenitor_impl::{GenerationSettings, Generator, InterfaceStyle, TypePatch};
+use progenitor_impl::{GenerationSettings, Generator, HooksMode, InterfaceStyle, TypePatch};
 #[cfg(feature = "full")]
 use secrecy::{ExposeSecret as _, SecretSlice, SecretString};
 
@@ -278,22 +278,38 @@ fn load_privacy_blob() -> anyhow::Result<tankovault_config::PrivacyBlobConfig> {
 struct SelfCached {
     package: &'static str,
     dir: &'static str,
-    schema: &'static str,
+    database: OwnDatabase,
+}
+
+/// What a [`SelfCached`] crate's queries are described against.
+#[cfg(feature = "full")]
+#[derive(Clone, Copy)]
+enum OwnDatabase {
+    /// Its own schema in the `DATABASE_URL` database, migrated there first.
+    Postgres { schema: &'static str },
+    /// A scratch SQLite file this command creates, migrates and deletes. No host crate compiles
+    /// its queries, so its entries are never lent to the workspace cache.
+    Sqlite,
 }
 
 /// Every self-cached crate, in migration order: `tessera` first, because host migrations call
 /// its functions, then `dsr`, which a host migration grants on.
 #[cfg(feature = "full")]
-const SELF_CACHED: [SelfCached; 2] = [
+const SELF_CACHED: [SelfCached; 3] = [
     SelfCached {
         package: "tessera-pg",
         dir: "crates/tessera/pg",
-        schema: "tessera",
+        database: OwnDatabase::Postgres { schema: "tessera" },
     },
     SelfCached {
         package: "dsr-store-pg",
         dir: "crates/dsr/store-pg",
-        schema: "dsr",
+        database: OwnDatabase::Postgres { schema: "dsr" },
+    },
+    SelfCached {
+        package: "tessera-sqlite",
+        dir: "crates/tessera/sqlite",
+        database: OwnDatabase::Sqlite,
     },
 ];
 
@@ -347,8 +363,10 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
             .map_err(|_| anyhow::anyhow!("DATABASE_URL is not valid UTF-8"))?,
     );
     for crate_ in &SELF_CACHED {
-        let dir = workspace_root.join(crate_.dir);
-        migrate_own_schema(&url, &dir.join("migrations"), crate_.schema).await?;
+        if let OwnDatabase::Postgres { schema } = crate_.database {
+            let dir = workspace_root.join(crate_.dir);
+            migrate_own_schema(&url, &dir.join("migrations"), schema).await?;
+        }
     }
     let pool = tankovault_db::connect(&url, tankovault_db::PoolSettings::new(1, 10)).await?;
     tankovault_db::migrate(&pool).await?;
@@ -357,11 +375,17 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
     // First, because the workspace run reads these caches. Their integration tests use checked
     // queries too.
     for crate_ in &SELF_CACHED {
-        run_sqlx_prepare(
-            &workspace_root.join(crate_.dir),
-            check,
-            &["--", "--all-targets", "--features", "integration"],
-        )?;
+        let dir = workspace_root.join(crate_.dir);
+        let args = ["--", "--all-targets", "--features", "integration"];
+        match crate_.database {
+            OwnDatabase::Postgres { .. } => run_sqlx_prepare(&dir, check, &args, None)?,
+            OwnDatabase::Sqlite => {
+                let scratch = scratch_sqlite(&dir.join("migrations"), crate_.package).await?;
+                let prepared = run_sqlx_prepare(&dir, check, &args, Some(&scratch.url));
+                scratch.remove();
+                prepared?;
+            }
+        }
     }
     prepare_workspace_cache(workspace_root, check)?;
     println!(
@@ -389,6 +413,7 @@ fn prepare_workspace_cache(workspace_root: &std::path::Path, check: bool) -> any
     let cache = workspace_root.join(".sqlx");
     let own_caches: Vec<_> = SELF_CACHED
         .iter()
+        .filter(|crate_| matches!(crate_.database, OwnDatabase::Postgres { .. }))
         .map(|crate_| workspace_root.join(crate_.dir).join(".sqlx"))
         .collect();
     let mut lent = Vec::new();
@@ -412,7 +437,7 @@ fn prepare_workspace_cache(workspace_root: &std::path::Path, check: bool) -> any
     for crate_ in &SELF_CACHED {
         args.extend(["--exclude", crate_.package]);
     }
-    let prepared = run_sqlx_prepare(workspace_root, check, &args);
+    let prepared = run_sqlx_prepare(workspace_root, check, &args, None);
 
     let dropped = if check {
         remove_files(&lent)
@@ -520,11 +545,67 @@ async fn migrate_own_schema(
     Ok(())
 }
 
-/// Runs one `cargo sqlx prepare` in `dir`.
+/// A migrated SQLite file to describe a crate's queries against, deleted after use.
 #[cfg(feature = "full")]
-fn run_sqlx_prepare(dir: &std::path::Path, check: bool, args: &[&str]) -> anyhow::Result<()> {
+struct ScratchSqlite {
+    path: std::path::PathBuf,
+    url: String,
+}
+
+#[cfg(feature = "full")]
+impl ScratchSqlite {
+    fn remove(self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut path = self.path.clone().into_os_string();
+            path.push(suffix);
+            // Best effort: a leftover file in the temp directory harms nothing.
+            let _removed = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Creates a scratch SQLite database for `package` and runs `migrations` on it.
+#[cfg(feature = "full")]
+async fn scratch_sqlite(
+    migrations: &std::path::Path,
+    package: &str,
+) -> anyhow::Result<ScratchSqlite> {
+    // Unique per run: a file left by a crashed run under a reused pid, migrated by older
+    // migrations, would fail this run's checksums.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let path = std::env::temp_dir().join(format!(
+        "xtask-sqlx-{package}-{}-{nonce}.db",
+        std::process::id()
+    ));
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    sqlx::migrate::Migrator::new(migrations)
+        .await?
+        .run(&pool)
+        .await?;
+    pool.close().await;
+    let url = format!("sqlite:{}", path.display()).replace('\\', "/");
+    Ok(ScratchSqlite { path, url })
+}
+
+/// Runs one `cargo sqlx prepare` in `dir`, against `database_url` instead of the inherited
+/// `DATABASE_URL` when given.
+#[cfg(feature = "full")]
+fn run_sqlx_prepare(
+    dir: &std::path::Path,
+    check: bool,
+    args: &[&str],
+    database_url: Option<&str>,
+) -> anyhow::Result<()> {
     let mut cmd = std::process::Command::new("cargo");
     cmd.current_dir(dir).arg("sqlx").arg("prepare");
+    if let Some(url) = database_url {
+        cmd.env("DATABASE_URL", url);
+    }
     if check {
         cmd.arg("--check");
     }
@@ -533,7 +614,7 @@ fn run_sqlx_prepare(dir: &std::path::Path, check: bool, args: &[&str]) -> anyhow
     let status = cmd.status().map_err(|e| {
         anyhow::anyhow!(
             "failed to run `cargo sqlx prepare` ({e}); install sqlx-cli with \
-             `cargo install sqlx-cli --no-default-features --features rustls,postgres`"
+             `cargo install sqlx-cli --no-default-features --features rustls,postgres,sqlite`"
         )
     })?;
     if !status.success() {
@@ -632,7 +713,8 @@ where
 /// file arrives inside an `OpenAPI` `description` naming an item in `services/api`, so without
 /// the allow, the documentation job fails on prose that was reviewed somewhere else.
 /// `crates/api-client/Cargo.toml` carries the matching `missing_docs` exemption, and
-/// `crates/api-client/tests/workspace_lints.rs` is what keeps that one honest.
+/// `crates/api-client/tests/workspace_lints.rs` is what keeps that one honest. `pub mod hooks`
+/// pulls in the hand-written request signer the generated `Client` carries as its inner type.
 #[cfg(feature = "full")]
 const CLIENT_HEADER: &str = concat!(
     "// Generated by xtask. DO NOT EDIT.\n",
@@ -642,6 +724,7 @@ const CLIENT_HEADER: &str = concat!(
     "//! in `services/api`. That is where they are reviewed and where their links resolve; here\n",
     "//! the same text names items this crate does not contain.\n",
     "#![allow(rustdoc::broken_intra_doc_links)]\n",
+    "pub mod hooks;\n",
 );
 
 /// Regenerates `openapi.json` and the typed `crates/api-client/src/lib.rs` from the api
@@ -658,6 +741,15 @@ fn openapi(check: bool) -> anyhow::Result<()> {
 
     let mut settings = GenerationSettings::default();
     settings.with_interface(InterfaceStyle::Builder);
+    // `hooks.rs` is hand-written beside the generated file and signs each request; `Expected`
+    // makes a missing `impl ClientHooks<Signer> for Client` a compile error, not a silent no-op.
+    settings
+        .with_inner_type(
+            "crate::hooks::Signer"
+                .parse()
+                .map_err(|e| anyhow::anyhow!("inner type: {e}"))?,
+        )
+        .with_hooks(HooksMode::Expected);
     // Every generated type crosses a Dioxus prop/signal boundary, which requires `PartialEq`.
     settings.map_typespace_settings(|s| s.with_required_trait(TypespaceTrait::PartialEq));
 

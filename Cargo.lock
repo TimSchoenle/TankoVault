@@ -3428,6 +3428,7 @@ version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
 dependencies = [
+ "cc",
  "pkg-config",
  "vcpkg",
 ]
@@ -6315,6 +6316,7 @@ name = "tankovault-api-test-support"
 version = "12.1.1"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "reqwest",
  "secrecy",
  "serde_json",
@@ -6327,9 +6329,12 @@ dependencies = [
  "tankovault-service",
  "tankovault-test-support",
  "terrace-legal",
+ "tessera-axum",
  "tessera-core",
  "time",
+ "tokio-util",
  "tower",
+ "url",
  "uuid",
 ]
 
@@ -6965,6 +6970,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-feed"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tessera-core",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "tessera-memory"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
+ "tessera-feed",
+ "tessera-testkit",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "tessera-pg"
 version = "0.1.0"
 dependencies = [
@@ -6972,6 +7004,8 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tessera-core",
+ "tessera-feed",
+ "tessera-testkit",
  "testcontainers",
  "testcontainers-modules",
  "thiserror 2.0.21",
@@ -6979,6 +7013,56 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "tessera-redis"
+version = "0.1.0"
+dependencies = [
+ "fred",
+ "secrecy",
+ "sqlx",
+ "tessera-core",
+ "tessera-feed",
+ "tessera-sqlite",
+ "tessera-testkit",
+ "testcontainers",
+ "testcontainers-modules",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "tessera-sqlite"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "tessera-core",
+ "tessera-feed",
+ "tessera-testkit",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "tessera-testkit"
+version = "0.1.0"
+dependencies = [
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tessera-core",
+ "tessera-feed",
+ "time",
+ "tokio",
+ "tokio-util",
  "uuid",
 ]
 

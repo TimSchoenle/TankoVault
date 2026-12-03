@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn the_cookie_transport_reads_and_sets_the_configured_cookie() {
-        let cookie = RefreshCookie::new(true);
+        let cookie = RefreshCookie::default();
         let transport = RefreshTransport::Cookie(cookie.clone());
         let presented = headers(COOKIE.as_str(), "__Host-refresh_token=refresh-value");
         let read = transport

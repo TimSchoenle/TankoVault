@@ -180,7 +180,7 @@ pub async fn admin_stream(
 /// The status re-check is not redundant with minting: a ticket is valid for thirty seconds, and
 /// an account suspended inside that window must not open a stream on the strength of it.
 async fn redeem(state: &AppState, ticket: &str) -> ApiResult<Principal> {
-    let user_id = state
+    let grant = state
         .stream_tickets
         .consume(ticket)
         .await
@@ -189,13 +189,9 @@ async fn redeem(state: &AppState, ticket: &str) -> ApiResult<Principal> {
             ApiError::Unavailable
         })?
         .ok_or(ApiError::Unauthorized)?;
+    let user_id = grant.user;
 
-    let principal = tankovault_db::repo::permissions::resolve(&state.pool, user_id)
-        .await?
-        .ok_or(ApiError::Unauthorized)?;
-    if !principal.status.may_authenticate() {
-        return Err(ApiError::refused_status(principal.status));
-    }
+    let principal = crate::state::redeem_principal(state, grant).await?;
     // The same rule `AuthUser::require_all` applies to every privileged route: no permission is
     // honoured for an account without a second factor. This route skips that extractor, so it
     // must apply the rule itself.

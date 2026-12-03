@@ -46,6 +46,20 @@ pub(crate) fn subject(token: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The `sid` claim: which server session the token belongs to, unchanged across renewals.
+pub(crate) fn session_id(token: &str) -> Option<String> {
+    payload(token)?
+        .get("sid")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// Whether session id `a` was minted after `b`. Session ids are `UUIDv7`, whose byte order is
+/// their mint order, and the hyphenated hex form keeps that order.
+pub(crate) fn newer_session(a: &str, b: &str) -> bool {
+    a.to_ascii_lowercase() > b.to_ascii_lowercase()
+}
+
 /// The `exp` claim as unix seconds.
 pub(crate) fn expires_at(token: &str) -> Option<i64> {
     payload(token)?.get("exp").and_then(Value::as_i64)
@@ -70,6 +84,18 @@ pub(crate) fn permissions(token: &str) -> Vec<Permission> {
                 .filter_map(|perm| serde_json::from_value(perm.clone()).ok())
                 .collect()
         })
+}
+
+/// The thumbprint of the proof key the token is bound to (`cnf.jkt`, RFC 9449 §6), if any.
+///
+/// Read unverified like everything here: it only picks the `Authorization` scheme and which key
+/// signs, and the server checks both against the token it verifies.
+pub(crate) fn bound_thumbprint(token: &str) -> Option<String> {
+    payload(token)?
+        .get("cnf")?
+        .get("jkt")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -133,6 +159,22 @@ mod tests {
         let t = token(&serde_json::to_string(&claims).expect("serialises"));
         assert_eq!(permissions(&t), vec![Permission::SystemSuperuser]);
         assert_eq!(username(&t).as_deref(), Some("kaz"));
+    }
+
+    /// A bound token sent as `Bearer`, or an unbound one as `DPoP`, is refused; the scheme
+    /// follows the token's own `cnf.jkt`.
+    #[test]
+    fn reads_the_bound_key_thumbprint() {
+        assert_eq!(
+            bound_thumbprint(&token(r#"{"sub":"x","cnf":{"jkt":"abc"}}"#)).as_deref(),
+            Some("abc")
+        );
+        assert_eq!(bound_thumbprint(&token(r#"{"sub":"x"}"#)), None);
+        assert_eq!(
+            bound_thumbprint(&token(r#"{"cnf":{"x5t#S256":"y"}}"#)),
+            None
+        );
+        assert_eq!(bound_thumbprint("garbage"), None);
     }
 
     #[test]

@@ -843,6 +843,117 @@ async fn every_me_endpoint_refuses_a_suspended_account() {
     }
 }
 
+/// Drives every header-credential gate with `authorization` (and `dpop`, when given) and
+/// asserts each answers `401` with `title`.
+async fn every_header_gate_refuses(
+    app: &TestApp,
+    authorization: &str,
+    dpop: Option<&dyn Fn(&Gate) -> String>,
+    title: &str,
+    why: &str,
+) {
+    for gate in me_gates() {
+        if gate.credential != Credential::Header {
+            continue;
+        }
+        let mut request = build(
+            &gate,
+            gate.path.to_owned(),
+            Some(authorization.to_owned()),
+            None,
+        );
+        if let Some(proof) = dpop {
+            request.headers_mut().insert(
+                "dpop",
+                proof(&gate).parse().expect("a proof is a header value"),
+            );
+        }
+        let response = app.request(request).await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read body");
+        let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        assert_eq!(
+            (status, body["title"].as_str()),
+            (StatusCode::UNAUTHORIZED, Some(title)),
+            "{} {} must refuse {why}, got {body}",
+            gate.method,
+            gate.template
+        );
+    }
+}
+
+/// A token minted before a change to its account is refused as stale on every route.
+///
+/// The bug this pins: a token's claims (permissions, second factor, adult opt-in) were honoured
+/// until it expired, so a revoked grant kept working for the token's whole lifetime.
+#[tokio::test]
+async fn every_me_endpoint_refuses_a_token_minted_before_the_accounts_last_change() {
+    let app = TestApp::spawn_with(matrix_config()).await;
+    let user = app.seed_user("stale", &[], AccountStatus::Active).await;
+    let session = app.sign_in(user).await;
+    sqlx::query("SELECT tessera.bump_epoch($1::uuid::text, 'test')")
+        .bind(user.as_uuid())
+        .execute(&app.db.pool)
+        .await
+        .expect("bump");
+    every_header_gate_refuses(&app, &session.bearer, None, "token_stale", "a stale token").await;
+}
+
+/// A token whose session ended is refused on every route, as signed out.
+#[tokio::test]
+async fn every_me_endpoint_refuses_a_token_whose_session_ended() {
+    let app = TestApp::spawn_with(matrix_config()).await;
+    let user = app.seed_user("ended", &[], AccountStatus::Active).await;
+    let session = app.sign_in(user).await;
+    tankovault_db::repo::users::revoke_session(&app.db.pool, user, session.session)
+        .await
+        .expect("revoke");
+    every_header_gate_refuses(
+        &app,
+        &session.bearer,
+        None,
+        "unauthorized",
+        "an ended session",
+    )
+    .await;
+}
+
+/// A token bound to a `DPoP` key is useless without that key, on every route.
+///
+/// The bug this pins: a copied bound token worked as a bearer token, or with a proof from the
+/// thief's own key, which is exactly what binding exists to stop.
+#[tokio::test]
+async fn every_me_endpoint_refuses_a_bound_token_without_its_key() {
+    let app = TestApp::spawn_with(matrix_config()).await;
+    let user = app.seed_user("bound", &[], AccountStatus::Active).await;
+    let owner = tankovault_api_test_support::proof_key(0);
+    let thief = tankovault_api_test_support::proof_key(1);
+    let session = app.sign_in_bound(user, &owner).await;
+    let dpop = format!("DPoP {}", session.token);
+
+    every_header_gate_refuses(
+        &app,
+        &session.bearer,
+        None,
+        "unauthorized",
+        "a bearer bound token",
+    )
+    .await;
+    every_header_gate_refuses(&app, &dpop, None, "invalid_dpop_proof", "a missing proof").await;
+    let thiefs_proof =
+        |gate: &Gate| app.proof(&thief, gate.method, gate.path, Some(&session.token));
+    every_header_gate_refuses(
+        &app,
+        &dpop,
+        Some(&thiefs_proof),
+        "invalid_dpop_proof",
+        "another key's proof",
+    )
+    .await;
+}
+
 /// An ordinary active account with no capabilities reaches every `/v1/me` endpoint.
 ///
 /// The inverse failure: a route that requires a capability is dead for every real user, and

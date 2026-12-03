@@ -14,9 +14,10 @@ integration = []
 
 [dependencies]
 tessera-core = { workspace = true }
+tessera-feed = { workspace = true }
+thiserror = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
-thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 # The change feed stops when the host cancels it.
@@ -25,6 +26,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+tessera-testkit = { workspace = true }
 serde = { workspace = true }
 # Postgres for the `integration` tests, started directly rather than through a host test
 # harness, which the boundary rule bans here. Pinned to `dsr-store-pg`'s versions.

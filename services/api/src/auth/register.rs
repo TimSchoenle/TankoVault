@@ -84,6 +84,7 @@ pub struct RegisterResponse {
 )]
 pub async fn register(
     State(state): State<AppState>,
+    super::session::ProvenKey(key): super::session::ProvenKey,
     jar: CookieJar,
     Json(req): Json<RegisterRequest>,
 ) -> ApiResult<(CookieJar, Json<RegisterResponse>)> {
@@ -154,7 +155,7 @@ pub async fn register(
         &state,
         mailer::welcome(state.branding.name(), &user.email, &user.username),
     );
-    let (jar, token) = issue_session_tokens(&state, jar, &user).await?;
+    let (jar, token) = issue_session_tokens(&state, jar, &user, key.as_deref()).await?;
     Ok((
         jar,
         Json(RegisterResponse {

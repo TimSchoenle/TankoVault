@@ -777,7 +777,7 @@
         "env": "TANKOVAULT_AUTH__ACCESS_TTL_MINUTES",
         "env_file": "TANKOVAULT_AUTH__ACCESS_TTL_MINUTES_FILE",
         "secrets_file": "auth__access_ttl_minutes",
-        "docs": "How long an access token stays valid. Short, because nothing revokes one before it\nexpires; the refresh token is the revocable half.",
+        "docs": "How long an access token stays valid, 5 to 60 minutes. A revocation or a change to what\nthe account may do refuses it on the next request anyway; the lifetime bounds only how\nlong a copied token stays usable.",
         "ty": "i64",
         "values": [],
         "constraint": {
@@ -792,8 +792,8 @@
         "env_aliases": [],
         "env_file_aliases": [],
         "secrets_file_aliases": [],
-        "default": "15",
-        "default_value": 15,
+        "default": "30",
+        "default_value": 30,
         "note": null,
         "required": false,
         "secret": false,
@@ -821,33 +821,6 @@
         "secrets_file_aliases": [],
         "default": "30",
         "default_value": 30,
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
-        "path": "auth.cookie_secure",
-        "env": "TANKOVAULT_AUTH__COOKIE_SECURE",
-        "env_file": "TANKOVAULT_AUTH__COOKIE_SECURE_FILE",
-        "secrets_file": "auth__cookie_secure",
-        "docs": "Marks the refresh cookie `Secure`.\n\nDefaults to true: a `bool`'s implicit default is `false`, which would silently send a\n30-day refresh credential over plain HTTP.\n\nAlso selects the cookie's name/path (`__Host-` vs unprefixed), since a `__Host-`\ncookie without `Secure` is refused by the browser. Flipping this forces one re-login.",
-        "ty": "bool",
-        "values": [],
-        "constraint": {
-          "type": "boolean"
-        },
-        "text_constraint": {
-          "pattern": "^\\s*(true|false)\\s*$",
-          "type": "string"
-        },
-        "text_form": "boolean",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": "true",
-        "default_value": true,
         "note": null,
         "required": false,
         "secret": false,
@@ -1073,6 +1046,56 @@
         "reserved": false
       },
       {
+        "path": "auth.signing_key_path",
+        "env": "TANKOVAULT_AUTH__SIGNING_KEY_PATH",
+        "env_file": "TANKOVAULT_AUTH__SIGNING_KEY_PATH_FILE",
+        "secrets_file": "auth__signing_key_path",
+        "docs": "A file holding the Ed25519 key that signs access tokens, PKCS#8 as PEM (what cert-manager\nwrites to `tls.key`) or DER, instead of [`Self::token_signing_key`]. The file is reread\nevery few seconds: a renewed key verifies as soon as it is read and signs\n[`Self::signing_key_stage_secs`] later, so a key rotates with no deploy at all.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "auth.signing_key_stage_secs",
+        "env": "TANKOVAULT_AUTH__SIGNING_KEY_STAGE_SECS",
+        "env_file": "TANKOVAULT_AUTH__SIGNING_KEY_STAGE_SECS_FILE",
+        "secrets_file": "auth__signing_key_stage_secs",
+        "docs": "Seconds a renewed key from [`Self::signing_key_path`] only verifies before it signs: longer\nthan the slowest replica takes to see the renewed file (for a Kubernetes Secret, the\nkubelet's sync period, about a minute).",
+        "ty": "i64",
+        "values": [],
+        "constraint": {
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[-+]?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "120",
+        "default_value": 120,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
         "path": "auth.token_previous_public_key",
         "env": "TANKOVAULT_AUTH__TOKEN_PREVIOUS_PUBLIC_KEY",
         "env_file": "TANKOVAULT_AUTH__TOKEN_PREVIOUS_PUBLIC_KEY_FILE",
@@ -1162,6 +1185,136 @@
         "note": null,
         "required": false,
         "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "auth.dpop",
+        "env": "TANKOVAULT_AUTH__DPOP",
+        "env_file": "TANKOVAULT_AUTH__DPOP_FILE",
+        "secrets_file": "auth__dpop",
+        "docs": "Proof-of-possession (`DPoP`, RFC 9449) for access tokens: `optional` binds a session to\nthe key a sign-in proves and then requires that key; `required` refuses unbound tokens.",
+        "ty": "DpopMode",
+        "values": [
+          "optional",
+          "required"
+        ],
+        "constraint": {
+          "enum": [
+            "optional",
+            "required"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(optional|required)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "optional",
+        "default_value": "optional",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "auth.dpop_origin",
+        "env": "TANKOVAULT_AUTH__DPOP_ORIGIN",
+        "env_file": "TANKOVAULT_AUTH__DPOP_ORIGIN_FILE",
+        "secrets_file": "auth__dpop_origin",
+        "docs": "The public origin `DPoP` proofs name, such as `https://tanko.example.com`, with any path\nprefix a proxy strips. Never read from the request's `Host`, which the client controls.\nDefaults to [`Self::webauthn_origin`], then to `email.base_url`.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "auth.dpop_nonce_secs",
+        "env": "TANKOVAULT_AUTH__DPOP_NONCE_SECS",
+        "env_file": "TANKOVAULT_AUTH__DPOP_NONCE_SECS_FILE",
+        "secrets_file": "auth__dpop_nonce_secs",
+        "docs": "Seconds one `DPoP` nonce bucket lasts; a nonce is accepted for two buckets.",
+        "ty": "i64",
+        "values": [],
+        "constraint": {
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[-+]?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "120",
+        "default_value": 120,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "auth.dpop_nonce_key",
+        "env": "TANKOVAULT_AUTH__DPOP_NONCE_KEY",
+        "env_file": "TANKOVAULT_AUTH__DPOP_NONCE_KEY_FILE",
+        "secrets_file": "auth__dpop_nonce_key",
+        "docs": "The key `DPoP` nonces are derived with, at least 32 bytes and the same on every replica,\nso a nonce one issues every other accepts. Required in production; elsewhere an unset key\nis generated per process.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "auth.dpop_nonce_previous_key",
+        "env": "TANKOVAULT_AUTH__DPOP_NONCE_PREVIOUS_KEY",
+        "env_file": "TANKOVAULT_AUTH__DPOP_NONCE_PREVIOUS_KEY_FILE",
+        "secrets_file": "auth__dpop_nonce_previous_key",
+        "docs": "During a rotation of [`Self::dpop_nonce_key`]: the key it replaced, whose nonces are still\naccepted until two nonce buckets have passed.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
         "reserved": false
       },
       {
@@ -3493,14 +3646,37 @@
         "additionalProperties": false,
         "properties": {
           "access_ttl_minutes": {
-            "default": 15,
-            "description": "How long an access token stays valid. Short, because nothing revokes one before it\nexpires; the refresh token is the revocable half.",
+            "default": 30,
+            "description": "How long an access token stays valid, 5 to 60 minutes. A revocation or a change to what\nthe account may do refuses it on the next request anyway; the lifetime bounds only how\nlong a copied token stays usable.",
             "type": "integer"
           },
-          "cookie_secure": {
-            "default": true,
-            "description": "Marks the refresh cookie `Secure`.\n\nDefaults to true: a `bool`'s implicit default is `false`, which would silently send a\n30-day refresh credential over plain HTTP.\n\nAlso selects the cookie's name/path (`__Host-` vs unprefixed), since a `__Host-`\ncookie without `Secure` is refused by the browser. Flipping this forces one re-login.",
-            "type": "boolean"
+          "dpop": {
+            "default": "optional",
+            "description": "Proof-of-possession (`DPoP`, RFC 9449) for access tokens: `optional` binds a session to\nthe key a sign-in proves and then requires that key; `required` refuses unbound tokens.",
+            "enum": [
+              "optional",
+              "required"
+            ],
+            "type": "string"
+          },
+          "dpop_nonce_key": {
+            "description": "The key `DPoP` nonces are derived with, at least 32 bytes and the same on every replica,\nso a nonce one issues every other accepts. Required in production; elsewhere an unset key\nis generated per process.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "dpop_nonce_previous_key": {
+            "description": "During a rotation of [`Self::dpop_nonce_key`]: the key it replaced, whose nonces are still\naccepted until two nonce buckets have passed.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "dpop_nonce_secs": {
+            "default": 120,
+            "description": "Seconds one `DPoP` nonce bucket lasts; a nonce is accepted for two buckets.",
+            "type": "integer"
+          },
+          "dpop_origin": {
+            "description": "The public origin `DPoP` proofs name, such as `https://tanko.example.com`, with any path\nprefix a proxy strips. Never read from the request's `Host`, which the client controls.\nDefaults to [`Self::webauthn_origin`], then to `email.base_url`.",
+            "type": "string"
           },
           "jwt_secret": {
             "description": "HS256 signing key for access tokens; wrapped in `SecretString` so a `tracing::debug!(?cfg)`\non this Debug-deriving, nested struct can't publish the key that authenticates every\nsession.",
@@ -3525,6 +3701,15 @@
           "refresh_ttl_days": {
             "default": 30,
             "description": "How long a refresh token stays valid, and so how long a signed-out-of-sight session can\ncome back. Each use rotates the token and revokes its predecessor.",
+            "type": "integer"
+          },
+          "signing_key_path": {
+            "description": "A file holding the Ed25519 key that signs access tokens, PKCS#8 as PEM (what cert-manager\nwrites to `tls.key`) or DER, instead of [`Self::token_signing_key`]. The file is reread\nevery few seconds: a renewed key verifies as soon as it is read and signs\n[`Self::signing_key_stage_secs`] later, so a key rotates with no deploy at all.",
+            "type": "string"
+          },
+          "signing_key_stage_secs": {
+            "default": 120,
+            "description": "Seconds a renewed key from [`Self::signing_key_path`] only verifies before it signs: longer\nthan the slowest replica takes to see the renewed file (for a Kubernetes Secret, the\nkubelet's sync period, about a minute).",
             "type": "integer"
           },
           "step_up_max_ttl_minutes": {

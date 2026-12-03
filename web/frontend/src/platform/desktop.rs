@@ -1474,6 +1474,53 @@ pub(crate) async fn subscribe(url: &str, events: &[&str]) -> Option<EventStream>
     })
 }
 
+/// The best key this machine holds: a TPM-backed or non-exportable CNG key on Windows, a
+/// software key otherwise or when neither works.
+pub(crate) type DpopKey = tessera_keys::NativeKey;
+
+#[expect(
+    clippy::unused_async,
+    reason = "the surface is async because the browser's key store is; the credential store \
+              answers synchronously"
+)]
+pub(crate) async fn dpop_key_load() -> Result<Option<DpopKey>, tessera_client::KeyError> {
+    let Some(stored) = crate::api::session_store::session_jar().dpop_key() else {
+        return Ok(None);
+    };
+    DpopKey::restore(&stored)
+        .inspect_err(|error| tracing::warn!(%error, "the stored proof key could not be read"))
+}
+
+#[expect(
+    clippy::unused_async,
+    reason = "the surface is async because the browser's key store is"
+)]
+pub(crate) async fn dpop_key_create() -> Result<DpopKey, tessera_client::KeyError> {
+    // Unique per sign-in: it names a CNG key in a store other keys share.
+    let mut nonce = [0_u8; 16];
+    getrandom_fill(&mut nonce)?;
+    let name = format!("TankoVault-DPoP-{}", u128::from_le_bytes(nonce));
+    let key = DpopKey::generate(&name)?;
+    tracing::info!(kind = key.kind(), "created the proof key");
+    crate::api::session_store::session_jar().set_dpop_key(key.stored_ref());
+    Ok(key)
+}
+
+/// Random bytes through the key crate's own source of them, so this crate needs none.
+fn getrandom_fill(buf: &mut [u8; 16]) -> Result<(), tessera_client::KeyError> {
+    use tessera_client::ProofSigner as _;
+    *buf = tessera_keys::SoftwareKey::generate()?.random_id()?;
+    Ok(())
+}
+
+#[expect(
+    clippy::unused_async,
+    reason = "the surface is async because the browser's key store is"
+)]
+pub(crate) async fn dpop_key_delete() {
+    crate::api::session_store::session_jar().forget_dpop();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

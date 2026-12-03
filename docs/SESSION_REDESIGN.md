@@ -103,11 +103,14 @@ The replacement:
 
 ### 3.1 Access token (format version 2)
 
-Header: `alg=HS256` (pinned) and `kid`. Claims:
+Header: `alg` (`EdDSA` by default; pinned per key, never read from the token), `typ=at+jwt`
+(RFC 9068, required) and `kid`. Claims:
 
 | Claim | Meaning |
 |---|---|
 | `ver` | `2`; anything else is refused (after the rollout window) |
+| `iss` | the issuing deployment (its public origin); required and matched |
+| `aud` | the service the token is for (TankoVault: `tankovault-api`); required and matched |
 | `sub` | subject ref (text; TankoVault: the user UUID, lower-case hyphenated) |
 | `name` | username, cosmetic, already read by the frontend |
 | `sid` | session id (`tessera.sessions.id`), required |
@@ -123,16 +126,25 @@ any status change bumps the epoch), feature flags (deployment-wide, already in m
 token is about 350 bytes; the worst case with every permission is about 1.2 KB, and the super-user
 compaction keeps the owner's small.
 
-**Signing.** HS256 stays: every verifier is inside `services/api`, so an asymmetric algorithm
-buys nothing. A `KeyRing` holds one current signing key and at most one previous verify-only key,
-each a `SecretSlice<u8>`, in `Arc<KeyRing>`. `kid` is the first 8 bytes of SHA-256 over the key,
-hex. Verification looks the key up by `kid` among configured keys only, never follows `jku`/`x5u`,
-never reads `alg` from the header. Unknown or missing `kid` rejects.
+**Signing.** Asymmetric, through a `TokenSigner` trait (§8.8): the built-in `Ed25519Signer`
+holds a PKCS#8 key in memory (zeroized on drop); a host may plug a KMS or HSM signer, `EdDSA` or
+`ES256`. `TokenKeys` holds the signer (absent on a verify-only service) and the public keys that
+verify, each parsed from a JWK, validated (an Ed25519 key must be a valid, non-weak point) and
+named by its RFC 7638 thumbprint as `kid`. Verification looks the key up by `kid` among
+configured keys only, uses the algorithm that key was configured with, never follows
+`jku`/`x5u`. Unknown or missing `kid` rejects. `iss`, `aud` and `typ` close the remaining
+confusion cases: a token from another deployment, for another service, or of another type is
+refused even under a matching key. The DPoP nonce MAC keeps its own symmetric `NonceKeys`.
 
-**Key rotation** (runbook in `docs/OPERATIONS.md`): move the old key to `auth.jwt_previous_secret`,
-set a new `auth.jwt_secret`, hot-reload (`main.rs:192-216` already rebuilds state on config change),
-remove the previous key after `access_ttl` plus leeway. Nobody is signed out; today a rotation
-signs everyone out.
+Why asymmetric although every verifier is in `services/api` today: anything that verifies can no
+longer mint, chosen secrets disappear (keys are generated), and a second verifier or a KMS needs no
+redesign. Cost: about 50 µs per Ed25519 verification beside the DPoP proof's ES256, and 43 more
+bytes per token.
+
+**Key rotation** (runbook in `docs/OPERATIONS.md`), in three deploys, none signing anyone out:
+**stage** (every instance gets the new public key as `next`), **promote** (instances sign with the
+new key; the old public key becomes `previous`), **retire** (drop `previous` after `access_ttl`
+plus leeway). `xtask keygen` prints a new key and its public JWK.
 
 The test `the_token_carries_no_authorization_claim` (`crates/auth/src/token.rs:220-246`) is
 retired with approval (rule 5): its premise, that a token cannot be un-issued, no longer holds once
@@ -587,9 +599,14 @@ compiling its checked queries. `terrace-legal` plus `terrace-legal-axum` and
 
 | Crate | Path | Owns | I/O |
 |---|---|---|---|
-| `tessera-core` | `crates/tessera/core` | key ring, mint/verify, claim envelope, revocation cache, refresh decisions (rotation, grace, reuse, absolute and idle limits), `dpop` (verify, nonces, `JtiWheel`, thumbprint, `sign_proof`), `DeviceLabel`, `Host`/`Store`/`ReplayGuard` traits, `opaque` handles | none |
+| `tessera-core` | `crates/tessera/core` | `TokenKeys`, `TokenSigner` and `Ed25519Signer`, `TokenProfile`, `NonceKeys`, mint/verify, claim envelope, revocation cache, refresh decisions (rotation, grace, reuse, absolute and idle limits), `dpop` (verify, nonces, `JtiWheel`, thumbprint, `sign_proof`), `DeviceLabel`, `Host`/`Store`/`ReplayGuard` traits, `opaque` handles | none |
 | `tessera-pg` | `crates/tessera/pg` | `PgStore`, schema `tessera` and its migrations, `PgRevocationFeed` (listen, heartbeat, reload, poll, metrics), `PgReplayGuard`, the SQL contract | Postgres |
-| `tessera-axum` | `crates/tessera/axum` | `DpopAuthLayer`, extractor, refresh/logout over a `CookieJar`, the `__Host-` cookie logic and its four tests moved verbatim, `device::classify`, response headers | HTTP types only |
+| `tessera-feed` | `crates/tessera/feed` | `ChangeSource` trait and the generic follow loop (deadlines, heartbeat, re-read, confirmation, degrade) | async runtime |
+| `tessera-memory` | `crates/tessera/memory` | in-memory `Store`, `ReplayGuard` and `ChangeSource` for single-process apps | none |
+| `tessera-sqlite` | `crates/tessera/sqlite` | `Store`, `ReplayGuard`, polling `ChangeSource`, migrations | SQLite |
+| `tessera-redis` | `crates/tessera/redis` | `ChangeSource` with Redis pub/sub hints, confirmed against a store | Redis |
+| `tessera-tower` | `crates/tessera/tower` | the HTTP gate as a tower `Layer` over `http::Request<B>`, credential parsing, `WWW-Authenticate` challenges | HTTP types only |
+| `tessera-axum` | `crates/tessera/axum` | extractor, configurable refresh cookie and refresh transports (cookie or header), `device::classify`, re-exports the tower layer | HTTP types only |
 | `tessera-client` | `web/frontend/crates/tessera-client` | `Keeper` (`ensure_fresh`, `call_with_retry`), proof building, nonce and clock offset, `ath` cache, tab-coordination state machine, unverified claim reading | none (no Dioxus, no `web-sys`) |
 | `tessera-keys` | `web/frontend/crates/tessera-keys` | `ProofSigner` backends behind features: `web`, `software`, `windows-cng`, `macos-se` | platform |
 
@@ -699,6 +716,36 @@ pins it). Frontend crates use `futures-util`, `serde`, `serde_json`, `base64`, `
 `unsafe_code = "deny"` instead of `forbid`, with `#[expect(unsafe_code, reason = …)]` only on
 `src/windows.rs`, a `// SAFETY:` comment on every block, and a repo-lint check that the table
 otherwise matches. That exception is pending confirmation (§17).
+
+### 8.8 Reuse in other projects
+
+The crates stay in this workspace behind the boundary lint (decision 39); extracting them later is
+a move, not a rewrite. What another project plugs in, and what it gets:
+
+| Seam | Trait or type | Built in | A project may supply |
+|---|---|---|---|
+| Subject | `Subject` | none | its user, tenant or device id |
+| Claims | `Host::Claims` | none | any serde type, flattened beside the reserved claims |
+| Authorization and audit | `Host` | none | its admission, claims and audit sink |
+| Signing | `TokenSigner` | `Ed25519Signer` | a KMS or HSM signer (`EdDSA` or `ES256`) |
+| Verification | `TokenKeys::verifying` | JWK public keys | a verify-only service, fed from `jwks()` |
+| Storage | `Store` | Postgres, SQLite, in-memory | its own database |
+| Revocation feed | `ChangeSource` | Postgres `LISTEN/NOTIFY`, SQLite and in-memory polling, Redis pub/sub | its own bus |
+| Replay guard | `ReplayGuard` | Postgres, SQLite, in-memory | a shared cache |
+| HTTP | tower `Layer` | `tessera-tower`; axum extractor in `tessera-axum` | any tower-based server |
+| Refresh transport | `RefreshTransport` | cookie (browsers), header (native clients, DPoP-bound only) | name and path of either |
+| Client | `Refresher` | `tessera-client` (no Dioxus, no `web-sys`) | any Rust or WASM frontend |
+| Proof keys | `ProofSigner` | `tessera-keys` backends | its platform's key store |
+| Policy | `Policy`, `TokenProfile` | defaults | lifetimes, issuer, audience |
+
+Rules that keep it reusable: no host names in the crates (the boundary lint), no framework type in
+`tessera-core`, every backend a sibling crate rather than a feature (§8.2), and every security
+property tested in the crate that owns it, so a new host inherits the tests' guarantees rather
+than re-proving them.
+
+A header-transported refresh token is accepted only with a DPoP proof and delivered only to a
+DPoP-bound session: outside a browser there is no `HttpOnly` cookie to keep it from the
+application, so the key binding is what makes a leaked token useless.
 
 ## 9. Lifetimes and configuration
 
@@ -810,6 +857,12 @@ Every step compiles, is tested, and ships on its own.
     refused everywhere; refresh-token and ended-session pruning; migration 0077; delete the old
     code (`crates/auth/src/token.rs` mint and verify, `crates/db/src/repo/users/{sessions,refresh_tokens}.rs`,
     `permissions::resolve_for_session`, the legacy-token path, shadow mode); `xtask dpop`; docs.
+8a. **Reusable signing and adapters:** `TokenSigner` with `Ed25519Signer`, `iss`/`aud`/`typ`,
+   staged rotation, `NonceKeys` (in `tessera-core`); configurable refresh cookie, header refresh
+   transport, `tessera-tower` (in #771); the API's signing-key, nonce-key, issuer and audience
+   configuration, `xtask keygen`, the rotation runbook.
+8b. **Backends:** `tessera-feed` with `ChangeSource`, `tessera-memory`, `tessera-sqlite`,
+   `tessera-redis`; tessera-pg moves onto `ChangeSource` with its tests unchanged in substance.
 12. **Phase 2, separately:** `windows-cng` and `macos-se` backends, the `frontend-windows-keys` CI
     job, backend selection and fallback. Blocked on §17.
 
@@ -1014,6 +1067,12 @@ fixture table.
 | 36 | Phase-1 to phase-2 keys | By natural session end; no rebind endpoint |
 | 37 | Platform key code | Isolated in `tessera-keys` |
 | 38 | mTLS for reader sessions | Rejected (§16); service-to-service mTLS is a separate project |
+| 39 | Reuse | Crates stay in this workspace; extract later if needed |
+| 40 | Access-token signing (supersedes 27) | Asymmetric through a pluggable `TokenSigner`; `Ed25519Signer` built in, `ES256` for KMS/HSM; staged rotation with `next` and `previous` |
+| 41 | Audience restriction | `iss` and `aud` required on every token, `typ=at+jwt` required |
+| 42 | Backends | Postgres, SQLite, in-memory, and a Redis change feed, behind `Store`, `ReplayGuard` and `ChangeSource` |
+| 43 | Adapters and clients | A generic tower layer, the axum extractor, and non-browser clients through a DPoP-bound header refresh transport |
+| 44 | New dependencies | `ed25519-dalek` (direct; already in the build), sqlx `sqlite`, `redis` with tokio |
 
 Decisions 1-26 and 38 were made by the project owner; 27-37 are planning recommendations adopted
 without objection.

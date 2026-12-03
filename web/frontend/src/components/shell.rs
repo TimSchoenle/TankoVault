@@ -24,7 +24,7 @@ const RETRY_BACKOFF_MAX_MS: u32 = 60_000;
 #[component]
 pub(crate) fn Shell() -> Element {
     use_token_refresh();
-    use_capability_sync();
+    use_features_sync();
     use_source_order_sync();
     use_unread_count();
     use_live_notifications();
@@ -260,57 +260,63 @@ async fn sleep_or_wake(ms: u32, wake: &mut Option<crate::platform::WakeEvents>) 
     )
 }
 
-/// Keeps the reader's capabilities (their permissions and this deployment's enabled features)
-/// in step with the session.
+/// Keeps this deployment's enabled features current, and observes its admission policy.
 ///
-/// Keyed on the access token via `use_resource`, exactly like the live stream below, so it
-/// refetches on sign-in, on the boot-time silent refresh, and on every renewal. That cadence is
-/// what makes a permission granted or revoked while someone is signed in reach their UI within
-/// one token lifetime, not never.
+/// Fetched on boot, sign-in, sign-out, wake and the live stream's `features` event; not on a
+/// token renewal, which changes nothing it reads. Permissions need no fetch: they ride in the
+/// token ([`crate::state::capabilities`]). A failed fetch keeps the previous answer, since an
+/// unreachable server says nothing about which features are on.
 ///
-/// A failed fetch clears the previous answer instead of keeping it: a stale capability set is how a
-/// reader ends up looking at a console tab they no longer have, and showing less than they are
-/// entitled to is the recoverable direction; the next refresh puts it back.
-///
-/// While signed *out* the same probe answers a different question: whether this deployment
-/// serves anonymous callers at all. Its refusal is the only channel that carries the answer
-/// (`account_required` instead of `unauthorized`) because a deployment behind
-/// `accounts.required` publishes nothing to a caller with no account, this endpoint included.
-/// Held back until the session has settled: before the boot-time silent refresh lands, "signed
-/// out" only means "we have not looked yet", and probing then would raise the wall in front of a
-/// reader who is a moment away from being signed in.
-fn use_capability_sync() {
+/// While signed *out* the same call answers whether this deployment serves anonymous callers at
+/// all: a deployment behind `accounts.required` refuses it with `account_required`, and that
+/// refusal is the only channel that carries the answer. Held back until the session has
+/// settled: before the boot-time silent refresh lands, "signed out" only means "we have not
+/// looked yet", and probing then would raise the wall in front of a reader a moment away from
+/// being signed in.
+fn use_features_sync() {
     let session = use_session();
     let api = api::use_api();
     let capabilities = use_capabilities();
     let wall = use_account_wall();
 
+    use_future(move || async move {
+        let Some(mut wake) = crate::platform::wake_events() else {
+            return;
+        };
+        loop {
+            wake.next().await;
+            capabilities.refetch_features();
+        }
+    });
+
     use_resource(move || {
-        // Tracked on purpose: renewal is the cadence a changed grant reaches the UI at.
-        let _renewal = session.token.read();
-        let client = api.client();
+        let _wanted = capabilities.features_wanted();
         let signed_in = session.is_authenticated();
         let settled = session.is_settled();
+        let client = api.client();
         async move {
-            if !signed_in {
-                capabilities.clear();
-                if settled {
-                    if let Err(error) = client.capabilities().send().await {
-                        // A transport fault yields `None` and leaves the previous answer alone:
-                        // an unreachable server is not evidence of an admission policy.
-                        if let Some(admission) = api::admission(&error) {
-                            wall.set(admission);
-                        }
-                    }
-                }
+            if !signed_in && !settled {
                 return;
             }
-            // An account is through the wall by definition, so nothing here observes it; a
-            // sign-out re-runs this hook and the probe above answers again.
-            wall.set(Admission::Unknown);
-            match client.capabilities().send().await {
-                Ok(response) => capabilities.set(response.into_inner()),
-                Err(_) => capabilities.clear(),
+            match client.features().send().await {
+                Ok(response) => {
+                    capabilities.set_features(response.into_inner().features);
+                    // Signed in, an account is through the wall by definition; signed out, an
+                    // answer at all means the deployment serves anonymous callers.
+                    wall.set(if signed_in {
+                        Admission::Unknown
+                    } else {
+                        Admission::Public
+                    });
+                }
+                // A transport fault yields `None` and leaves the previous answer alone: an
+                // unreachable server is not evidence of an admission policy.
+                Err(error) if !signed_in => {
+                    if let Some(admission) = api::admission(&error) {
+                        wall.set(admission);
+                    }
+                }
+                Err(_) => {}
             }
         }
     });
@@ -367,12 +373,13 @@ fn use_live_notifications() {
     // Same reasoning as `i18n`: the toast names the deployment, and the lookup that resolves it
     // is a hook.
     let branding = crate::state::branding::use_branding();
+    let capabilities = use_capabilities();
 
     use_resource(move || {
         let signed_in = session.is_authenticated();
         async move {
             if signed_in {
-                crate::live::run(api, badge, i18n, branding).await;
+                crate::live::run(api, badge, i18n, branding, capabilities).await;
             }
         }
     });

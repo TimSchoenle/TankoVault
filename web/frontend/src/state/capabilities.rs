@@ -1,79 +1,73 @@
 //! Owns what the signed-in reader may do, and what this deployment offers.
 //!
-//! Capabilities are fetched from `GET /v1/me/capabilities`, keyed on the session token so they
-//! refetch across sign-in, the boot-time silent refresh and sign-out. A control needs both: the
-//! reader must be allowed *and* the feature must exist here.
+//! Permissions come from the access token's `perms` claim, decoded unverified; features come
+//! from `GET /v1/features`, fetched on boot, sign-in, sign-out, wake and the live stream's
+//! `features` event (`crate::components::Shell`). A control needs both: the reader must be
+//! allowed *and* the feature must exist here.
 //!
 //! **None of this is a security boundary.** Every action is authorized again by the handler
 //! that performs it; hiding a control the server would refuse is a courtesy. The one thing this
 //! must not do is show something that cannot work.
 
-use crate::wire::types::{Capabilities, Feature, Permission};
+use crate::state::{jwt, Session};
+use crate::wire::types::{Feature, Permission};
 use dioxus::prelude::*;
-
-/// The capability snapshot, and whether it has been fetched yet.
-///
-/// `Loading` is a distinct state, not "empty": until the fetch lands, "you hold nothing"
-/// and "we have not asked" look identical, and treating the first as the second makes the whole
-/// console flash into view a moment after every page load.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) enum CapabilityState {
-    /// Not fetched yet: either signed out, or the request is in flight.
-    #[default]
-    Loading,
-    /// The server's answer.
-    Ready(Capabilities),
-}
 
 /// App-wide capabilities, provided via context at the router root.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CapabilitySet {
-    inner: Signal<CapabilityState>,
+    /// The token's permissions, `None` while signed out. A memo, so a renewal that carries the
+    /// same grants notifies nobody and only a real change re-renders what depends on it.
+    permissions: Memo<Option<Vec<Permission>>>,
+    /// The deployment's enabled features, `None` until the first answer.
+    features: Signal<Option<Vec<Feature>>>,
+    /// Bumped to ask for the features again (wake, the live stream's `features` event).
+    features_wanted: Signal<u64>,
 }
 
 impl CapabilitySet {
-    pub(crate) fn new() -> Self {
+    /// Derives the permissions from `session`'s token. Call once inside a component.
+    pub(crate) fn new(session: Session) -> Self {
         Self {
-            inner: Signal::new(CapabilityState::Loading),
+            permissions: Memo::new(move || session.token.read().as_deref().map(jwt::permissions)),
+            features: Signal::new(None),
+            features_wanted: Signal::new(0),
         }
     }
 
-    /// Adopts a freshly fetched snapshot.
-    pub(crate) fn set(self, capabilities: Capabilities) {
-        let mut inner = self.inner;
-        inner.set(CapabilityState::Ready(capabilities));
+    /// Adopts a freshly fetched feature list.
+    pub(crate) fn set_features(self, features: Vec<Feature>) {
+        let mut slot = self.features;
+        slot.set(Some(features));
     }
 
-    /// Forgets everything: on sign-out, or when a fetch fails and the previous answer can no
-    /// longer be trusted to describe the current session.
-    pub(crate) fn clear(self) {
-        let mut inner = self.inner;
-        inner.set(CapabilityState::Loading);
+    /// Asks for the features again.
+    pub(crate) fn refetch_features(self) {
+        let mut wanted = self.features_wanted;
+        *wanted.write() += 1;
     }
 
-    /// Whether the snapshot has arrived. Views use this to hold back a "you have no access"
-    /// message that would otherwise flash before the first fetch lands.
+    /// The refetch counter; reading it subscribes a resource to [`Self::refetch_features`].
+    pub(crate) fn features_wanted(&self) -> u64 {
+        *self.features_wanted.read()
+    }
+
+    /// Whether the permissions are known. Views use this to hold back a "you have no access"
+    /// message that would otherwise flash while signed out or before the token arrives.
     pub(crate) fn is_ready(&self) -> bool {
-        matches!(*self.inner.read(), CapabilityState::Ready(_))
+        self.permissions.read().is_some()
     }
 
     /// Whether the reader holds `permission`.
     ///
-    /// `false` while loading: showing a privileged control and then withdrawing it is worse
-    /// than showing it a moment late.
-    ///
-    /// The super user grant answers yes to everything, mirroring `PermissionSet::has` on the
-    /// backend. The wire carries the single token instead of an expansion, so this is the one
-    /// place the implication has to be repeated: without it the deployment owner would be
-    /// handed a console with every panel hidden.
+    /// `false` while signed out. The super user grant answers yes to everything, mirroring
+    /// `PermissionSet::has` on the backend: the token carries the single token instead of an
+    /// expansion, so without it the deployment owner would be handed a console with every panel
+    /// hidden.
     pub(crate) fn can(&self, permission: Permission) -> bool {
-        match &*self.inner.read() {
-            CapabilityState::Loading => false,
-            CapabilityState::Ready(caps) => {
-                caps.permissions.contains(&Permission::SystemSuperuser)
-                    || caps.permissions.contains(&permission)
-            }
-        }
+        self.permissions.read().as_ref().is_some_and(|held| {
+            held.contains(&Permission::SystemSuperuser) || held.contains(&permission)
+        })
     }
 
     /// Whether the reader holds **any** of `permissions`: the "should this tab exist at all?"
@@ -84,15 +78,15 @@ impl CapabilitySet {
 
     /// Whether `feature` is switched on for this deployment.
     ///
-    /// Unlike [`Self::can`], this defaults to **true** while loading: defaulting to off would
-    /// blank the whole app for one render on every page load. The cost of being wrong is a
+    /// Unlike [`Self::can`], this defaults to **true** until the first answer: defaulting to off
+    /// would blank the whole app for one render on every page load. The cost of being wrong is a
     /// control that briefly appears and then 404s, same as an operator flipping the flag off
     /// mid-session.
     pub(crate) fn has_feature(&self, feature: Feature) -> bool {
-        match &*self.inner.read() {
-            CapabilityState::Loading => true,
-            CapabilityState::Ready(caps) => caps.features.contains(&feature),
-        }
+        self.features
+            .read()
+            .as_ref()
+            .is_none_or(|enabled| enabled.contains(&feature))
     }
 
     /// Whether the reader can reach the operator console at all.
@@ -112,12 +106,6 @@ impl CapabilitySet {
         } else {
             "enum.tier.reader"
         }
-    }
-}
-
-impl Default for CapabilitySet {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

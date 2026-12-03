@@ -1,7 +1,8 @@
 //! Owns the live per-user notification stream (`docs/ARCHITECTURE.md` §14, §17.4).
 //!
-//! Connects to `/v1/me/stream`, updating the rail's unread badge; a dropped stream fails
-//! silently and just waits for the next navigation refetch.
+//! Connects to `/v1/me/stream`, updating the rail's unread badge, refreshing the token on a
+//! `session` event (the account's claims changed) and refetching the features on a `features`
+//! event. A dropped stream fails silently and just waits for the next navigation refetch.
 //!
 //! The query credential is a single-use ticket instead of the access token, so a transport's
 //! own reconnect would replay a spent ticket into a `401` loop: [`run`] reconnects itself
@@ -12,7 +13,16 @@ use crate::components::UnreadBadge;
 use crate::i18n::Translator;
 use crate::models::LiveNotification;
 use crate::state::branding::Branding;
+use crate::state::capabilities::CapabilitySet;
 use dioxus::prelude::*;
+use tessera_client::Mode;
+
+/// The stream's event names this subscribes to.
+const EVENTS: [&str; 3] = ["notification", SESSION_EVENT, FEATURES_EVENT];
+/// Sent when the account's token claims changed (a grant, a suspension, a rename).
+const SESSION_EVENT: &str = "session";
+/// Sent when an operator switched a feature.
+const FEATURES_EVENT: &str = "features";
 
 /// First wait after a failed attempt; doubles up to [`RECONNECT_BACKOFF_MAX_MS`].
 const RECONNECT_BACKOFF_START_MS: u32 = 1_000;
@@ -35,6 +45,7 @@ pub(crate) async fn run(
     badge: UnreadBadge,
     i18n: Translator,
     branding: Signal<Branding>,
+    capabilities: CapabilitySet,
 ) {
     let mut backoff_ms = RECONNECT_BACKOFF_START_MS;
     loop {
@@ -49,7 +60,7 @@ pub(crate) async fn run(
         let ticket = response.into_inner().ticket;
 
         // The attempt that served a real stream resets the wait; a run of failures backs off.
-        if consume(&api, &ticket, badge, i18n, branding).await {
+        if consume(&api, &ticket, badge, i18n, branding, capabilities).await {
             backoff_ms = RECONNECT_BACKOFF_START_MS;
         }
         crate::platform::sleep_ms(backoff_ms).await;
@@ -67,16 +78,31 @@ async fn consume(
     badge: UnreadBadge,
     i18n: Translator,
     branding: Signal<Branding>,
+    capabilities: CapabilitySet,
 ) -> bool {
     let url = format!("{}{}", api.base_url(), crate::api::stream_url(ticket));
-    let Some(mut stream) = crate::platform::subscribe(&url, &["notification"]).await else {
+    let Some(mut stream) = crate::platform::subscribe(&url, &EVENTS).await else {
         // A malformed URL or a refused connection; neither is actionable here.
         return false;
     };
 
     let started = crate::platform::now_ms();
     let mut badge = badge.0;
-    while let Some((_name, text)) = stream.next().await {
+    while let Some((name, text)) = stream.next().await {
+        match name.as_str() {
+            SESSION_EVENT => {
+                // The account's claims changed: the token in hand is stale, so replace it now
+                // instead of waiting for a call to be refused.
+                let keeper = api.keeper();
+                keeper.ensure_fresh(Mode::After(keeper.generation())).await;
+                continue;
+            }
+            FEATURES_EVENT => {
+                capabilities.refetch_features();
+                continue;
+            }
+            _ => {}
+        }
         if let Ok(push) = serde_json::from_str::<LiveNotification>(&text) {
             // Read before the write: the toast is owed only for what *arrived*, and the push
             // carries a running total instead of an event. A recount that lands lower (the

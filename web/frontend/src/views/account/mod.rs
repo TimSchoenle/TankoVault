@@ -265,7 +265,6 @@ pub(crate) fn AccountSection(panel: AccountPanel) -> Element {
             // failed revocation call.
             let _ = client.logout().send().await;
             session.clear();
-            caps.clear();
         });
     };
 

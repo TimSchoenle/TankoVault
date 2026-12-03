@@ -146,6 +146,9 @@ pub(crate) fn friendly_error<E>(i18n: Translator, err: ApiOpError<E>) -> String 
         }
         ApiOpError::ResponseBodyError(_) => i18n.t("error.truncated"),
         ApiOpError::InvalidResponsePayload(_, _) => i18n.t("error.unreadable"),
+        ApiOpError::Custom(reason) if reason == super::COOKIE_REQUEST_TIMED_OUT => {
+            i18n.t("error.unreachable")
+        }
         // Both are programming faults on our side instead of anything the reader did.
         ApiOpError::InvalidRequest(_) | ApiOpError::Custom(_) => i18n.t("error.unbuildable"),
     }

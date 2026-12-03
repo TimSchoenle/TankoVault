@@ -117,8 +117,8 @@ jobs:
         with:
           egress-policy: audit
 
-      # `fetch-depth: 0` because `persist-credentials: false` leaves `dorny/paths-filter` no token
-      # to fetch the base with; a full clone means it never needs one.
+      # `fetch-depth: 0` because `dorny/paths-filter` diffs against the base branch with git and is
+      # given no token to fetch it with; a full clone means it never needs one.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -289,6 +289,10 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
+          # Empty: diff with git against the base branch the full clone above already has, instead
+          # of listing the pull request's files through the API. Every run of every pull request in
+          # a stack spends that from one shared hourly budget.
+          token: ''
           # Anchors, not repetition: `workflows` is an input to everything (rule 1 above) and
           # `rust` is an input to `docker`, so both are declared once and aliased.
           filters: |

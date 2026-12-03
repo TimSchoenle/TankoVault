@@ -1258,9 +1258,9 @@ pub(crate) fn tabs_supported() -> bool {
 
 pub(crate) fn tabs_post(_message: &str) {}
 
-/// One instance runs, so there is no other tab to exclude.
-pub(crate) async fn exclusive<T>(_name: &str, work: impl std::future::Future<Output = T>) -> T {
-    work.await
+/// One instance runs, so there is no other tab to exclude; requests within it still queue.
+pub(crate) async fn exclusive<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
+    super::local_lock::exclusive(name, work).await
 }
 
 /// Never constructed: [`tabs_listen`] has no channel to offer.

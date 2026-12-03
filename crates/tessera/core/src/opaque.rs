@@ -1,7 +1,7 @@
-//! Owns opaque bearer handles and the digest they are stored as.
+//! Opaque bearer handles and the digest they are stored as.
 //!
-//! Five credentials share one shape: a refresh token, the handle a pending sign-in resumes by, a
-//! step-up grant, a recovery code, and an OAuth link `state`. None is user-chosen, all are
+//! Several credentials share one shape: a refresh token, the handle a pending sign-in resumes
+//! by, a step-up grant, a recovery code, an OAuth link `state`. None is user-chosen, all are
 //! high-entropy, and all are stored as a digest so the row is not itself a usable credential.
 //!
 //! The stored representation must be identical across them, because a lookup matches on it. A
@@ -39,8 +39,9 @@ pub fn hash_handle(raw: &SecretString) -> String {
     sha256_hex(raw.expose_secret().as_bytes())
 }
 
-/// Returns the lower-case hex SHA-256 of `bytes`, for [`hash_handle`] and the recovery codes.
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+/// Returns the lower-case hex SHA-256 of `bytes`: the one encoding every stored digest uses.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(digest.len() * 2);
     for b in digest {
@@ -52,7 +53,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{generate_handle, hash_handle};
-    use secrecy::ExposeSecret as _;
+    use secrecy::{ExposeSecret as _, SecretString};
 
     #[test]
     fn a_handle_is_url_safe_and_hashes_to_stable_lower_case_hex() {
@@ -76,6 +77,17 @@ mod tests {
             digest,
             hash_handle(&handle),
             "hashing must be deterministic"
+        );
+    }
+
+    /// Moving this module out of `tankovault-auth` must not change a single stored digest, or
+    /// every refresh token, step-up grant and recovery code already in the database stops
+    /// matching. Pinned to the SHA-256 test vector.
+    #[test]
+    fn the_stored_encoding_is_unchanged_by_the_move() {
+        assert_eq!(
+            hash_handle(&SecretString::from("abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
 }

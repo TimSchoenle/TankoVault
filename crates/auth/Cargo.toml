@@ -11,6 +11,8 @@ publish = false
 
 [dependencies]
 tankovault-domain = { workspace = true }
+# The opaque-handle encoding every stored credential digest uses, shared with the session system.
+tessera-core = { workspace = true }
 # Every credential this crate takes or returns is a `secrecy` wrapper, never a `String`: the
 # signing key, the pepper, the plaintext password, the minted access token and the raw refresh
 # token. That is what makes `expose_secret()` the grep that answers "where does the pepper leave

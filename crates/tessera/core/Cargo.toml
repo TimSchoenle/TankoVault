@@ -1,0 +1,37 @@
+[package]
+name = "tessera-core"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "Session tokens without I/O: pluggable token signing, access-token mint and verify, the revocation cache, and the refresh-rotation decisions."
+# Not published yet. Free of host-application names so it can move to its own repository; it may
+# depend on no host crate, which the host's `tessera-boundary` repo lint enforces.
+publish = false
+
+[dependencies]
+# The revocation cache's snapshot: readers load it lock-free on every request, writers swap in
+# a modified copy.
+arc-swap = { workspace = true }
+base64 = { workspace = true }
+# The DPoP nonce MAC.
+hmac = { workspace = true }
+# The built-in Ed25519 signer, and the check that a configured public key is a valid, non-weak
+# point. Already in the build through `jsonwebtoken`.
+ed25519-dalek = { workspace = true }
+# Token and proof verification with the algorithm pinned per key, JWK parsing and thumbprints.
+jsonwebtoken = { workspace = true }
+rand = { workspace = true }
+secrecy = { workspace = true }
+serde = { workspace = true }
+# Checks a host's claim type against the reserved claim names.
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+# Normalises a proof's `htu` for comparison (RFC 9449 §4.3).
+url = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

@@ -65,7 +65,7 @@ pub fn hash_code(code: &SecretString) -> String {
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_uppercase())
         .collect();
-    crate::opaque::sha256_hex(normalised.as_bytes())
+    tessera_core::opaque::sha256_hex(normalised.as_bytes())
 }
 
 #[cfg(test)]

@@ -62,7 +62,7 @@ wrote. A new `query!` is `repo_query_plans` (an `EXPLAIN` sweep with a cost ceil
 differential. CI's own command is the full set:
 
 ```bash
-cargo test -p tankovault-db -p tankovault-api -p tankovault-sync --features integration
+cargo test -p tankovault-db -p tankovault-api -p tankovault-sync -p tessera-pg --features integration
 ```
 
 ## Ten rules you will otherwise break

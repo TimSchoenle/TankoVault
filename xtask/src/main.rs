@@ -267,16 +267,36 @@ fn load_privacy_blob() -> anyhow::Result<tankovault_config::PrivacyBlobConfig> {
     Ok(root.privacy.blob)
 }
 
-/// Crate that owns its own offline query cache in `<crate>/.sqlx/`, so it can leave this
-/// repository with its queries; the workspace pass excludes it.
+/// A crate that owns its own offline query cache in `<dir>/.sqlx/` and its own schema, so it can
+/// leave this repository with its queries; the workspace pass excludes it.
 #[cfg(feature = "full")]
-const DSR_STORE_CRATE: &str = "dsr-store-pg";
+struct SelfCached {
+    package: &'static str,
+    dir: &'static str,
+    schema: &'static str,
+}
+
+/// Every self-cached crate, in migration order: `tessera` first, because host migrations call
+/// its functions, then `dsr`, which a host migration grants on.
+#[cfg(feature = "full")]
+const SELF_CACHED: [SelfCached; 2] = [
+    SelfCached {
+        package: "tessera-pg",
+        dir: "crates/tessera/pg",
+        schema: "tessera",
+    },
+    SelfCached {
+        package: "dsr-store-pg",
+        dir: "crates/dsr/store-pg",
+        schema: "dsr",
+    },
+];
 
 /// Regenerates (or, with `check = true`, verify) the committed sqlx offline query caches via
-/// `cargo sqlx prepare`: the workspace's in `.sqlx/`, and `dsr-store-pg`'s in
-/// `crates/dsr/store-pg/.sqlx/`. Needs `DATABASE_URL` pointing at a migrated database and
-/// `sqlx-cli` installed. The `dsr` schema is migrated here even under `check`, because the
-/// engine's queries cannot be described without it: point it at a disposable database.
+/// `cargo sqlx prepare`: the workspace's in `.sqlx/`, and each [`SELF_CACHED`] crate's in its own
+/// `.sqlx/`. Needs `DATABASE_URL` pointing at a migrated database and `sqlx-cli` installed. The
+/// crates' own schemas are migrated here even under `check`, because their queries cannot be
+/// described without them: point it at a disposable database.
 ///
 /// This binary links `dsr-store-pg` through the API, so on a database without that schema build it
 /// with `SQLX_OFFLINE=true`.
@@ -289,78 +309,93 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
     let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or_else(|| anyhow::anyhow!("xtask/ has a parent directory"))?;
-    let dsr_store = workspace_root.join("crates/dsr/store-pg");
 
     // Wrapped at once: the DSN carries its password.
     let url = SecretString::from(
         url.into_string()
             .map_err(|_| anyhow::anyhow!("DATABASE_URL is not valid UTF-8"))?,
     );
-    migrate_dsr_schema(&url, &dsr_store.join("migrations")).await?;
+    for crate_ in &SELF_CACHED {
+        let dir = workspace_root.join(crate_.dir);
+        migrate_own_schema(&url, &dir.join("migrations"), crate_.schema).await?;
+    }
 
-    // First, because the workspace run reads this cache. Its integration tests use checked
+    // First, because the workspace run reads these caches. Their integration tests use checked
     // queries too.
-    run_sqlx_prepare(
-        &dsr_store,
-        check,
-        &["--", "--all-targets", "--features", "integration"],
-    )?;
-    prepare_workspace_cache(workspace_root, &dsr_store.join(".sqlx"), check)?;
+    for crate_ in &SELF_CACHED {
+        run_sqlx_prepare(
+            &workspace_root.join(crate_.dir),
+            check,
+            &["--", "--all-targets", "--features", "integration"],
+        )?;
+    }
+    prepare_workspace_cache(workspace_root, check)?;
     println!(
         "sqlx offline query caches {}",
         if check {
             "are up to date"
         } else {
-            "written to .sqlx/ and crates/dsr/store-pg/.sqlx/"
+            "written to .sqlx/ and each self-cached crate's .sqlx/"
         }
     );
     Ok(())
 }
 
-/// Prepares (or checks) the workspace cache, keeping `dsr-store-pg`'s queries out of it.
+/// Prepares (or checks) the workspace cache, keeping the [`SELF_CACHED`] crates' queries out of
+/// it.
 ///
-/// `--exclude` does not stop cargo compiling that crate as a dependency, and `cargo sqlx prepare`
+/// `--exclude` does not stop cargo compiling those crates as dependencies, and `cargo sqlx prepare`
 /// records every query compiled. Those entries are dropped after a write; under `check` they are
 /// lent to `.sqlx/` for the run, or it would report them missing.
 ///
 /// Entries are named by their SQL alone, so a workspace query must never be textually identical to
-/// one of `dsr-store-pg`'s: its entry would be dropped here and the check could not tell.
+/// one of theirs: its entry would be dropped here and the check could not tell.
 #[cfg(feature = "full")]
-fn prepare_workspace_cache(
-    workspace_root: &std::path::Path,
-    dsr_cache: &std::path::Path,
-    check: bool,
-) -> anyhow::Result<()> {
+fn prepare_workspace_cache(workspace_root: &std::path::Path, check: bool) -> anyhow::Result<()> {
     let cache = workspace_root.join(".sqlx");
-    let lent = if check {
-        lend_cache_entries(dsr_cache, &cache)?
-    } else {
-        Vec::new()
-    };
+    let own_caches: Vec<_> = SELF_CACHED
+        .iter()
+        .map(|crate_| workspace_root.join(crate_.dir).join(".sqlx"))
+        .collect();
+    let mut lent = Vec::new();
+    if check {
+        for own in &own_caches {
+            match lend_cache_entries(own, &cache) {
+                Ok(more) => lent.extend(more),
+                Err(error) => {
+                    return Err(match remove_files(&lent) {
+                        Ok(()) => error,
+                        Err(cleanup) => {
+                            error.context(format!("and the loan was kept: {cleanup:#}"))
+                        }
+                    });
+                }
+            }
+        }
+    }
 
-    let prepared = run_sqlx_prepare(
-        workspace_root,
-        check,
-        &[
-            "--workspace",
-            "--",
-            "--workspace",
-            "--exclude",
-            DSR_STORE_CRATE,
-        ],
-    );
+    let mut args = vec!["--workspace", "--", "--workspace"];
+    for crate_ in &SELF_CACHED {
+        args.extend(["--exclude", crate_.package]);
+    }
+    let prepared = run_sqlx_prepare(workspace_root, check, &args);
 
     let dropped = if check {
         remove_files(&lent)
     } else {
-        cache_entries(dsr_cache).and_then(|entries| {
-            let copies: Vec<_> = entries
-                .iter()
-                .filter_map(|entry| entry.file_name().map(|name| cache.join(name)))
-                .filter(|path| path.exists())
-                .collect();
-            remove_files(&copies)
-        })
+        own_caches
+            .iter()
+            .map(|own| cache_entries(own))
+            .collect::<anyhow::Result<Vec<_>>>()
+            .and_then(|entries| {
+                let copies: Vec<_> = entries
+                    .iter()
+                    .flatten()
+                    .filter_map(|entry| entry.file_name().map(|name| cache.join(name)))
+                    .filter(|path| path.exists())
+                    .collect();
+                remove_files(&copies)
+            })
     };
     match (prepared, dropped) {
         (Err(error), Err(cleanup)) => {
@@ -431,17 +466,21 @@ fn remove_files(paths: &[std::path::PathBuf]) -> anyhow::Result<()> {
     result
 }
 
-/// Applies `dsr-store-pg`'s migrations, which its checked queries are described against.
+/// Applies a self-cached crate's migrations, which its checked queries are described against.
 ///
-/// Read from the directory at run time, not through `dsr_store_pg::migrate`, so this applies
+/// Read from the directory at run time, not through the crate's own `migrate`, so this applies
 /// the migrations in the tree and not the ones the binary was built with. The schema and history
-/// table must match `dsr_store_pg::migrate`.
+/// table must match that `migrate` (`<schema>._sqlx_migrations`).
 #[cfg(feature = "full")]
-async fn migrate_dsr_schema(url: &SecretString, dir: &std::path::Path) -> anyhow::Result<()> {
+async fn migrate_own_schema(
+    url: &SecretString,
+    dir: &std::path::Path,
+    schema: &'static str,
+) -> anyhow::Result<()> {
     let pool = tankovault_db::connect(url, tankovault_db::PoolSettings::new(1, 10)).await?;
     let mut migrator = sqlx::migrate::Migrator::new(dir).await?;
-    migrator.create_schema("dsr");
-    migrator.dangerous_set_table_name("dsr._sqlx_migrations");
+    migrator.create_schema(schema);
+    migrator.dangerous_set_table_name(format!("{schema}._sqlx_migrations"));
     migrator.run(&pool).await?;
     pool.close().await;
     Ok(())

@@ -123,6 +123,24 @@ pub fn t0() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("timestamp")
 }
 
+/// A second, freshly generated key set, for a key renewal.
+///
+/// # Panics
+/// If a freshly generated key is refused, which would be a bug in `tessera-core`.
+#[must_use]
+pub fn renewed_keys() -> TokenKeys {
+    let signer = Ed25519Signer::from_pkcs8_der(&generate_signing_key()).expect("signer");
+    TokenKeys::signing(
+        TokenProfile {
+            issuer: "https://reader.example".to_owned(),
+            audience: "tessera-testkit".to_owned(),
+        },
+        Arc::new(signer),
+        Rotation::default(),
+    )
+    .expect("keys")
+}
+
 /// The same signing key for the whole test binary, so a token minted by one case's session
 /// system verifies in the same case.
 ///
@@ -586,4 +604,34 @@ pub async fn an_uncommitted_transaction_leaves_nothing_behind<S: Store, I: Inspe
         .await
         .expect("still live");
     assert_eq!(claims_of(&refreshed, t0() + Duration::minutes(1)).uep, 1);
+}
+
+/// A renewed key takes effect without a restart: tokens minted after `replace_keys` verify under
+/// the new keys, and `keys()` hands the gate the same set.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn replaced_keys_sign_the_next_token<S: Store, I: Inspect<S>>(store: S, _inspect: I) {
+    let sessions = sessions(store);
+    let first = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let renewed = renewed_keys();
+    let renewed_kid = renewed.current().kid().to_owned();
+    sessions.replace_keys(renewed);
+    assert_eq!(sessions.keys().current().kid(), renewed_kid);
+    let next = sessions
+        .refresh(&first.refresh, None, t0() + Duration::minutes(1))
+        .await
+        .expect("refresh");
+    assert!(matches!(
+        verify::<serde_json::Value>(
+            &sessions.keys(),
+            next.access.expose_secret(),
+            Duration::ZERO,
+            t0() + Duration::minutes(1)
+        ),
+        Ok(Verified::Current(_))
+    ));
 }

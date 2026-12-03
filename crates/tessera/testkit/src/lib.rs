@@ -28,6 +28,7 @@ macro_rules! session_suite {
             the_session_list_shows_live_sessions_newest_first_and_ending_one_by_id,
             an_unknown_token_and_an_invalid_subject_are_refused,
             an_uncommitted_transaction_leaves_nothing_behind,
+            replaced_keys_sign_the_next_token,
         );
     };
     (@cases $make:expr, $inspect:expr; $($case:ident),+ $(,)?) => {

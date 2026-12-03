@@ -13,6 +13,8 @@ tessera-core = { workspace = true }
 tessera-feed = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }
+# `replaced_keys_sign_the_next_token` verifies into a generic claim value.
+serde_json = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }

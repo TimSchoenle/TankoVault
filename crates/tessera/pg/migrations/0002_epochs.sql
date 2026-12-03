@@ -22,7 +22,11 @@ DECLARE
 BEGIN
     INSERT INTO tessera.subject_epochs AS e (subject, epoch, bumped_at)
         VALUES (p_subject, 2, clock_timestamp())
-        ON CONFLICT (subject) DO UPDATE SET epoch = e.epoch + 1, bumped_at = clock_timestamp()
+        -- Saturates at the tombstone `forget_subject` writes: a host deleting a subject also
+        -- cascades into rows whose triggers bump it, and an overflow there would abort the delete.
+        ON CONFLICT (subject) DO UPDATE
+            SET epoch = CASE WHEN e.epoch = 9223372036854775807 THEN e.epoch ELSE e.epoch + 1 END,
+                bumped_at = clock_timestamp()
         RETURNING e.epoch INTO v_epoch;
     PERFORM pg_notify('tessera_auth', json_build_object(
         'k', 'epoch', 's', p_subject, 'e', v_epoch, 'r', p_reason,

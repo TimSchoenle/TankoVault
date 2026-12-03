@@ -11,12 +11,16 @@ use secrecy::{SecretSlice, SecretString};
 use tankovault_db::PgPool;
 use tankovault_domain::{AdapterKind, PresetLink, ProviderId};
 
-/// Applies every pending migration: the application's, then the export engine's `dsr` schema.
+/// Applies every pending migration: `tessera`, the application's, then `dsr`.
+///
+/// `tessera` (the session system) goes first because host triggers call its functions, and it
+/// references no host table.
 ///
 /// # Errors
 /// Returns an error when either migration fails, including a checksum mismatch against an
 /// already-applied one.
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
+    migrate_tessera(pool).await?;
     tankovault_db::migrate(pool).await?;
     migrate_dsr(pool).await?;
     grant_privacy_role(pool).await?;
@@ -34,6 +38,23 @@ async fn grant_privacy_role(pool: &PgPool) -> anyhow::Result<()> {
     sqlx::raw_sql("SELECT tankovault_grant_privacy_role()")
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// Schema the session system's tables, functions and migration history live in.
+const TESSERA_SCHEMA: &str = "tessera";
+/// The session system's own history table.
+const TESSERA_HISTORY: &str = "tessera._sqlx_migrations";
+
+/// Applies `tessera-pg`'s migrations, embedded from its directory.
+///
+/// Not `tessera_pg::migrate`, for the reason `migrate_dsr` gives. The schema and history table
+/// must stay equal to `tessera_pg::migrate`'s.
+async fn migrate_tessera(pool: &PgPool) -> anyhow::Result<()> {
+    let mut migrator = sqlx::migrate!("../../crates/tessera/pg/migrations");
+    migrator.create_schema(TESSERA_SCHEMA);
+    migrator.dangerous_set_table_name(TESSERA_HISTORY);
+    migrator.run(pool).await?;
     Ok(())
 }
 

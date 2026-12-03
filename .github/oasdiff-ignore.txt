@@ -588,3 +588,8 @@ in api get /v1/series/{id} added the new `account_erasing` enum value to the `ti
 in api get /v1/series/{id}/chapters added the new `account_erasing` enum value to the `title` response property for the response status `404`
 in api get /v1/series/{id}/chapters/by-source added the new `account_erasing` enum value to the `title` response property for the response status `404`
 in api get /v1/series/{id}/similar added the new `account_erasing` enum value to the `title` response property for the response status `404`
+
+# The capabilities probe is replaced by the access token's `perms` claim and `GET /v1/features`
+# (`docs/SESSION_REDESIGN.md` §6). Its only consumer was `web/frontend`, which stopped calling it
+# one release earlier; desktop builds that still call it are below the raised minimum version.
+in api get /v1/me/capabilities api path removed without deprecation

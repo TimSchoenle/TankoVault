@@ -707,19 +707,6 @@ pub mod types {
             Default::default()
         }
     }
-    #[doc = "The caller's capabilities and the deployment's enabled features."]
-    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
-    pub struct Capabilities {
-        #[doc = "Every feature switched on for this deployment, in registry order.\n\nSent as the *enabled* list, not a key-to-bool map: the client asks \"may I show\nthis\", which is a membership test, and a map would invite it to distinguish\n\"explicitly false\" from \"absent\", a distinction that exists in the control plane's\noverride table and nowhere else."]
-        pub features: ::std::vec::Vec<Feature>,
-        #[doc = "The permissions this caller currently holds, in registry order."]
-        pub permissions: ::std::vec::Vec<Permission>,
-    }
-    impl Capabilities {
-        pub fn builder() -> builder::Capabilities {
-            Default::default()
-        }
-    }
     #[doc = "What a deletion actually removed, per table, counted, not estimated."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct CatalogueDeletion {
@@ -9388,61 +9375,6 @@ pub mod types {
                 Self {
                     mode: Ok(value.mode),
                     provider: Ok(value.provider),
-                }
-            }
-        }
-        #[derive(Clone, Debug)]
-        pub struct Capabilities {
-            features: ::std::result::Result<::std::vec::Vec<super::Feature>, ::std::string::String>,
-            permissions:
-                ::std::result::Result<::std::vec::Vec<super::Permission>, ::std::string::String>,
-        }
-        impl ::std::default::Default for Capabilities {
-            fn default() -> Self {
-                Self {
-                    features: Err("no value supplied for features".to_string()),
-                    permissions: Err("no value supplied for permissions".to_string()),
-                }
-            }
-        }
-        impl Capabilities {
-            pub fn features<T>(mut self, value: T) -> Self
-            where
-                T: ::std::convert::TryInto<::std::vec::Vec<super::Feature>>,
-                T::Error: ::std::fmt::Display,
-            {
-                self.features = value
-                    .try_into()
-                    .map_err(|e| format!("error converting supplied value for features: {e}"));
-                self
-            }
-            pub fn permissions<T>(mut self, value: T) -> Self
-            where
-                T: ::std::convert::TryInto<::std::vec::Vec<super::Permission>>,
-                T::Error: ::std::fmt::Display,
-            {
-                self.permissions = value
-                    .try_into()
-                    .map_err(|e| format!("error converting supplied value for permissions: {e}"));
-                self
-            }
-        }
-        impl ::std::convert::TryFrom<Capabilities> for super::Capabilities {
-            type Error = super::error::ConversionError;
-            fn try_from(
-                value: Capabilities,
-            ) -> ::std::result::Result<Self, super::error::ConversionError> {
-                Ok(Self {
-                    features: value.features?,
-                    permissions: value.permissions?,
-                })
-            }
-        }
-        impl ::std::convert::From<super::Capabilities> for Capabilities {
-            fn from(value: super::Capabilities) -> Self {
-                Self {
-                    features: Ok(value.features),
-                    permissions: Ok(value.permissions),
                 }
             }
         }
@@ -30086,10 +30018,6 @@ impl Client {
     pub fn delete_account(&self) -> builder::DeleteAccount<'_> {
         builder::DeleteAccount::new(self)
     }
-    #[doc = "Get my capabilities\n\nThe permissions the caller holds and the features this deployment has enabled: everything\na client needs to decide which navigation, panels and controls to render.\n\nNot cacheable: a permission revoked or a feature switched off must be reflected on the next\nfetch, and this is the endpoint a client polls to find out.\n\nThe grants as stored, not as they resolve: a super user's list is the single\n`system.superuser` token, and a client must treat that token the way the server does (as\nholding everything) instead of reading the array as exhaustive.\n\nSends a `GET` request to `/v1/me/capabilities`\n\n```ignore\nlet response = client.capabilities()\n    .send()\n    .await;\n```"]
-    pub fn capabilities(&self) -> builder::Capabilities<'_> {
-        builder::Capabilities::new(self)
-    }
     #[doc = "Get content preferences\n\nThe caller's adult-content decision, whether they have attested their age, and whether this\ndeployment permits adult content at all.\n\nSends a `GET` request to `/v1/me/content-prefs`\n\n```ignore\nlet response = client.content_prefs()\n    .send()\n    .await;\n```"]
     pub fn content_prefs(&self) -> builder::ContentPrefs<'_> {
         builder::ContentPrefs::new(self)
@@ -39057,55 +38985,6 @@ pub mod builder {
                 403u16 => Err(Error::ErrorResponse(ResponseValue::empty(response))),
                 404u16 => Err(Error::ErrorResponse(ResponseValue::empty(response))),
                 409u16 => Err(Error::ErrorResponse(ResponseValue::empty(response))),
-                _ => Err(Error::UnexpectedResponse(response)),
-            }
-        }
-    }
-    #[doc = "Builder for [`Client::capabilities`]\n\n[`Client::capabilities`]: super::Client::capabilities"]
-    #[derive(Debug, Clone)]
-    pub struct Capabilities<'a> {
-        client: &'a super::Client,
-    }
-    impl<'a> Capabilities<'a> {
-        pub fn new(client: &'a super::Client) -> Self {
-            Self { client: client }
-        }
-        #[doc = "Sends a `GET` request to `/v1/me/capabilities`"]
-        pub async fn send(
-            self,
-        ) -> Result<ResponseValue<types::Capabilities>, Error<types::ProblemDetails>> {
-            let Self { client } = self;
-            let url = format!("{}/v1/me/capabilities", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
-            #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .headers(header_map)
-                .build()?;
-            let info = OperationInfo {
-                operation_id: "capabilities",
-            };
-            client.pre(&mut request, &info).await?;
-            let result = client.exec(request, &info).await;
-            client.post(&result, &info).await?;
-            let response = result?;
-            match response.status().as_u16() {
-                200u16 => ResponseValue::from_response(response).await,
-                401u16 => Err(Error::ErrorResponse(
-                    ResponseValue::from_response(response).await?,
-                )),
-                403u16 => Err(Error::ErrorResponse(
-                    ResponseValue::from_response(response).await?,
-                )),
                 _ => Err(Error::UnexpectedResponse(response)),
             }
         }

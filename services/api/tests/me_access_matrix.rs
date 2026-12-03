@@ -122,7 +122,6 @@ fn me_gates() -> Vec<Gate> {
             body: || Some(json!({ "confirm_username": "not-the-caller" })),
             ..elevated("DELETE", "/v1/me", "/v1/me")
         },
-        get("/v1/me/capabilities", "/v1/me/capabilities"),
         Gate {
             elevated: true,
             ..get("/v1/me/export", "/v1/me/export")

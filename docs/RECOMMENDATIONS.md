@@ -1307,8 +1307,8 @@ Also required:
 - **A wording test**, mirroring `every_offered_adapter_kind_is_worded`: every tunable group and
   every `Applies` variant has an `i18n::has_key` label.
 - No `document::eval` (banned in `web/frontend/clippy.toml`); typed wrappers go in `browser.rs`.
-- The new permission and feature must flow through `/v1/me/capabilities`, or the rail entity is
-  invisible to the operator who holds it.
+- The new permission must reach the token's `perms` claim and the feature `/v1/features`, or the
+  rail entity is invisible to the operator who holds it.
 
 ---
 
@@ -1435,7 +1435,7 @@ Not optional, and each one has bitten this repo before:
 | `Cargo.lock` moved (new crate, the SVD dependency, criterion) | `cargo run -p xtask -- notices` |
 | New permissions (`recsys.read`/`recsys.write`) | `crates/domain/src/permissions.rs` + a migration seeding **both** lists the 0018 pattern maintains, or the permission exists in code and can never be granted |
 | New tables with a `series_id` | Folded in `merge_series` or named in `cascade_is_correct()`, enforced by the §9.6 differential test |
-| Console entity | `Entity` wiring in `console/mod.rs`, capability flow through `/v1/me/capabilities`, keys in **both** `en.json` and `de.json`, and the two vocabulary tests in §10.5 |
+| Console entity | `Entity` wiring in `console/mod.rs`, capability flow through the token's `perms` claim and `/v1/features`, keys in **both** `en.json` and `de.json`, and the two vocabulary tests in §10.5 |
 | Frontend at all | `openapi.json` → regenerate `crates/api-client` → then the frontend compiles. It is a separate workspace and inherits nothing (rule 7). |
 
 ### 12.5 Metrics to add

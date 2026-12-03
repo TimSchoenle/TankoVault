@@ -52,19 +52,6 @@ async fn an_anonymous_caller_is_refused_with_its_own_problem_type() {
     }
 }
 
-/// The capability probe is refused *by the wall*, and that refusal is the discovery channel:
-/// it is how a signed-out client learns the deployment is private at all. Exempting it would
-/// answer `unauthorized` here (indistinguishable from an expired session), and the web app
-/// would have no way to know it should show the sign-in screen instead of an error.
-#[tokio::test]
-async fn the_capability_probe_carries_the_answer_the_client_needs() {
-    let app = walled().await;
-
-    let (status, body) = app.call("GET", "/v1/me/capabilities", None, None).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body["title"], "account_required");
-}
-
 /// `GET /v1/features` is the client's admission probe: behind the wall it is refused with
 /// `account_required`, on an open deployment it answers an anonymous caller. Were it exempt or
 /// authenticated, a signed-out client could not tell a private deployment from a public one.
@@ -137,9 +124,7 @@ async fn an_account_passes_the_wall() {
     let user = app.seed_user("reader", &[], AccountStatus::Active).await;
     let token = app.bearer(user);
 
-    let (status, _) = app
-        .call("GET", "/v1/me/capabilities", Some(&token), None)
-        .await;
+    let (status, _) = app.call("GET", "/v1/me/sessions", Some(&token), None).await;
     assert_eq!(status, StatusCode::OK);
 }
 
@@ -169,7 +154,7 @@ async fn a_forged_bearer_token_is_not_an_account() {
 async fn the_wall_is_absent_by_default() {
     let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
 
-    let (status, body) = app.call("GET", "/v1/me/capabilities", None, None).await;
+    let (status, body) = app.call("GET", "/v1/me/sessions", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(
         body["title"], "unauthorized",
@@ -192,23 +177,13 @@ async fn an_erasing_account_is_refused_with_its_own_problem_type() {
     let suspended = app.seed_user("held", &[], AccountStatus::Suspended).await;
 
     let (status, body) = app
-        .call(
-            "GET",
-            "/v1/me/capabilities",
-            Some(&app.bearer(erasing)),
-            None,
-        )
+        .call("GET", "/v1/me/sessions", Some(&app.bearer(erasing)), None)
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["title"], "account_erasing");
 
     let (status, body) = app
-        .call(
-            "GET",
-            "/v1/me/capabilities",
-            Some(&app.bearer(suspended)),
-            None,
-        )
+        .call("GET", "/v1/me/sessions", Some(&app.bearer(suspended)), None)
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["title"], "account_suspended");

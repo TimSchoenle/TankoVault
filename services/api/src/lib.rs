@@ -143,7 +143,7 @@ pub fn route_classifier() -> RouteClassifier {
 /// Which [`Feature`] each route family belongs to.
 ///
 /// Deliberately not exhaustive: an unlisted route is ungated. That is right for the substrate
-/// (credential endpoints, the capabilities probe, the ops router), since switching those off
+/// (credential endpoints, the features probe, the ops router), since switching those off
 /// would be turning the service off, not a feature decision.
 #[must_use]
 pub fn route_features() -> RouteFeatures {
@@ -514,8 +514,6 @@ fn reader_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(me::feedback))
         .routes(routes!(me::taste))
         .routes(routes!(me::stats))
-        // capability probe the client gates its whole UI on
-        .routes(routes!(me::capabilities))
         // account settings (§9.4)
         .routes(routes!(me::patch_profile))
         .routes(routes!(me::change_password))
@@ -771,14 +769,13 @@ mod tests {
 
     #[test]
     fn the_substrate_is_never_behind_a_flag() {
-        // Turning off sign-in, the capabilities probe or ops is turning the service off,
+        // Turning off sign-in, the features probe or ops is turning the service off,
         // not a product decision, so these must have no rule at all.
         let features = route_features();
         for path in [
             "/v1/auth/login",
             "/v1/auth/refresh",
             "/v1/auth/logout",
-            "/v1/me/capabilities",
             "/v1/features",
             "/health",
             "/ready",

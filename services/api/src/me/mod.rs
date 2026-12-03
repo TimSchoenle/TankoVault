@@ -5,7 +5,6 @@
 //! `__path_<handler>` type per handler; see [`crate::admin`].
 
 mod account;
-mod capabilities;
 mod content;
 mod dashboard;
 mod mfa;
@@ -22,7 +21,6 @@ mod watchlist;
 mod watchlist_transfer;
 
 pub use account::*;
-pub use capabilities::*;
 pub use content::*;
 pub use dashboard::*;
 pub use mfa::*;

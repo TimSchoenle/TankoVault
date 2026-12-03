@@ -11,13 +11,13 @@ use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use tessera_core::dpop::{DpopConfig, DpopError, JtiWheel, proof_key_thumbprint};
-use tessera_core::{Admitted, Gate, KeyRing, Presented, Rejection, RevocationCache};
+use tessera_core::{Admitted, Gate, Presented, Rejection, RevocationCache, TokenKeys};
 use time::{Duration, OffsetDateTime};
 
 /// Everything authenticating a request needs; shared by the middleware.
 pub struct Authenticator {
-    /// The signing keys.
-    pub keys: Arc<KeyRing>,
+    /// The token keys.
+    pub keys: Arc<TokenKeys>,
     /// This instance's revocation cache.
     pub cache: Arc<RevocationCache>,
     /// `DPoP` verification.
@@ -118,7 +118,7 @@ impl Authenticator {
                 challenge: Challenge::UseNonce,
                 nonce: proof
                     .and_then(proof_key_thumbprint)
-                    .map(|jkt| self.dpop.nonces.issue(&self.keys, &jkt, now)),
+                    .map(|jkt| self.dpop.nonces.issue(&jkt, now)),
             },
             Rejection::Proof(_) => Refusal {
                 challenge: Challenge::InvalidProof,
@@ -150,11 +150,10 @@ where
     if let Some(jkt) = jkt {
         // Issued at the response's time, not the request's: a handler that ran into the next
         // bucket would otherwise hand out a nonce the client's next proof is refused with.
-        let nonce =
-            authenticator
-                .dpop
-                .nonces
-                .issue(&authenticator.keys, &jkt, OffsetDateTime::now_utc());
+        let nonce = authenticator
+            .dpop
+            .nonces
+            .issue(&jkt, OffsetDateTime::now_utc());
         if let Ok(value) = HeaderValue::from_str(&nonce) {
             response.headers_mut().insert(DPOP_NONCE, value);
         }

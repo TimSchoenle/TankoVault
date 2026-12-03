@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tessera_axum::{Authenticated, Authenticator, DPOP_NONCE, authenticate};
 use tessera_core::dpop::{DpopConfig, JtiWheel, Nonces, ProofKey};
-use tessera_core::{Event, KeyRing, Policy, RevocationCache, mint};
+use tessera_core::{
+    Ed25519Signer, Event, NonceKeys, Policy, RevocationCache, Rotation, TokenKeys, TokenProfile,
+    generate_signing_key, mint,
+};
 use time::{Duration, OffsetDateTime};
 use tower::ServiceExt as _;
 use url::Url;
@@ -55,17 +58,30 @@ impl World {
         Self {
             authenticator: Arc::new(Authenticator {
                 keys: Arc::new(
-                    KeyRing::new(
-                        SecretSlice::from(b"router-key-0123456789abcdefghijk".to_vec()),
-                        None,
+                    TokenKeys::signing(
+                        TokenProfile {
+                            issuer: ORIGIN.to_owned(),
+                            audience: "tessera-test".to_owned(),
+                        },
+                        Arc::new(
+                            Ed25519Signer::from_pkcs8_der(&generate_signing_key()).expect("key"),
+                        ),
+                        Rotation::default(),
                     )
-                    .expect("ring"),
+                    .expect("keys"),
                 ),
                 cache: Arc::new(cache),
                 dpop: DpopConfig {
                     origin: Url::parse(ORIGIN).expect("origin"),
                     iat_window: Duration::seconds(300),
-                    nonces: Nonces::new(Duration::seconds(120)),
+                    nonces: Nonces::new(
+                        Duration::seconds(120),
+                        NonceKeys::new(
+                            SecretSlice::from(b"router-key-0123456789abcdefghijk".to_vec()),
+                            None,
+                        )
+                        .expect("keys"),
+                    ),
                 },
                 wheel: Arc::new(JtiWheel::new(1_000)),
                 leeway: Duration::seconds(30),
@@ -90,7 +106,7 @@ impl World {
             ))
     }
 
-    fn token(&self, session: Uuid, jkt: Option<&str>) -> String {
+    async fn token(&self, session: Uuid, jkt: Option<&str>) -> String {
         let claims = Claims {
             name: "reader".to_owned(),
         };
@@ -104,6 +120,7 @@ impl World {
             Duration::minutes(30),
             OffsetDateTime::now_utc(),
         )
+        .await
         .expect("mint")
         .expose_secret()
         .to_owned()
@@ -111,7 +128,6 @@ impl World {
 
     fn nonce(&self, key: &ProofKey) -> String {
         self.authenticator.dpop.nonces.issue(
-            &self.authenticator.keys,
             &key.thumbprint().expect("thumbprint"),
             OffsetDateTime::now_utc(),
         )
@@ -140,7 +156,9 @@ fn challenge(response: &axum::response::Response) -> String {
 async fn a_bound_token_with_its_proof_reaches_the_handler_and_gets_a_fresh_nonce() {
     let world = World::new();
     let key = proof_key();
-    let token = world.token(Uuid::nil(), Some(&key.thumbprint().expect("thumbprint")));
+    let token = world
+        .token(Uuid::nil(), Some(&key.thumbprint().expect("thumbprint")))
+        .await;
     let proof = key
         .sign(
             "GET",
@@ -171,7 +189,9 @@ async fn no_credentials_or_a_bound_token_without_its_key_are_refused() {
     assert_eq!(challenge(&response), r#"DPoP algs="ES256""#);
 
     let key = proof_key();
-    let token = world.token(Uuid::nil(), Some(&key.thumbprint().expect("thumbprint")));
+    let token = world
+        .token(Uuid::nil(), Some(&key.thumbprint().expect("thumbprint")))
+        .await;
     let response = world
         .router()
         .oneshot(request(Some(format!("Bearer {token}")), None))
@@ -186,7 +206,9 @@ async fn no_credentials_or_a_bound_token_without_its_key_are_refused() {
 async fn a_missing_nonce_is_answered_with_one_that_the_retry_can_use() {
     let world = World::new();
     let key = proof_key();
-    let token = world.token(Uuid::nil(), Some(&key.thumbprint().expect("thumbprint")));
+    let token = world
+        .token(Uuid::nil(), Some(&key.thumbprint().expect("thumbprint")))
+        .await;
     let htu = format!("{ORIGIN}/v1/me");
     let first = key
         .sign("GET", &htu, Some(&token), None, OffsetDateTime::now_utc())
@@ -224,7 +246,7 @@ async fn a_missing_nonce_is_answered_with_one_that_the_retry_can_use() {
 async fn a_stale_token_is_told_to_refresh_and_an_ended_session_is_refused() {
     let world = World::new();
     let session = Uuid::now_v7();
-    let token = world.token(session, None);
+    let token = world.token(session, None).await;
     world.authenticator.cache.apply(
         &Event::Epoch {
             subject: "u-1".to_owned(),
@@ -246,7 +268,7 @@ async fn a_stale_token_is_told_to_refresh_and_an_ended_session_is_refused() {
 #[tokio::test]
 async fn the_extractor_fails_closed_without_the_middleware() {
     let world = World::new();
-    let token = world.token(Uuid::nil(), None);
+    let token = world.token(Uuid::nil(), None).await;
     let router = Router::new().route(
         "/v1/me",
         get(|Authenticated(_): Authenticated<Claims>| async { "reached" }),

@@ -3,7 +3,6 @@
 
 mod support;
 
-use secrecy::SecretSlice;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::borrow::Cow;
@@ -11,8 +10,9 @@ use std::sync::Arc;
 use std::time::Duration as StdDuration;
 use tessera_core::dpop::ReplayGuard as _;
 use tessera_core::{
-    Admission, AuditEvent, EndReason, Health, Host, KeyRing, Policy, RevocationCache, SessionError,
-    Sessions, Store, Subject, Verdict,
+    Admission, AuditEvent, Ed25519Signer, EndReason, Health, Host, Policy, RevocationCache,
+    Rotation, SessionError, Sessions, Store, Subject, TokenKeys, TokenProfile, Verdict,
+    generate_signing_key,
 };
 use tessera_pg::{FeedConfig, PgReplayGuard, PgStore, PgStoreError, run_feed};
 use time::{Duration, OffsetDateTime};
@@ -72,11 +72,15 @@ fn policy() -> Policy {
 }
 
 fn sessions(pool: &PgPool) -> Sessions<ToyHost, PgStore> {
-    let keys = KeyRing::new(
-        SecretSlice::from(b"integration-key-0123456789abcdef".to_vec()),
-        None,
+    let keys = TokenKeys::signing(
+        TokenProfile {
+            issuer: "https://reader.example".to_owned(),
+            audience: "tessera-test".to_owned(),
+        },
+        Arc::new(Ed25519Signer::from_pkcs8_der(&generate_signing_key()).expect("key")),
+        Rotation::default(),
     )
-    .expect("ring");
+    .expect("keys");
     Sessions::new(ToyHost, PgStore::new(pool.clone()), keys, policy())
 }
 

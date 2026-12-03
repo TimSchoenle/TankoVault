@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
-description = "Session tokens without I/O: signing-key ring, access-token mint and verify, the revocation cache, and the refresh-rotation decisions."
+description = "Session tokens without I/O: pluggable token signing, access-token mint and verify, the revocation cache, and the refresh-rotation decisions."
 # Not published yet. Free of host-application names so it can move to its own repository; it may
 # depend on no host crate, which the host's `tessera-boundary` repo lint enforces.
 publish = false
@@ -16,7 +16,10 @@ arc-swap = { workspace = true }
 base64 = { workspace = true }
 # The DPoP nonce MAC.
 hmac = { workspace = true }
-# HS256 with the algorithm pinned; also decodes the header to pick the key by `kid`.
+# The built-in Ed25519 signer, and the check that a configured public key is a valid, non-weak
+# point. Already in the build through `jsonwebtoken`.
+ed25519-dalek = { workspace = true }
+# Token and proof verification with the algorithm pinned per key, JWK parsing and thumbprints.
 jsonwebtoken = { workspace = true }
 rand = { workspace = true }
 secrecy = { workspace = true }

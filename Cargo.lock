@@ -6942,6 +6942,7 @@ version = "0.1.0"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
+ "ed25519-dalek",
  "hmac 0.13.0",
  "jsonwebtoken",
  "rand 0.10.4",
@@ -6959,7 +6960,6 @@ dependencies = [
 name = "tessera-pg"
 version = "0.1.0"
 dependencies = [
- "secrecy",
  "serde",
  "serde_json",
  "sqlx",

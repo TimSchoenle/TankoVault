@@ -202,6 +202,28 @@ pub struct AuthConfig {
     /// sit before the user has to start again.
     #[serde(default = "default_mfa_challenge_minutes")]
     pub mfa_challenge_ttl_minutes: i64,
+    /// The Ed25519 key that signs access tokens: PKCS#8 DER in base64 (standard alphabet), as
+    /// `cargo run -p xtask -- keygen` prints it. Required in production; elsewhere an unset key
+    /// is generated at start, and every restart signs everyone out.
+    #[serde(default)]
+    #[config(secret)]
+    #[serde(skip_serializing)]
+    pub token_signing_key: Option<SecretString>,
+    /// During a key rotation's last phase: the public JWK of the key the current one replaced,
+    /// which still verifies the tokens it signed until they expire.
+    #[serde(default)]
+    pub token_previous_public_key: Option<String>,
+    /// During a key rotation's first phase: the public JWK of the key that will replace the
+    /// current one, so every instance accepts its tokens before any instance signs with it.
+    #[serde(default)]
+    pub token_next_public_key: Option<String>,
+    /// The `iss` every access token carries and must carry: this deployment's public origin.
+    /// Defaults to [`Self::webauthn_origin`], then to `email.base_url`.
+    #[serde(default)]
+    pub token_issuer: Option<String>,
+    /// The `aud` every access token carries and must carry: the service tokens are for.
+    #[serde(default = "default_token_audience")]
+    pub token_audience: String,
 }
 
 /// Server-side statement ceilings for the two route classes.
@@ -269,6 +291,10 @@ fn default_worker() -> String {
 
 fn default_access_minutes() -> i64 {
     15
+}
+
+fn default_token_audience() -> String {
+    "tankovault-api".to_owned()
 }
 
 fn default_refresh_days() -> i64 {

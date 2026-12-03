@@ -4,7 +4,7 @@ use super::memory::MemoryStore;
 use super::*;
 use crate::test_executor::block_on;
 use crate::token::{Verified, verify};
-use secrecy::{ExposeSecret as _, SecretSlice};
+use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::{Mutex, PoisonError};
@@ -98,12 +98,8 @@ fn t0() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("timestamp")
 }
 
-fn keys() -> KeyRing {
-    KeyRing::new(
-        SecretSlice::from(b"signing-key-0123456789abcdefghij".to_vec()),
-        None,
-    )
-    .expect("ring")
+fn keys() -> TokenKeys {
+    crate::token_keys::tests::keys_from_seed(9)
 }
 
 fn sessions() -> Sessions<TestHost, MemoryStore> {

@@ -425,6 +425,33 @@ still read its own watchlist, which is not what suspending it means. `users.stat
 identity-level state checked **before** authorization: a suspended account cannot sign in,
 cannot refresh, and is refused at the extractor with `403 account_suspended`.
 
+### Rotating the access-token signing key
+
+Access tokens are signed with one Ed25519 key (`auth.token_signing_key`) and name it by `kid`;
+an instance verifies only with keys it holds. A rotation takes three deploys and signs nobody
+out:
+
+1. **Stage.** `cargo run -p xtask -- keygen` prints a new private key and its public JWK. Set the
+   public JWK as `TANKOVAULT_AUTH__TOKEN_NEXT_PUBLIC_KEY` on every replica and roll them. Each
+   replica now accepts tokens the new key will sign, while all of them still sign with the old
+   one. Keep the new private key in your secret store; nothing reads it yet.
+2. **Promote**, once every replica runs the stage configuration. Set the new private key as
+   `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY`, move the old key's public JWK into
+   `TANKOVAULT_AUTH__TOKEN_PREVIOUS_PUBLIC_KEY` (`keygen` printed it when that key was made; the
+   API publishes nothing you need to copy it from), remove `TOKEN_NEXT_PUBLIC_KEY`, and roll the
+   replicas. New tokens carry the new key; tokens the old key signed keep verifying.
+3. **Retire**, one access-token lifetime (`auth.access_ttl_minutes`) plus a minute after the last
+   replica was promoted. Remove `TOKEN_PREVIOUS_PUBLIC_KEY` and roll. Nothing the old key signed
+   is still unexpired.
+
+Skipping **stage** is safe for correctness but not for users: during the roll, a replica still
+on the old configuration refuses the new key's tokens, and their holders refresh. Refresh tokens
+are opaque and stored as digests, so no step of a rotation touches them.
+
+A key that leaked is not rotated but replaced: set a new signing key without listing the old
+one anywhere and roll every replica. Every outstanding access token is refused and its holder
+refreshes; to end the sessions too, revoke them from the console.
+
 ### Guard rails that live in code, not in the schema
 
 Three refusals are properties of the deployment that no constraint can express, enforced in

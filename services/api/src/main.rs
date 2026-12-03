@@ -43,17 +43,74 @@ fn build_sessions(
     pool: &tankovault_db::PgPool,
     audit: &Arc<dyn tankovault_service::AuditSink>,
     export_jobs: &tankovault_api::ExportJobs,
-    auth: &tankovault_api::config::AuthConfig,
+    auth: &AuthConfig,
+    email_base_url: &str,
 ) -> anyhow::Result<tankovault_api::session_host::TankoSessions> {
-    tankovault_api::session_host::sessions(
+    let keys = build_token_keys(auth, email_base_url, tankovault_config::is_production())?;
+    Ok(tankovault_api::session_host::sessions(
         pool.clone(),
         audit.clone(),
         export_jobs.clone(),
-        &secret_bytes(&auth.jwt_secret),
+        keys,
         time::Duration::minutes(auth.access_ttl_minutes),
         time::Duration::days(auth.refresh_ttl_days),
+    ))
+}
+
+/// The access-token keys `auth` configures.
+///
+/// # Errors
+/// When no signing key is configured in production, the key does not parse, a rotation key is
+/// not a public Ed25519 JWK, or the issuer is blank.
+fn build_token_keys(
+    auth: &AuthConfig,
+    email_base_url: &str,
+    production: bool,
+) -> anyhow::Result<tessera_core::TokenKeys> {
+    let signing = match &auth.token_signing_key {
+        Some(key) => decode_signing_key(key)?,
+        None if production => anyhow::bail!(
+            "refusing to start: no access-token signing key. Generate one with \
+             `cargo run -p xtask -- keygen` and set TANKOVAULT_AUTH__TOKEN_SIGNING_KEY (or its \
+             `_FILE` variant)."
+        ),
+        None => {
+            tracing::warn!(
+                "no access-token signing key configured; using one generated for this process, \
+                 so a restart signs everyone out and replicas reject each other's tokens"
+            );
+            tessera_core::generate_signing_key()
+        }
+    };
+    let issuer = [
+        auth.token_issuer.as_deref(),
+        auth.webauthn_origin.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|issuer| !issuer.is_empty())
+    .unwrap_or(email_base_url)
+    .to_owned();
+    tankovault_api::session_host::token_keys(
+        &signing,
+        auth.token_previous_public_key.as_deref(),
+        auth.token_next_public_key.as_deref(),
+        tessera_core::TokenProfile {
+            issuer,
+            audience: auth.token_audience.clone(),
+        },
     )
-    .map_err(|error| anyhow::anyhow!("the session signing key is unusable: {error}"))
+    .map_err(|error| anyhow::anyhow!("the access-token keys are unusable: {error}"))
+}
+
+/// The configured signing key's PKCS#8 DER, from its base64 (standard alphabet).
+fn decode_signing_key(key: &SecretString) -> anyhow::Result<SecretSlice<u8>> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(key.expose_secret().trim())
+        .map(SecretSlice::from)
+        .map_err(|_| anyhow::anyhow!("auth.token_signing_key is not valid base64"))
 }
 
 /// Re-wraps a configured secret as the key material `tankovault_auth` takes.
@@ -80,8 +137,8 @@ fn known_placeholder(value: &str) -> Option<&'static str> {
 /// weakened, not broken, so it warns instead of blocking boot.
 ///
 /// # Errors
-/// Returns an error in every profile when `jwt_secret` is a known placeholder, and in production
-/// when it is empty or shorter than [`MIN_JWT_SECRET_LEN`].
+/// Returns an error in every profile when `jwt_secret` is a known placeholder, empty, or shorter
+/// than [`MIN_JWT_SECRET_LEN`]: the session system refuses to sign with such a key.
 fn validate_auth_secrets(auth: &AuthConfig, production: bool) -> anyhow::Result<()> {
     // Checked in every profile: placeholder strings ship in the reference compose file.
     // Length is safe to log; the value never is (`expose_secret` only measures/compares).
@@ -93,29 +150,24 @@ fn validate_auth_secrets(auth: &AuthConfig, production: bool) -> anyhow::Result<
         );
     }
 
-    if !production {
-        if auth.jwt_secret.expose_secret().len() < MIN_JWT_SECRET_LEN {
-            tracing::warn!(
-                "jwt_secret is short ({} < {MIN_JWT_SECRET_LEN}); acceptable for development but \
-                 set a strong secret and TANKOVAULT_PROFILE=production before deploying",
-                auth.jwt_secret.expose_secret().len()
-            );
-        }
-        return Ok(());
-    }
-
+    // Every profile: the session system signs only with a key of at least this length, so a
+    // shorter one would fail later with a less useful message.
     if auth.jwt_secret.expose_secret().trim().is_empty() {
         anyhow::bail!(
-            "refusing to start: jwt_secret is empty in a production profile; every session could \
-             be forged. Set a strong random secret (at least {MIN_JWT_SECRET_LEN} bytes)."
+            "refusing to start: jwt_secret is empty; every session could be forged. Set a strong \
+             random secret (at least {MIN_JWT_SECRET_LEN} bytes)."
         );
     }
     if auth.jwt_secret.expose_secret().len() < MIN_JWT_SECRET_LEN {
         anyhow::bail!(
-            "refusing to start: jwt_secret is too short ({} < {MIN_JWT_SECRET_LEN}) for a \
-             production profile; it is brute-forceable. Set a strong random secret.",
+            "refusing to start: jwt_secret is too short ({} < {MIN_JWT_SECRET_LEN}); it is \
+             brute-forceable and the session system will not sign with it. Set a strong random \
+             secret.",
             auth.jwt_secret.expose_secret().len()
         );
+    }
+    if !production {
+        return Ok(());
     }
     if auth.password_pepper.expose_secret().is_empty() {
         tracing::warn!(
@@ -295,7 +347,7 @@ async fn serve_once(
     // clears expired sign-in challenges and step-up grants, which have the same shape.
     spawn_credential_sweep(&admin_pool, shutdown.clone());
 
-    let sessions = build_sessions(&pool, &audit, &export_jobs, &cfg.auth)?;
+    let sessions = build_sessions(&pool, &audit, &export_jobs, &cfg.auth, &cfg.email.base_url)?;
     let state = AppState {
         pool: pool.clone(),
         export_jobs,
@@ -684,6 +736,11 @@ mod tests {
             step_up_ttl_minutes: 5,
             step_up_max_ttl_minutes: 60,
             mfa_challenge_ttl_minutes: 5,
+            token_signing_key: None,
+            token_previous_public_key: None,
+            token_next_public_key: None,
+            token_issuer: None,
+            token_audience: "tankovault-api".to_owned(),
         }
     }
 
@@ -746,10 +803,54 @@ mod tests {
         assert!(validate_auth_secrets(&auth(&strong, ""), true).is_ok());
     }
 
+    /// The bug this pins: development accepted a short secret with a warning, then the session
+    /// system refused to sign with it and startup failed with "the session signing key is
+    /// unusable", which names neither the setting nor the rule.
     #[test]
-    fn development_never_blocks_even_an_empty_secret() {
-        // Local runs, tests and the integration harness must boot with whatever they have.
-        assert!(validate_auth_secrets(&auth("", ""), false).is_ok());
-        assert!(validate_auth_secrets(&auth("short", ""), false).is_ok());
+    fn a_secret_the_session_system_cannot_sign_with_is_refused_in_every_profile() {
+        for production in [false, true] {
+            let err = validate_auth_secrets(&auth("", ""), production).unwrap_err();
+            assert!(err.to_string().contains("empty"), "got: {err}");
+            let short = "x".repeat(MIN_JWT_SECRET_LEN - 1);
+            let err = validate_auth_secrets(&auth(&short, ""), production).unwrap_err();
+            assert!(err.to_string().contains("too short"), "got: {err}");
+        }
+        let strong = "x".repeat(MIN_JWT_SECRET_LEN);
+        assert!(validate_auth_secrets(&auth(&strong, ""), false).is_ok());
+    }
+
+    /// A production deployment without a signing key refuses to start.
+    ///
+    /// The bug this pins: falling back to a per-process key there would sign every reader out at
+    /// each restart and have replicas refuse each other's tokens, with only a warning to show.
+    #[test]
+    fn production_refuses_to_start_without_a_signing_key() {
+        let config = auth(&"x".repeat(MIN_JWT_SECRET_LEN), "");
+        let err = super::build_token_keys(&config, "https://tanko.example", true).unwrap_err();
+        assert!(err.to_string().contains("keygen"), "got: {err}");
+        assert!(super::build_token_keys(&config, "https://tanko.example", false).is_ok());
+    }
+
+    /// The issuer is the public origin unless set, and a configured key is the one that signs.
+    #[test]
+    fn a_configured_key_signs_for_the_public_origin() {
+        use base64::Engine as _;
+        use secrecy::ExposeSecret as _;
+        let key = tessera_core::generate_signing_key();
+        let mut config = auth(&"x".repeat(MIN_JWT_SECRET_LEN), "");
+        config.token_signing_key = Some(SecretString::from(
+            base64::engine::general_purpose::STANDARD.encode(key.expose_secret()),
+        ));
+        let keys = super::build_token_keys(&config, "https://tanko.example", true).expect("keys");
+        assert_eq!(keys.profile().issuer, "https://tanko.example");
+        assert_eq!(keys.profile().audience, "tankovault-api");
+        let signer = tessera_core::Ed25519Signer::from_pkcs8_der(&key).expect("signer");
+        assert_eq!(
+            keys.current().kid(),
+            tessera_core::TokenSigner::public_key(&signer).kid()
+        );
+
+        config.token_signing_key = Some(SecretString::from("not base64!"));
+        assert!(super::build_token_keys(&config, "https://tanko.example", true).is_err());
     }
 }

@@ -12,6 +12,35 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [13.0.0](https://github.com/TimSchoenle/TankoVault/compare/v12.1.1...v13.0.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** `GET /v1/me/capabilities` no longer exists. Read permissions from the access token's `perms` claim (`AccessTokenClaims` in openapi.json) and features from `GET /v1/features`.
+* **api:** `auth.cookie_secure` (TANKOVAULT_AUTH__COOKIE_SECURE) is removed; a deployment served over plain HTTP on a host other than localhost no longer keeps its sessions.
+* **auth:** KeyRing is replaced by TokenKeys for tokens and NonceKeys for nonces; mint is async; Nonces owns its key.
+
+### Features
+
+* **api:** admit access tokens through the revocation cache and DPoP ([#778](https://github.com/TimSchoenle/TankoVault/issues/778)) ([2dcf032](https://github.com/TimSchoenle/TankoVault/commit/2dcf032f680af98607ade0e234cc94fc06873eac))
+* **api:** issue and end sessions through tessera ([#774](https://github.com/TimSchoenle/TankoVault/issues/774)) ([e52500a](https://github.com/TimSchoenle/TankoVault/commit/e52500a80c0141eec77981fdcdb7e93bd8888976))
+* **api:** remove GET /v1/me/capabilities ([#777](https://github.com/TimSchoenle/TankoVault/issues/777)) ([f3e0789](https://github.com/TimSchoenle/TankoVault/commit/f3e07897143f0d6e7a0541c36ebda210bb72e290))
+* **auth:** add the tessera session crates (core, DPoP, Postgres store, HTTP gate) ([#771](https://github.com/TimSchoenle/TankoVault/issues/771)) ([4739199](https://github.com/TimSchoenle/TankoVault/commit/4739199de8554e1cbb2fa315b8662257555e58b3))
+* **auth:** add the tessera-sqlite and tessera-redis backends ([#780](https://github.com/TimSchoenle/TankoVault/issues/780)) ([1c17069](https://github.com/TimSchoenle/TankoVault/commit/1c17069883a72d6791dcee5588913aa7fd21d097))
+* **auth:** pluggable tessera change feed, in-memory backend and shared backend test kit ([#779](https://github.com/TimSchoenle/TankoVault/issues/779)) ([f7ee30b](https://github.com/TimSchoenle/TankoVault/commit/f7ee30b2e1e2c1b8950a51565609169e036ae686))
+* **db:** bump session epochs from host triggers and migrate tessera first ([#772](https://github.com/TimSchoenle/TankoVault/issues/772)) ([10c2993](https://github.com/TimSchoenle/TankoVault/commit/10c2993d6edec24ba6967298a43c283a8a75f32c))
+* **frontend:** hold the desktop DPoP key in Windows CNG ([#781](https://github.com/TimSchoenle/TankoVault/issues/781)) ([8104adc](https://github.com/TimSchoenle/TankoVault/commit/8104adc92ba5dd544ca15320a033109ab16d3104))
+* **frontend:** read authorization from the token's claims ([#776](https://github.com/TimSchoenle/TankoVault/issues/776)) ([10a77cc](https://github.com/TimSchoenle/TankoVault/commit/10a77cce3fadccbfcd38d259f7cd726aa80e01ea))
+* **frontend:** refresh the access token before a call and share it across tabs ([#770](https://github.com/TimSchoenle/TankoVault/issues/770)) ([5b10439](https://github.com/TimSchoenle/TankoVault/commit/5b10439596f0d239c47dfbe7cdef329706291ef7))
+* **frontend:** sign requests with dpop proofs ([#773](https://github.com/TimSchoenle/TankoVault/issues/773)) ([3d763d0](https://github.com/TimSchoenle/TankoVault/commit/3d763d007c9f7a75284a03b1114f969326aa2705))
+
+
+### Bug Fixes
+
+* **domain:** default to background export jobs over the in-memory export ([#767](https://github.com/TimSchoenle/TankoVault/issues/767)) ([66ce52a](https://github.com/TimSchoenle/TankoVault/commit/66ce52ac0056a3073c540a870cc70ae2ad6d9af3))
+* **frontend:** bind owed sign-outs to their record and gate peer tokens on them ([#786](https://github.com/TimSchoenle/TankoVault/issues/786)) ([4a9259e](https://github.com/TimSchoenle/TankoVault/commit/4a9259ee3cb987564676d40580ad981969860747))
+
 ## [12.1.1](https://github.com/TimSchoenle/TankoVault/compare/v12.1.0...v12.1.1) (2026-12-02)
 
 

@@ -452,6 +452,14 @@ A key that leaked is not rotated but replaced: set a new signing key without lis
 one anywhere and roll every replica. Every outstanding access token is refused and its holder
 refreshes; to end the sessions too, revoke them from the console.
 
+### Rotating the DPoP nonce key
+
+`auth.dpop_nonce_key` derives the nonces every replica accepts. To rotate it, set the new key as
+`TANKOVAULT_AUTH__DPOP_NONCE_KEY`, move the old one to `TANKOVAULT_AUTH__DPOP_NONCE_PREVIOUS_KEY`,
+and roll every replica; remove the previous key once two nonce buckets (`auth.dpop_nonce_secs`
+× 2) have passed. Nobody is signed out at any point: a client holding a nonce from the old key
+is at worst asked for a new one, once.
+
 ### Guard rails that live in code, not in the schema
 
 Three refusals are properties of the deployment that no constraint can express, enforced in

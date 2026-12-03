@@ -159,6 +159,11 @@ pub(crate) fn store_get(key: &str) -> Option<String> {
     settings().read().ok()?.values.get(key).cloned()
 }
 
+/// `key`'s value, or `Err` when the settings cannot be read.
+pub(crate) fn store_read(key: &str) -> Result<Option<String>, ()> {
+    Ok(settings().read().map_err(|_| ())?.values.get(key).cloned())
+}
+
 pub(crate) fn store_set(key: &str, value: &str) {
     let Ok(mut settings) = settings().write() else {
         return;

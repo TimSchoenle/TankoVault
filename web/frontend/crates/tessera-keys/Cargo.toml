@@ -20,6 +20,9 @@ web = [
     "dep:web-sys",
 ]
 software = ["dep:base64", "dep:getrandom", "dep:p256", "dep:secrecy"]
+# Windows CNG keys (TPM-backed where there is one), with the software key as the fallback. Builds
+# on any target; the backend exists only on Windows.
+windows-cng = ["software", "dep:sha2", "dep:windows"]
 
 [dependencies]
 # The `ProofSigner` contract and `PublicJwk` these backends implement.
@@ -51,6 +54,15 @@ secrecy = { version = "0.10", optional = true }
 # The browser round trip in `tests/browser.rs`, run by CI's `frontend-browser` job. Approved in
 # `docs/SESSION_REDESIGN.md` §4.2; it must stay on the line matching this lockfile's
 # `wasm-bindgen`. wasm32-only, so host test runs do not build it.
+# NCrypt signs a digest, not a message.
+sha2 = { version = "0.11", optional = true }
+
+# The NCrypt calls behind `windows-cng`. Already in this lockfile at this version (through
+# `notify-rust`); `winsafe`, which the app prefers, has no NCrypt bindings. Every call is
+# `unsafe`, so it is confined to `src/windows.rs` (see `[lints.rust]` below).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", optional = true, features = ["Win32_Security_Cryptography"] }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 # The test verifies a proof with the browser's own ECDSA, which needs the import and verify APIs.
@@ -59,5 +71,45 @@ base64 = "0.23"
 # Overlapping stores, and a future dropped mid-await, in the browser tests.
 futures-util = "0.3"
 
-[lints]
-workspace = true
+# Not `workspace = true`: Cargo refuses a manifest that inherits the workspace table and sets a
+# lint of its own, and this crate must set `unsafe_code` (see `src/windows.rs`). A copy of the
+# workspace's tables, kept one entry per line for `tests/lint_parity.rs`.
+[lints.rust]
+# The one divergence: `deny`, not `forbid`, so `src/windows.rs` alone can lift it with a narrow
+# `#[expect]` around NCrypt's FFI. `tests/lint_parity.rs` holds the rest to the workspace's table.
+unsafe_code = "deny"
+unreachable_pub = "warn"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# A suppression must be `#[expect(..., reason = "...")]`, never a bare `#[allow(...)]`, so that
+# one which stops being necessary warns instead of living on silently. Matches the host
+# workspace; see the note in the root `Cargo.toml`.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+# The doc-comment gate, the same table as the host workspace's. `pedantic` carries the first two;
+# they are named so that a change to the group cannot drop them.
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+doc_markdown = "warn"
+too_long_first_doc_paragraph = "warn"
+doc_link_with_quotes = "warn"
+doc_broken_link = "warn"
+doc_include_without_cfg = "warn"
+# `crate::models` is this crate's DTO namespace: a screen that renders a payload needs most
+# of it, and spelling out fifteen imports per view obscures more than it documents.
+wildcard_imports = "allow"
+# `rsx!` markup is long, so `clippy.toml` raises the threshold to 250 lines. A component past
+# that holds more than one screen region and is split into one component per region.
+too_many_lines = "warn"
+# Screen-local helpers are deliberately declared next to the handler that uses them instead of
+# hoisted above the hooks, which would separate them from their only caller.
+items_after_statements = "allow"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+unescaped_backticks = "warn"

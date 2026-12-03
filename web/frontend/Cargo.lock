@@ -7053,11 +7053,13 @@ dependencies = [
  "js-sys",
  "p256",
  "secrecy",
+ "sha2 0.11.2",
  "tessera-client",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+ "windows 0.62.2",
 ]
 
 [[package]]

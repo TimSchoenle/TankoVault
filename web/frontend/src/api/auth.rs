@@ -82,18 +82,33 @@ pub(crate) fn forget_owed_revocation() {
     platform::store_remove(REVOCATION_OWED);
 }
 
-/// Signs the reader out: revokes the session on the server, then clears it here whatever the
-/// server answered.
+/// Signs the reader out: revokes the session on the server, then clears it here; whether it did.
 ///
 /// On web the refresh cookie is `HttpOnly`, so only the server can remove it. Until it confirms,
 /// the revocation stays owed: a reload must not adopt that cookie and restore the session the
-/// reader ended, and it retries the revocation instead.
-pub(crate) async fn sign_out(client: Client, session: Session) {
+/// reader ended, and it retries the revocation instead. Where the owed record cannot be stored
+/// either, nothing would stop that reload, so the reader stays signed in and is told.
+pub(crate) async fn sign_out(client: Client, session: Session) -> bool {
     platform::store_set(REVOCATION_OWED, "1");
-    if cookie_request(client.logout().send()).await.is_ok() {
+    // Read back, not trusted: a refused write and an unreadable store look alike from here, and
+    // both leave a reload nothing to stand down on.
+    let recorded = revocation_owed();
+    let confirmed = cookie_request(client.logout().send()).await.is_ok();
+    if confirmed {
         forget_owed_revocation();
     }
-    session.clear();
+    let ends = sign_out_ends(confirmed, recorded, cfg!(feature = "web"));
+    if ends {
+        session.clear();
+    }
+    ends
+}
+
+/// Whether a sign-out may end the session here: once the server confirmed the revocation, or
+/// once it is recorded as owed. Desktop needs neither, since clearing deletes the stored
+/// credential a restart would adopt.
+fn sign_out_ends(confirmed: bool, recorded: bool, cookie_outlives_clear: bool) -> bool {
+    confirmed || recorded || !cookie_outlives_clear
 }
 
 /// Whether a refresh without a token, the boot adoption, must stand down: a sign-out it would
@@ -1346,6 +1361,25 @@ mod tests {
         assert!(
             !super::adoption_blocked(true, true),
             "a held token refreshes; only the tokenless adoption stands down"
+        );
+    }
+
+    /// The review caught it: with storage refusing the owed record and the server unreachable, a
+    /// web sign-out still cleared the session, and a reload adopted the cookie and restored it.
+    #[test]
+    fn a_web_sign_out_with_nothing_to_stop_a_reload_keeps_the_session() {
+        assert!(!super::sign_out_ends(false, false, true));
+        assert!(
+            super::sign_out_ends(false, true, true),
+            "the record stops the reload"
+        );
+        assert!(
+            super::sign_out_ends(true, false, true),
+            "the server ended it"
+        );
+        assert!(
+            super::sign_out_ends(false, false, false),
+            "desktop: clearing deletes the credential itself"
         );
     }
 }

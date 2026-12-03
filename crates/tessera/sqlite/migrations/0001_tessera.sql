@@ -62,9 +62,43 @@ CREATE TRIGGER tessera_epoch_bumps_insert INSTEAD OF INSERT ON tessera_epoch_bum
 BEGIN
     INSERT OR IGNORE INTO tessera_subject_epochs (subject, epoch, bumped_at)
         VALUES (NEW.subject, 1, CAST(unixepoch('subsec') * 1000000 AS INTEGER));
+    -- A forgotten subject's epoch stays at the maximum instead of overflowing.
     UPDATE tessera_subject_epochs
-        SET epoch = epoch + 1, bumped_at = CAST(unixepoch('subsec') * 1000000 AS INTEGER)
+        SET epoch = CASE WHEN epoch = 9223372036854775807 THEN epoch ELSE epoch + 1 END,
+            bumped_at = CAST(unixepoch('subsec') * 1000000 AS INTEGER)
         WHERE subject = NEW.subject;
+END;
+
+-- Every change the change source must announce, in the order the database wrote it. Writers
+-- hold SQLite's single write lock from their first write to their commit, so `seq` order is
+-- commit order and a poller's cursor is a number, not a time a clock could step back from.
+-- Filled by triggers, so a host's own statements are announced too.
+CREATE TABLE tessera_changes (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject    TEXT,
+    session    BLOB,
+    stamped_at INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec') * 1000000 AS INTEGER)),
+    CHECK ((subject IS NULL) <> (session IS NULL))
+) STRICT;
+
+CREATE INDEX tessera_changes_by_stamped_at ON tessera_changes (stamped_at);
+
+-- A first lock inserts epoch 1, which announces nothing; a bump or a forget inserts higher.
+CREATE TRIGGER tessera_subject_epochs_inserted AFTER INSERT ON tessera_subject_epochs
+WHEN NEW.epoch > 1
+BEGIN
+    INSERT INTO tessera_changes (subject) VALUES (NEW.subject);
+END;
+
+CREATE TRIGGER tessera_subject_epochs_bumped AFTER UPDATE OF epoch ON tessera_subject_epochs
+BEGIN
+    INSERT INTO tessera_changes (subject) VALUES (NEW.subject);
+END;
+
+CREATE TRIGGER tessera_sessions_ended AFTER UPDATE OF revoked_at ON tessera_sessions
+WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+BEGIN
+    INSERT INTO tessera_changes (session) VALUES (NEW.id);
 END;
 
 -- DPoP proofs claimed by state-changing requests.

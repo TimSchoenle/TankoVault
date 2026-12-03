@@ -178,7 +178,7 @@ async fn an_end_stamped_by_a_slow_clock_still_reaches_the_follower() {
     let cache = Arc::new(RevocationCache::new(policy, OffsetDateTime::now_utc()));
     let cancel = tokio_util::sync::CancellationToken::new();
     tokio::spawn(run_feed(
-        tessera_sqlite::SqliteChangeSource::new(pool, Duration::from_millis(100)),
+        tessera_sqlite::SqliteChangeSource::new(pool, Duration::from_millis(100)).expect("source"),
         Arc::clone(&cache),
         policy,
         // Hints only: a re-read an hour away cannot be what delivers it.
@@ -217,4 +217,62 @@ async fn an_end_stamped_by_a_slow_clock_still_reaches_the_follower() {
     }
     cancel.cancel();
     assert!(seen, "the end never reached the follower");
+}
+
+/// The review caught it: the poller slept inside `recv`, which the feed drops whenever its
+/// heartbeat fires first, so with a poll slower than the heartbeat no read ever finished and the
+/// cache went `Stalled` every lag, forever.
+#[tokio::test]
+async fn a_poll_slower_than_the_heartbeat_keeps_the_cache_healthy() {
+    use std::sync::Arc;
+    use tessera_core::{Health, RevocationCache};
+    use tessera_feed::{FeedConfig, run_feed};
+    use time::OffsetDateTime;
+
+    let pool = support::fresh_pool().await;
+    let mut policy = tessera_testkit::sessions::policy();
+    policy.revocation_lag = time::Duration::seconds(1);
+    let cache = Arc::new(RevocationCache::new(policy, OffsetDateTime::now_utc()));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    tokio::spawn(run_feed(
+        tessera_sqlite::SqliteChangeSource::new(pool, Duration::from_millis(300)).expect("source"),
+        Arc::clone(&cache),
+        policy,
+        FeedConfig {
+            heartbeat: Duration::from_millis(100),
+            poll: Duration::from_secs(3600),
+            // Long, so a degrade would still be visible when the cache is looked at.
+            reconnect_delay: Duration::from_secs(3600),
+        },
+        cancel.clone(),
+    ));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..12 {
+        assert_eq!(cache.health(), Health::Healthy, "the poller went silent");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    cancel.cancel();
+}
+
+#[tokio::test]
+async fn a_zero_poll_interval_is_refused() {
+    let pool = support::fresh_pool().await;
+    assert!(tessera_sqlite::SqliteChangeSource::new(pool, Duration::ZERO).is_err());
+}
+
+/// A host trigger that bumps a subject the same transaction forgot used to overflow the epoch
+/// (a REAL the `STRICT` table refuses), failing the host's statement. It now stays at the maximum.
+#[tokio::test]
+async fn bumping_a_forgotten_subject_keeps_it_at_the_maximum() {
+    let store = SqliteStore::new(support::fresh_pool().await);
+    let mut tx = store.begin().await.expect("begin");
+    store
+        .forget_subject(&mut tx, "reader-1")
+        .await
+        .expect("forget");
+    assert_eq!(
+        store.bump_epoch(&mut tx, "reader-1").await.expect("bump"),
+        i64::MAX
+    );
+    store.commit(tx).await.expect("commit");
 }

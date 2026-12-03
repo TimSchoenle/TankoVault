@@ -14,9 +14,10 @@
 
 use fred::clients::Client;
 use fred::interfaces::{ClientLike as _, EventInterface as _, PubsubInterface as _};
-use fred::types::config::{Config, Server};
+use fred::types::config::{Config, ReconnectPolicy, Server};
 use fred::types::{Builder, Message as RedisMessage};
 use secrecy::{ExposeSecret as _, SecretString};
+use std::time::Duration;
 use tessera_core::Event;
 use tessera_feed::{ChangeSource, Message, Subscription, hint};
 use time::OffsetDateTime;
@@ -24,6 +25,22 @@ use tokio::sync::broadcast;
 
 /// The channel hints are published on unless the host names another.
 pub const DEFAULT_CHANNEL: &str = "tessera_auth";
+
+/// How long a publish may take before it fails. A heartbeat stuck on a dead connection must fail
+/// within the lag, not hold the feed until it degrades for silence.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Both connections reconnect on their own, forever, backing off to 10 s: without a policy fred
+/// leaves a dropped connection down, and every follower stayed degraded until a restart.
+fn builder(config: &Config) -> Builder {
+    let mut builder = Builder::from_config(config.clone());
+    builder
+        .set_policy(ReconnectPolicy::new_exponential(0, 100, 10_000, 2))
+        .with_performance_config(|performance| {
+            performance.default_command_timeout = COMMAND_TIMEOUT;
+        });
+    builder
+}
 
 /// A Redis or inner-store failure.
 #[derive(Debug, thiserror::Error)]
@@ -60,7 +77,7 @@ impl RedisHints {
     /// [`fred::error::Error`] for a malformed URL or a failed connection.
     pub async fn connect(url: &SecretString, channel: &str) -> Result<Self, fred::error::Error> {
         let config = Config::from_url(url.expose_secret())?;
-        let publisher = Builder::from_config(config.clone()).build()?;
+        let publisher = builder(&config).build()?;
         publisher.init().await?;
         Ok(Self {
             config,
@@ -143,7 +160,7 @@ impl<S: ChangeSource> ChangeSource for RedisChangeSource<S> {
     type Subscription = RedisSubscription<S::Error>;
 
     async fn subscribe(&self) -> Result<Self::Subscription, Self::Error> {
-        let client = Builder::from_config(self.hints.config.clone()).build()?;
+        let client = builder(&self.hints.config).build()?;
         let messages = client.message_rx();
         client.init().await?;
         // Taken after the first connection, which counts as a reconnect too.

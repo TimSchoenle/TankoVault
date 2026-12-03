@@ -9,15 +9,16 @@ use tessera_feed::{ChangeSource, Message, Subscription};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// How far each poll looks back before the newest change it has seen, against a clock that
-/// stepped backwards between two writes. Re-applied changes merge by maximum.
-const OVERLAP_MICROS: i64 = 1_000_000;
+/// Why a [`SqliteChangeSource`] could not be built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the SQLite change source's poll interval is zero")]
+pub struct ZeroPollInterval;
 
 /// The `tessera_` tables as a [`ChangeSource`].
 ///
-/// Its subscription reads the database every `interval` and reports each new change as a hint,
-/// and a successful read with no change as proof that it is alive, so `interval` must be well
-/// under the policy's revocation lag or the feed degrades for silence.
+/// Its subscription reads `tessera_changes` every `interval` and reports each new change as a
+/// hint, and a successful read with no change as proof that it is alive, so `interval` must be
+/// well under the policy's revocation lag or the feed degrades for silence.
 #[derive(Debug, Clone)]
 pub struct SqliteChangeSource {
     pool: SqlitePool,
@@ -26,18 +27,35 @@ pub struct SqliteChangeSource {
 
 impl SqliteChangeSource {
     /// A source on `pool`, polling every `interval`.
-    #[must_use]
-    pub fn new(pool: SqlitePool, interval: Duration) -> Self {
-        Self { pool, interval }
+    ///
+    /// # Errors
+    /// [`ZeroPollInterval`] for a zero `interval`, which would poll without pause.
+    pub fn new(pool: SqlitePool, interval: Duration) -> Result<Self, ZeroPollInterval> {
+        if interval.is_zero() {
+            return Err(ZeroPollInterval);
+        }
+        Ok(Self { pool, interval })
+    }
+
+    /// Deletes change records written before `before`, returning how many. Run it now and then
+    /// with `before` well behind the revocation lag: a follower further behind than that has
+    /// already degraded and reloads from the tables, not from the records.
+    ///
+    /// # Errors
+    /// The database's error.
+    pub async fn prune(&self, before: OffsetDateTime) -> Result<u64, sqlx::Error> {
+        let before = micros(before);
+        Ok(
+            sqlx::query!("DELETE FROM tessera_changes WHERE stamped_at < $1", before)
+                .execute(&self.pool)
+                .await?
+                .rows_affected(),
+        )
     }
 }
 
-/// A poller standing in for a notification channel.
-///
-/// Its cursor is the newest change seen, not the time of the last read. Writers hold the write
-/// lock from their first statement to their commit and stamp their changes inside it, so a change
-/// not yet committed at one read carries a stamp later than every change that read saw, and the
-/// next read still finds it.
+/// A poller standing in for a notification channel, its cursor the last `tessera_changes`
+/// sequence number it reported.
 pub struct SqliteSubscription {
     pool: SqlitePool,
     interval: Duration,
@@ -56,13 +74,29 @@ impl Subscription for SqliteSubscription {
             return Ok(Some(Message::Hint(event)));
         }
         tokio::time::sleep_until(self.next_read).await;
-        let since = self.cursor.saturating_sub(OVERLAP_MICROS);
         // Nothing below changes `self` until the read completes, so a drop mid-read only repeats it.
-        let changes = read_changes(&self.pool, since).await?;
+        let records = sqlx::query!(
+            "SELECT seq, subject, session AS \"session: Uuid\" FROM tessera_changes              WHERE seq > $1 ORDER BY seq",
+            self.cursor,
+        )
+        .fetch_all(&self.pool)
+        .await?;
         self.next_read = tokio::time::Instant::now() + self.interval;
-        for (stamp, event) in changes {
-            self.cursor = self.cursor.max(stamp);
-            self.pending.push_back(event);
+        let now = OffsetDateTime::now_utc();
+        for record in records {
+            self.cursor = self.cursor.max(record.seq);
+            // Placeholders beside the identity: the feed confirms every hint against the tables,
+            // which supply the epoch and the time.
+            let hint = match (record.subject, record.session) {
+                (Some(subject), _) => Event::Epoch {
+                    subject,
+                    epoch: 0,
+                    at: now,
+                },
+                (None, Some(session)) => Event::SessionEnded { session, at: now },
+                (None, None) => continue,
+            };
+            self.pending.push_back(hint);
         }
         Ok(Some(
             self.pending
@@ -77,8 +111,13 @@ impl ChangeSource for SqliteChangeSource {
     type Subscription = SqliteSubscription;
 
     async fn subscribe(&self) -> Result<SqliteSubscription, sqlx::Error> {
-        // Starts at the database's present: what came before is the feed's first load.
-        let cursor = database_now(&self.pool).await?;
+        // Starts after the last committed change: what came before is the feed's first load, and
+        // anything committed from here on has a higher sequence number.
+        let cursor = sqlx::query_scalar!(
+            "SELECT coalesce(max(seq), 0) AS \"seq!: i64\" FROM tessera_changes"
+        )
+        .fetch_one(&self.pool)
+        .await?;
         Ok(SqliteSubscription {
             pool: self.pool.clone(),
             interval: self.interval,

@@ -20,7 +20,7 @@ mod source;
 mod store;
 
 pub use replay::SqliteReplayGuard;
-pub use source::{SqliteChangeSource, SqliteSubscription};
+pub use source::{SqliteChangeSource, SqliteSubscription, ZeroPollInterval};
 pub use store::{SqliteStore, SqliteStoreError};
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool};

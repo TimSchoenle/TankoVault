@@ -45,11 +45,14 @@ directly or through anything else.
   run one at a time; that is the subject lock, for every subject at once. Bump an epoch from the
   host's triggers by inserting into the `tessera_epoch_bumps` view, or with
   `SqliteStore::bump_epoch`. Open connections with `tessera_sqlite::connect_options` (WAL, foreign
-  keys, a busy timeout). The change source polls, so its interval must be well under the
-  revocation lag.
+  keys, a busy timeout). The change source polls `tessera_changes`, a log triggers fill in commit
+  order, so its interval must be well under the revocation lag; prune the log with
+  `SqliteChangeSource::prune`.
 - **Redis hints** (`tessera-redis`): wraps the Postgres or SQLite source and takes hints from
   Redis pub/sub instead of `LISTEN` or polling. A publish is not transactional: the host calls
-  `RedisHints::publish` after committing, and a lost publish waits for the feed's next re-read.
+  `RedisHints::publish` after committing, and a lost publish waits for the feed's next re-read,
+  so for an unpublished change the effective lag is `FeedConfig::poll`, not the revocation lag.
+  Set `poll` no longer than you can afford that.
 - **In memory** (`tessera-memory`): one process, no persistence. Bump an epoch with
   `MemoryStore::bump_epoch` inside the transaction that changes the subject; transactions run
   one at a time, so never open a second one on the same task while holding one.

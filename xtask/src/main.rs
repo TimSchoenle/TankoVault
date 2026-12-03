@@ -536,7 +536,15 @@ async fn scratch_sqlite(
     migrations: &std::path::Path,
     package: &str,
 ) -> anyhow::Result<ScratchSqlite> {
-    let path = std::env::temp_dir().join(format!("xtask-sqlx-{package}-{}.db", std::process::id()));
+    // Unique per run: a file left by a crashed run under a reused pid, migrated by older
+    // migrations, would fail this run's checksums.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let path = std::env::temp_dir().join(format!(
+        "xtask-sqlx-{package}-{}-{nonce}.db",
+        std::process::id()
+    ));
     let options = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(&path)
         .create_if_missing(true);

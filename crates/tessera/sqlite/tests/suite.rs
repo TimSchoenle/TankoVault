@@ -51,7 +51,7 @@ impl FeedFixture for Fixture {
     }
 
     fn source(&self) -> SqliteChangeSource {
-        SqliteChangeSource::new(self.0.clone(), POLL)
+        SqliteChangeSource::new(self.0.clone(), POLL).expect("source")
     }
 
     async fn bump(&self, subject: &str) -> i64 {

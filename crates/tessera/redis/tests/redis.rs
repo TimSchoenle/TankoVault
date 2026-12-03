@@ -92,7 +92,7 @@ impl FeedFixture for Fixture {
     fn source(&self) -> Self::Source {
         // The inner source's own poller is never used: hints come from Redis.
         RedisChangeSource::new(
-            SqliteChangeSource::new(self.pool.clone(), Duration::from_secs(3600)),
+            SqliteChangeSource::new(self.pool.clone(), Duration::from_secs(3600)).expect("source"),
             self.hints.clone(),
         )
     }
@@ -166,4 +166,108 @@ async fn a_published_hint_reaches_the_cache_before_the_reread() {
     }
     cancel.cancel();
     assert!(seen, "the hint never arrived");
+}
+
+/// Drops every other client connection on the server with a raw `CLIENT KILL`, sent on a
+/// connection of its own, which `SKIPME` spares.
+async fn kill_every_client(host: &str, port: u16) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut admin = tokio::net::TcpStream::connect((host, port))
+        .await
+        .expect("connect the admin connection");
+    for kind in ["normal", "pubsub"] {
+        let command = format!(
+            "*4\r\n$6\r\nCLIENT\r\n$4\r\nKILL\r\n$4\r\nTYPE\r\n${}\r\n{kind}\r\n",
+            kind.len()
+        );
+        admin
+            .write_all(command.as_bytes())
+            .await
+            .expect("send CLIENT KILL");
+        let mut reply = [0u8; 64];
+        let read = admin.read(&mut reply).await.expect("read the reply");
+        assert!(
+            reply[..read].starts_with(b":"),
+            "CLIENT KILL answers with a count"
+        );
+    }
+}
+
+/// The review caught it: neither connection had a reconnect policy, so one Redis outage left
+/// every follower degraded until the process restarted. After Redis comes back the feed must
+/// return to `Healthy` and hints must flow again.
+#[tokio::test]
+async fn the_feed_recovers_after_redis_comes_back() {
+    let container = Redis::default()
+        .with_tag("7-alpine")
+        .start()
+        .await
+        .expect("start redis (is Docker running?)");
+    let host = container.get_host().await.expect("host").to_string();
+    let host = if host == "localhost" {
+        "127.0.0.1".to_owned()
+    } else {
+        host
+    };
+    let port = container.get_host_port_ipv4(6379).await.expect("port");
+    let url = SecretString::from(format!("redis://{host}:{port}"));
+    let fixture = Fixture {
+        pool: sqlite().await,
+        hints: RedisHints::connect(&url, &channel())
+            .await
+            .expect("connect"),
+    };
+    let policy = tessera_testkit::sessions::policy();
+    let cache = Arc::new(RevocationCache::new(policy, OffsetDateTime::now_utc()));
+    let cancel = CancellationToken::new();
+    tokio::spawn(run_feed(
+        fixture.source(),
+        Arc::clone(&cache),
+        policy,
+        FeedConfig {
+            heartbeat: Duration::from_millis(200),
+            poll: Duration::from_secs(3600),
+            reconnect_delay: Duration::from_millis(200),
+        },
+        cancel.clone(),
+    ));
+    let wait_for = |want: fn(Health) -> bool, what: &'static str| {
+        let cache = Arc::clone(&cache);
+        async move {
+            for _ in 0..1_000 {
+                if want(cache.health()) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("timed out waiting for {what}");
+        }
+    };
+    wait_for(|h| h == Health::Healthy, "the first load").await;
+    // Every client connection dropped, as a Redis restart drops them.
+    kill_every_client(&host, port).await;
+    wait_for(
+        |h| matches!(h, Health::Degraded { .. }),
+        "the drop to degrade the cache",
+    )
+    .await;
+    wait_for(|h| h == Health::Healthy, "recovery").await;
+
+    let epoch = fixture.bump("reader-1").await;
+    let mut seen = false;
+    for _ in 0..250 {
+        if cache.verdict(
+            "reader-1",
+            Uuid::now_v7(),
+            epoch - 1,
+            OffsetDateTime::now_utc(),
+        ) == Verdict::Stale
+        {
+            seen = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    cancel.cancel();
+    assert!(seen, "no hint arrived after recovery");
 }

@@ -3806,6 +3806,12 @@ pub mod types {
         Conflict,
         #[serde(rename = "unauthorized")]
         Unauthorized,
+        #[serde(rename = "token_stale")]
+        TokenStale,
+        #[serde(rename = "use_dpop_nonce")]
+        UseDpopNonce,
+        #[serde(rename = "invalid_dpop_proof")]
+        InvalidDpopProof,
         #[serde(rename = "account_required")]
         AccountRequired,
         #[serde(rename = "forbidden")]
@@ -3841,6 +3847,9 @@ pub mod types {
                 Self::NotFound => f.write_str("not_found"),
                 Self::Conflict => f.write_str("conflict"),
                 Self::Unauthorized => f.write_str("unauthorized"),
+                Self::TokenStale => f.write_str("token_stale"),
+                Self::UseDpopNonce => f.write_str("use_dpop_nonce"),
+                Self::InvalidDpopProof => f.write_str("invalid_dpop_proof"),
                 Self::AccountRequired => f.write_str("account_required"),
                 Self::Forbidden => f.write_str("forbidden"),
                 Self::EmailNotVerified => f.write_str("email_not_verified"),
@@ -3865,6 +3874,9 @@ pub mod types {
                 "not_found" => Ok(Self::NotFound),
                 "conflict" => Ok(Self::Conflict),
                 "unauthorized" => Ok(Self::Unauthorized),
+                "token_stale" => Ok(Self::TokenStale),
+                "use_dpop_nonce" => Ok(Self::UseDpopNonce),
+                "invalid_dpop_proof" => Ok(Self::InvalidDpopProof),
                 "account_required" => Ok(Self::AccountRequired),
                 "forbidden" => Ok(Self::Forbidden),
                 "email_not_verified" => Ok(Self::EmailNotVerified),
@@ -4511,6 +4523,9 @@ pub mod types {
         #[doc = "Access-token lifetime in seconds; present exactly when `access_token` is."]
         #[serde(skip_serializing_if = "::std::option::Option::is_none")]
         pub expires_in: ::std::option::Option<i64>,
+        #[doc = "The scheme `access_token` is presented with: `DPoP` when the registration proved a key,\notherwise `Bearer`. Present exactly when `access_token` is."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub token_type: ::std::option::Option<::std::string::String>,
         #[doc = "`true` when a confirmation email was sent and the account must be verified before it\ncan sign in. When `true`, no session was issued and `access_token` is absent."]
         pub verification_required: bool,
     }
@@ -20100,6 +20115,10 @@ pub mod types {
                 ::std::string::String,
             >,
             expires_in: ::std::result::Result<::std::option::Option<i64>, ::std::string::String>,
+            token_type: ::std::result::Result<
+                ::std::option::Option<::std::string::String>,
+                ::std::string::String,
+            >,
             verification_required: ::std::result::Result<bool, ::std::string::String>,
         }
         impl ::std::default::Default for RegisterResponse {
@@ -20107,6 +20126,7 @@ pub mod types {
                 Self {
                     access_token: Ok(Default::default()),
                     expires_in: Ok(Default::default()),
+                    token_type: Ok(Default::default()),
                     verification_required: Err(
                         "no value supplied for verification_required".to_string()
                     ),
@@ -20134,6 +20154,16 @@ pub mod types {
                     .map_err(|e| format!("error converting supplied value for expires_in: {e}"));
                 self
             }
+            pub fn token_type<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<::std::string::String>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.token_type = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for token_type: {e}"));
+                self
+            }
             pub fn verification_required<T>(mut self, value: T) -> Self
             where
                 T: ::std::convert::TryInto<bool>,
@@ -20153,6 +20183,7 @@ pub mod types {
                 Ok(Self {
                     access_token: value.access_token?,
                     expires_in: value.expires_in?,
+                    token_type: value.token_type?,
                     verification_required: value.verification_required?,
                 })
             }
@@ -20162,6 +20193,7 @@ pub mod types {
                 Self {
                     access_token: Ok(value.access_token),
                     expires_in: Ok(value.expires_in),
+                    token_type: Ok(value.token_type),
                     verification_required: Ok(value.verification_required),
                 }
             }

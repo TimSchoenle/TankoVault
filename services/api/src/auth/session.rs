@@ -3,7 +3,8 @@
 //! and the session lifetimes live there.
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{FromRequestParts, OriginalUri, State};
+use axum::http::request::Parts;
 use axum_extra::extract::cookie::CookieJar;
 use tankovault_domain::User;
 use tessera_axum::RefreshCookie;
@@ -35,13 +36,14 @@ use crate::state::AppState;
 )]
 pub async fn refresh(
     State(state): State<AppState>,
+    ProvenKey(key): ProvenKey,
     jar: CookieJar,
 ) -> ApiResult<(CookieJar, Json<TokenResponse>)> {
     let cookie = RefreshCookie::default();
     let presented = cookie.read(&jar).ok_or(ApiError::Unauthorized)?;
     match state
         .sessions
-        .refresh(&presented, None, OffsetDateTime::now_utc())
+        .refresh(&presented, key.as_deref(), OffsetDateTime::now_utc())
         .await
     {
         Ok(minted) => Ok(respond(jar, minted)),
@@ -82,14 +84,42 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<
     Ok(jar.remove(cookie.removal()))
 }
 
-/// Starts a session for `user` and returns its cookie and access token, wrapped for [`login`]
-/// and the other sign-in paths.
+/// The `DPoP` key a sign-in or refresh proves, if it carries a proof; a proof that fails, or a
+/// missing one while binding is required, refuses the request.
+///
+/// A session started with one is bound to that key: its tokens are minted bound, and it
+/// refreshes only with a proof from the same key.
+pub struct ProvenKey(pub Option<String>);
+
+impl FromRequestParts<AppState> for ProvenKey {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let path = parts
+            .extensions
+            .get::<OriginalUri>()
+            .map_or_else(|| parts.uri.path(), |original| original.path());
+        state
+            .access_gate
+            .proven_key(&parts.headers, parts.method.as_str(), path)
+            .await
+            .map(Self)
+            .map_err(ApiError::from)
+    }
+}
+
+/// Starts a session for `user`, bound to `key` when the sign-in proved one, and returns its
+/// cookie and access token, wrapped for [`login`] and the other sign-in paths.
 pub(super) async fn issue_session(
     state: &AppState,
     jar: CookieJar,
     user: &User,
+    key: Option<&str>,
 ) -> ApiResult<(CookieJar, Json<TokenResponse>)> {
-    let (jar, resp) = issue_session_tokens(state, jar, user).await?;
+    let (jar, resp) = issue_session_tokens(state, jar, user, key).await?;
     Ok((jar, Json(resp)))
 }
 
@@ -99,12 +129,13 @@ pub(super) async fn issue_session_tokens(
     state: &AppState,
     jar: CookieJar,
     user: &User,
+    key: Option<&str>,
 ) -> ApiResult<(CookieJar, TokenResponse)> {
     let minted = state
         .sessions
         .start(
             &SessionSubject(user.id),
-            None,
+            key,
             None,
             OffsetDateTime::now_utc(),
         )
@@ -123,9 +154,12 @@ pub(super) async fn issue_session_tokens(
 /// The response to a minted pair: the refresh cookie, and the access token in the body.
 fn respond(jar: CookieJar, minted: Minted) -> (CookieJar, Json<TokenResponse>) {
     let cookie = RefreshCookie::default().build(&minted.refresh, minted.refresh_max_age);
+    // RFC 9449 §5: a bound token is announced as `DPoP`, so the client presents it under that
+    // scheme with a proof.
+    let bound = minted.jkt.is_some();
     let resp = TokenResponse {
         access_token: minted.access,
-        token_type: "Bearer",
+        token_type: if bound { "DPoP" } else { "Bearer" },
         expires_in: minted.expires_in.whole_seconds(),
     };
     (jar.add(cookie), Json(resp))

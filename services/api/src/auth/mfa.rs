@@ -152,6 +152,7 @@ pub async fn mfa_security_key_start(
 pub async fn mfa_verify(
     State(state): State<AppState>,
     client: ClientContext,
+    super::session::ProvenKey(key): super::session::ProvenKey,
     jar: CookieJar,
     Json(req): Json<MfaVerifyRequest>,
 ) -> ApiResult<(CookieJar, Json<TokenResponse>)> {
@@ -268,7 +269,7 @@ pub async fn mfa_verify(
         tracing::warn!(error = %e, "failed to record last login");
     }
 
-    issue_session(&state, jar, &user).await
+    issue_session(&state, jar, &user, key.as_deref()).await
 }
 
 /// Verifies whichever factor the request carried, returning whether it held and which it was.

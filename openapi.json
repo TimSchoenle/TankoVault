@@ -4279,6 +4279,9 @@
           "not_found",
           "conflict",
           "unauthorized",
+          "token_stale",
+          "use_dpop_nonce",
+          "invalid_dpop_proof",
           "account_required",
           "forbidden",
           "email_not_verified",
@@ -4997,6 +5000,13 @@
             "format": "int64",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "token_type": {
+            "description": "The scheme `access_token` is presented with: `DPoP` when the registration proved a key,\notherwise `Bearer`. Present exactly when `access_token` is.",
+            "type": [
+              "string",
               "null"
             ]
           },

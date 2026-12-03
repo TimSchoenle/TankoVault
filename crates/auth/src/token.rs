@@ -162,11 +162,19 @@ fn mint(
 /// protection. The long-lived signing key is wrapped.
 ///
 /// # Errors
-/// [`AuthError::InvalidToken`] if the signature, algorithm or expiry check fails.
+/// [`AuthError::InvalidToken`] if the signature, algorithm or expiry check fails, or the token
+/// is in the session system's format.
 pub fn verify_access_token(
     secret: &SecretSlice<u8>,
     token: &str,
 ) -> Result<AccessClaims, AuthError> {
+    // Session-system tokens are signed with the same key and carry a superset of these claims;
+    // only they name a `kid`. Admitting one here would accept a key-bound token without its
+    // proof.
+    let header = jsonwebtoken::decode_header(token).map_err(|_| AuthError::InvalidToken)?;
+    if header.kid.is_some() {
+        return Err(AuthError::InvalidToken);
+    }
     let mut validation = Validation::new(Algorithm::HS256);
     validation.validate_exp = true;
     decode::<AccessClaims>(
@@ -204,6 +212,35 @@ mod tests {
 
     fn key(bytes: &[u8]) -> SecretSlice<u8> {
         SecretSlice::from(bytes.to_vec())
+    }
+
+    /// The bug this pins: a token in the session system's format, signed with the legacy key,
+    /// verified here as a legacy token, so a token naming a `DPoP` key passed as a bearer token
+    /// without its proof. Only the session system's tokens name a `kid`.
+    #[test]
+    fn a_token_naming_a_kid_is_not_a_legacy_token() {
+        let secret = key(b"test-secret-please-rotate-0123456");
+        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
+        header.kid = Some("a-key-id".to_owned());
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "sub": UserId::new().as_uuid().to_string(),
+            "name": "aster",
+            "iat": now,
+            "exp": now + 900,
+            "jti": "a-token-id",
+            "cnf": { "jkt": "a-key-thumbprint" },
+        });
+        let token = jsonwebtoken::encode(
+            &header,
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(secret.expose_secret()),
+        )
+        .unwrap();
+        assert!(matches!(
+            verify_access_token(&secret, &token),
+            Err(AuthError::InvalidToken)
+        ));
     }
 
     #[test]

@@ -31,23 +31,23 @@ const KEY_PREFIX: &str = tankovault_service::redis::STREAM_TICKET_PREFIX;
 /// logs: a Redis outage must degrade the live stream, never the request that asked for a ticket.
 #[async_trait]
 pub trait StreamTicketStore: Send + Sync + 'static {
-    /// Mints a fresh single-use ticket for `user`, returning the value to hand the client.
+    /// Mints a fresh single-use ticket for `grant`, returning the value to hand the client.
     ///
     /// A [`SecretString`]: between minting and redemption a ticket is exactly as good as an
     /// access token, and query strings are the thing most likely to end up in a proxy log.
     ///
     /// # Errors
     /// Returns a message describing the store failure, for the caller to log.
-    async fn mint(&self, user: UserId) -> Result<SecretString, String>;
+    async fn mint(&self, grant: StreamGrant) -> Result<SecretString, String>;
 
-    /// Redeems `ticket`, returning the user it was minted for.
+    /// Redeems `ticket`, returning what it was minted for.
     ///
     /// `Ok(None)` means "no such ticket": unknown, expired, or already spent. The three are
     /// deliberately indistinguishable: the caller answers `401` to all of them.
     ///
     /// # Errors
     /// Returns a message describing the store failure, for the caller to log.
-    async fn consume(&self, ticket: &str) -> Result<Option<UserId>, String>;
+    async fn consume(&self, ticket: &str) -> Result<Option<StreamGrant>, String>;
 
     /// Deletes everything this store's backend holds for `user`, for an erasure's freeze: its
     /// tickets, and in Redis also its rate-limit buckets, which share the connection. Returns the
@@ -56,6 +56,59 @@ pub trait StreamTicketStore: Send + Sync + 'static {
     /// # Errors
     /// Returns a message describing the store failure, for the caller to log.
     async fn erase_user(&self, user: UserId) -> Result<u64, String>;
+}
+
+/// What a stream ticket was minted for: the account, and the session and epoch of the token
+/// that minted it.
+///
+/// Redemption refuses a ticket whose session ended, or whose account changed, in the thirty
+/// seconds between mint and open; without the session it could only check the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamGrant {
+    /// The account.
+    pub user: UserId,
+    /// The minting token's session; `None` for a legacy or tooling token.
+    pub session: Option<Uuid>,
+    /// The minting token's epoch; `None` for a legacy token.
+    pub epoch: Option<i64>,
+}
+
+impl StreamGrant {
+    /// A grant for `user` alone, as a legacy token mints.
+    #[must_use]
+    pub fn account(user: UserId) -> Self {
+        Self {
+            user,
+            session: None,
+            epoch: None,
+        }
+    }
+
+    /// The stored form: the user id first, so erasure finds a ticket by its account.
+    fn encode(self) -> String {
+        let mut out = self.user.as_uuid().to_string();
+        if let Some(session) = self.session {
+            out.push(' ');
+            out.push_str(&session.to_string());
+            if let Some(epoch) = self.epoch {
+                out.push(' ');
+                out.push_str(&epoch.to_string());
+            }
+        }
+        out
+    }
+
+    fn decode(raw: &str) -> Option<Self> {
+        let mut fields = raw.split(' ');
+        let user = UserId::from_uuid(Uuid::parse_str(fields.next()?).ok()?);
+        let session = fields.next().map(Uuid::parse_str).transpose().ok()?;
+        let epoch = fields.next().map(str::parse).transpose().ok()?;
+        Some(Self {
+            user,
+            session,
+            epoch,
+        })
+    }
 }
 
 /// Generates a ticket and the key it is stored under.
@@ -96,7 +149,7 @@ impl RedisStreamTickets {
 
 #[async_trait]
 impl StreamTicketStore for RedisStreamTickets {
-    async fn mint(&self, user: UserId) -> Result<SecretString, String> {
+    async fn mint(&self, grant: StreamGrant) -> Result<SecretString, String> {
         use fred::interfaces::KeysInterface as _;
 
         let (raw, key) = new_ticket();
@@ -106,7 +159,7 @@ impl StreamTicketStore for RedisStreamTickets {
             .client
             .set(
                 &key,
-                user.as_uuid().to_string(),
+                grant.encode(),
                 Some(fred::types::Expiration::PX(
                     i64::try_from(TICKET_TTL.as_millis()).unwrap_or(30_000),
                 )),
@@ -123,7 +176,7 @@ impl StreamTicketStore for RedisStreamTickets {
         Ok(raw)
     }
 
-    async fn consume(&self, ticket: &str) -> Result<Option<UserId>, String> {
+    async fn consume(&self, ticket: &str) -> Result<Option<StreamGrant>, String> {
         use fred::interfaces::KeysInterface as _;
 
         // One atomic round trip. A `GET` followed by a `DEL` would let two concurrent
@@ -134,9 +187,7 @@ impl StreamTicketStore for RedisStreamTickets {
             .getdel(&key_for(ticket))
             .await
             .map_err(|e| e.to_string())?;
-        Ok(value
-            .and_then(|raw| Uuid::parse_str(&raw).ok())
-            .map(UserId::from_uuid))
+        Ok(value.as_deref().and_then(StreamGrant::decode))
     }
 
     async fn erase_user(&self, user: UserId) -> Result<u64, String> {
@@ -155,7 +206,7 @@ pub struct MemoryStreamTickets {
     /// Ticket key → (user, expiry). Expired entries are dropped lazily on the next write, which
     /// is enough: the map only ever holds tickets minted in the last [`TICKET_TTL`] plus
     /// whatever has not been swept, and every mint sweeps.
-    live: Mutex<HashMap<String, (UserId, Instant)>>,
+    live: Mutex<HashMap<String, (StreamGrant, Instant)>>,
 }
 
 impl MemoryStreamTickets {
@@ -169,36 +220,38 @@ impl MemoryStreamTickets {
 
 #[async_trait]
 impl StreamTicketStore for MemoryStreamTickets {
-    async fn mint(&self, user: UserId) -> Result<SecretString, String> {
+    async fn mint(&self, grant: StreamGrant) -> Result<SecretString, String> {
         let (raw, key) = new_ticket();
         let now = Instant::now();
         let mut live = self.live.lock().map_err(|_| "ticket mutex poisoned")?;
         live.retain(|_, (_, expires_at)| *expires_at > now);
-        live.insert(key, (user, now + TICKET_TTL));
+        live.insert(key, (grant, now + TICKET_TTL));
         Ok(raw)
     }
 
-    async fn consume(&self, ticket: &str) -> Result<Option<UserId>, String> {
+    async fn consume(&self, ticket: &str) -> Result<Option<StreamGrant>, String> {
         let key = key_for(ticket);
         let mut live = self.live.lock().map_err(|_| "ticket mutex poisoned")?;
         // Removed whether or not it is still valid: presenting a ticket spends it.
-        let Some((user, expires_at)) = live.remove(&key) else {
+        let Some((grant, expires_at)) = live.remove(&key) else {
             return Ok(None);
         };
-        Ok((expires_at > Instant::now()).then_some(user))
+        Ok((expires_at > Instant::now()).then_some(grant))
     }
 
     async fn erase_user(&self, user: UserId) -> Result<u64, String> {
         let mut live = self.live.lock().map_err(|_| "ticket mutex poisoned")?;
         let before = live.len();
-        live.retain(|_, (owner, _)| *owner != user);
+        live.retain(|_, (grant, _)| grant.user != user);
         Ok(u64::try_from(before - live.len()).unwrap_or(u64::MAX))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{KEY_PREFIX, MemoryStreamTickets, StreamTicketStore, key_for, new_ticket};
+    use super::{
+        KEY_PREFIX, MemoryStreamTickets, StreamGrant, StreamTicketStore, key_for, new_ticket,
+    };
     use secrecy::ExposeSecret as _;
     use tankovault_domain::UserId;
 
@@ -210,7 +263,7 @@ mod tests {
     #[tokio::test]
     async fn a_ticket_cannot_be_redeemed_twice() {
         let store = MemoryStreamTickets::new();
-        let user = UserId::new();
+        let user = StreamGrant::account(UserId::new());
         let ticket = store.mint(user).await.expect("mint");
 
         assert_eq!(
@@ -248,7 +301,7 @@ mod tests {
     #[tokio::test]
     async fn each_mint_is_a_fresh_value() {
         let store = MemoryStreamTickets::new();
-        let user = UserId::new();
+        let user = StreamGrant::account(UserId::new());
         let first = store.mint(user).await.expect("mint");
         let second = store.mint(user).await.expect("mint");
         assert_ne!(first.expose_secret(), second.expose_secret());
@@ -263,6 +316,29 @@ mod tests {
                 .expect("consume"),
             Some(user)
         );
+    }
+
+    /// The stored form keeps the session and epoch, and leads with the account so erasure
+    /// finds the ticket.
+    ///
+    /// The bug this pins: a ticket carried only its account, so one minted by a session that
+    /// ended before the stream opened still opened it.
+    #[test]
+    fn a_grant_round_trips_and_leads_with_its_account() {
+        let user = UserId::new();
+        for grant in [
+            StreamGrant::account(user),
+            StreamGrant {
+                user,
+                session: Some(uuid::Uuid::now_v7()),
+                epoch: Some(7),
+            },
+        ] {
+            let stored = grant.encode();
+            assert!(stored.starts_with(&user.as_uuid().to_string()));
+            assert_eq!(StreamGrant::decode(&stored), Some(grant));
+        }
+        assert_eq!(StreamGrant::decode("not-a-user"), None);
     }
 
     /// What is stored is the hash, not the ticket.

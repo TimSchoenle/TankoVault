@@ -536,10 +536,7 @@ async fn scratch_sqlite(
     migrations: &std::path::Path,
     package: &str,
 ) -> anyhow::Result<ScratchSqlite> {
-    let path = std::env::temp_dir().join(format!(
-        "xtask-sqlx-{package}-{}.db",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("xtask-sqlx-{package}-{}.db", std::process::id()));
     let options = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(&path)
         .create_if_missing(true);

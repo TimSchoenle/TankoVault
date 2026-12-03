@@ -160,3 +160,61 @@ async fn a_forgotten_subject_loses_its_sessions_and_every_token() {
         Err(tessera_core::SessionError::NoSession)
     ));
 }
+
+/// The review caught it: the poller's cursor ran on the database's clock while an ended session
+/// was stamped with the caller's `now`, so an end written with a clock behind the database's
+/// fell behind the cursor and reached no follower until the next full re-read. The feed now
+/// follows a stamp the database writes.
+#[tokio::test]
+async fn an_end_stamped_by_a_slow_clock_still_reaches_the_follower() {
+    use std::sync::Arc;
+    use tessera_core::{Health, RevocationCache, Verdict};
+    use tessera_feed::{FeedConfig, run_feed};
+    use time::OffsetDateTime;
+
+    let pool = support::fresh_pool().await;
+    let store = SqliteStore::new(pool.clone());
+    let policy = tessera_testkit::sessions::policy();
+    let cache = Arc::new(RevocationCache::new(policy, OffsetDateTime::now_utc()));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    tokio::spawn(run_feed(
+        tessera_sqlite::SqliteChangeSource::new(pool, Duration::from_millis(100)),
+        Arc::clone(&cache),
+        policy,
+        // Hints only: a re-read an hour away cannot be what delivers it.
+        FeedConfig {
+            heartbeat: Duration::from_millis(100),
+            poll: Duration::from_secs(3600),
+            reconnect_delay: Duration::from_millis(100),
+        },
+        cancel.clone(),
+    ));
+    let sessions = tessera_testkit::sessions::sessions(store);
+    let slow = OffsetDateTime::now_utc() - time::Duration::minutes(10);
+    let minted = sessions
+        .start(&tessera_testkit::sessions::reader(), None, None, slow)
+        .await
+        .expect("start");
+    for _ in 0..100 {
+        if cache.health() == Health::Healthy {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sessions
+        .logout(&minted.refresh, slow)
+        .await
+        .expect("logout");
+    let mut seen = false;
+    for _ in 0..150 {
+        if cache.verdict("reader-1", minted.session, 1, OffsetDateTime::now_utc())
+            == Verdict::SessionEnded
+        {
+            seen = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    cancel.cancel();
+    assert!(seen, "the end never reached the follower");
+}

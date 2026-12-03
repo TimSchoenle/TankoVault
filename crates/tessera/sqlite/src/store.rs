@@ -303,7 +303,8 @@ impl Store for SqliteStore {
         let at = micros(now);
         let reason = reason.as_str();
         let ended = sqlx::query!(
-            "UPDATE tessera_sessions SET revoked_at = $2, revoked_reason = $3 \
+            "UPDATE tessera_sessions SET revoked_at = $2, revoked_reason = $3, \
+                 revoked_stamp = CAST(unixepoch('subsec') * 1000000 AS INTEGER) \
              WHERE id = $1 AND revoked_at IS NULL",
             id,
             at,

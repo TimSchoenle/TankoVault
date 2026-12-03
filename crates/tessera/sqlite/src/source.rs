@@ -41,6 +41,9 @@ impl SqliteChangeSource {
 pub struct SqliteSubscription {
     pool: SqlitePool,
     interval: Duration,
+    /// When the next read is due. Kept here, not slept on inside `recv`: the feed drops `recv`
+    /// whenever one of its timers fires first, and a sleep restarted on every drop never ends.
+    next_read: tokio::time::Instant,
     cursor: i64,
     pending: VecDeque<Event>,
 }
@@ -52,9 +55,11 @@ impl Subscription for SqliteSubscription {
         if let Some(event) = self.pending.pop_front() {
             return Ok(Some(Message::Hint(event)));
         }
-        tokio::time::sleep(self.interval).await;
+        tokio::time::sleep_until(self.next_read).await;
         let since = self.cursor.saturating_sub(OVERLAP_MICROS);
+        // Nothing below changes `self` until the read completes, so a drop mid-read only repeats it.
         let changes = read_changes(&self.pool, since).await?;
+        self.next_read = tokio::time::Instant::now() + self.interval;
         for (stamp, event) in changes {
             self.cursor = self.cursor.max(stamp);
             self.pending.push_back(event);
@@ -77,6 +82,7 @@ impl ChangeSource for SqliteChangeSource {
         Ok(SqliteSubscription {
             pool: self.pool.clone(),
             interval: self.interval,
+            next_read: tokio::time::Instant::now() + self.interval,
             cursor,
             pending: VecDeque::new(),
         })
@@ -119,7 +125,8 @@ async fn database_now(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
         .await
 }
 
-/// Every epoch bump and ended session stamped after `since`, with its stamp.
+/// Every epoch bump and ended session stamped after `since` by the database's clock, with its
+/// stamp: the cursor and `since` are on that clock too, never on a caller's.
 pub(crate) async fn read_changes(
     pool: &SqlitePool,
     since: i64,
@@ -131,8 +138,9 @@ pub(crate) async fn read_changes(
     .fetch_all(pool)
     .await?;
     let ended = sqlx::query!(
-        "SELECT id AS \"id: Uuid\", revoked_at AS \"revoked_at!\" FROM tessera_sessions \
-         WHERE revoked_at > $1",
+        "SELECT id AS \"id: Uuid\", revoked_at AS \"revoked_at!\", \
+                revoked_stamp AS \"revoked_stamp!\" \
+         FROM tessera_sessions WHERE revoked_stamp > $1",
         since,
     )
     .fetch_all(pool)
@@ -150,7 +158,7 @@ pub(crate) async fn read_changes(
     }
     for r in ended {
         changes.push((
-            r.revoked_at,
+            r.revoked_stamp,
             Event::SessionEnded {
                 session: r.id,
                 at: stamped(r.revoked_at)?,

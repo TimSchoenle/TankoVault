@@ -5,9 +5,12 @@ name: Security
 # credentials persisted into `.git/config`, and `${{ }}` interpolated into a `run:` block, which is
 # a shell injection, not a template.
 #
-# jactionlint keeps every check of actionlint and has a rule for every zizmor audit. It runs
-# online, so it also asks GitHub about the actions in use (impostor commits, vulnerable versions,
-# moved tags, archived repositories); strict-exit fails it on findings of every level. It uploads
+# jactionlint keeps every check of actionlint and has a rule for every zizmor audit. On `main`,
+# the weekly run and a manual run it is online, so it also asks GitHub about the actions in use
+# (impostor commits, vulnerable versions, moved tags, archived repositories). On a pull request it
+# stays offline: the job token's 1,000 requests an hour are shared by every run in the repository,
+# a stack of pull requests exhausts them, and a lookup skipped for the rate limit turned the run
+# red for findings it could not check. strict-exit fails it on findings of every level. It uploads
 # its SARIF to code scanning under the category `jactionlint`. `pedantic` on purpose: a narrower
 # profile reports only what is provably exploitable today, pedantic reports the shape that becomes
 # exploitable after one careless edit. `.github/jactionlint.yaml` turns off the rules this
@@ -51,5 +54,5 @@ jobs:
       - name: Run jactionlint
         uses: TimSchoenle/actions/actions/security/jactionlint@cd3324e1dab3231c14d0f6d40fff4036ec63aca2 # tag=actions-security-jactionlint-v1.1.7
         with:
-          online: 'true'
+          online: ${{ github.event_name == 'pull_request' && 'false' || 'true' }}
           strict-exit: 'true'

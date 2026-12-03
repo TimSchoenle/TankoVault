@@ -306,6 +306,12 @@ pub(crate) fn tabs_post(message: &str) {
     imp::tabs_post(message);
 }
 
+/// Runs `work` while no other tab of this origin runs work under the same `name`: a Web Lock on
+/// web, nothing to exclude on the single-instance desktop build.
+pub(crate) async fn exclusive<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
+    imp::exclusive(name, work).await
+}
+
 /// Subscribes to the other tabs' messages, or `None` where there are no other tabs.
 ///
 /// Also delivers this tab's own posts made through [`tabs_post`], since those go out on a

@@ -15,6 +15,7 @@ pub mod opaque;
 mod policy;
 mod refresh;
 mod sessions;
+mod staged;
 mod subject;
 #[cfg(test)]
 mod test_executor;
@@ -31,6 +32,7 @@ pub use sessions::{
     Admission, AuditEvent, EndReason, Host, Minted, NewSession, NewToken, SessionError,
     SessionInfo, SessionRow, Sessions, Store, TokenRow,
 };
+pub use staged::StagedKeys;
 pub use subject::{Subject, valid_ref};
 pub use token::{
     AccessClaims, Confirmation, RESERVED_CLAIMS, TOKEN_TYPE, TOKEN_VERSION, TokenError, Verified,

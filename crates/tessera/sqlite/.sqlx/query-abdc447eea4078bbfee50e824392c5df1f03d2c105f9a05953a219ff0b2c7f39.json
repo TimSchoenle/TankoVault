@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM tessera_dpop_jti WHERE expires_at <= $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "abdc447eea4078bbfee50e824392c5df1f03d2c105f9a05953a219ff0b2c7f39"
+}

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT subject, epoch, bumped_at FROM tessera_subject_epochs WHERE bumped_at > $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "subject",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tessera_subject_epochs",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "name": "epoch",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_subject_epochs",
+            "name": "epoch"
+          }
+        }
+      },
+      {
+        "name": "bumped_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_subject_epochs",
+            "name": "bumped_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c660d3a2983fbe2f5728eeec5df14d52e97c5f36ba51f44f5fb17579a6c9545f"
+}

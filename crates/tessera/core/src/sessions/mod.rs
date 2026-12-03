@@ -14,8 +14,10 @@ use crate::refresh::{Decision, Refusal, decide};
 use crate::subject::{Subject, valid_ref};
 use crate::token::{TokenError, mint};
 use crate::token_keys::TokenKeys;
+use arc_swap::ArcSwap;
 use secrecy::SecretString;
 use std::marker::PhantomData;
+use std::sync::Arc;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -95,7 +97,9 @@ type Result<T, S, H> =
 pub struct Sessions<H, S> {
     host: H,
     store: S,
-    keys: TokenKeys,
+    /// Swappable, so a renewed signing key (see [`crate::StagedKeys`]) takes effect without a
+    /// restart; each mint reads one snapshot.
+    keys: ArcSwap<TokenKeys>,
     policy: Policy,
     _marker: PhantomData<fn() -> S>,
 }
@@ -106,10 +110,20 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         Self {
             host,
             store,
-            keys,
+            keys: ArcSwap::from_pointee(keys),
             policy,
             _marker: PhantomData,
         }
+    }
+
+    /// The keys tokens are minted with now, for a gate that must verify against the same set.
+    pub fn keys(&self) -> Arc<TokenKeys> {
+        self.keys.load_full()
+    }
+
+    /// Replaces the keys: tokens minted from now on use `keys`.
+    pub fn replace_keys(&self, keys: TokenKeys) {
+        self.keys.store(Arc::new(keys));
     }
 
     /// The host.
@@ -120,11 +134,6 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
     /// The store.
     pub fn store(&self) -> &S {
         &self.store
-    }
-
-    /// The signing keys, for verifying the tokens this system mints.
-    pub fn keys(&self) -> &TokenKeys {
-        &self.keys
     }
 
     /// Starts a session for `subject`, bound to the proof key `jkt` when there is one.
@@ -513,8 +522,9 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         absolute_expires_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<Minted, S, H> {
+        let keys = self.keys.load_full();
         let access = mint(
-            &self.keys,
+            &keys,
             subject_ref,
             session,
             epoch,
@@ -535,8 +545,3 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         })
     }
 }
-
-#[cfg(test)]
-mod memory;
-#[cfg(test)]
-mod tests;

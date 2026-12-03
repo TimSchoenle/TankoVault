@@ -211,13 +211,14 @@ fn use_token_refresh() {
                 until_due(refresher, &mut wake).await;
                 keeper.ensure_fresh(Mode::IfNeeded).await
             };
+            adoption_owed =
+                adoption_still_owed(adoption_owed, session.changes() != at_boot, freshness);
             if freshness == Freshness::Transient {
                 if *session.ready.peek() {
                     sleep_or_wake(backoff.next_delay(), &mut wake).await;
                 }
             } else {
                 backoff.reset();
-                adoption_owed = false;
             }
             // After the first answer either way, so the UI paints promptly even offline.
             if !*session.ready.peek() {
@@ -225,6 +226,12 @@ fn use_token_refresh() {
             }
         }
     });
+}
+
+/// Whether the boot-time adoption is still owed after an attempt answered `answer`: only a
+/// transient failure keeps it, and only while no sign-in or sign-out has answered it instead.
+fn adoption_still_owed(owed: bool, session_changed: bool, answer: Freshness) -> bool {
+    owed && !session_changed && answer == Freshness::Transient
 }
 
 /// Longest single wait in [`until_due`]: how late a refresh can be after the system wakes.
@@ -480,10 +487,28 @@ mod tests {
         );
     }
 
-    use super::{is_reachable_signed_out, Route};
+    use super::{adoption_still_owed, is_reachable_signed_out, Route};
     use crate::views::{
         ConsoleQuery, DiscoverQuery, NotificationsQuery, SearchQuery, WatchlistQuery,
     };
+    use tessera_client::Freshness;
+
+    /// The review caught it: a boot adoption that failed transiently must be retried, or a reader
+    /// with a valid cookie looks signed out until they reload; and a sign-out in between must
+    /// stop the retry, or the cookie a failed logout left behind signs them back in.
+    #[test]
+    fn only_a_transient_failure_keeps_the_boot_adoption_owed() {
+        assert!(adoption_still_owed(true, false, Freshness::Transient));
+        assert!(!adoption_still_owed(true, true, Freshness::Transient));
+        for answer in [
+            Freshness::Current,
+            Freshness::Refreshed,
+            Freshness::SignedOut,
+        ] {
+            assert!(!adoption_still_owed(true, false, answer));
+        }
+        assert!(!adoption_still_owed(false, false, Freshness::Transient));
+    }
 
     /// Every screen the API's `account_gate` also lets through, so a private deployment still
     /// has a way in. A screen dropped from this list is a reader bounced off the very form they

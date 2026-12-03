@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT seq, subject, session AS \"session: Uuid\" FROM tessera_changes              WHERE seq > $1 ORDER BY seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "seq",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_changes",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "name": "subject",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tessera_changes",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "name": "session: Uuid",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tessera_changes",
+            "name": "session"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "14ce48b3cdbc26fd783a25487e3aa9ca5c8049911912a3075abf8e614dcd6784"
+}

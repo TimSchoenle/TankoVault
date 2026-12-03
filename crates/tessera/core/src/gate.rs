@@ -3,8 +3,8 @@
 
 use crate::cache::{RevocationCache, Verdict};
 use crate::dpop::{DpopConfig, DpopError, JtiWheel, ProofCheck, verify_proof};
-use crate::keys::KeyRing;
 use crate::token::{AccessClaims, Verified, verify};
+use crate::token_keys::TokenKeys;
 use serde::de::DeserializeOwned;
 use time::{Duration, OffsetDateTime};
 
@@ -72,8 +72,8 @@ pub enum Rejection {
 
 /// What admitting a token needs.
 pub struct Gate<'a> {
-    /// The signing keys.
-    pub keys: &'a KeyRing,
+    /// The token keys.
+    pub keys: &'a TokenKeys,
     /// This instance's cache.
     pub cache: &'a RevocationCache,
     /// `DPoP` verification.
@@ -114,7 +114,7 @@ impl Gate<'_> {
                     bound_jkt: Some(&cnf.jkt),
                 };
                 verified = Some(
-                    verify_proof(proof, &check, self.dpop, self.keys, self.wheel, now)
+                    verify_proof(proof, &check, self.dpop, self.wheel, now)
                         .map_err(Rejection::Proof)?,
                 );
             }
@@ -173,7 +173,7 @@ mod tests {
     }
 
     struct World {
-        keys: KeyRing,
+        keys: TokenKeys,
         cache: RevocationCache,
         dpop: DpopConfig,
         wheel: JtiWheel,
@@ -184,16 +184,19 @@ mod tests {
             let cache = RevocationCache::new(policy(), now());
             cache.load(Vec::new(), now());
             Self {
-                keys: KeyRing::new(
-                    SecretSlice::from(b"gate-key-0123456789abcdefghijklm".to_vec()),
-                    None,
-                )
-                .expect("ring"),
+                keys: crate::token_keys::tests::keys_from_seed(7),
                 cache,
                 dpop: DpopConfig {
                     origin: Url::parse("https://reader.example").expect("origin"),
                     iat_window: Duration::seconds(300),
-                    nonces: Nonces::new(Duration::seconds(120)),
+                    nonces: Nonces::new(
+                        Duration::seconds(120),
+                        crate::NonceKeys::new(
+                            SecretSlice::from(b"nonce-key-0123456789abcdefghijkl".to_vec()),
+                            None,
+                        )
+                        .expect("keys"),
+                    ),
                 },
                 wheel: JtiWheel::new(100),
             }
@@ -214,7 +217,7 @@ mod tests {
             let claims = Claims {
                 name: "reader".to_owned(),
             };
-            mint(
+            crate::test_executor::block_on(mint(
                 &self.keys,
                 "u-1",
                 session,
@@ -223,7 +226,7 @@ mod tests {
                 &claims,
                 Duration::minutes(30),
                 now(),
-            )
+            ))
             .expect("mint")
             .expose_secret()
             .to_owned()
@@ -231,7 +234,7 @@ mod tests {
 
         fn proof(&self, key: &crate::dpop::ProofKey, token: &str) -> String {
             let jkt = key.thumbprint().expect("thumbprint");
-            let nonce = self.dpop.nonces.issue(&self.keys, &jkt, now());
+            let nonce = self.dpop.nonces.issue(&jkt, now());
             key.sign(
                 "GET",
                 "https://reader.example/v1/me",

@@ -4,7 +4,7 @@
 use crate::error::ApiError;
 use crate::export_jobs::ExportJobs;
 use axum::http::HeaderMap;
-use secrecy::{ExposeSecret as _, SecretSlice};
+use secrecy::SecretSlice;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -16,8 +16,9 @@ use tessera_core::dpop::{
     proof_key_thumbprint, replay_key, verify_proof,
 };
 use tessera_core::{
-    Admission, AuditEvent, Gate, Host, KeyError, KeyRing, Policy, Presented, Rejection,
-    RevocationCache, Sessions, Store, Subject, Verified,
+    Admission, AuditEvent, Ed25519Signer, Gate, Host, NonceKeys, Policy, Presented, PublicKey,
+    Rejection, RevocationCache, Rotation, Sessions, Store, Subject, TokenKeyError, TokenKeys,
+    TokenProfile, Verified,
 };
 use tessera_pg::{PgReplayGuard, PgStore, PgStoreError};
 use time::{Duration, OffsetDateTime};
@@ -200,20 +201,36 @@ pub fn policy(access_ttl: Duration, refresh_ttl: Duration) -> Policy {
     }
 }
 
-/// The session system for this deployment: signing with `jwt_secret`, storing in `pool`.
+/// The keys access tokens are signed and verified with: signing with `signing`, a PKCS#8 Ed25519
+/// private key, and also verifying the rotation's `previous` and `next` public keys, given as
+/// JWKs.
 ///
 /// # Errors
-/// [`KeyError::Empty`] or [`KeyError::TooShort`] when `jwt_secret` is empty or shorter than
-/// [`tessera_core::MIN_KEY_BYTES`].
+/// [`TokenKeyError`] for a key that does not parse, a blank profile, or a key repeated across the
+/// rotation.
+pub fn token_keys(
+    signing: &SecretSlice<u8>,
+    previous: Option<&str>,
+    next: Option<&str>,
+    profile: TokenProfile,
+) -> Result<TokenKeys, TokenKeyError> {
+    let signer = Arc::new(Ed25519Signer::from_pkcs8_der(signing)?);
+    let rotation = Rotation {
+        previous: previous.map(PublicKey::from_jwk).transpose()?,
+        next: next.map(PublicKey::from_jwk).transpose()?,
+    };
+    TokenKeys::signing(profile, signer, rotation)
+}
+
+/// The session system for this deployment: signing with `keys`, storing in `pool`.
 pub fn sessions(
     pool: tankovault_db::PgPool,
     audit: Arc<dyn AuditSink>,
     export_jobs: ExportJobs,
-    jwt_secret: &SecretSlice<u8>,
+    keys: TokenKeys,
     policy: Policy,
-) -> Result<TankoSessions, KeyError> {
-    let keys = KeyRing::new(SecretSlice::from(jwt_secret.expose_secret().to_vec()), None)?;
-    Ok(Sessions::new(
+) -> TankoSessions {
+    Sessions::new(
         TankoHost {
             pool: pool.clone(),
             audit,
@@ -222,7 +239,7 @@ pub fn sessions(
         PgStore::new(pool),
         keys,
         policy,
-    ))
+    )
 }
 
 /// A request's credentials, admitted.
@@ -321,6 +338,7 @@ impl AccessGate {
         policy: Policy,
         origin: Url,
         nonce_bucket: Duration,
+        nonce_keys: NonceKeys,
         require_binding: bool,
         pool: tankovault_db::PgPool,
     ) -> Self {
@@ -329,7 +347,7 @@ impl AccessGate {
             dpop: DpopConfig {
                 origin,
                 iat_window: IAT_WINDOW,
-                nonces: Nonces::new(nonce_bucket),
+                nonces: Nonces::new(nonce_bucket, nonce_keys),
             },
             wheel: JtiWheel::new(JTI_CAP),
             replay: PgReplayGuard::new(pool),
@@ -352,8 +370,8 @@ impl AccessGate {
 
     /// A fresh nonce for proofs by the key `jkt`.
     #[must_use]
-    pub fn nonce(&self, keys: &KeyRing, jkt: &str) -> String {
-        self.dpop.nonces.issue(keys, jkt, OffsetDateTime::now_utc())
+    pub fn nonce(&self, jkt: &str) -> String {
+        self.dpop.nonces.issue(jkt, OffsetDateTime::now_utc())
     }
 
     /// Admits the credentials in `headers` for a request to `method` `path`; `None` when there
@@ -440,9 +458,7 @@ impl AccessGate {
             }
             Err(Rejection::Invalid | Rejection::SessionEnded) => Err(Refusal::Unauthorized),
             Err(Rejection::Stale) => Err(Refusal::TokenStale),
-            Err(Rejection::Proof(error)) => {
-                Err(self.proof_refusal(sessions.keys(), error, credentials.proof, now))
-            }
+            Err(Rejection::Proof(error)) => Err(self.proof_refusal(error, credentials.proof, now)),
         }
     }
 
@@ -454,7 +470,6 @@ impl AccessGate {
     /// [`Refusal::Unavailable`] when the replay store cannot be asked.
     pub async fn proven_key(
         &self,
-        keys: &KeyRing,
         headers: &HeaderMap,
         method: &str,
         path: &str,
@@ -476,8 +491,8 @@ impl AccessGate {
             access_token: None,
             bound_jkt: None,
         };
-        let verified = verify_proof(proof, &check, &self.dpop, keys, &self.wheel, now)
-            .map_err(|error| self.proof_refusal(keys, error, Some(proof), now))?;
+        let verified = verify_proof(proof, &check, &self.dpop, &self.wheel, now)
+            .map_err(|error| self.proof_refusal(error, Some(proof), now))?;
         self.claim_once(&verified, now).await?;
         Ok(Some(verified.jkt))
     }
@@ -499,18 +514,12 @@ impl AccessGate {
         }
     }
 
-    fn proof_refusal(
-        &self,
-        keys: &KeyRing,
-        error: DpopError,
-        proof: Option<&str>,
-        now: OffsetDateTime,
-    ) -> Refusal {
+    fn proof_refusal(&self, error: DpopError, proof: Option<&str>, now: OffsetDateTime) -> Refusal {
         if error.wants_nonce() {
             Refusal::UseDpopNonce(
                 proof
                     .and_then(proof_key_thumbprint)
-                    .map(|jkt| self.dpop.nonces.issue(keys, &jkt, now)),
+                    .map(|jkt| self.dpop.nonces.issue(&jkt, now)),
             )
         } else {
             Refusal::InvalidDpopProof

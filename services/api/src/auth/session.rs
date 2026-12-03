@@ -105,12 +105,7 @@ impl FromRequestParts<AppState> for ProvenKey {
             .map_or_else(|| parts.uri.path(), |original| original.path());
         state
             .access_gate
-            .proven_key(
-                state.sessions.keys(),
-                &parts.headers,
-                parts.method.as_str(),
-                path,
-            )
+            .proven_key(&parts.headers, parts.method.as_str(), path)
             .await
             .map(Self)
             .map_err(ApiError::from)

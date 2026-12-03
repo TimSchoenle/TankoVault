@@ -1,6 +1,6 @@
 //! The `WWW-Authenticate` challenges a refusal carries (RFC 9449 §7.1, RFC 6750 §3).
 
-use axum::http::HeaderValue;
+use http::HeaderValue;
 
 /// The response header a fresh nonce travels in.
 pub const DPOP_NONCE: &str = "dpop-nonce";

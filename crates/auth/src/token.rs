@@ -214,31 +214,31 @@ mod tests {
         SecretSlice::from(bytes.to_vec())
     }
 
-    /// The bug this pins: a session-system token bound to a `DPoP` key, signed with the same
-    /// key, verified here too, so presenting it as a bearer token admitted it without its proof.
+    /// The bug this pins: a token in the session system's format, signed with the legacy key,
+    /// verified here as a legacy token, so a token naming a `DPoP` key passed as a bearer token
+    /// without its proof. Only the session system's tokens name a `kid`.
     #[test]
-    fn a_session_system_token_is_not_a_legacy_token() {
-        #[derive(serde::Serialize)]
-        struct Host {
-            name: String,
-        }
+    fn a_token_naming_a_kid_is_not_a_legacy_token() {
         let secret = key(b"test-secret-please-rotate-0123456");
-        let ring = tessera_core::KeyRing::new(secret.clone(), None).unwrap();
-        let bound = tessera_core::mint(
-            &ring,
-            &UserId::new().as_uuid().to_string(),
-            uuid::Uuid::now_v7(),
-            1,
-            Some("a-key-thumbprint"),
-            &Host {
-                name: "aster".to_owned(),
-            },
-            Duration::minutes(15),
-            time::OffsetDateTime::now_utc(),
+        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
+        header.kid = Some("a-key-id".to_owned());
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "sub": UserId::new().as_uuid().to_string(),
+            "name": "aster",
+            "iat": now,
+            "exp": now + 900,
+            "jti": "a-token-id",
+            "cnf": { "jkt": "a-key-thumbprint" },
+        });
+        let token = jsonwebtoken::encode(
+            &header,
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(secret.expose_secret()),
         )
         .unwrap();
         assert!(matches!(
-            verify_access_token(&secret, bound.expose_secret()),
+            verify_access_token(&secret, &token),
             Err(AuthError::InvalidToken)
         ));
     }

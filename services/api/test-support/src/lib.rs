@@ -272,6 +272,24 @@ pub fn test_kek() -> tankovault_config::KekConfig {
     }
 }
 
+/// The issuer and audience the harness's access tokens carry.
+pub const TOKEN_ISSUER: &str = "http://localhost";
+
+/// Access-token keys for one harness: a fresh signing key each time, so no suite can rely on
+/// another's tokens.
+fn harness_token_keys() -> tessera_core::TokenKeys {
+    tankovault_api::session_host::token_keys(
+        &tessera_core::generate_signing_key(),
+        None,
+        None,
+        tessera_core::TokenProfile {
+            issuer: TOKEN_ISSUER.to_owned(),
+            audience: "tankovault-api".to_owned(),
+        },
+    )
+    .expect("a generated key is usable")
+}
+
 /// The session system and access gate the harness router runs, with the change feed when
 /// `revocation_feed` is set.
 fn session_system(
@@ -285,22 +303,24 @@ fn session_system(
     Arc<tankovault_api::session_host::AccessGate>,
 ) {
     let policy = tankovault_api::session_host::policy(Duration::minutes(30), Duration::days(30));
-    let sessions = Arc::new(
-        tankovault_api::session_host::sessions(
-            db.pool.clone(),
-            audit.clone(),
-            export_jobs.clone(),
-            &test_jwt_secret(),
-            policy,
-        )
-        .expect("the harness signing key is usable"),
-    );
+    let sessions = Arc::new(tankovault_api::session_host::sessions(
+        db.pool.clone(),
+        audit.clone(),
+        export_jobs.clone(),
+        harness_token_keys(),
+        policy,
+    ));
     // The harness runs no change feed unless asked: the cache stays degraded and every
     // request is checked against the database, as before the feed first loads.
     let access_gate = Arc::new(tankovault_api::session_host::AccessGate::new(
         policy,
         url::Url::parse(DPOP_ORIGIN).expect("the harness origin parses"),
         Duration::seconds(120),
+        tessera_core::NonceKeys::new(
+            secrecy::SecretSlice::from(b"harness-dpop-nonce-key-0123456789".to_vec()),
+            None,
+        )
+        .expect("the harness nonce key is usable"),
         dpop_required,
         db.pool.clone(),
     ));
@@ -450,7 +470,7 @@ impl TestApp {
     #[must_use]
     pub fn proof(&self, key: &ProofKey, method: &str, path: &str, token: Option<&str>) -> String {
         let jkt = key.thumbprint().expect("the test key has a thumbprint");
-        let nonce = self.access_gate.nonce(self.sessions.keys(), &jkt);
+        let nonce = self.access_gate.nonce(&jkt);
         key.sign(
             method,
             &format!("{DPOP_ORIGIN}{path}"),

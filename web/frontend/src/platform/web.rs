@@ -420,15 +420,17 @@ pub(crate) fn tabs_post(message: &str) {
 }
 
 /// Runs `work` holding the origin-wide Web Lock `name`, so no other tab runs work under the same
-/// name at the same time. Runs it unlocked where the browser offers no Web Locks, or refuses the
-/// request.
+/// name at the same time. Where the browser offers no Web Locks or refuses the request, it falls
+/// back to an in-tab lock: requests in this tab still never overlap, and across tabs the refresh
+/// election and the server's rotation grace window are what remain. Failing closed instead would
+/// leave such a browser unable to sign in at all.
 ///
 /// Reached through `js_sys` because web-sys exposes `navigator.locks` only behind
 /// `web_sys_unstable_apis`. The lock is held by a promise this tab resolves when `work` finishes
 /// or the caller is dropped, before or after the grant, so a cancelled caller never strands it.
 pub(crate) async fn exclusive<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
     let Some((granted, settled, release)) = request_lock(name) else {
-        return work.await;
+        return super::local_lock::exclusive(name, work).await;
     };
     // Armed before the wait: a caller dropped while queued resolves the holding promise early, so
     // the lock is handed straight on when it is granted instead of held until the page unloads.
@@ -438,7 +440,7 @@ pub(crate) async fn exclusive<T>(name: &str, work: impl std::future::Future<Outp
     match futures_util::future::select(std::pin::pin!(granted), std::pin::pin!(settled)).await {
         futures_util::future::Either::Left((Ok(_), _)) => {}
         // The request settled (it was refused) before the lock was ever granted.
-        _ => return work.await,
+        _ => return super::local_lock::exclusive(name, work).await,
     }
     work.await
 }

@@ -11,7 +11,7 @@ use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, ThumbprintHash}
 use jsonwebtoken::{Algorithm, DecodingKey};
 use rand::Rng as _;
 use secrecy::zeroize::Zeroize as _;
-use secrecy::{ExposeSecret as _, SecretSlice};
+use secrecy::{ExposeSecret as _, SecretSlice, SecretString};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -191,6 +191,29 @@ impl Ed25519Signer {
         )
         .map_err(|_| TokenKeyError::PrivateKey)?;
         Ok(Self { key, public })
+    }
+}
+
+impl Ed25519Signer {
+    /// Loads a PEM `PRIVATE KEY` block holding an RFC 8410 PKCS#8 Ed25519 key: what
+    /// `openssl genpkey -algorithm ed25519` writes, and what cert-manager writes to `tls.key`
+    /// with `privateKey: {algorithm: Ed25519, encoding: PKCS8}`.
+    ///
+    /// # Errors
+    /// [`TokenKeyError::PrivateKey`] for anything else, an encrypted key included.
+    pub fn from_pkcs8_pem(pem: &SecretString) -> Result<Self, TokenKeyError> {
+        let text = pem.expose_secret();
+        let body = text
+            .split_once("-----BEGIN PRIVATE KEY-----")
+            .and_then(|(_, rest)| rest.split_once("-----END PRIVATE KEY-----"))
+            .map(|(body, _)| body)
+            .ok_or(TokenKeyError::PrivateKey)?;
+        let base64: String = body.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let der = base64::engine::general_purpose::STANDARD
+            .decode(base64)
+            .map(SecretSlice::from)
+            .map_err(|_| TokenKeyError::PrivateKey)?;
+        Self::from_pkcs8_der(&der)
     }
 }
 
@@ -492,6 +515,49 @@ pub(crate) mod tests {
             TokenKeys::verifying(blank, current, Rotation::default()).err(),
             Some(TokenKeyError::Profile)
         );
+    }
+
+    fn pem(der: &SecretSlice<u8>) -> SecretString {
+        let body = base64::engine::general_purpose::STANDARD.encode(der.expose_secret());
+        let lines: Vec<&str> = body
+            .as_bytes()
+            .chunks(64)
+            .map(|line| std::str::from_utf8(line).unwrap_or_default())
+            .collect();
+        SecretString::from(format!(
+            "-----BEGIN PRIVATE KEY-----
+{}
+-----END PRIVATE KEY-----
+",
+            lines.join(
+                "
+"
+            )
+        ))
+    }
+
+    /// The cert-manager path: `tls.key` is PEM, and the PEM and DER loaders must agree.
+    #[test]
+    fn a_pem_private_key_loads_as_the_same_key_as_its_der() {
+        let der = generate_signing_key();
+        let from_der = Ed25519Signer::from_pkcs8_der(&der).expect("der");
+        let from_pem = Ed25519Signer::from_pkcs8_pem(&pem(&der)).expect("pem");
+        assert_eq!(from_pem.public_key().kid(), from_der.public_key().kid());
+        for broken in [
+            "no armour at all",
+            "-----BEGIN PRIVATE KEY-----
+!!!
+-----END PRIVATE KEY-----",
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----
+AAAA
+-----END ENCRYPTED PRIVATE KEY-----",
+        ] {
+            assert_eq!(
+                Ed25519Signer::from_pkcs8_pem(&SecretString::from(broken)).err(),
+                Some(TokenKeyError::PrivateKey),
+                "{broken}"
+            );
+        }
     }
 
     #[test]

@@ -24,6 +24,11 @@ members = [
     "crates/tessera/axum",
     "crates/tessera/tower",
     "crates/tessera/pg",
+    "crates/tessera/feed",
+    "crates/tessera/memory",
+    "crates/tessera/testkit",
+    "crates/tessera/sqlite",
+    "crates/tessera/redis",
     "crates/api-client",
     "crates/test-support",
     "services/api",
@@ -141,6 +146,8 @@ tankovault-solver = { path = "crates/solver" }
 tankovault-adapters = { path = "crates/adapters" }
 tankovault-auth = { path = "crates/auth" }
 tessera-core = { path = "crates/tessera/core" }
+tessera-feed = { path = "crates/tessera/feed" }
+tessera-testkit = { path = "crates/tessera/testkit" }
 tessera-tower = { path = "crates/tessera/tower" }
 tankovault-email = { path = "crates/email" }
 tankovault-matcher = { path = "crates/matcher" }

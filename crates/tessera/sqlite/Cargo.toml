@@ -1,0 +1,30 @@
+[package]
+name = "tessera-sqlite"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "SQLite storage for the tessera session system: sessions, refresh tokens, subject epochs, a polling change source and the DPoP replay guard, in `tessera_`-prefixed tables."
+# Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
+publish = false
+
+# Opt-in, like the other backends' store suites. Needs no Docker: SQLite runs in-process.
+[features]
+integration = []
+
+[dependencies]
+tessera-core = { workspace = true }
+tessera-feed = { workspace = true }
+# `sqlite` brings `libsqlite3-sys` with SQLite bundled (approved for this crate).
+sqlx = { workspace = true, features = ["sqlite"] }
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tessera-testkit = { workspace = true }
+tokio-util = { workspace = true }
+
+[lints]
+workspace = true

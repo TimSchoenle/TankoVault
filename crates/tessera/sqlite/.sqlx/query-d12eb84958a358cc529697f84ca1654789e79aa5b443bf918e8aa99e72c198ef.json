@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO tessera_dpop_jti (key, expires_at) VALUES ($1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d12eb84958a358cc529697f84ca1654789e79aa5b443bf918e8aa99e72c198ef"
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT epoch FROM tessera_subject_epochs WHERE subject = $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "epoch",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_subject_epochs",
+            "name": "epoch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dd8761dd503dd47225ae6afcbe3163f5f9ae7d22efd0c355e3537a476888a490"
+}

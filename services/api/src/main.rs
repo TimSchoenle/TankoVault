@@ -38,22 +38,126 @@ const KNOWN_PLACEHOLDERS: [(&str, &str); 4] = [
     ("change-me", "default email password"),
 ];
 
+/// The session lifetimes `auth` configures.
+///
+/// # Errors
+/// When the access lifetime is outside 5 to 60 minutes or the refresh lifetime is not positive.
+fn session_policy(auth: &AuthConfig) -> anyhow::Result<tessera_core::Policy> {
+    if !(5..=60).contains(&auth.access_ttl_minutes) {
+        anyhow::bail!(
+            "auth.access_ttl_minutes must be between 5 and 60, not {}",
+            auth.access_ttl_minutes
+        );
+    }
+    if auth.refresh_ttl_days < 1 {
+        anyhow::bail!("auth.refresh_ttl_days must be at least 1");
+    }
+    Ok(tankovault_api::session_host::policy(
+        time::Duration::minutes(auth.access_ttl_minutes),
+        time::Duration::days(auth.refresh_ttl_days),
+    ))
+}
+
 /// The session system for this deployment, signing with `auth.jwt_secret`.
 fn build_sessions(
     pool: &tankovault_db::PgPool,
     audit: &Arc<dyn tankovault_service::AuditSink>,
     export_jobs: &tankovault_api::ExportJobs,
-    auth: &tankovault_api::config::AuthConfig,
+    auth: &AuthConfig,
+    policy: tessera_core::Policy,
 ) -> anyhow::Result<tankovault_api::session_host::TankoSessions> {
     tankovault_api::session_host::sessions(
         pool.clone(),
         audit.clone(),
         export_jobs.clone(),
         &secret_bytes(&auth.jwt_secret),
-        time::Duration::minutes(auth.access_ttl_minutes),
-        time::Duration::days(auth.refresh_ttl_days),
+        policy,
     )
     .map_err(|error| anyhow::anyhow!("the session signing key is unusable: {error}"))
+}
+
+/// Builds this instance's access gate and starts the change feed that keeps its cache.
+///
+/// Until the feed has loaded, the cache defers every request to the database, so nothing waits
+/// for it. The feed needs `LISTEN`, which a transaction-pooling proxy does not pass.
+fn start_access_gate(
+    cfg: &Config,
+    pool: &tankovault_db::PgPool,
+    policy: tessera_core::Policy,
+    shutdown: &CancellationToken,
+) -> anyhow::Result<Arc<tankovault_api::session_host::AccessGate>> {
+    let gate = Arc::new(build_access_gate(
+        pool,
+        &cfg.auth,
+        &cfg.email.base_url,
+        policy,
+        tankovault_config::is_production(),
+    )?);
+    tankovault_api::session_host::spawn_feed(pool.clone(), gate.cache(), policy, shutdown.clone());
+    spawn_replay_sweep(Arc::clone(&gate), shutdown.clone());
+    Ok(gate)
+}
+
+/// Prunes spent `DPoP` proofs from the shared replay store every five minutes.
+fn spawn_replay_sweep(
+    gate: Arc<tankovault_api::session_host::AccessGate>,
+    shutdown: CancellationToken,
+) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(300));
+        loop {
+            tokio::select! {
+                () = shutdown.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            if let Err(error) = gate
+                .replay_guard()
+                .prune(time::OffsetDateTime::now_utc())
+                .await
+            {
+                tracing::warn!(%error, "pruning spent DPoP proofs failed");
+            }
+        }
+    });
+}
+
+/// The access gate for this instance: `DPoP` proofs name `auth.dpop_origin`, falling back to the
+/// passkey origin, then to `email.base_url`.
+///
+/// # Errors
+/// When the origin is not an absolute URL without a query, is not `https` in production, or the
+/// nonce bucket is not positive.
+fn build_access_gate(
+    pool: &tankovault_db::PgPool,
+    auth: &AuthConfig,
+    email_base_url: &str,
+    policy: tessera_core::Policy,
+    production: bool,
+) -> anyhow::Result<tankovault_api::session_host::AccessGate> {
+    let origin = [auth.dpop_origin.as_deref(), auth.webauthn_origin.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|origin| !origin.is_empty())
+        .unwrap_or(email_base_url);
+    let origin = url::Url::parse(origin)
+        .map_err(|error| anyhow::anyhow!("auth.dpop_origin {origin:?} is not a URL: {error}"))?;
+    if origin.host().is_none() || origin.query().is_some() || origin.fragment().is_some() {
+        anyhow::bail!("auth.dpop_origin must be an origin with an optional path, not {origin}");
+    }
+    if production && origin.scheme() != "https" {
+        anyhow::bail!("auth.dpop_origin must be https in production, not {origin}");
+    }
+    if auth.dpop_nonce_secs < 1 {
+        anyhow::bail!("auth.dpop_nonce_secs must be at least 1");
+    }
+    Ok(tankovault_api::session_host::AccessGate::new(
+        policy,
+        origin,
+        time::Duration::seconds(auth.dpop_nonce_secs),
+        auth.dpop == tankovault_api::config::DpopMode::Required,
+        pool.clone(),
+    ))
 }
 
 /// Re-wraps a configured secret as the key material `tankovault_auth` takes.
@@ -290,11 +394,14 @@ async fn serve_once(
     // clears expired sign-in challenges and step-up grants, which have the same shape.
     spawn_credential_sweep(&admin_pool, shutdown.clone());
 
-    let sessions = build_sessions(&pool, &audit, &export_jobs, &cfg.auth)?;
+    let policy = session_policy(&cfg.auth)?;
+    let sessions = build_sessions(&pool, &audit, &export_jobs, &cfg.auth, policy)?;
+    let access_gate = start_access_gate(&cfg, &pool, policy, &shutdown)?;
     let state = AppState {
         pool: pool.clone(),
         export_jobs,
         sessions: Arc::new(sessions),
+        access_gate,
         // The only place these cross from text to key material; `Arc` because axum clones
         // state per request (see `AppState::jwt_secret`).
         jwt_secret: Arc::new(secret_bytes(&cfg.auth.jwt_secret)),
@@ -668,7 +775,7 @@ mod tests {
         AuthConfig {
             jwt_secret: SecretString::from(jwt_secret),
             password_pepper: SecretString::from(pepper),
-            access_ttl_minutes: 15,
+            access_ttl_minutes: 30,
             refresh_ttl_days: 30,
             cookie_secure: true,
             webauthn_origin: None,
@@ -679,6 +786,9 @@ mod tests {
             step_up_ttl_minutes: 5,
             step_up_max_ttl_minutes: 60,
             mfa_challenge_ttl_minutes: 5,
+            dpop: tankovault_api::config::DpopMode::Optional,
+            dpop_origin: None,
+            dpop_nonce_secs: 120,
         }
     }
 

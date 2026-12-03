@@ -40,6 +40,11 @@ reqwest = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }
 uuid = { workspace = true }
+# The harness signs `DPoP` proofs with fixed test keys and runs the revocation feed on request.
+tessera-core = { workspace = true }
+base64 = { workspace = true }
+url = { workspace = true }
+tokio-util = { workspace = true }
 
 [lints]
 workspace = true

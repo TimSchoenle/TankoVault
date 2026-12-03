@@ -143,8 +143,9 @@ pub struct AuthConfig {
     #[config(secret)]
     #[serde(skip_serializing)]
     pub password_pepper: SecretString,
-    /// How long an access token stays valid. Short, because nothing revokes one before it
-    /// expires; the refresh token is the revocable half.
+    /// How long an access token stays valid, 5 to 60 minutes. A revocation or a change to what
+    /// the account may do refuses it on the next request anyway; the lifetime bounds only how
+    /// long a copied token stays usable.
     #[serde(default = "default_access_minutes")]
     pub access_ttl_minutes: i64,
     /// How long a refresh token stays valid, and so how long a signed-out-of-sight session can
@@ -202,6 +203,32 @@ pub struct AuthConfig {
     /// sit before the user has to start again.
     #[serde(default = "default_mfa_challenge_minutes")]
     pub mfa_challenge_ttl_minutes: i64,
+    /// Proof-of-possession (`DPoP`, RFC 9449) for access tokens: `optional` binds a session to
+    /// the key a sign-in proves and then requires that key; `required` refuses unbound tokens.
+    #[config(values)]
+    #[serde(default)]
+    pub dpop: DpopMode,
+    /// The public origin `DPoP` proofs name, such as `https://tanko.example.com`, with any path
+    /// prefix a proxy strips. Never read from the request's `Host`, which the client controls.
+    /// Defaults to [`Self::webauthn_origin`], then to `email.base_url`.
+    #[serde(default)]
+    pub dpop_origin: Option<String>,
+    /// Seconds one `DPoP` nonce bucket lasts; a nonce is accepted for two buckets.
+    #[serde(default = "default_dpop_nonce_secs")]
+    pub dpop_nonce_secs: i64,
+}
+
+/// How `DPoP` is enforced.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize, Describe,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum DpopMode {
+    /// A token bound at sign-in needs its proof; an unbound one is accepted as a bearer token.
+    #[default]
+    Optional,
+    /// Every token must be bound and presented with its proof.
+    Required,
 }
 
 /// Server-side statement ceilings for the two route classes.
@@ -268,7 +295,12 @@ fn default_worker() -> String {
 }
 
 fn default_access_minutes() -> i64 {
-    15
+    30
+}
+
+/// Two minutes: a nonce then lives two to four, which bounds how long a pre-signed proof works.
+fn default_dpop_nonce_secs() -> i64 {
+    120
 }
 
 fn default_refresh_days() -> i64 {

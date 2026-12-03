@@ -1273,7 +1273,7 @@ async fn elevated_session(
     mailer: &RecordingMailer,
     name: &str,
 ) -> (tankovault_domain::UserId, String, String) {
-    let (access, _cookie) = signed_in(app, mailer, name).await;
+    let (_, cookie) = signed_in(app, mailer, name).await;
     let user = tankovault_db::repo::users::find_credentials(&app.db.pool, name)
         .await
         .expect("query")
@@ -1281,6 +1281,15 @@ async fn elevated_session(
         .user
         .id;
     let step_up = app.enrolled_and_elevated(user).await;
+    // Enrolling a factor makes the sign-in's token stale; the refresh is what a client does next.
+    let resp = app
+        .request(post("/v1/auth/refresh", Some(&cookie), None))
+        .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let access = json_body(resp).await["access_token"]
+        .as_str()
+        .expect("a refreshed access token")
+        .to_owned();
     (user, format!("Bearer {access}"), step_up)
 }
 

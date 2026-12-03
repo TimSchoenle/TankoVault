@@ -348,10 +348,14 @@ pub async fn stream_ticket(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> ApiResult<Json<StreamTicket>> {
-    let ticket = state.stream_tickets.mint(user.user_id).await.map_err(|e| {
-        tracing::warn!(error = %e, "failed to mint a stream ticket");
-        ApiError::Unavailable
-    })?;
+    let ticket = state
+        .stream_tickets
+        .mint(user.stream_grant())
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "failed to mint a stream ticket");
+            ApiError::Unavailable
+        })?;
     Ok(Json(StreamTicket {
         ticket,
         expires_in: crate::stream_tickets::TICKET_TTL.as_secs(),
@@ -410,7 +414,7 @@ pub async fn stream(
     State(state): State<AppState>,
     Query(q): Query<StreamQuery>,
 ) -> ApiResult<Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>> {
-    let user_id = state
+    let grant = state
         .stream_tickets
         .consume(&q.ticket)
         .await
@@ -419,15 +423,11 @@ pub async fn stream(
             ApiError::Unavailable
         })?
         .ok_or(ApiError::Unauthorized)?;
+    let user_id = grant.user;
 
-    // Same check `AuthUser` makes elsewhere, done manually since this route skips it: a
-    // redeemed ticket only proves a session existed 30s ago, not that the account may still act.
-    let principal = tankovault_db::repo::permissions::resolve(&state.pool, user_id)
-        .await?
-        .ok_or(ApiError::Unauthorized)?;
-    if !principal.status.may_authenticate() {
-        return Err(ApiError::refused_status(principal.status));
-    }
+    // Same checks `AuthUser` makes elsewhere, done here since this route skips it: a redeemed
+    // ticket only proves a session existed 30s ago, not that it still does.
+    crate::state::redeem_principal(&state, grant).await?;
 
     let bus = state.bus.clone().ok_or(ApiError::Unavailable)?;
     let subscriber = bus

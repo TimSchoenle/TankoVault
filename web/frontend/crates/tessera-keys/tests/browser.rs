@@ -138,3 +138,61 @@ async fn a_second_key_stored_concurrently_adopts_the_first() {
     assert_eq!(stored.public_jwk(), first.public_jwk());
     WebKey::delete().await.expect("deletes");
 }
+
+/// The review caught it: the overwrite fix was tested with one store after another, which a
+/// read-then-write in two transactions would also pass. Here both stores run at once, on
+/// separate connections, and both tabs must end up with the one stored key.
+#[wasm_bindgen_test]
+async fn overlapping_stores_on_two_connections_agree_on_one_key() {
+    WebKey::delete().await.expect("starts empty");
+    let (a, b) = (
+        WebKey::generate().await.expect("generates"),
+        WebKey::generate().await.expect("generates"),
+    );
+    let (stored_a, stored_b) =
+        futures_util::future::join(a.store_unless_present(), b.store_unless_present()).await;
+    let kept_a = stored_a.expect("stores").unwrap_or_else(|| a.clone());
+    let kept_b = stored_b.expect("stores").unwrap_or_else(|| b.clone());
+    assert_eq!(
+        kept_a.public_jwk(),
+        kept_b.public_jwk(),
+        "two tabs, two keys"
+    );
+    let stored = WebKey::load().await.expect("loads").expect("a key");
+    assert_eq!(stored.public_jwk(), kept_a.public_jwk());
+    WebKey::delete().await.expect("deletes");
+}
+
+/// The review caught it: an open dropped by its caller's deadline detached the upgrade handler,
+/// so the browser committed version 1 with no `keys` store and every later open failed. A
+/// cancelled first open must still leave a usable store.
+#[wasm_bindgen_test]
+async fn a_cancelled_first_open_still_creates_the_store() {
+    delete_database().await;
+    // Polled once, so the open request is issued, then dropped as a deadline would drop it.
+    let _ = futures_util::FutureExt::now_or_never(WebKey::load());
+    let key = WebKey::generate().await.expect("generates");
+    key.store()
+        .await
+        .expect("the store exists and takes the key");
+    WebKey::delete().await.expect("deletes");
+}
+
+/// Deletes the whole database, so the next open runs the upgrade.
+async fn delete_database() {
+    use js_sys::Promise;
+    use wasm_bindgen::JsCast as _;
+    let request = web_sys::window()
+        .expect("a window")
+        .indexed_db()
+        .expect("IndexedDB")
+        .expect("IndexedDB")
+        .delete_database(tessera_keys::DATABASE)
+        .expect("delete is callable");
+    let done = Promise::new(&mut |resolve, reject| {
+        request.set_onsuccess(Some(&resolve));
+        request.set_onerror(Some(&reject));
+        request.set_onblocked(Some(resolve.unchecked_ref()));
+    });
+    JsFuture::from(done).await.expect("the database is deleted");
+}

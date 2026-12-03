@@ -211,18 +211,25 @@ fn commit_of(transaction: &IdbTransaction) -> Promise {
     })
 }
 
-/// The upgrade handler, detached before it is freed on every way out of [`open`]: a caller's
-/// deadline can drop `open` mid-await, and a handler left attached to a freed closure would throw
-/// when the browser delivered the event.
+/// The upgrade handler of an [`open`] in flight.
+///
+/// A caller's deadline can drop `open` mid-await while the browser goes on with the request.
+/// Freed then, the closure would throw when the upgrade arrived; detached, the upgrade would
+/// commit version 1 with no store, and no later open would run it again. So a cancelled open
+/// leaves the handler attached and leaks its (small) closure, and the upgrade completes.
 struct Upgrade<'a> {
     request: &'a web_sys::IdbOpenDbRequest,
-    _handler: Closure<dyn FnMut()>,
+    handler: Option<Closure<dyn FnMut()>>,
+    settled: bool,
 }
 
 impl Drop for Upgrade<'_> {
     fn drop(&mut self) {
-        // Runs before the fields drop, so the handler is detached before the closure is freed.
-        self.request.set_onupgradeneeded(None);
+        if self.settled {
+            self.request.set_onupgradeneeded(None);
+        } else if let Some(handler) = self.handler.take() {
+            handler.forget();
+        }
     }
 }
 
@@ -244,14 +251,14 @@ async fn open() -> Result<IdbDatabase, KeyError> {
         }
     });
     request.set_onupgradeneeded(Some(upgrade.as_ref().unchecked_ref()));
-    let _attached = Upgrade {
+    let mut attached = Upgrade {
         request: &request,
-        _handler: upgrade,
+        handler: Some(upgrade),
+        settled: false,
     };
-    completion(&request)
-        .await?
-        .dyn_into()
-        .map_err(|_| KeyError::Storage)
+    let opened = completion(&request).await;
+    attached.settled = true;
+    opened?.dyn_into().map_err(|_| KeyError::Storage)
 }
 
 async fn read(db: &IdbDatabase) -> Result<JsValue, KeyError> {

@@ -114,13 +114,11 @@ impl RefreshCookie {
     pub fn build(&self, value: &SecretString, max_age: Duration) -> Cookie<'static> {
         // Deliberate unwrapping: the refresh token exists to be handed to the browser in this
         // header, and `Cookie::build` needs an owned `String`.
-        Cookie::build((self.name.clone(), value.expose_secret().to_owned()))
-            .http_only(true)
-            .secure(self.secure)
-            .same_site(SameSite::Strict)
-            .path(self.path.clone())
-            .max_age(max_age)
-            .build()
+        self.finish(
+            Cookie::build((self.name.clone(), value.expose_secret().to_owned()))
+                .max_age(max_age)
+                .build(),
+        )
     }
 
     /// The `Set-Cookie` that clears it, built to the same rules as the one that set it, and
@@ -130,13 +128,25 @@ impl RefreshCookie {
     /// plain HTTP is ignored, so the local-HTTP opt-out could never clear its cookie.
     #[must_use]
     pub fn removal(&self) -> Cookie<'static> {
-        Cookie::build((self.name.clone(), ""))
-            .http_only(true)
-            .secure(self.secure)
-            .same_site(SameSite::Strict)
-            .path(self.path.clone())
-            .max_age(Duration::ZERO)
-            .build()
+        self.finish(
+            Cookie::build((self.name.clone(), ""))
+                .max_age(Duration::ZERO)
+                .build(),
+        )
+    }
+
+    /// The attributes both cookies share: `HttpOnly`, `SameSite=Strict`, the path, and `Secure`
+    /// set to `true` unless this is the local-HTTP opt-out, which is the only cookie without it.
+    fn finish(&self, mut cookie: Cookie<'static>) -> Cookie<'static> {
+        cookie.set_http_only(true);
+        cookie.set_same_site(SameSite::Strict);
+        cookie.set_path(self.path.clone());
+        if self.secure {
+            cookie.set_secure(true);
+        }
+        // Otherwise the local-HTTP opt-out: a `Secure` cookie, or removal, is ignored over
+        // plain HTTP.
+        cookie
     }
 
     /// The presented refresh token, wrapped the moment it leaves the jar.
@@ -167,9 +177,11 @@ mod tests {
         );
 
         let dev = RefreshCookie::new(false).removal();
-        assert_eq!(
+        // No `Secure` attribute at all: emitted or not, `None` and `Some(false)` both mean a
+        // browser on plain HTTP applies the removal.
+        assert_ne!(
             dev.secure(),
-            Some(false),
+            Some(true),
             "a Secure removal over local HTTP is ignored, so logout would never clear it"
         );
     }

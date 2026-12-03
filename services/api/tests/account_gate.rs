@@ -197,3 +197,40 @@ async fn an_erasing_account_is_refused_with_its_own_problem_type() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["title"], "account_suspended");
 }
+
+/// A session that has ended is no account, even while the revocation cache cannot vouch.
+///
+/// The bug this pins: with the cache degraded the gate admitted any validly signed token without
+/// the database check, so a route that never resolves the principal (`/v1/tags`) kept serving a
+/// signed-out session until its token expired. This harness runs no feed, so every token here
+/// is admitted unvouched.
+#[tokio::test]
+async fn an_ended_session_does_not_pass_the_wall_while_the_cache_is_degraded() {
+    let app = walled().await;
+    assert!(
+        !app.revocation_cache_healthy(),
+        "the case needs the fallback"
+    );
+    let user = app
+        .seed_user("signed-out", &[], AccountStatus::Active)
+        .await;
+    let session = app.sign_in(user).await;
+
+    let (status, _) = app
+        .call("GET", "/v1/tags", Some(&session.bearer), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "a live session passes");
+
+    tankovault_db::repo::users::revoke_session(&app.db.pool, user, session.session)
+        .await
+        .expect("revoke");
+    for path in ["/v1/tags", "/v1/providers"] {
+        let (status, body) = app.call("GET", path, Some(&session.bearer), None).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "`{path}` served an ended session"
+        );
+        assert_eq!(body["title"], "account_required");
+    }
+}

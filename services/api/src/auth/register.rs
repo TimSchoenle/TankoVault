@@ -54,6 +54,10 @@ pub struct RegisterResponse {
     )]
     #[schema(value_type = Option<String>)]
     pub access_token: Option<SecretString>,
+    /// The scheme `access_token` is presented with: `DPoP` when the registration proved a key,
+    /// otherwise `Bearer`. Present exactly when `access_token` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_type: Option<&'static str>,
     /// Access-token lifetime in seconds; present exactly when `access_token` is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_in: Option<i64>,
@@ -161,6 +165,7 @@ pub async fn register(
         Json(RegisterResponse {
             verification_required: false,
             access_token: Some(token.access_token),
+            token_type: Some(token.token_type),
             expires_in: Some(token.expires_in),
         }),
     ))
@@ -172,6 +177,7 @@ impl RegisterResponse {
         Self {
             verification_required: true,
             access_token: None,
+            token_type: None,
             expires_in: None,
         }
     }

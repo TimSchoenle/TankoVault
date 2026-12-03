@@ -14,6 +14,11 @@ use tessera_client::{Backoff, Freshness, Mode, Refresher as _};
 /// Poll cadence while signed out: there is no cookie to adopt yet, so we just check back.
 const SIGNED_OUT_POLL_MS: u32 = 15_000;
 
+/// How often the features are fetched regardless of any trigger: an operator's flag change
+/// reaches an open tab within this, and a fetch that failed offline is retried. Until the live
+/// stream carries `features` events this is the only path for the first; after, a backstop.
+const FEATURES_POLL_MS: u32 = 300_000;
+
 /// First delay before retrying a *transient* refresh failure.
 const RETRY_BACKOFF_START_MS: u32 = 2_000;
 
@@ -262,8 +267,8 @@ async fn sleep_or_wake(ms: u32, wake: &mut Option<crate::platform::WakeEvents>) 
 
 /// Keeps this deployment's enabled features current, and observes its admission policy.
 ///
-/// Fetched on boot, sign-in, sign-out, wake and the live stream's `features` event; not on a
-/// token renewal, which changes nothing it reads. Permissions need no fetch: they ride in the
+/// Fetched on boot, sign-in, sign-out, wake, every [`FEATURES_POLL_MS`] and the live stream's
+/// `features` event; not on a token renewal, which changes nothing it reads. Permissions need no fetch: they ride in the
 /// token ([`crate::state::capabilities`]). A failed fetch keeps the previous answer, since an
 /// unreachable server says nothing about which features are on.
 ///
@@ -280,11 +285,16 @@ fn use_features_sync() {
     let wall = use_account_wall();
 
     use_future(move || async move {
-        let Some(mut wake) = crate::platform::wake_events() else {
-            return;
-        };
+        let mut wake = crate::platform::wake_events();
         loop {
-            wake.next().await;
+            let poll = std::pin::pin!(crate::platform::sleep_ms(FEATURES_POLL_MS));
+            match wake.as_mut() {
+                Some(wake) => {
+                    let visible = std::pin::pin!(wake.next());
+                    futures_util::future::select(visible, poll).await;
+                }
+                None => poll.await,
+            }
             capabilities.refetch_features();
         }
     });

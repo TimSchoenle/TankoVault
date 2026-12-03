@@ -159,7 +159,7 @@ pub async fn register(
         &state,
         mailer::welcome(state.branding.name(), &user.email, &user.username),
     );
-    let (jar, token) = issue_session_tokens(&state, jar, &user, key.as_deref()).await?;
+    let (jar, token) = issue_session_tokens(&state, jar, &user, &key).await?;
     Ok((
         jar,
         Json(RegisterResponse {

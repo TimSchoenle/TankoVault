@@ -30,9 +30,8 @@ brackets.
 - **Why:** to keep your account secure and let you manage how you sign in.
 - **Legal basis:** performance of a contract, Art. 6(1)(b), and the security of processing,
   Art. 32.
-- **Kept:** until you revoke the session or credential, or delete your account. The session
-  history (`sign_in_sessions`) is kept until you delete your account, including sessions that
-  have ended and their renewals.
+- **Kept:** until you revoke the session or credential, or delete your account. A session
+  and its renewals (`sign_in_sessions`) are kept until 30 days after the session ends.
 - **Recipients:** none.
 
 Short-lived sign-in state (password-reset and email-verification links, sign-in challenges,

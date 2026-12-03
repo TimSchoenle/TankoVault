@@ -22,17 +22,13 @@ pub struct AppState {
     pub pool: PgPool,
     /// Where background export jobs are created and read.
     pub export_jobs: crate::export_jobs::ExportJobs,
-    /// HS256 signing key for access tokens.
-    ///
-    /// `Arc<SecretSlice<u8>>`: axum clones state per request, and `SecretSlice`'s `Clone`
-    /// copies the heap allocation, so a bare wrapper would scatter fresh copies of the key
-    /// across the heap. The `Arc` keeps one copy, zeroized at shutdown.
-    pub jwt_secret: Arc<SecretSlice<u8>>,
     /// Server-side password pepper: mixed into every argon2id hash, held here and not in the
     /// database so a database leak alone cannot be brute-forced offline. Empty means un-peppered
     /// hashing, which offers no such protection.
     ///
-    /// `Arc` for the same reason as [`Self::jwt_secret`].
+    /// `Arc<SecretSlice<u8>>`: axum clones state per request, and `SecretSlice`'s `Clone`
+    /// copies the heap allocation, so a bare wrapper would scatter fresh copies of the key
+    /// across the heap. The `Arc` keeps one copy, zeroized at shutdown.
     pub password_pepper: Arc<SecretSlice<u8>>,
     /// The session system: sessions, refresh-token rotation, and minting and verifying access
     /// tokens.
@@ -411,7 +407,7 @@ impl FromRequestParts<AppState> for AuthUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let credential = admit(parts, state).await?.ok_or(ApiError::Unauthorized)?;
-        let epoch = credential.epoch();
+        let epoch = Some(credential.epoch());
         let (user_id, session, principal) = match credential {
             // The cache vouches that nothing the claims depend on changed since the mint, and
             // no session ended: every change that would bumps the epoch or ends the session.
@@ -436,8 +432,8 @@ impl FromRequestParts<AppState> for AuthUser {
                 epoch,
             } => (
                 user,
-                session,
-                confirm_unvouched(state, user, session, epoch).await?,
+                Some(session),
+                confirm_unvouched(state, user, Some(session), Some(epoch)).await?,
             ),
         };
 
@@ -506,7 +502,6 @@ pub(crate) async fn admit(
         .access_gate
         .authenticate(
             &state.sessions,
-            &state.jwt_secret,
             &parts.headers,
             parts.method.as_str(),
             &path,

@@ -168,8 +168,9 @@ async fn seed_sessions(db: &TestDb, subject: UserId, token_hash: &str) {
     .expect("seed a legacy session");
     sqlx::query(
         "WITH s AS ( \
-             INSERT INTO tessera.sessions (id, subject, created_at, absolute_expires_at, last_refreshed_at) \
-             VALUES (gen_random_uuid(), $1::uuid::text, now(), now() + interval '90 days', now()) \
+             INSERT INTO tessera.sessions \
+                 (id, subject, jkt, created_at, absolute_expires_at, last_refreshed_at) \
+             VALUES (gen_random_uuid(), $1::uuid::text, 'test-jkt', now(), now() + interval '90 days', now()) \
              RETURNING id \
          ) \
          INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \

@@ -1,5 +1,5 @@
 //! Owns the framework-agnostic authentication primitives (`docs/ARCHITECTURE.md` §16): argon2id
-//! password hashing, HS256 access tokens, opaque refresh tokens, AES-256-GCM sealing for tokens
+//! password hashing, opaque refresh tokens, AES-256-GCM sealing for tokens
 //! at rest, and the second factors (RFC 6238 TOTP, recovery codes).
 //!
 //! Every credential is `secrecy`-wrapped; derived values that are not secrets (a PHC hash, a
@@ -21,7 +21,4 @@ pub use password::{hash_password, verify_password};
 /// Opaque handles live in `tessera-core` so the session system and this crate share one stored
 /// encoding; re-exported so existing callers keep their path.
 pub use tessera_core::opaque::{generate_handle, hash_handle};
-pub use token::{
-    AccessClaims, generate_refresh_token, hash_refresh_token, issue_access_token,
-    issue_session_access_token, verify_access_token,
-};
+pub use token::{generate_refresh_token, hash_refresh_token};

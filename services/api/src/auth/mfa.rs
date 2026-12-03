@@ -269,7 +269,7 @@ pub async fn mfa_verify(
         tracing::warn!(error = %e, "failed to record last login");
     }
 
-    issue_session(&state, jar, &user, key.as_deref()).await
+    issue_session(&state, jar, &user, &key).await
 }
 
 /// Verifies whichever factor the request carried, returning whether it held and which it was.

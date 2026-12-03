@@ -99,7 +99,6 @@ than one that surfaces during a deploy.
 | `TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS` | privacy | Boot fails: only the operator knows how long database backups are kept, and the erasure ledger's retention is checked against it. |
 | `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY` | api | Boot fails in a production profile. Elsewhere a key is generated per process, so every restart signs everyone out and replicas refuse each other's tokens. `cargo run -p xtask -- keygen`. |
 | `TANKOVAULT_AUTH__DPOP_NONCE_KEY` | api | Boot fails in a production profile, and in every profile when shorter than 32 bytes. Elsewhere an unset key is generated per process, so replicas refuse each other's nonces. `openssl rand -hex 32`. |
-| `TANKOVAULT_AUTH__JWT_SECRET` | api | Boot fails. Minimum 32 characters; a known placeholder is refused **in every profile**, not just production, because the previous default is published in this repository and every session signed with it is forgeable. |
 | `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY` | sync | Boot fails. Base64 (standard alphabet) of exactly 32 bytes: `openssl rand -base64 32`. This key seals every user's AniList access and refresh tokens at rest, and there is no fallback key. |
 | `TANKOVAULT_ANILIST__CLIENT_ID` / `__CLIENT_SECRET` / `__REDIRECT_URI` | sync | Boot fails. |
 | `TANKOVAULT_SEED_ADMIN_PASSWORD` | bootstrap (`seed-admin`), `xtask seed` | The step fails. **`bootstrap` has no default**; `xtask seed` falls back to `changeme12345`, which is a known placeholder the api refuses: a local convenience that cannot survive into a deployment. |
@@ -677,7 +676,6 @@ that can disagree.
 | `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Where the `privacy` service writes sealed volumes. Mount it read-only. Opened per download, so it may be missing while `privacy.async_export` is off. |
 | `TANKOVAULT_PRIVACY__BLOB__*` | `BACKEND=filesystem` | The same blob store settings the `privacy` service has. With `s3`, `BLOB_ROOT` is unused and no volume is mounted. See [`privacy`](#privacy). |
 | `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | *(required)* | The same set the `privacy` service has. See [`privacy`](#privacy). |
-| `TANKOVAULT_AUTH__JWT_SECRET` | *(required, ≥32 chars)* | Verifies access tokens minted before the session system, until they expire. New tokens are signed with the key below. |
 | `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY` | *(required in production)* | The Ed25519 key that signs access tokens: base64 (standard alphabet) PKCS#8 DER, the first line `cargo run -p xtask -- keygen` prints. Every replica holds the same one. Or set `SIGNING_KEY_PATH` below. `TOKEN_SIGNING_KEY_FILE` reads it from a mounted file instead ([§7.2](#72-from-files-kubernetes-and-anything-else-that-mounts-secrets)). |
 | `TANKOVAULT_AUTH__SIGNING_KEY_PATH` | *(unset)* | A file holding the signing key instead, PKCS#8 as PEM (what cert-manager writes to `tls.key`) or DER, reread every 10 seconds. A renewed key verifies at once and signs `SIGNING_KEY_STAGE_SECS` later; the key it replaced keeps verifying until its tokens have expired. Excludes `TOKEN_SIGNING_KEY` and the two public-key settings below. See [OPERATIONS.md](./OPERATIONS.md#rotating-with-cert-manager). |
 | `TANKOVAULT_AUTH__SIGNING_KEY_STAGE_SECS` | `120` | Seconds a renewed key from `SIGNING_KEY_PATH` only verifies before it signs. Longer than the slowest replica takes to see the renewed file: for a Kubernetes Secret, the kubelet's sync period (about a minute by default). |
@@ -688,7 +686,6 @@ that can disagree.
 | `TANKOVAULT_AUTH__PASSWORD_PEPPER` | `""` | Optional server-side secret mixed into every argon2id hash, so a database leak alone cannot be brute-forced offline. **Once set it must never change** or every existing password stops verifying, and it must be given to both `api` and the `seed` step with the same value. |
 | `TANKOVAULT_AUTH__ACCESS_TTL_MINUTES` | `30` | 5 to 60; anything else refuses to start. A revoked session, a sign-out elsewhere or a change to what the account may do refuses a token on its next request, so the lifetime bounds only how long a token copied off the device stays usable. |
 | `TANKOVAULT_AUTH__REFRESH_TTL_DAYS` | `30` | How long a session may sit unused before it ends. However active, a session ends 90 days after its sign-in. |
-| `TANKOVAULT_AUTH__DPOP` | `optional` | Proof of possession (`DPoP`, RFC 9449). `optional`: a sign-in that proves a key gets a session bound to it, whose tokens and refreshes need that key's proof; an unbound session keeps working with bearer tokens. `required`: every token must be bound and presented with its proof; bearer tokens are refused. |
 | `TANKOVAULT_AUTH__DPOP_ORIGIN` | *(`WEBAUTHN_ORIGIN`, then `EMAIL__BASE_URL`)* | The public origin proofs name, with any path prefix a proxy strips, e.g. `https://tanko.example.com`. Never taken from the request's `Host`, which the client controls. Must be `https` in production and carry no query, or the API refuses to start. |
 | `TANKOVAULT_AUTH__DPOP_NONCE_KEY` | *(required in production)* | The key `DPoP` nonces are derived from: at least 32 bytes, the same on every replica, so a nonce one replica issues is accepted by all. Never the JWT secret or the pepper. |
 | `TANKOVAULT_AUTH__DPOP_NONCE_PREVIOUS_KEY` | *(unset)* | During a rotation of the nonce key: the key it replaced, whose nonces are still accepted. Remove it after two nonce buckets (`DPOP_NONCE_SECS` × 2). |
@@ -696,7 +693,7 @@ that can disagree.
 | `TANKOVAULT_AUTH__WEBAUTHN_ORIGIN` | *(falls back to `TANKOVAULT_EMAIL__BASE_URL`)* | The public origin of the web app, e.g. `https://tanko.example.com`. Passkeys are bound to it by the browser, so it cannot be inferred from a request: a `Host` header is attacker-controlled, and trusting it would let anyone mint credentials under a domain of their choosing. Leave both this and `EMAIL__BASE_URL` unset and passkeys are simply unavailable (logged at boot); set it to something malformed and the API **refuses to start**, because the browser-side symptom is every ceremony failing with an opaque `SecurityError`. Changing it invalidates every registered passkey: a credential bound to the old origin cannot be presented at the new one, and users re-register. |
 | `TANKOVAULT_AUTH__WEBAUTHN_RP_ID` | *(the origin's host)* | The registrable domain credentials are bound to. Set it to a **parent** of the origin's host only if the app moves between subdomains and keys must survive the move: a passkey registered under a parent domain works on every child of it. It must cover the origin; if it does not, the API refuses to start. |
 | `TANKOVAULT_AUTH__WEBAUTHN_RP_NAME` | `TankoVault` | The name the authenticator shows in its prompt ("Save a passkey for …"). Cosmetic, but it is what the user reads at the moment they decide to trust the site. |
-| `TANKOVAULT_AUTH__MFA_ENCRYPTION_KEY` | *(unset)* | Base64 (standard alphabet) 32-byte key sealing every TOTP secret at rest: `openssl rand -base64 32`. Unlike a password hash a TOTP secret is **symmetric**: whoever reads the column can mint that account's codes, so a database dump must not be enough on its own. Unset disables authenticator-app enrolment only (logged at boot, and the account page hides the option); security keys and recovery codes are unaffected. Set it to something that is not a 32-byte base64 value and the API **refuses to start**: a typo silently degrading to "TOTP disabled" is a feature vanishing without a symptom. Deliberately not derived from `JWT_SECRET`: rotating the signing key is routine, and deriving from it would invalidate every enrolled authenticator app. **Once set it must never change**, or every enrolled account is locked out of its second factor. |
+| `TANKOVAULT_AUTH__MFA_ENCRYPTION_KEY` | *(unset)* | Base64 (standard alphabet) 32-byte key sealing every TOTP secret at rest: `openssl rand -base64 32`. Unlike a password hash a TOTP secret is **symmetric**: whoever reads the column can mint that account's codes, so a database dump must not be enough on its own. Unset disables authenticator-app enrolment only (logged at boot, and the account page hides the option); security keys and recovery codes are unaffected. Set it to something that is not a 32-byte base64 value and the API **refuses to start**: a typo silently degrading to "TOTP disabled" is a feature vanishing without a symptom. Deliberately not derived from `TOKEN_SIGNING_KEY`: rotating the signing key is routine, and deriving from it would invalidate every enrolled authenticator app. **Once set it must never change**, or every enrolled account is locked out of its second factor. |
 | `TANKOVAULT_AUTH__TOTP_ISSUER` | *(`WEBAUTHN_RP_NAME`, then `TankoVault`)* | The issuer an authenticator app files this deployment's entry under. Cosmetic, and shown next to the account name in the app's list. |
 | `TANKOVAULT_AUTH__STEP_UP_TTL_MINUTES` | `30` | How long a step-up elevation survives **without being used**. Every request that presents the grant slides the deadline forward by this much, so a shift spent in one operator-console panel is confirmed once, not every few clicks as a short absolute window would demand. What bounds the sliding is `STEP_UP_MAX_TTL_MINUTES` below, not this. Elevations are revoked outright on a password change, a sign-out, and the removal of the factor that earned one, whatever either is set to. |
 | `TANKOVAULT_AUTH__STEP_UP_MAX_TTL_MINUTES` | `240` | The ceiling on that sliding: no elevation is honoured more than this long after it was earned, however continuously it is used. This is the setting that keeps "confirm it is you" from becoming a once-per-sign-in formality on a machine somebody walked away from: lower it on shared workstations. Set below `STEP_UP_TTL_MINUTES` it simply wins, and the idle window never gets to run out. |
@@ -939,7 +936,7 @@ existing installation exactly as it is, so a revoked permission stays revoked.
 ## 7. Secrets
 
 ```bash
-openssl rand -hex 32      # TANKOVAULT_AUTH__JWT_SECRET, and one per internal caller
+openssl rand -hex 32      # one per internal caller
 cargo run -p xtask -- keygen   # TANKOVAULT_AUTH__TOKEN_SIGNING_KEY, and its public JWK
 openssl rand -hex 32      # TANKOVAULT_AUTH__DPOP_NONCE_KEY
 openssl rand -base64 32   # TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY (must decode to 32 bytes)
@@ -992,10 +989,10 @@ Or one path per key, which is what Docker Compose `secrets:` gives you:
 services:
   api:
     environment:
-      TANKOVAULT_AUTH__JWT_SECRET_FILE: /run/secrets/jwt
-    secrets: [jwt]
+      TANKOVAULT_AUTH__TOKEN_SIGNING_KEY_FILE: /run/secrets/token-key
+    secrets: [token-key]
 secrets:
-  jwt: { file: ./jwt.txt }
+  token-key: { file: ./token-key.txt }
 ```
 
 The `_FILE` suffix works on any key in [§4](#4-shared-blocks) or [§5](#5-per-service-blocks):
@@ -1009,7 +1006,7 @@ Two behaviours worth knowing:
   add a newline nobody meant as part of the value. Spaces and tabs are kept, because a trailing
   space can be a real character of a real password.
 - **File-sourced values are never parsed.** An environment variable goes through a TOML-ish
-  parse, so `TANKOVAULT_AUTH__JWT_SECRET=12345678` becomes a *number* and the boot fails with
+  parse, so `TANKOVAULT_AUTH__PASSWORD_PEPPER=12345678` becomes a *number* and the boot fails with
   "invalid type: integer, expected a string". The same secret in a file stays a string. Put
   lists and numbers in the TOML layer, which parses them properly.
 

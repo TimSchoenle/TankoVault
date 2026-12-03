@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tessera.sessions WHERE revoked_at < $1 OR absolute_expires_at < $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "276688e3e8a4ca3266c415df2f252697faffd543841a5dcb95fd8fb9676c4e9a"
+}

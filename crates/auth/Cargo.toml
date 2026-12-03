@@ -10,7 +10,6 @@ description = "Password hashing (argon2id), JWT access tokens, rotating refresh 
 publish = false
 
 [dependencies]
-tankovault-domain = { workspace = true }
 # The opaque-handle encoding every stored credential digest uses, shared with the session system.
 tessera-core = { workspace = true }
 # Every credential this crate takes or returns is a `secrecy` wrapper, never a `String`: the
@@ -20,7 +19,6 @@ tessera-core = { workspace = true }
 secrecy = { workspace = true }
 argon2 = { workspace = true }
 aes-gcm = { workspace = true }
-jsonwebtoken = { workspace = true }
 sha2 = { workspace = true }
 # RFC 6238 TOTP: HMAC-SHA1 over the time step, base32 for the secret the user's authenticator
 # app reads, and a constant-time compare of the resulting digits. SHA-1 is the algorithm every

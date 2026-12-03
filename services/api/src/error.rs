@@ -383,7 +383,7 @@ impl From<DbError> for ApiError {
 impl From<AuthError> for ApiError {
     fn from(e: AuthError) -> Self {
         match e {
-            AuthError::InvalidToken | AuthError::MalformedHash => Self::Unauthorized,
+            AuthError::MalformedHash => Self::Unauthorized,
             other => {
                 tracing::error!(error = %other, "auth error");
                 Self::Internal

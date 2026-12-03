@@ -598,8 +598,9 @@ async fn the_freeze_revokes_sessions_and_the_job_cancels_exports() {
     let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
     let u = user.as_uuid();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO tessera.sessions (id, subject, created_at, absolute_expires_at, last_refreshed_at) \
-           VALUES ('{u}', '{u}', now(), now() + interval '90 days', now()); \
+        "INSERT INTO tessera.sessions \
+             (id, subject, jkt, created_at, absolute_expires_at, last_refreshed_at) \
+           VALUES ('{u}', '{u}', 'test-jkt', now(), now() + interval '90 days', now()); \
          INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \
            VALUES (gen_random_uuid(), '{u}', 'a', now() + interval '1 day'), \
                   (gen_random_uuid(), '{u}', 'b', now() + interval '1 day'); \

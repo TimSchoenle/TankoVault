@@ -305,19 +305,19 @@ async fn refresh_without_a_cookie_is_unauthorized() {
 }
 
 /// Stores a live session for `user` whose refresh token is `token`, as a sign-in would.
-async fn a_session(
-    pool: &sqlx::PgPool,
-    user: tankovault_domain::UserId,
-    token: &str,
-) -> uuid::Uuid {
+async fn a_session(app: &TestApp, user: tankovault_domain::UserId, token: &str) -> uuid::Uuid {
+    let pool = &app.db.pool;
     let session = uuid::Uuid::now_v7();
     let hash = tankovault_auth::hash_refresh_token(&token.to_owned().into());
     sqlx::query(
-        "INSERT INTO tessera.sessions (id, subject, created_at, absolute_expires_at, last_refreshed_at) \
-         VALUES ($1, $2::uuid::text, now(), now() + interval '90 days', now())",
+        "INSERT INTO tessera.sessions \
+             (id, subject, jkt, created_at, absolute_expires_at, last_refreshed_at) \
+         VALUES ($1, $2::uuid::text, $3, now(), now() + interval '90 days', now())",
     )
     .bind(session)
     .bind(user.as_uuid())
+    // The harness proves its sign-ins and refreshes with this key.
+    .bind(app.harness_jkt())
     .execute(pool)
     .await
     .expect("session");
@@ -418,7 +418,7 @@ async fn ending_a_session_waits_for_a_rotation_in_flight() {
     for end in ["logout", "session", "password", "profile", "operator"] {
         let user = app.seed_user(end, &[], AccountStatus::Active).await;
         let token = format!("{end}-token");
-        let session = a_session(&app.db.pool, user, &token).await;
+        let session = a_session(&app, user, &token).await;
         // Before the rotation opens: enrolling a factor bumps the epoch, which waits for the
         // subject lock the rotation is about to hold.
         let caller = if end == "operator" { operator } else { user };
@@ -487,7 +487,7 @@ async fn a_rotation_waits_for_a_session_being_ended() {
     let user = app
         .seed_user("aster", &[], tankovault_domain::AccountStatus::Active)
         .await;
-    a_session(&app.db.pool, user, "a-token").await;
+    a_session(&app, user, "a-token").await;
 
     let mut ending = app.db.pool.begin().await.expect("begin");
     let holder = backend(&mut ending).await;
@@ -526,7 +526,7 @@ async fn revoking_a_session_mid_refresh_waits_instead_of_deadlocking() {
     let user = app
         .seed_user("juniper", &[], tankovault_domain::AccountStatus::Active)
         .await;
-    let session = a_session(&app.db.pool, user, "juniper-token").await;
+    let session = a_session(&app, user, "juniper-token").await;
     let step_up = app.enrolled_and_elevated(user).await;
     let bearer = app.bearer(user);
 

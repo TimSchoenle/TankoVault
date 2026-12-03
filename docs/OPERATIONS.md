@@ -425,6 +425,45 @@ still read its own watchlist, which is not what suspending it means. `users.stat
 identity-level state checked **before** authorization: a suspended account cannot sign in,
 cannot refresh, and is refused at the extractor with `403 account_suspended`.
 
+### Calling the API from a shell
+
+Every access token is bound to a `DPoP` key (RFC 9449), and a request carries a proof signed
+with that key for its own method and path: `curl -H "authorization: Bearer …"` is refused. Use
+`xtask dpop`, which keeps a key and a session and signs each request:
+
+```bash
+# A P-256 key, once. Keep it like a password: whoever holds it and the session file is you.
+openssl ecparam -genkey -name prime256v1 -noout \
+  | openssl pkcs8 -topk8 -nocrypt -outform DER > ops-key.der
+
+# Sign in. The password (and, for an account with a second factor, the current TOTP code) is
+# read from TANKOVAULT_PASSWORD / TANKOVAULT_TOTP, or else one line each from standard input.
+cargo run -p xtask -- dpop session start --origin https://tanko.example --key ops-key.der --user ops
+
+cargo run -p xtask -- dpop curl GET /v1/me/capabilities
+cargo run -p xtask -- dpop session end
+```
+
+The session lives in `<config dir>/tankovault-dpop/<origin>/session.json`, written owner-only:
+it holds the refresh cookie and the key's path, so treat it as a credential. `curl` fetches a
+nonce when the API asks for one and refreshes the session when its token is stale. An admin
+write needs a step-up grant as well, passed with `--step-up`.
+
+### What the session system needs from the deployment
+
+- **`LISTEN` on the API's database connection.** Each replica follows session changes (a
+  sign-out, a revoked session, a changed permission) over Postgres notifications into an
+  in-memory cache, and admits most requests from it without a database read. A connection pooler
+  in transaction mode does not pass `LISTEN`; point the API at Postgres directly, or at a
+  session-mode pool.
+- **Degraded mode is safe, not free.** Until a replica's cache has loaded, and whenever its feed
+  falls silent for more than a few seconds, the replica checks every
+  request against the database instead. Nothing is admitted that should not be; each request
+  costs two more small queries. The feed reconnects and reloads on its own.
+- **Every token is bound.** Sign-ins and refreshes must carry a proof, and sessions bound to no
+  key were ended by migration 0077. The clients in this repository prove a key on every
+  request; a client that does not cannot sign in.
+
 ### Rotating the access-token signing key
 
 Access tokens are signed with one Ed25519 key (`auth.token_signing_key`) and name it by `kid`;
@@ -552,10 +591,12 @@ iteration: there the loop *is* the feature.
   default); `DELETE` withdraws it.
 
 ```bash
-curl -X PUT $API/v1/admin/feature-flags/notifications.email \
-  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"enabled":false,"note":"SMTP relay is bouncing"}'
+cargo run -p xtask -- dpop curl PUT /v1/admin/feature-flags/notifications.email \
+  --step-up "$GRANT" --data '{"enabled":false,"note":"SMTP relay is bouncing"}'
 ```
+
+(See [Calling the API from a shell](#calling-the-api-from-a-shell) for the session and the
+step-up grant.)
 
 **Propagation.** The replica serving the write refreshes before responding, so the operator's
 next request already behaves the new way. Other replicas converge within

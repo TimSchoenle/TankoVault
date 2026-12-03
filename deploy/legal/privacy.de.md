@@ -32,9 +32,9 @@ enthalten.
 - **Zweck:** Ihr Konto schützen und Ihnen die Verwaltung Ihrer Anmeldung ermöglichen.
 - **Rechtsgrundlage:** Vertragserfüllung, Art. 6 Abs. 1 lit. b, und Sicherheit der Verarbeitung,
   Art. 32.
-- **Dauer:** bis Sie die Sitzung oder den Zugang widerrufen oder Ihr Konto löschen. Der
-  Sitzungsverlauf (`sign_in_sessions`) bleibt bis zur Löschung Ihres Kontos gespeichert,
-  einschließlich beendeter Sitzungen und ihrer Verlängerungen.
+- **Dauer:** bis Sie die Sitzung oder den Zugang widerrufen oder Ihr Konto löschen. Eine
+  Sitzung und ihre Verlängerungen (`sign_in_sessions`) bleiben bis 30 Tage nach ihrem Ende
+  gespeichert.
 - **Empfänger:** keine.
 
 Kurzlebige Anmeldedaten (Links zum Zurücksetzen des Passworts und zur E-Mail-Bestätigung,

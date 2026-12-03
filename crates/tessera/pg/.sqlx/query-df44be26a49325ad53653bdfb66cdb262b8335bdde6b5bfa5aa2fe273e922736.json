@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tessera.refresh_tokens WHERE revoked_at < $1 OR expires_at < $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "df44be26a49325ad53653bdfb66cdb262b8335bdde6b5bfa5aa2fe273e922736"
+}

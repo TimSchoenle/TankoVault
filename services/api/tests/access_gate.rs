@@ -360,18 +360,19 @@ async fn the_feed_carries_revocations_and_account_changes_to_the_cache() {
     .await;
 }
 
-/// Once `DPoP` is required, an unbound token is refused, old format or new.
+/// A token from a session bound to no key is refused, as a bearer token.
+///
+/// The bug this pins: sessions from before binding was required kept their bearer tokens working,
+/// so a copied token stayed usable anywhere until it expired.
 #[tokio::test]
-async fn once_dpop_is_required_an_unbound_token_is_refused() {
-    let app = TestApp::spawn_with(TestConfig::new().with_dpop_required()).await;
+async fn a_token_bound_to_no_key_is_refused() {
+    let app = TestApp::spawn().await;
     let user = app.seed_user("strict", &[], AccountStatus::Active).await;
-    let unbound = app.sign_in(user).await;
-    for bearer in [unbound.bearer.clone(), app.bearer(user)] {
-        let response = app
-            .request(request("GET", ME, Some(&bearer), None, None))
-            .await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    }
+    let unbound = format!("Bearer {}", app.unbound_token(user).await);
+    let response = app
+        .request(request("GET", ME, Some(&unbound), None, None))
+        .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let key = proof_key(0);
     let bound = app.sign_in_bound(user, &key).await;
     assert_eq!(
@@ -474,20 +475,15 @@ async fn a_public_route_reading_the_callers_data_needs_the_bound_tokens_proof() 
     assert_eq!(owner.status(), StatusCode::OK);
 }
 
-/// Once `DPoP` is required, a sign-in without a proof is refused at once.
+/// A sign-in without a proof is refused at once.
 ///
 /// The bug this pins: it minted an unbound session whose every token was then refused, so the
 /// client looped between signing in and being signed out.
 #[tokio::test]
-async fn once_dpop_is_required_a_sign_in_without_a_proof_is_refused() {
-    let app = TestApp::spawn_with(
-        TestConfig::new()
-            .without_rate_limiting()
-            .with_dpop_required(),
-    )
-    .await;
+async fn a_sign_in_without_a_proof_is_refused() {
+    let app = TestApp::spawn_with(TestConfig::new().without_rate_limiting()).await;
     let response = app
-        .request(request(
+        .request_as_written(request(
             "POST",
             "/v1/auth/register",
             None,

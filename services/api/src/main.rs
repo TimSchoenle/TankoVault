@@ -17,13 +17,6 @@ use tracing::Instrument as _;
 /// stall the writers appending to it; the sweep simply catches up over successive runs.
 const AUDIT_PRUNE_BATCH: i64 = 10_000;
 
-/// Minimum accepted length of `jwt_secret` in a production profile.
-///
-/// HS256 signs access tokens with this secret as the HMAC key; anything materially shorter than
-/// the 256-bit output is a weak key an attacker can attempt to brute-force offline, and an empty
-/// one forges tokens outright. 32 bytes is the floor a real deployment must clear.
-const MIN_JWT_SECRET_LEN: usize = 32;
-
 /// Placeholder secrets that ship in this repository, and are therefore public.
 ///
 /// Kept as data, not a `matches!` inside one caller, since the seed step consults
@@ -58,7 +51,7 @@ fn session_policy(auth: &AuthConfig) -> anyhow::Result<tessera_core::Policy> {
     ))
 }
 
-/// The session system for this deployment, signing with `auth.jwt_secret`.
+/// The session system for this deployment, signing with `auth.token_signing_key`.
 fn build_sessions(
     pool: &tankovault_db::PgPool,
     audit: &Arc<dyn tankovault_service::AuditSink>,
@@ -222,8 +215,36 @@ fn start_access_gate(
         tankovault_config::is_production(),
     )?);
     tankovault_api::session_host::spawn_feed(pool.clone(), gate.cache(), policy, shutdown.clone());
+    spawn_session_prune(pool.clone(), shutdown.clone());
     spawn_replay_sweep(Arc::clone(&gate), shutdown.clone());
     Ok(gate)
+}
+
+/// How long an ended session stays in the reader's sign-in history before it is deleted.
+const SESSION_HISTORY: time::Duration = time::Duration::days(30);
+
+/// Deletes sessions that ended, and refresh tokens that died, more than [`SESSION_HISTORY`] ago,
+/// once an hour.
+fn spawn_session_prune(pool: tankovault_db::PgPool, shutdown: CancellationToken) {
+    tokio::spawn(async move {
+        let store = tessera_pg::PgStore::new(pool);
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            tokio::select! {
+                () = shutdown.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            match store
+                .prune(time::OffsetDateTime::now_utc() - SESSION_HISTORY)
+                .await
+            {
+                Ok((sessions, tokens)) => {
+                    tracing::debug!(sessions, tokens, "pruned ended sessions and dead tokens");
+                }
+                Err(error) => tracing::warn!(%error, "pruning ended sessions failed"),
+            }
+        }
+    });
 }
 
 /// Prunes spent `DPoP` proofs from the shared replay store every five minutes.
@@ -284,7 +305,6 @@ fn build_access_gate(
         origin,
         time::Duration::seconds(auth.dpop_nonce_secs),
         build_nonce_keys(auth, production)?,
-        auth.dpop == tankovault_api::config::DpopMode::Required,
         pool.clone(),
     ))
 }
@@ -336,44 +356,24 @@ fn known_placeholder(value: &str) -> Option<&'static str> {
 
 /// Fails fast on a misconfigured secret **before** the edge accepts a single request.
 ///
-/// A weak or missing `jwt_secret` in production can have every session forged, so refusing to
-/// start is safer than serving with a broken trust root. An empty `password_pepper` is only
-/// weakened, not broken, so it warns instead of blocking boot.
+/// An empty `password_pepper` is only weakened, not broken, so it warns instead of blocking boot.
 ///
 /// # Errors
-/// Returns an error in every profile when `jwt_secret` is a known placeholder, empty, or shorter
-/// than [`MIN_JWT_SECRET_LEN`]: the session system refuses to sign with such a key.
+/// Returns an error in every profile when `dpop_nonce_key` is a known placeholder: every string in
+/// [`KNOWN_PLACEHOLDERS`] is public, and a nonce key anybody can read lets them mint nonces.
 fn validate_auth_secrets(auth: &AuthConfig, production: bool) -> anyhow::Result<()> {
-    // Checked in every profile: placeholder strings ship in the reference compose file.
-    // Length is safe to log; the value never is (`expose_secret` only measures/compares).
-    if let Some(name) = known_placeholder(auth.jwt_secret.expose_secret()) {
+    // Checked in every profile: placeholder strings ship in this repository.
+    if let Some(name) = auth
+        .dpop_nonce_key
+        .as_ref()
+        .and_then(|key| known_placeholder(key.expose_secret()))
+    {
         anyhow::bail!(
-            "refusing to start: jwt_secret is the well-known {name} placeholder, which is \
-             published in this repository. Every session against it is forgeable by anyone \
-             who has read deploy/docker-compose.yml. Set TANKOVAULT_AUTH__JWT_SECRET."
+            "refusing to start: dpop_nonce_key is the well-known {name} placeholder, which is \
+             published in this repository. Set TANKOVAULT_AUTH__DPOP_NONCE_KEY."
         );
     }
-
-    // Every profile: the session system signs only with a key of at least this length, so a
-    // shorter one would fail later with a less useful message.
-    if auth.jwt_secret.expose_secret().trim().is_empty() {
-        anyhow::bail!(
-            "refusing to start: jwt_secret is empty; every session could be forged. Set a strong \
-             random secret (at least {MIN_JWT_SECRET_LEN} bytes)."
-        );
-    }
-    if auth.jwt_secret.expose_secret().len() < MIN_JWT_SECRET_LEN {
-        anyhow::bail!(
-            "refusing to start: jwt_secret is too short ({} < {MIN_JWT_SECRET_LEN}); it is \
-             brute-forceable and the session system will not sign with it. Set a strong random \
-             secret.",
-            auth.jwt_secret.expose_secret().len()
-        );
-    }
-    if !production {
-        return Ok(());
-    }
-    if auth.password_pepper.expose_secret().is_empty() {
+    if production && auth.password_pepper.expose_secret().is_empty() {
         tracing::warn!(
             "password_pepper is empty in a production profile; password hashes are un-peppered, so \
              a database leak alone can be brute-forced offline. Configure a stable pepper."
@@ -471,9 +471,7 @@ fn resolve_internal(cfg: &Config) -> anyhow::Result<Internal> {
 ///
 /// The secret validation runs here, not in `main`, deliberately: it has to hold for a *rotated*
 /// secret too, and a rotation that fails it leaves the previous runtime serving instead of taking
-/// the pod down. A successful `auth.jwt_secret` rotation stops every session signed with the old
-/// key from verifying, so every user is signed out. That is correct for a compromised key and
-/// surprising otherwise.
+/// the pod down. Signing keys rotate without signing anyone out; see `docs/OPERATIONS.md`.
 ///
 /// # Errors
 /// Returns an error when configuration validation, a required connection, or the listener fails.
@@ -557,9 +555,8 @@ async fn serve_once(
         export_jobs,
         sessions,
         access_gate,
-        // The only place these cross from text to key material; `Arc` because axum clones
-        // state per request (see `AppState::jwt_secret`).
-        jwt_secret: Arc::new(secret_bytes(&cfg.auth.jwt_secret)),
+        // The only place this crosses from text to key material; `Arc` because axum clones
+        // state per request.
         password_pepper: Arc::new(secret_bytes(&cfg.auth.password_pepper)),
         access_ttl: time::Duration::minutes(cfg.auth.access_ttl_minutes),
         control_plane: tankovault_api::Upstream::new(
@@ -922,35 +919,13 @@ fn stream_ticket_store(
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthConfig, MIN_JWT_SECRET_LEN, validate_auth_secrets};
+    use super::{AuthConfig, validate_auth_secrets};
     use secrecy::SecretString;
 
-    fn auth(jwt_secret: &str, pepper: &str) -> AuthConfig {
+    fn auth(pepper: &str) -> AuthConfig {
         AuthConfig {
-            jwt_secret: SecretString::from(jwt_secret),
             password_pepper: SecretString::from(pepper),
-            access_ttl_minutes: 30,
-            refresh_ttl_days: 30,
-            webauthn_origin: None,
-            webauthn_rp_id: None,
-            webauthn_rp_name: None,
-            mfa_encryption_key: None,
-            totp_issuer: None,
-            step_up_ttl_minutes: 5,
-            step_up_max_ttl_minutes: 60,
-            mfa_challenge_ttl_minutes: 5,
-            dpop: tankovault_api::config::DpopMode::Optional,
-            dpop_origin: None,
-            dpop_nonce_secs: 120,
-            dpop_nonce_key: None,
-            dpop_nonce_previous_key: None,
-            token_signing_key: None,
-            token_previous_public_key: None,
-            token_next_public_key: None,
-            token_issuer: None,
-            token_audience: "tankovault-api".to_owned(),
-            signing_key_path: None,
-            signing_key_stage_secs: 120,
+            ..AuthConfig::default()
         }
     }
 
@@ -958,20 +933,17 @@ mod tests {
     /// operator can skip by forgetting `TANKOVAULT_PROFILE` is not a check, and every string in
     /// [`KNOWN_PLACEHOLDERS`] is public in this repository.
     #[test]
-    fn the_published_placeholder_secret_is_refused_in_every_profile() {
+    fn a_published_placeholder_nonce_key_is_refused_in_every_profile() {
         for production in [true, false] {
-            let err =
-                validate_auth_secrets(&auth("dev-jwt-secret-change-me", "pepper"), production)
-                    .unwrap_err();
+            let mut config = auth("pepper");
+            // Surrounding whitespace must not smuggle it past the comparison.
+            config.dpop_nonce_key = Some(SecretString::from("  changeme12345  "));
+            let err = validate_auth_secrets(&config, production).unwrap_err();
             assert!(
                 err.to_string().contains("placeholder"),
                 "production={production}, got: {err}"
             );
         }
-        // Surrounding whitespace must not smuggle it past the comparison.
-        assert!(
-            validate_auth_secrets(&auth("  dev-jwt-secret-change-me  ", "pepper"), false).is_err()
-        );
     }
 
     #[test]
@@ -988,45 +960,9 @@ mod tests {
     }
 
     #[test]
-    fn production_rejects_an_empty_secret() {
-        let err = validate_auth_secrets(&auth("", "pepper"), true).unwrap_err();
-        assert!(err.to_string().contains("empty"), "got: {err}");
-    }
-
-    #[test]
-    fn production_rejects_a_short_secret() {
-        let short = "x".repeat(MIN_JWT_SECRET_LEN - 1);
-        let err = validate_auth_secrets(&auth(&short, "pepper"), true).unwrap_err();
-        assert!(err.to_string().contains("too short"), "got: {err}");
-    }
-
-    #[test]
-    fn production_accepts_a_strong_secret() {
-        let strong = "x".repeat(MIN_JWT_SECRET_LEN);
-        assert!(validate_auth_secrets(&auth(&strong, "pepper"), true).is_ok());
-    }
-
-    #[test]
     fn production_tolerates_an_empty_pepper() {
         // An empty pepper is weaker, not broken: it must warn, never block a boot.
-        let strong = "x".repeat(MIN_JWT_SECRET_LEN);
-        assert!(validate_auth_secrets(&auth(&strong, ""), true).is_ok());
-    }
-
-    /// The bug this pins: development accepted a short secret with a warning, then the session
-    /// system refused to sign with it and startup failed with "the session signing key is
-    /// unusable", which names neither the setting nor the rule.
-    #[test]
-    fn a_secret_the_session_system_cannot_sign_with_is_refused_in_every_profile() {
-        for production in [false, true] {
-            let err = validate_auth_secrets(&auth("", ""), production).unwrap_err();
-            assert!(err.to_string().contains("empty"), "got: {err}");
-            let short = "x".repeat(MIN_JWT_SECRET_LEN - 1);
-            let err = validate_auth_secrets(&auth(&short, ""), production).unwrap_err();
-            assert!(err.to_string().contains("too short"), "got: {err}");
-        }
-        let strong = "x".repeat(MIN_JWT_SECRET_LEN);
-        assert!(validate_auth_secrets(&auth(&strong, ""), false).is_ok());
+        assert!(validate_auth_secrets(&auth(""), true).is_ok());
     }
 
     /// A production deployment without a signing key refuses to start.
@@ -1035,7 +971,7 @@ mod tests {
     /// each restart and have replicas refuse each other's tokens, with only a warning to show.
     #[test]
     fn production_refuses_to_start_without_a_signing_key() {
-        let config = auth(&"x".repeat(MIN_JWT_SECRET_LEN), "");
+        let config = auth("");
         let err = super::build_token_keys(
             &config,
             super::token_profile(&config, "https://tanko.example"),
@@ -1059,7 +995,7 @@ mod tests {
         use base64::Engine as _;
         use secrecy::ExposeSecret as _;
         let key = tessera_core::generate_signing_key();
-        let mut config = auth(&"x".repeat(MIN_JWT_SECRET_LEN), "");
+        let mut config = auth("");
         config.token_signing_key = Some(SecretString::from(
             base64::engine::general_purpose::STANDARD.encode(key.expose_secret()),
         ));
@@ -1094,7 +1030,7 @@ mod tests {
     /// nonces, so a client behind a load balancer retries nonce after nonce.
     #[test]
     fn production_refuses_to_start_without_a_nonce_key() {
-        let mut config = auth(&"x".repeat(MIN_JWT_SECRET_LEN), "");
+        let mut config = auth("");
         let err = super::build_nonce_keys(&config, true).unwrap_err();
         assert!(err.to_string().contains("DPOP_NONCE_KEY"), "got: {err}");
         assert!(super::build_nonce_keys(&config, false).is_ok());

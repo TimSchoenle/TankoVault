@@ -1554,7 +1554,6 @@ jobs:
       # To check: `grep -oE '\$\{[A-Z_]+:\?' deploy/docker-compose.yml`.
       - name: compose file parses
         env:
-          TANKOVAULT_AUTH__JWT_SECRET: ci-validation-only
           TANKOVAULT_AUTH__TOKEN_SIGNING_KEY: ci-validation-only
           TANKOVAULT_AUTH__DPOP_NONCE_KEY: ci-validation-only
           TANKOVAULT_SEED_ADMIN_PASSWORD: ci-validation-only

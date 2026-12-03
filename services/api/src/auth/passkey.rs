@@ -221,7 +221,7 @@ pub async fn passkey_login_finish(
     )
     .await;
 
-    issue_session(&state, jar, &user, key.as_deref()).await
+    issue_session(&state, jar, &user, &key).await
 }
 
 /// Applies the two account gates a password sign-in passes; refusing at the door

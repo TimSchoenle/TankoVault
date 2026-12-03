@@ -45,7 +45,14 @@ fn a_hash(name: &str) -> String {
 async fn a_session(db: &TestDb, user: UserId, token_hash: &str) -> Uuid {
     let session = Uuid::now_v7();
     sqlx::query(
-        "WITH s AS (              INSERT INTO tessera.sessions (id, subject, created_at, absolute_expires_at, last_refreshed_at)              VALUES ($1, $2::uuid::text, now(), now() + interval '90 days', now()) RETURNING id          )          INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at)          SELECT gen_random_uuid(), id, $3, now() + interval '30 days' FROM s",
+        "WITH s AS ( \
+             INSERT INTO tessera.sessions \
+                 (id, subject, jkt, created_at, absolute_expires_at, last_refreshed_at) \
+             VALUES ($1, $2::uuid::text, 'test-jkt', now(), now() + interval '90 days', now()) \
+             RETURNING id \
+         ) \
+         INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \
+         SELECT gen_random_uuid(), id, $3, now() + interval '30 days' FROM s",
     )
     .bind(session)
     .bind(user.as_uuid())
@@ -1007,6 +1014,9 @@ async fn rolling_back_the_adoption_does_not_revive_an_ended_session() {
         .await
         .expect("legacy token");
     }
+    // The adoption ran before sessions had to be bound, so it writes none.
+    db.execute("ALTER TABLE tessera.sessions DROP CONSTRAINT tankovault_sessions_bound_to_a_key")
+        .await;
     sqlx::raw_sql(include_str!(
         "../../../migrations/0076_tessera_adopt_sessions.up.sql"
     ))
@@ -1443,8 +1453,8 @@ async fn the_username_check_is_the_complement_of_the_release() {
         (
             "tessera",
             "INSERT INTO tessera.sessions \
-                 (id, subject, created_at, absolute_expires_at, last_refreshed_at) \
-             SELECT gen_random_uuid(), id::text, now(), now(), now() FROM users \
+                 (id, subject, jkt, created_at, absolute_expires_at, last_refreshed_at) \
+             SELECT gen_random_uuid(), id::text, 'test-jkt', now(), now(), now() FROM users \
              WHERE username = 'tessera'",
             true,
         ),

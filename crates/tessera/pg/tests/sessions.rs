@@ -716,3 +716,48 @@ async fn a_proof_is_claimed_once_across_instances_and_pruned_after_expiry() {
     assert_eq!(a.prune(now()).await.expect("prune"), 0);
     assert_eq!(a.prune(expires + Duration::SECOND).await.expect("prune"), 1);
 }
+
+/// Pruning deletes ended and expired sessions and dead tokens, and leaves a live session able to
+/// refresh.
+///
+/// The bug this pins: nothing ever deleted an ended session or a rotated token, so both tables
+/// grew without bound and kept every reader's sign-in history forever.
+#[tokio::test]
+async fn pruning_removes_what_has_ended_and_keeps_what_lives() {
+    let pool = support::fresh_pool().await;
+    let sessions = sessions(&pool);
+    let subject = reader();
+    let ended = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    let live = sessions
+        .start(&subject, None, None, now())
+        .await
+        .expect("start");
+    sessions
+        .logout(&ended.refresh, now())
+        .await
+        .expect("logout");
+    let live = sessions
+        .refresh(&live.refresh, None, now())
+        .await
+        .expect("rotate");
+
+    let store = PgStore::new(pool.clone());
+    let (pruned_sessions, pruned_tokens) = store
+        .prune(OffsetDateTime::now_utc() + Duration::seconds(1))
+        .await
+        .expect("prune");
+    assert_eq!(pruned_sessions, 1, "the ended session goes");
+    assert!(pruned_tokens >= 1, "the rotated token goes");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM tessera.sessions")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(left, 1);
+    sessions
+        .refresh(&live.refresh, None, now())
+        .await
+        .expect("the live session still refreshes");
+}

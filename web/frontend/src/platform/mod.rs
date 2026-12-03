@@ -31,6 +31,7 @@ compile_error!("exactly one of the `web` or `desktop` features must be enabled")
 mod desktop;
 #[cfg(feature = "desktop")]
 mod instance;
+mod local_lock;
 #[cfg(feature = "web")]
 mod web;
 
@@ -309,7 +310,8 @@ pub(crate) fn tabs_post(message: &str) {
 }
 
 /// Runs `work` while no other tab of this origin runs work under the same `name`: a Web Lock on
-/// web, nothing to exclude on the single-instance desktop build.
+/// web (an in-process lock where there is none), an in-process lock on the single-instance desktop
+/// build.
 pub(crate) async fn exclusive<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
     imp::exclusive(name, work).await
 }

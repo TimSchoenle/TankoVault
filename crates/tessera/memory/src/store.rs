@@ -1,14 +1,18 @@
 //! [`Store`] in memory.
 
 use crate::state::State;
+use std::collections::HashMap;
 use std::future::{Future, ready};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use tessera_core::{
     EndReason, Event, NewSession, NewToken, SessionInfo, SessionRow, Store, TokenRow,
 };
 use tessera_feed::Message;
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
+
+/// Claimed `DPoP` proofs and when each claim lapses.
+pub(crate) type Claims = HashMap<[u8; 32], OffsetDateTime>;
 use uuid::Uuid;
 
 /// How many hints a slow subscriber may fall behind before it is told it lost the feed.
@@ -24,18 +28,22 @@ pub enum MemoryStoreError {
 
 /// The session store, shared by cloning.
 ///
-/// **One transaction at a time.** [`Store::begin`] takes the store's lock and the transaction
-/// holds it until it is committed or dropped, so transactions run serially: the subject lock
-/// every mint takes, and the host-rows-then-subject order, hold trivially. A transaction works
-/// on a copy of the data, so dropping it without committing leaves nothing behind. The copy is
-/// the whole store: fine for the session counts of one process, not for millions of rows.
+/// **One transaction at a time.** [`Store::begin`] takes the store's transaction lock and the
+/// transaction holds it until it is committed or dropped, so transactions run serially: the
+/// subject lock every mint takes, and the host-rows-then-subject order, hold trivially. A
+/// transaction works on a copy of the committed data, so dropping it without committing leaves
+/// nothing behind. The copy is the whole store: fine for the session counts of one process, not
+/// for millions of rows. Reads by the change source never wait for a transaction: they see the
+/// committed data, which only a commit replaces.
 ///
 /// Never begin a second transaction while holding one on the same task: it waits for the first
 /// forever. [`Self::bump_epoch`] and [`Self::forget_subject`] therefore take the caller's
 /// transaction.
 #[derive(Clone)]
 pub struct MemoryStore {
-    state: Arc<Mutex<State>>,
+    transactions: Arc<Mutex<()>>,
+    committed: Arc<RwLock<State>>,
+    claims: Arc<std::sync::Mutex<Claims>>,
     hints: broadcast::Sender<Message>,
 }
 
@@ -53,7 +61,7 @@ impl std::fmt::Debug for MemoryStore {
 
 /// A transaction: the store's lock, a working copy, and the hints to send once it commits.
 pub struct MemoryTx {
-    guard: OwnedMutexGuard<State>,
+    turn: OwnedMutexGuard<()>,
     pub(crate) work: State,
     hints: Vec<Event>,
 }
@@ -69,7 +77,9 @@ impl MemoryStore {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            state: Arc::new(Mutex::new(State::default())),
+            transactions: Arc::new(Mutex::new(())),
+            committed: Arc::new(RwLock::new(State::default())),
+            claims: Arc::default(),
             hints: broadcast::channel(HINT_BACKLOG).0,
         }
     }
@@ -93,19 +103,16 @@ impl MemoryStore {
         tx.hint(event);
     }
 
-    /// Live refresh tokens of `session`, for tests and diagnostics.
-    pub async fn live_tokens(&self, session: Uuid) -> usize {
-        self.state.lock().await.live_tokens(session)
+    /// Committed live refresh tokens of `session`, for tests and diagnostics.
+    #[must_use]
+    pub fn live_tokens(&self, session: Uuid) -> usize {
+        self.read(|state| state.live_tokens(session))
     }
 
     /// Why `session` ended, if it has, for tests and diagnostics.
-    pub async fn end_reason(&self, session: Uuid) -> Option<EndReason> {
-        self.state
-            .lock()
-            .await
-            .sessions
-            .get(&session)
-            .and_then(|s| s.reason)
+    #[must_use]
+    pub fn end_reason(&self, session: Uuid) -> Option<EndReason> {
+        self.read(|state| state.sessions.get(&session).and_then(|s| s.reason))
     }
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<Message> {
@@ -117,8 +124,17 @@ impl MemoryStore {
         let _receivers = self.hints.send(message);
     }
 
-    pub(crate) async fn read<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
-        f(&mut *self.state.lock().await)
+    /// Runs `f` on the committed data. A panic while it was held left plain data behind,
+    /// nothing half-written that matters: commits replace the whole value at once.
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&State) -> T) -> T {
+        f(&self
+            .committed
+            .read()
+            .unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub(crate) fn claims<T>(&self, f: impl FnOnce(&mut Claims) -> T) -> T {
+        f(&mut self.claims.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -127,23 +143,22 @@ impl Store for MemoryStore {
     type Error = MemoryStoreError;
 
     async fn begin(&self) -> Result<MemoryTx, MemoryStoreError> {
-        let guard = Arc::clone(&self.state).lock_owned().await;
-        let work = guard.clone();
+        let turn = Arc::clone(&self.transactions).lock_owned().await;
+        let work = self.read(State::clone);
         Ok(MemoryTx {
-            guard,
+            turn,
             work,
             hints: Vec::new(),
         })
     }
 
     fn commit(&self, tx: MemoryTx) -> impl Future<Output = Result<(), MemoryStoreError>> + Send {
-        let MemoryTx {
-            mut guard,
-            work,
-            hints,
-        } = tx;
-        *guard = work;
-        drop(guard);
+        let MemoryTx { turn, work, hints } = tx;
+        *self
+            .committed
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = work;
+        drop(turn);
         // After the write and the unlock, as Postgres delivers NOTIFY after commit: a follower
         // that confirms a hint must find the change.
         for hint in hints {

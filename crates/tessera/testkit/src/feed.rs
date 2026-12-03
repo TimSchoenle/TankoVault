@@ -37,12 +37,20 @@ fn config() -> FeedConfig {
 
 /// A follower: a cache kept by its own feed until `cancel` fires.
 fn follow<F: FeedFixture>(fixture: &F, cancel: &CancellationToken) -> Arc<RevocationCache> {
+    follow_with(fixture, cancel, config())
+}
+
+fn follow_with<F: FeedFixture>(
+    fixture: &F,
+    cancel: &CancellationToken,
+    config: FeedConfig,
+) -> Arc<RevocationCache> {
     let cache = Arc::new(RevocationCache::new(policy(), OffsetDateTime::now_utc()));
     tokio::spawn(run_feed(
         fixture.source(),
         Arc::clone(&cache),
         policy(),
-        config(),
+        config,
         cancel.clone(),
     ));
     cache
@@ -81,6 +89,33 @@ pub async fn a_bump_reaches_every_follower<F: FeedFixture>(fixture: F) {
         [&a, &b]
             .iter()
             .all(|c| c.verdict("reader-1", session, epoch - 1, now) == Verdict::Stale)
+    })
+    .await;
+    cancel.cancel();
+}
+
+/// A bump arrives by hint, with the full re-read an hour away.
+///
+/// The review caught it: the other cases re-read the whole window every half second, so they
+/// passed with a hint path that delivered nothing (two such bugs hid in the SQLite poller).
+///
+/// # Panics
+/// When the hint does not arrive.
+pub async fn a_bump_reaches_a_follower_by_hint_alone<F: FeedFixture>(fixture: F) {
+    let cancel = CancellationToken::new();
+    let cache = follow_with(
+        &fixture,
+        &cancel,
+        FeedConfig {
+            poll: Duration::from_secs(3600),
+            ..config()
+        },
+    );
+    healthy(&[&cache]).await;
+    let epoch = fixture.bump("reader-1").await;
+    let session = Uuid::now_v7();
+    eventually("the hint", || {
+        cache.verdict("reader-1", session, epoch - 1, OffsetDateTime::now_utc()) == Verdict::Stale
     })
     .await;
     cancel.cancel();

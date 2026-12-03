@@ -42,7 +42,6 @@ pub(crate) struct State {
     pub(crate) tokens: HashMap<Uuid, Token>,
     pub(crate) by_hash: HashMap<String, Uuid>,
     pub(crate) epochs: HashMap<String, Epoch>,
-    pub(crate) jti: HashMap<[u8; 32], OffsetDateTime>,
 }
 
 impl State {

@@ -8,12 +8,20 @@ use uuid::Uuid;
 struct Inspector;
 
 impl Inspect<MemoryStore> for Inspector {
-    async fn live_tokens(&self, store: &MemoryStore, session: Uuid) -> usize {
-        store.live_tokens(session).await
+    fn live_tokens(
+        &self,
+        store: &MemoryStore,
+        session: Uuid,
+    ) -> impl std::future::Future<Output = usize> + Send {
+        std::future::ready(store.live_tokens(session))
     }
 
-    async fn end_reason(&self, store: &MemoryStore, session: Uuid) -> Option<EndReason> {
-        store.end_reason(session).await
+    fn end_reason(
+        &self,
+        store: &MemoryStore,
+        session: Uuid,
+    ) -> impl std::future::Future<Output = Option<EndReason>> + Send {
+        std::future::ready(store.end_reason(session))
     }
 }
 

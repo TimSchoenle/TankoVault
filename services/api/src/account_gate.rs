@@ -16,20 +16,16 @@
 //!
 //! # What "has an account" means here
 //!
-//! A verified access-token signature naming a user, and nothing further: no database round trip,
-//! no suspension check, no permission resolution. Deliberately: this gate decides whether the
-//! caller is *the public*, not what they may do, and every route that grants anything still
-//! resolves the principal properly through [`crate::state::AuthUser`], which refuses a suspended
-//! or erased account there. The cost of the difference is bounded by the access token's lifetime:
-//! a suspended account can keep reading the public catalogue until its 15-minute token expires,
-//! while being refused everywhere its own data lives. Paying a query per public request on every
-//! walled deployment to close that window is the worse trade.
+//! A credential the access gate admits ([`crate::state::admit`]): the token, its `DPoP` proof
+//! when it is bound, and the revocation cache, which refuses a token whose session ended or
+//! whose account changed. No permission resolution: this gate decides whether the caller is
+//! *the public*, not what they may do, and every route that grants anything still resolves the
+//! principal through [`crate::state::AuthUser`]. The verdict is reached once per request, so the
+//! route's extractors reuse it rather than verifying a single-use proof again.
 
 use crate::error::ApiError;
 use crate::state::AppState;
 use axum::extract::{MatchedPath, Request, State};
-use axum::http::HeaderMap;
-use axum::http::header::AUTHORIZATION;
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use tankovault_domain::Feature;
@@ -47,13 +43,28 @@ pub(crate) async fn enforce(State(state): State<AppState>, req: Request, next: N
         .extensions()
         .get::<MatchedPath>()
         .map_or_else(|| req.uri().path(), MatchedPath::as_str);
-    let admitted = is_sign_in_surface(path) || carries_an_account(&state, req.headers());
-
-    if !admitted {
-        metrics::counter!(tankovault_service::metrics::names::ACCOUNT_REQUIRED).increment(1);
-        return ApiError::AccountRequired.into_response();
+    if is_sign_in_surface(path) {
+        return next.run(req).await;
     }
-    next.run(req).await
+
+    // The full admission, not a signature peek: a copied key-bound token without its proof is
+    // no account. Reached once; the route's own extractors reuse the verdict.
+    let (mut parts, body) = req.into_parts();
+    match crate::state::admit(&mut parts, &state).await {
+        Ok(Some(_)) => next.run(Request::from_parts(parts, body)).await,
+        // A credential the client can repair answers as such, so it refreshes or retries
+        // instead of showing the sign-in screen.
+        Err(
+            error @ (ApiError::TokenStale
+            | ApiError::UseDpopNonce(_)
+            | ApiError::InvalidDpopProof
+            | ApiError::Unavailable),
+        ) => error.into_response(),
+        Ok(None) | Err(_) => {
+            metrics::counter!(tankovault_service::metrics::names::ACCOUNT_REQUIRED).increment(1);
+            ApiError::AccountRequired.into_response()
+        }
+    }
 }
 
 /// Routes that stay open to an anonymous caller while the deployment is private.
@@ -88,19 +99,6 @@ fn is_sign_in_surface(path: &str) -> bool {
         || path == "/v1/branding"
         || path == "/v1/client"
         || path == "/v1/privacy/downloads/{ticket}"
-}
-
-/// Whether the request presents an access token this deployment issued.
-///
-/// Signature-verified, so a forged or expired token is not an account; see the module docs for
-/// what this deliberately does not check.
-fn carries_an_account(state: &AppState, headers: &HeaderMap) -> bool {
-    headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .and_then(|token| tankovault_auth::verify_access_token(&state.jwt_secret, token).ok())
-        .is_some_and(|claims| claims.user_id().is_some())
 }
 
 #[cfg(test)]

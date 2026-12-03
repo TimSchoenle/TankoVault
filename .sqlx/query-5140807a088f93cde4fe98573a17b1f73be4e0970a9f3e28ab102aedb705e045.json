@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (u.email_verified_at IS NOT NULL OR u.email_previously_verified_at IS NOT NULL OR u.last_login_at IS NOT NULL OR EXISTS (SELECT 1 FROM refresh_tokens r WHERE r.user_id = u.id) OR EXISTS (SELECT 1 FROM tessera.sessions s WHERE s.subject = u.id::text) OR EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id = u.id)) AS \"protected!\" FROM users u WHERE u.username = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "protected!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        {
+          "Custom": {
+            "name": "citext",
+            "kind": "Simple"
+          }
+        }
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5140807a088f93cde4fe98573a17b1f73be4e0970a9f3e28ab102aedb705e045"
+}

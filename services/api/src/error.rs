@@ -24,6 +24,13 @@ pub enum ProblemKind {
     NotFound,
     Conflict,
     Unauthorized,
+    /// The access token is genuine but stale (expired, or minted before a change to what the
+    /// account holds): refresh and retry. Distinct from [`Self::Unauthorized`], which signs out.
+    TokenStale,
+    /// The `DPoP` proof needs the nonce in the response's `DPoP-Nonce` header: retry with it.
+    UseDpopNonce,
+    /// The `DPoP` proof was refused.
+    InvalidDpopProof,
     /// Distinct from [`Self::Unauthorized`]: the deployment admits no anonymous callers at all,
     /// so the client shows its sign-in surface instead of reporting a failed request.
     /// Emitted only by `crate::account_gate`.
@@ -51,10 +58,13 @@ impl ProblemKind {
     /// Every published token, for the tests reconciling this list against what is emitted. An
     /// omission here fails those tests; the enum itself is what `openapi.json` is built from.
     #[cfg(test)]
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::NotFound,
         Self::Conflict,
         Self::Unauthorized,
+        Self::TokenStale,
+        Self::UseDpopNonce,
+        Self::InvalidDpopProof,
         Self::AccountRequired,
         Self::Forbidden,
         Self::EmailNotVerified,
@@ -78,6 +88,9 @@ impl ProblemKind {
             Self::NotFound => "not_found",
             Self::Conflict => "conflict",
             Self::Unauthorized => "unauthorized",
+            Self::TokenStale => "token_stale",
+            Self::UseDpopNonce => "use_dpop_nonce",
+            Self::InvalidDpopProof => "invalid_dpop_proof",
             Self::AccountRequired => "account_required",
             Self::Forbidden => "forbidden",
             Self::EmailNotVerified => "email_not_verified",
@@ -123,6 +136,16 @@ pub enum ApiError {
     Conflict(String),
     #[error("unauthorized")]
     Unauthorized,
+    /// A genuine access token that is expired or predates a change to the account: refresh.
+    #[error("access token stale")]
+    TokenStale,
+    /// The `DPoP` proof needs a current nonce, carried in `DPoP-Nonce` when the proof's key could
+    /// be read.
+    #[error("DPoP nonce required")]
+    UseDpopNonce(Option<String>),
+    /// The `DPoP` proof was refused.
+    #[error("invalid DPoP proof")]
+    InvalidDpopProof,
     /// This deployment requires an account and the request carried none.
     ///
     /// `401` like [`Self::Unauthorized`], but its own type: the client has to tell "your session
@@ -212,6 +235,21 @@ impl ApiError {
                 ProblemKind::Unauthorized,
                 "authentication required".into(),
             ),
+            Self::TokenStale => (
+                StatusCode::UNAUTHORIZED,
+                ProblemKind::TokenStale,
+                "the access token is stale; refresh it and retry".into(),
+            ),
+            Self::UseDpopNonce(_) => (
+                StatusCode::UNAUTHORIZED,
+                ProblemKind::UseDpopNonce,
+                "retry with the nonce in the DPoP-Nonce header".into(),
+            ),
+            Self::InvalidDpopProof => (
+                StatusCode::UNAUTHORIZED,
+                ProblemKind::InvalidDpopProof,
+                "the DPoP proof was refused".into(),
+            ),
             Self::AccountRequired => (
                 StatusCode::UNAUTHORIZED,
                 ProblemKind::AccountRequired,
@@ -264,7 +302,8 @@ impl ApiError {
             Self::Unavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 ProblemKind::Unavailable,
-                "the live notification stream is temporarily unavailable".into(),
+                "a service this request depends on is temporarily unavailable; please try again"
+                    .into(),
             ),
             Self::BadGateway => (
                 StatusCode::BAD_GATEWAY,
@@ -294,7 +333,31 @@ impl IntoProblem for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        self.into_problem().into_response()
+        let challenge = match &self {
+            Self::Unauthorized => Some(tessera_axum::Challenge::Unauthorized),
+            Self::TokenStale => Some(tessera_axum::Challenge::InvalidToken),
+            Self::UseDpopNonce(_) => Some(tessera_axum::Challenge::UseNonce),
+            Self::InvalidDpopProof => Some(tessera_axum::Challenge::InvalidProof),
+            _ => None,
+        };
+        let nonce = match &self {
+            Self::UseDpopNonce(nonce) => nonce
+                .as_deref()
+                .and_then(|n| axum::http::HeaderValue::from_str(n).ok()),
+            _ => None,
+        };
+        let mut response = self.into_problem().into_response();
+        let headers = response.headers_mut();
+        if let Some(challenge) = challenge {
+            headers.insert(
+                axum::http::header::WWW_AUTHENTICATE,
+                tessera_axum::challenge(challenge),
+            );
+        }
+        if let Some(nonce) = nonce {
+            headers.insert(tessera_axum::DPOP_NONCE, nonce);
+        }
+        response
     }
 }
 
@@ -353,6 +416,9 @@ mod tests {
             ApiError::NotFound,
             ApiError::Conflict("dup".to_owned()),
             ApiError::Unauthorized,
+            ApiError::TokenStale,
+            ApiError::UseDpopNonce(Some("a-nonce".to_owned())),
+            ApiError::InvalidDpopProof,
             ApiError::AccountRequired,
             ApiError::Forbidden,
             ApiError::EmailNotVerified,
@@ -373,6 +439,9 @@ mod tests {
                 ApiError::NotFound
                 | ApiError::Conflict(_)
                 | ApiError::Unauthorized
+                | ApiError::TokenStale
+                | ApiError::UseDpopNonce(_)
+                | ApiError::InvalidDpopProof
                 | ApiError::AccountRequired
                 | ApiError::Forbidden
                 | ApiError::EmailNotVerified
@@ -390,6 +459,34 @@ mod tests {
             }
         }
         all
+    }
+
+    /// A client tells "refresh and retry" from "retry with this nonce" from "sign out" by the
+    /// `WWW-Authenticate` error code (RFC 9449 §7.1); without it a stale token reads as a
+    /// sign-out, and a missing nonce cannot be retried at all.
+    #[test]
+    fn each_credential_refusal_carries_its_challenge() {
+        let challenge = |error: ApiError| {
+            let response = error.into_response();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            let header = |name| {
+                response
+                    .headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            (header("www-authenticate"), header("dpop-nonce"))
+        };
+        let (stale, _) = challenge(ApiError::TokenStale);
+        assert!(stale.is_some_and(|c| c.contains(r#"error="invalid_token""#)));
+        let (proof, _) = challenge(ApiError::InvalidDpopProof);
+        assert!(proof.is_some_and(|c| c.contains(r#"error="invalid_dpop_proof""#)));
+        let (nonce, value) = challenge(ApiError::UseDpopNonce(Some("n-1".to_owned())));
+        assert!(nonce.is_some_and(|c| c.contains(r#"error="use_dpop_nonce""#)));
+        assert_eq!(value.as_deref(), Some("n-1"));
+        let (signed_out, _) = challenge(ApiError::Unauthorized);
+        assert!(signed_out.is_some_and(|c| !c.contains("error=")));
     }
 
     async fn documented_body(response: Response) -> ProblemDetails {

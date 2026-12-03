@@ -33,7 +33,8 @@ pub fn client(config: Config) -> Result<Client, fred::error::Error> {
     builder.build()
 }
 
-/// Prefix of every stream ticket key; the value stored under one is the user id it was minted for.
+/// Prefix of every stream ticket key; the value stored under one starts with the user id it was
+/// minted for, optionally followed by a space and the session it belongs to.
 pub const STREAM_TICKET_PREFIX: &str = "tankovault:stream-ticket:";
 
 /// Prefix of every rate-limit bucket; a signed-in caller's bucket ends in `:u:<user id>`.
@@ -63,7 +64,7 @@ pub async fn user_keys(client: &Client, user: &str) -> Result<Vec<String>, fred:
         .await?;
     for ticket in tickets {
         let value: Option<String> = client.get(&ticket).await?;
-        if value.as_deref() == Some(user) {
+        if value.as_deref().and_then(|v| v.split(' ').next()) == Some(user) {
             keys.push(ticket);
         }
     }

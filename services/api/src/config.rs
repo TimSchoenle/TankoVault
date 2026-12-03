@@ -143,23 +143,15 @@ pub struct AuthConfig {
     #[config(secret)]
     #[serde(skip_serializing)]
     pub password_pepper: SecretString,
-    /// How long an access token stays valid. Short, because nothing revokes one before it
-    /// expires; the refresh token is the revocable half.
+    /// How long an access token stays valid, 5 to 60 minutes. A revocation or a change to what
+    /// the account may do refuses it on the next request anyway; the lifetime bounds only how
+    /// long a copied token stays usable.
     #[serde(default = "default_access_minutes")]
     pub access_ttl_minutes: i64,
     /// How long a refresh token stays valid, and so how long a signed-out-of-sight session can
     /// come back. Each use rotates the token and revokes its predecessor.
     #[serde(default = "default_refresh_days")]
     pub refresh_ttl_days: i64,
-    /// Marks the refresh cookie `Secure`.
-    ///
-    /// Defaults to true: a `bool`'s implicit default is `false`, which would silently send a
-    /// 30-day refresh credential over plain HTTP.
-    ///
-    /// Also selects the cookie's name/path (`__Host-` vs unprefixed), since a `__Host-`
-    /// cookie without `Secure` is refused by the browser. Flipping this forces one re-login.
-    #[serde(default = "tankovault_config::default_true")]
-    pub cookie_secure: bool,
     /// Public origin of the web app, for passkeys, such as `https://tanko.example.com`.
     ///
     /// Cannot be inferred from a request: `Host` is attacker-controlled, and trusting it
@@ -202,6 +194,78 @@ pub struct AuthConfig {
     /// sit before the user has to start again.
     #[serde(default = "default_mfa_challenge_minutes")]
     pub mfa_challenge_ttl_minutes: i64,
+    /// The Ed25519 key that signs access tokens: PKCS#8 DER in base64 (standard alphabet), as
+    /// `cargo run -p xtask -- keygen` prints it. Required in production; elsewhere an unset key
+    /// is generated at start, and every restart signs everyone out.
+    #[serde(default)]
+    #[config(secret)]
+    #[serde(skip_serializing)]
+    pub token_signing_key: Option<SecretString>,
+    /// A file holding the Ed25519 key that signs access tokens, PKCS#8 as PEM (what cert-manager
+    /// writes to `tls.key`) or DER, instead of [`Self::token_signing_key`]. The file is reread
+    /// every few seconds: a renewed key verifies as soon as it is read and signs
+    /// [`Self::signing_key_stage_secs`] later, so a key rotates with no deploy at all.
+    #[serde(default)]
+    pub signing_key_path: Option<String>,
+    /// Seconds a renewed key from [`Self::signing_key_path`] only verifies before it signs: longer
+    /// than the slowest replica takes to see the renewed file (for a Kubernetes Secret, the
+    /// kubelet's sync period, about a minute).
+    #[serde(default = "default_signing_key_stage_secs")]
+    pub signing_key_stage_secs: i64,
+    /// During a key rotation's last phase: the public JWK of the key the current one replaced,
+    /// which still verifies the tokens it signed until they expire.
+    #[serde(default)]
+    pub token_previous_public_key: Option<String>,
+    /// During a key rotation's first phase: the public JWK of the key that will replace the
+    /// current one, so every instance accepts its tokens before any instance signs with it.
+    #[serde(default)]
+    pub token_next_public_key: Option<String>,
+    /// The `iss` every access token carries and must carry: this deployment's public origin.
+    /// Defaults to [`Self::webauthn_origin`], then to `email.base_url`.
+    #[serde(default)]
+    pub token_issuer: Option<String>,
+    /// The `aud` every access token carries and must carry: the service tokens are for.
+    #[serde(default = "default_token_audience")]
+    pub token_audience: String,
+    /// Proof-of-possession (`DPoP`, RFC 9449) for access tokens: `optional` binds a session to
+    /// the key a sign-in proves and then requires that key; `required` refuses unbound tokens.
+    #[config(values)]
+    #[serde(default)]
+    pub dpop: DpopMode,
+    /// The public origin `DPoP` proofs name, such as `https://tanko.example.com`, with any path
+    /// prefix a proxy strips. Never read from the request's `Host`, which the client controls.
+    /// Defaults to [`Self::webauthn_origin`], then to `email.base_url`.
+    #[serde(default)]
+    pub dpop_origin: Option<String>,
+    /// Seconds one `DPoP` nonce bucket lasts; a nonce is accepted for two buckets.
+    #[serde(default = "default_dpop_nonce_secs")]
+    pub dpop_nonce_secs: i64,
+    /// The key `DPoP` nonces are derived with, at least 32 bytes and the same on every replica,
+    /// so a nonce one issues every other accepts. Required in production; elsewhere an unset key
+    /// is generated per process.
+    #[serde(default)]
+    #[config(secret)]
+    #[serde(skip_serializing)]
+    pub dpop_nonce_key: Option<SecretString>,
+    /// During a rotation of [`Self::dpop_nonce_key`]: the key it replaced, whose nonces are still
+    /// accepted until two nonce buckets have passed.
+    #[serde(default)]
+    #[config(secret)]
+    #[serde(skip_serializing)]
+    pub dpop_nonce_previous_key: Option<SecretString>,
+}
+
+/// How `DPoP` is enforced.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize, Describe,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum DpopMode {
+    /// A token bound at sign-in needs its proof; an unbound one is accepted as a bearer token.
+    #[default]
+    Optional,
+    /// Every token must be bound and presented with its proof.
+    Required,
 }
 
 /// Server-side statement ceilings for the two route classes.
@@ -268,7 +332,22 @@ fn default_worker() -> String {
 }
 
 fn default_access_minutes() -> i64 {
-    15
+    30
+}
+
+/// Two minutes: a nonce then lives two to four, which bounds how long a pre-signed proof works.
+fn default_dpop_nonce_secs() -> i64 {
+    120
+}
+
+/// Two minutes: past the kubelet's default Secret sync, so every replica holds a renewed key
+/// before any signs with it.
+fn default_signing_key_stage_secs() -> i64 {
+    120
+}
+
+fn default_token_audience() -> String {
+    "tankovault-api".to_owned()
 }
 
 fn default_refresh_days() -> i64 {

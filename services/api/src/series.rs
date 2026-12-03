@@ -3,7 +3,7 @@
 
 use crate::content_gate::AdultVisibility;
 use crate::error::{ApiError, ApiResult};
-use crate::state::AppState;
+use crate::state::{AppState, AuthUser};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue};
@@ -273,7 +273,7 @@ impl SeriesSummary {
 pub async fn list(
     State(state): State<AppState>,
     adult: AdultVisibility,
-    headers: HeaderMap,
+    viewer: Option<AuthUser>,
     MultiQuery(params): MultiQuery<ListParams>,
 ) -> ApiResult<(HeaderMap, Json<Vec<SeriesSummary>>)> {
     // Search is a *parameter* of the browse route, not a route of its own, so the feature
@@ -327,7 +327,12 @@ pub async fn list(
     let tracking: Option<TrackingFilter> = parse_param(params.tracking.as_deref(), "tracking")?;
     let reader = match tracking {
         None => None,
-        Some(_) => Some(optional_user(&state, &headers).ok_or(ApiError::Unauthorized)?),
+        Some(_) => Some(
+            viewer
+                .as_ref()
+                .map(|v| v.user_id)
+                .ok_or(ApiError::Unauthorized)?,
+        ),
     };
 
     let filter = SeriesFilter {
@@ -598,7 +603,7 @@ pub struct ChapterDto {
 )]
 pub async fn chapters(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    viewer: Option<AuthUser>,
     Path(id): Path<SeriesId>,
     Query(params): Query<ChapterParams>,
 ) -> ApiResult<Json<Vec<ChapterDto>>> {
@@ -630,7 +635,7 @@ pub async fn chapters(
     //
     // Both frontiers are needed: a part read ahead of the whole frontier lives only in
     // `last_read_part_number`, so checking just the whole frontier reports it unread forever.
-    let user = optional_user(&state, &headers);
+    let user = viewer.as_ref().map(|v| v.user_id);
     let progress = match user {
         Some(user_id) => {
             tankovault_db::repo::tracking::progress_get_full(&state.pool, user_id, id).await?
@@ -708,7 +713,7 @@ pub struct SourceChaptersDto {
 )]
 pub async fn chapters_by_source(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    viewer: Option<AuthUser>,
     Path(id): Path<SeriesId>,
 ) -> ApiResult<Json<Vec<SourceChaptersDto>>> {
     use tankovault_db::repo::{catalog, providers, tracking};
@@ -725,7 +730,7 @@ pub async fn chapters_by_source(
 
     // Read once for the whole series, not once per source: the frontier is per series, not per
     // provider. Both frontiers are needed; see [`chapters`].
-    let user = optional_user(&state, &headers);
+    let user = viewer.as_ref().map(|v| v.user_id);
     let progress = match user {
         Some(user_id) => tracking::progress_get_full(&state.pool, user_id, id).await?,
         None => None,
@@ -745,19 +750,6 @@ pub async fn chapters_by_source(
         });
     }
     Ok(Json(out))
-}
-
-/// Extracts the user, best effort, for endpoints that are public but *enrich* their response
-/// when authenticated. Returns `None` for a missing/invalid token instead of rejecting the
-/// request, so anonymous browsing keeps working.
-fn optional_user(state: &AppState, headers: &HeaderMap) -> Option<UserId> {
-    let token = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "))?;
-    tankovault_auth::verify_access_token(&state.jwt_secret, token)
-        .ok()
-        .and_then(|c| c.user_id())
 }
 
 /// One entry of the tag facet: a tag plus how much of the catalogue carries it.

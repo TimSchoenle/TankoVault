@@ -68,6 +68,8 @@ const ACCOUNT: &str = "Account: to let you sign in and to contact you about your
 const SIGN_IN: &str = "Sign-in security: to keep your account secure and let you manage how \
                        you sign in";
 const SIGN_IN_KEPT: &str = "until you revoke the session or credential, or delete your account";
+const SESSION_HISTORY_KEPT: &str = "until you delete your account, including sessions that have \
+                                    ended and their renewals";
 const SHORT_LIVED: &str = "Short-lived sign-in state, which expires within minutes to hours";
 const SHORT_LIVED_KEPT: &str = "until it expires or is used, at the latest until you delete \
                                 your account";
@@ -188,6 +190,8 @@ pub const LINKED_ACCOUNTS: &str = "linked_accounts";
 pub const REDIS_STATE: &str = "redis_state";
 /// Name of the section whose eraser removes the subject's working files from the blob store.
 pub const JOB_BLOBS: &str = "job_blobs";
+/// Name of the section holding the subject's sessions in the session system's own tables.
+pub const SIGN_IN_SESSIONS: &str = "sign_in_sessions";
 /// Name of the section holding the subject's restrictions of processing and objections.
 pub const PROCESSING_RESTRICTIONS: &str = "processing_restrictions";
 
@@ -224,6 +228,16 @@ static SPECS: &[Spec] = &[
         [SIGN_IN, SECURITY_BASIS, SIGN_IN_KEPT, NONE],
         Erase::Cascade,
         &[("refresh_tokens", "user_id")],
+    ),
+    // Not a claim: the session system keys it by text subject reference, so it has no user
+    // column the coverage scan could find. The account's delete forgets the subject's sessions
+    // through `tessera.forget_subject`, as a cascade would.
+    exported(
+        SIGN_IN_SESSIONS,
+        Source::Paged(Paged::SignInSessions),
+        [SIGN_IN, SECURITY_BASIS, SESSION_HISTORY_KEPT, NONE],
+        Erase::Cascade,
+        &[],
     ),
     exported(
         "webauthn_credentials",
@@ -1076,6 +1090,19 @@ mod tests {
             cutter.push(key, size);
         }
         cutter.finish()
+    }
+
+    /// The bug this pins: the session history promised it went when a session was revoked,
+    /// though revocation only marks a session ended and its rows stay until the account goes.
+    #[test]
+    fn the_session_history_is_described_as_kept_until_the_account_goes() {
+        let spec = SPECS
+            .iter()
+            .find(|spec| spec.name == SIGN_IN_SESSIONS)
+            .expect("the section is declared");
+        let kept = spec.info[2];
+        assert!(kept.contains("delete your account"), "{kept}");
+        assert!(!kept.contains("revoke"), "{kept}");
     }
 
     /// A key that counts how many copies of it are alive, and the most there ever were.

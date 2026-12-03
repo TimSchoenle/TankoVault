@@ -113,6 +113,7 @@ pub async fn passkey_login_start(
 pub async fn passkey_login_finish(
     State(state): State<AppState>,
     client: ClientContext,
+    super::session::ProvenKey(key): super::session::ProvenKey,
     jar: CookieJar,
     Json(body): Json<PasskeyLoginRequest>,
 ) -> ApiResult<(CookieJar, Json<TokenResponse>)> {
@@ -220,7 +221,7 @@ pub async fn passkey_login_finish(
     )
     .await;
 
-    issue_session(&state, jar, &user, Uuid::now_v7()).await
+    issue_session(&state, jar, &user, key.as_deref()).await
 }
 
 /// Applies the two account gates a password sign-in passes; refusing at the door

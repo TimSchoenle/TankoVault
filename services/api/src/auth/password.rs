@@ -198,7 +198,12 @@ pub async fn reset_password(
     }
     tankovault_db::repo::users::update_password(&mut *tx, record.user_id, &hash).await?;
     tankovault_db::repo::users::void_password_resets(&mut *tx, record.user_id).await?;
-    tankovault_db::repo::users::revoke_all_for_user(&mut *tx, record.user_id).await?;
+    tankovault_db::repo::users::revoke_all_sessions(
+        &mut *tx,
+        record.user_id,
+        tankovault_db::repo::users::reason::PASSWORD_RESET,
+    )
+    .await?;
     // As `change_password` does: an elevation earned under the old credential must not outlive it.
     tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, record.user_id).await?;
     tankovault_db::commit(tx).await?;

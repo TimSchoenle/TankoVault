@@ -41,6 +41,10 @@ tankovault-recsys = { workspace = true }
 # btls-sys` before adding any dependency here.
 tankovault-domain = { workspace = true, features = ["dns"] }
 tankovault-auth = { workspace = true }
+# The session system: sessions, refresh rotation and access tokens, and their HTTP pieces.
+tessera-core = { workspace = true }
+tessera-axum = { workspace = true }
+tessera-pg = { workspace = true }
 # Passwords, reset tokens, the JWT key and the pepper are all `secrecy` wrappers here, and the
 # request DTOs that carry them are too: a handler that logs `?req` must not be able to print
 # the password it just received.

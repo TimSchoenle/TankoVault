@@ -3807,6 +3807,12 @@ pub mod types {
         Conflict,
         #[serde(rename = "unauthorized")]
         Unauthorized,
+        #[serde(rename = "token_stale")]
+        TokenStale,
+        #[serde(rename = "use_dpop_nonce")]
+        UseDpopNonce,
+        #[serde(rename = "invalid_dpop_proof")]
+        InvalidDpopProof,
         #[serde(rename = "account_required")]
         AccountRequired,
         #[serde(rename = "forbidden")]
@@ -3842,6 +3848,9 @@ pub mod types {
                 Self::NotFound => f.write_str("not_found"),
                 Self::Conflict => f.write_str("conflict"),
                 Self::Unauthorized => f.write_str("unauthorized"),
+                Self::TokenStale => f.write_str("token_stale"),
+                Self::UseDpopNonce => f.write_str("use_dpop_nonce"),
+                Self::InvalidDpopProof => f.write_str("invalid_dpop_proof"),
                 Self::AccountRequired => f.write_str("account_required"),
                 Self::Forbidden => f.write_str("forbidden"),
                 Self::EmailNotVerified => f.write_str("email_not_verified"),
@@ -3866,6 +3875,9 @@ pub mod types {
                 "not_found" => Ok(Self::NotFound),
                 "conflict" => Ok(Self::Conflict),
                 "unauthorized" => Ok(Self::Unauthorized),
+                "token_stale" => Ok(Self::TokenStale),
+                "use_dpop_nonce" => Ok(Self::UseDpopNonce),
+                "invalid_dpop_proof" => Ok(Self::InvalidDpopProof),
                 "account_required" => Ok(Self::AccountRequired),
                 "forbidden" => Ok(Self::Forbidden),
                 "email_not_verified" => Ok(Self::EmailNotVerified),

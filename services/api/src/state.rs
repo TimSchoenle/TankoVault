@@ -4,13 +4,13 @@
 //! and a suspended account is refused before any capability is consulted.
 
 use crate::error::ApiError;
+use crate::session_host::Credential;
 use axum::extract::{ConnectInfo, FromRequestParts, OptionalFromRequestParts};
-use axum::http::header::{AUTHORIZATION, USER_AGENT};
+use axum::http::header::USER_AGENT;
 use axum::http::request::Parts;
 use secrecy::SecretSlice;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tankovault_auth::verify_access_token;
 use tankovault_db::PgPool;
 use tankovault_domain::{Permission, PermissionSet, UserId};
 use tankovault_service::{AuditEvent, AuditSink, FeatureGate, TunableSet};
@@ -34,10 +34,13 @@ pub struct AppState {
     ///
     /// `Arc` for the same reason as [`Self::jwt_secret`].
     pub password_pepper: Arc<SecretSlice<u8>>,
+    /// The session system: sessions, refresh-token rotation, and minting and verifying access
+    /// tokens.
+    pub sessions: Arc<crate::session_host::TankoSessions>,
+    /// Admits access tokens through this instance's revocation cache and `DPoP` verification.
+    pub access_gate: Arc<crate::session_host::AccessGate>,
     /// How long a minted access token stays valid, from `auth.access_ttl_minutes`.
     pub access_ttl: time::Duration,
-    /// How long a refresh family stays renewable, from `auth.refresh_ttl_days`.
-    pub refresh_ttl: time::Duration,
     /// The control-plane, for proxying "Scan now".
     pub control_plane: crate::upstream::Upstream,
     /// The external-sync service, for proxying `/v1/me/sync/*` and the admin sync console.
@@ -62,8 +65,6 @@ pub struct AppState {
     /// Held here for the same two reasons [`Self::features`] is: the tuning-write handler has
     /// to refresh it, and the shelf reads it on every request.
     pub tunables: TunableSet,
-    /// Whether refresh cookies are marked `Secure` (true in production/TLS).
-    pub cookie_secure: bool,
     /// The `WebAuthn` relying party, or `None` when this deployment configured no origin for
     /// it. `None` is a working state, not a broken one: passkeys are simply unavailable.
     pub webauthn: Option<crate::passkey::SharedRelyingParty>,
@@ -191,6 +192,9 @@ pub struct AuthUser {
     pub elevated: bool,
     /// The session (refresh-token family) the access token belongs to, for [`Self::reauthorize`].
     session: Option<uuid::Uuid>,
+    /// The epoch the access token was minted at, for [`Self::reauthorize`]; `None` on a legacy
+    /// token.
+    epoch: Option<i64>,
     /// The digest of the presented step-up grant, for [`Self::reauthorize`].
     step_up_grant: Option<String>,
     /// Carried so [`Self::require`] can record a refused privileged action without every
@@ -303,19 +307,37 @@ impl AuthUser {
     ///
     /// # Errors
     /// [`ApiError::Unauthorized`] if the account or session is gone, [`ApiError::Suspended`] if the
-    /// account may no longer act, [`ApiError::StepUpRequired`] if the elevation has ended.
+    /// account may no longer act, [`ApiError::TokenStale`] if the account changed since the token
+    /// was minted, [`ApiError::StepUpRequired`] if the elevation has ended.
     pub(crate) async fn reauthorize(
         &self,
         state: &AppState,
         tx: &mut tankovault_db::PgTransaction<'_>,
     ) -> Result<(), ApiError> {
         let principal = resolve_principal(&mut **tx, self.user_id, self.session).await?;
+        // The lock this transaction holds is the one an epoch bump waits for, so a change to
+        // the account committed while this request waited is visible here.
+        if let Some(epoch) = self.epoch
+            && tankovault_db::repo::users::subject_epoch(&mut **tx, self.user_id).await? > epoch
+        {
+            return Err(ApiError::TokenStale);
+        }
         let grant = self.step_up_grant.as_deref();
         let enrolled = principal.mfa_enrolled;
         if crate::step_up::resolve(&mut **tx, state, self.user_id, enrolled, grant).await? {
             Ok(())
         } else {
             Err(ApiError::StepUpRequired)
+        }
+    }
+
+    /// What a stream ticket minted by this request is bound to: its account, session and epoch.
+    #[must_use]
+    pub fn stream_grant(&self) -> crate::stream_tickets::StreamGrant {
+        crate::stream_tickets::StreamGrant {
+            user: self.user_id,
+            session: self.session,
+            epoch: self.epoch,
         }
     }
 
@@ -326,6 +348,24 @@ impl AuthUser {
             .actor(self.user_id)
             .client(self.client.ip.clone(), self.client.user_agent.clone())
     }
+}
+
+/// The principal behind a redeemed stream ticket, refused as [`AuthUser`] would refuse the token
+/// that minted it: its account gone or refused, its session ended, or its account changed since.
+///
+/// # Errors
+/// [`ApiError::Unauthorized`], the refused-status errors, or [`ApiError::TokenStale`].
+pub(crate) async fn redeem_principal(
+    state: &AppState,
+    grant: crate::stream_tickets::StreamGrant,
+) -> Result<tankovault_db::repo::permissions::Principal, ApiError> {
+    let principal = resolve_principal(&state.pool, grant.user, grant.session).await?;
+    if let Some(epoch) = grant.epoch
+        && tankovault_db::repo::users::subject_epoch(&state.pool, grant.user).await? > epoch
+    {
+        return Err(ApiError::TokenStale);
+    }
+    Ok(principal)
 }
 
 /// The principal as it stands now, refused when its account, session or standing is gone.
@@ -354,25 +394,43 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let header = parts
-            .headers
-            .get(AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .ok_or(ApiError::Unauthorized)?;
-        let token = header
-            .strip_prefix("Bearer ")
-            .ok_or(ApiError::Unauthorized)?;
-
-        let claims = verify_access_token(&state.jwt_secret, token)?;
-        let user_id = claims.user_id().ok_or(ApiError::Unauthorized)?;
-        let session = claims.session_id().map_err(|_| ApiError::Unauthorized)?;
-
-        // A valid signature proves the token was ours; it does not prove the account still
-        // exists, is still permitted to act, or still holds what it held when the token was
-        // minted. All three are settled here, and so is its session: a token whose
-        // refresh-token family was revoked (logout, password reset, a revoked or forced-out
-        // session) is refused now, not at `exp`. Only test and tooling tokens carry no session.
-        let principal = resolve_principal(&state.pool, user_id, session).await?;
+        let credential = admit(parts, state).await?.ok_or(ApiError::Unauthorized)?;
+        let epoch = credential.epoch();
+        let (user_id, session, principal) = match credential {
+            // The cache vouches that nothing the claims depend on changed since the mint, and
+            // no session ended: every change that would bumps the epoch or ends the session.
+            Credential::Vouched {
+                user,
+                session,
+                claims,
+                ..
+            } => (
+                user,
+                Some(session),
+                tankovault_db::repo::permissions::Principal {
+                    status: tankovault_domain::AccountStatus::Active,
+                    permissions: PermissionSet::from_tokens(&claims.perms, |_| {}),
+                    adult_opt_in: claims.adult,
+                    mfa_enrolled: claims.mfa,
+                },
+            ),
+            // Without the cache, the database settles what the cache would have: whether the
+            // account may act and holds what it holds, whether the session ended, and whether
+            // the token predates the account's last change. A database error refuses.
+            Credential::Unvouched {
+                user,
+                session,
+                epoch,
+            } => {
+                let principal = resolve_principal(&state.pool, user, session).await?;
+                if let Some(epoch) = epoch
+                    && tankovault_db::repo::users::subject_epoch(&state.pool, user).await? > epoch
+                {
+                    return Err(ApiError::TokenStale);
+                }
+                (user, session, principal)
+            }
+        };
 
         // The deployment-wide requirement, distinct from the privileged-account one in
         // `require_all`. Enforced here because it applies to *every* authenticated route, and
@@ -403,10 +461,50 @@ impl FromRequestParts<AppState> for AuthUser {
             )
             .await?,
             session,
+            epoch,
             step_up_grant,
             audit: Arc::clone(&state.audit),
         })
     }
+}
+
+/// The request's credential verdict, reached once and kept in its extensions.
+#[derive(Clone)]
+struct Verdict(Result<Option<Credential>, crate::session_host::Refusal>);
+
+/// Admits the request's credentials, once per request: every extractor and middleware that asks
+/// again gets the first answer.
+///
+/// Admitting twice would verify the `DPoP` proof twice, and the second verification of a
+/// single-use proof is a replay.
+///
+/// # Errors
+/// The credential refusals [`crate::session_host::AccessGate::authenticate`] reaches.
+pub(crate) async fn admit(
+    parts: &mut Parts,
+    state: &AppState,
+) -> Result<Option<Credential>, ApiError> {
+    if let Some(Verdict(verdict)) = parts.extensions.get::<Verdict>() {
+        return verdict.clone().map_err(ApiError::from);
+    }
+    // The path the client signed: a nested router strips its prefix from `parts.uri`.
+    let path = parts
+        .extensions
+        .get::<axum::extract::OriginalUri>()
+        .map_or_else(|| parts.uri.path(), |original| original.path())
+        .to_owned();
+    let verdict = state
+        .access_gate
+        .authenticate(
+            &state.sessions,
+            &state.jwt_secret,
+            &parts.headers,
+            parts.method.as_str(),
+            &path,
+        )
+        .await;
+    parts.extensions.insert(Verdict(verdict.clone()));
+    verdict.map_err(ApiError::from)
 }
 
 /// Routes an unenrolled account may still reach while `accounts.mfa_required` is on.
@@ -434,19 +532,27 @@ fn exempt_from_mandatory_mfa(path: &str) -> bool {
 /// distinguishing, and it is not: it also gets the public view, which is strictly less than it
 /// would get by authenticating.
 ///
+/// The exception is a credential the client can repair by retrying: a stale token or a proof
+/// that wants a nonce or was refused answers its `401`, so a signed-in reader is not served the
+/// signed-out view (and its adult opt-in hidden) until the token next refreshes.
+///
 /// Never use this where a route's *authorization* depends on the result. Anything that grants
 /// access must extract [`AuthUser`] itself and take the 401.
 impl OptionalFromRequestParts<AppState> for AuthUser {
-    type Rejection = std::convert::Infallible;
+    type Rejection = ApiError;
 
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(
-            <Self as FromRequestParts<AppState>>::from_request_parts(parts, state)
-                .await
-                .ok(),
-        )
+        match <Self as FromRequestParts<AppState>>::from_request_parts(parts, state).await {
+            Ok(user) => Ok(Some(user)),
+            Err(
+                error @ (ApiError::TokenStale
+                | ApiError::UseDpopNonce(_)
+                | ApiError::InvalidDpopProof),
+            ) => Err(error),
+            Err(_) => Ok(None),
+        }
     }
 }

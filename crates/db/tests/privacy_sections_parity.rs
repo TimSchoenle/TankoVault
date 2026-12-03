@@ -39,7 +39,7 @@ const CREDENTIAL_KEYS: &[&str] = &[
 /// Sections added after the former export, so the oracle has no key for them. Each is held to
 /// the same part checks below (no other user's id, no credential column, no seeded secret), and
 /// to having nothing for a subject the fixture gave none of; the oracle itself is never edited.
-const SINCE_FORMER: &[&str] = &["processing_restrictions"];
+const SINCE_FORMER: &[&str] = &["processing_restrictions", "sign_in_sessions"];
 
 /// Collects a partition's rows as NDJSON, the format the engine writes parts in.
 #[derive(Default)]

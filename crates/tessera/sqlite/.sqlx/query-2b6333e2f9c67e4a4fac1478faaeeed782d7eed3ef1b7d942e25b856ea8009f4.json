@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT CAST(unixepoch('subsec') * 1000000 AS INTEGER) AS \"now!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "now!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "2b6333e2f9c67e4a4fac1478faaeeed782d7eed3ef1b7d942e25b856ea8009f4"
+}

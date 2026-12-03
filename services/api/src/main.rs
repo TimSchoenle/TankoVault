@@ -38,6 +38,285 @@ const KNOWN_PLACEHOLDERS: [(&str, &str); 4] = [
     ("change-me", "default email password"),
 ];
 
+/// The session lifetimes `auth` configures.
+///
+/// # Errors
+/// When the access lifetime is outside 5 to 60 minutes or the refresh lifetime is not positive.
+fn session_policy(auth: &AuthConfig) -> anyhow::Result<tessera_core::Policy> {
+    if !(5..=60).contains(&auth.access_ttl_minutes) {
+        anyhow::bail!(
+            "auth.access_ttl_minutes must be between 5 and 60, not {}",
+            auth.access_ttl_minutes
+        );
+    }
+    if auth.refresh_ttl_days < 1 {
+        anyhow::bail!("auth.refresh_ttl_days must be at least 1");
+    }
+    Ok(tankovault_api::session_host::policy(
+        time::Duration::minutes(auth.access_ttl_minutes),
+        time::Duration::days(auth.refresh_ttl_days),
+    ))
+}
+
+/// The session system for this deployment, signing with `auth.jwt_secret`.
+fn build_sessions(
+    pool: &tankovault_db::PgPool,
+    audit: &Arc<dyn tankovault_service::AuditSink>,
+    export_jobs: &tankovault_api::ExportJobs,
+    auth: &AuthConfig,
+    email_base_url: &str,
+    policy: tessera_core::Policy,
+    shutdown: &CancellationToken,
+) -> anyhow::Result<Arc<tankovault_api::session_host::TankoSessions>> {
+    let profile = token_profile(auth, email_base_url);
+    let access_ttl = policy.access_ttl;
+    let (keys, key_file) = match &auth.signing_key_path {
+        Some(path) => {
+            if auth.token_signing_key.is_some()
+                || auth.token_previous_public_key.is_some()
+                || auth.token_next_public_key.is_some()
+            {
+                anyhow::bail!(
+                    "auth.signing_key_path rotates its own keys; unset auth.token_signing_key, \
+                     token_previous_public_key and token_next_public_key"
+                );
+            }
+            if auth.signing_key_stage_secs < 1 {
+                anyhow::bail!("auth.signing_key_stage_secs must be at least 1");
+            }
+            let (key_file, keys) = tankovault_api::session_host::KeyFile::open(
+                std::path::Path::new(path),
+                profile,
+                time::Duration::seconds(auth.signing_key_stage_secs),
+                access_ttl,
+            )?;
+            (keys, Some(key_file))
+        }
+        None => (
+            build_token_keys(auth, profile, tankovault_config::is_production())?,
+            None,
+        ),
+    };
+    let sessions = Arc::new(tankovault_api::session_host::sessions(
+        pool.clone(),
+        audit.clone(),
+        export_jobs.clone(),
+        keys,
+        policy,
+    ));
+    if let Some(key_file) = key_file {
+        tankovault_api::session_host::spawn_key_file_watch(
+            Arc::clone(&sessions),
+            key_file,
+            KEY_FILE_POLL,
+            shutdown.clone(),
+        );
+    }
+    Ok(sessions)
+}
+
+/// How often `auth.signing_key_path` is reread: well inside its stage delay.
+const KEY_FILE_POLL: Duration = Duration::from_secs(10);
+
+/// The issuer and audience access tokens carry. The issuer defaults to the public origin.
+fn token_profile(auth: &AuthConfig, email_base_url: &str) -> tessera_core::TokenProfile {
+    let issuer = [
+        auth.token_issuer.as_deref(),
+        auth.webauthn_origin.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|issuer| !issuer.is_empty())
+    .unwrap_or(email_base_url)
+    .to_owned();
+    tessera_core::TokenProfile {
+        issuer,
+        audience: auth.token_audience.clone(),
+    }
+}
+
+/// The access-token keys `auth` configures inline, for `profile`.
+///
+/// # Errors
+/// When no signing key is configured in production, the key does not parse, a rotation key is
+/// not a public Ed25519 JWK, or the issuer is blank.
+fn build_token_keys(
+    auth: &AuthConfig,
+    profile: tessera_core::TokenProfile,
+    production: bool,
+) -> anyhow::Result<tessera_core::TokenKeys> {
+    let signing = match &auth.token_signing_key {
+        Some(key) => decode_signing_key(key)?,
+        None if production => anyhow::bail!(
+            "refusing to start: no access-token signing key. Generate one with \
+             `cargo run -p xtask -- keygen` and set TANKOVAULT_AUTH__TOKEN_SIGNING_KEY, or point \
+             TANKOVAULT_AUTH__SIGNING_KEY_PATH at a key file."
+        ),
+        None => {
+            tracing::warn!(
+                "no access-token signing key configured; using one generated for this process, \
+                 so a restart signs everyone out and replicas reject each other's tokens"
+            );
+            tessera_core::generate_signing_key()
+        }
+    };
+    tankovault_api::session_host::token_keys(
+        &signing,
+        auth.token_previous_public_key.as_deref(),
+        auth.token_next_public_key.as_deref(),
+        profile,
+    )
+    .map_err(|error| anyhow::anyhow!("the access-token keys are unusable: {error}"))
+}
+
+/// The configured signing key's PKCS#8 DER, from its base64 (standard alphabet).
+fn decode_signing_key(key: &SecretString) -> anyhow::Result<SecretSlice<u8>> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(key.expose_secret().trim())
+        .map(SecretSlice::from)
+        .map_err(|_| anyhow::anyhow!("auth.token_signing_key is not valid base64"))
+}
+
+/// The session system and this instance's access gate, with the change feed started.
+fn start_sessions(
+    cfg: &Config,
+    pool: &tankovault_db::PgPool,
+    audit: &Arc<dyn tankovault_service::AuditSink>,
+    export_jobs: &tankovault_api::ExportJobs,
+    shutdown: &CancellationToken,
+) -> anyhow::Result<(
+    Arc<tankovault_api::session_host::TankoSessions>,
+    Arc<tankovault_api::session_host::AccessGate>,
+)> {
+    let policy = session_policy(&cfg.auth)?;
+    let sessions = build_sessions(
+        pool,
+        audit,
+        export_jobs,
+        &cfg.auth,
+        &cfg.email.base_url,
+        policy,
+        shutdown,
+    )?;
+    let access_gate = start_access_gate(cfg, pool, policy, shutdown)?;
+    Ok((sessions, access_gate))
+}
+
+/// Builds this instance's access gate and starts the change feed that keeps its cache.
+///
+/// Until the feed has loaded, the cache defers every request to the database, so nothing waits
+/// for it. The feed needs `LISTEN`, which a transaction-pooling proxy does not pass.
+fn start_access_gate(
+    cfg: &Config,
+    pool: &tankovault_db::PgPool,
+    policy: tessera_core::Policy,
+    shutdown: &CancellationToken,
+) -> anyhow::Result<Arc<tankovault_api::session_host::AccessGate>> {
+    let gate = Arc::new(build_access_gate(
+        pool,
+        &cfg.auth,
+        &cfg.email.base_url,
+        policy,
+        tankovault_config::is_production(),
+    )?);
+    tankovault_api::session_host::spawn_feed(pool.clone(), gate.cache(), policy, shutdown.clone());
+    spawn_replay_sweep(Arc::clone(&gate), shutdown.clone());
+    Ok(gate)
+}
+
+/// Prunes spent `DPoP` proofs from the shared replay store every five minutes.
+fn spawn_replay_sweep(
+    gate: Arc<tankovault_api::session_host::AccessGate>,
+    shutdown: CancellationToken,
+) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(300));
+        loop {
+            tokio::select! {
+                () = shutdown.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            if let Err(error) = gate
+                .replay_guard()
+                .prune(time::OffsetDateTime::now_utc())
+                .await
+            {
+                tracing::warn!(%error, "pruning spent DPoP proofs failed");
+            }
+        }
+    });
+}
+
+/// The access gate for this instance: `DPoP` proofs name `auth.dpop_origin`, falling back to the
+/// passkey origin, then to `email.base_url`.
+///
+/// # Errors
+/// When the origin is not an absolute URL without a query, is not `https` in production, or the
+/// nonce bucket is not positive.
+fn build_access_gate(
+    pool: &tankovault_db::PgPool,
+    auth: &AuthConfig,
+    email_base_url: &str,
+    policy: tessera_core::Policy,
+    production: bool,
+) -> anyhow::Result<tankovault_api::session_host::AccessGate> {
+    let origin = [auth.dpop_origin.as_deref(), auth.webauthn_origin.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|origin| !origin.is_empty())
+        .unwrap_or(email_base_url);
+    let origin = url::Url::parse(origin)
+        .map_err(|error| anyhow::anyhow!("auth.dpop_origin {origin:?} is not a URL: {error}"))?;
+    if origin.host().is_none() || origin.query().is_some() || origin.fragment().is_some() {
+        anyhow::bail!("auth.dpop_origin must be an origin with an optional path, not {origin}");
+    }
+    if production && origin.scheme() != "https" {
+        anyhow::bail!("auth.dpop_origin must be https in production, not {origin}");
+    }
+    if auth.dpop_nonce_secs < 1 {
+        anyhow::bail!("auth.dpop_nonce_secs must be at least 1");
+    }
+    Ok(tankovault_api::session_host::AccessGate::new(
+        policy,
+        origin,
+        time::Duration::seconds(auth.dpop_nonce_secs),
+        build_nonce_keys(auth, production)?,
+        auth.dpop == tankovault_api::config::DpopMode::Required,
+        pool.clone(),
+    ))
+}
+
+/// The `DPoP` nonce keys `auth` configures.
+///
+/// # Errors
+/// When no key is configured in production, or a key is shorter than 32 bytes or repeated.
+fn build_nonce_keys(
+    auth: &AuthConfig,
+    production: bool,
+) -> anyhow::Result<tessera_core::NonceKeys> {
+    let current = match &auth.dpop_nonce_key {
+        Some(key) => secret_bytes(key),
+        None if production => anyhow::bail!(
+            "refusing to start: no DPoP nonce key. Set TANKOVAULT_AUTH__DPOP_NONCE_KEY to at \
+             least 32 random bytes, the same on every replica (`openssl rand -hex 32`)."
+        ),
+        None => {
+            tracing::warn!(
+                "no DPoP nonce key configured; using one generated for this process, so \
+                 replicas refuse each other's nonces"
+            );
+            // 32 random bytes, base64: a key's length is all `NonceKeys` asks of it.
+            secret_bytes(&tessera_core::opaque::generate_handle())
+        }
+    };
+    let previous = auth.dpop_nonce_previous_key.as_ref().map(secret_bytes);
+    tessera_core::NonceKeys::new(current, previous)
+        .map_err(|error| anyhow::anyhow!("the DPoP nonce keys are unusable: {error}"))
+}
+
 /// Re-wraps a configured secret as the key material `tankovault_auth` takes.
 ///
 /// Doing this crossing here, once, for both secrets means neither the JWT key nor the
@@ -62,8 +341,8 @@ fn known_placeholder(value: &str) -> Option<&'static str> {
 /// weakened, not broken, so it warns instead of blocking boot.
 ///
 /// # Errors
-/// Returns an error in every profile when `jwt_secret` is a known placeholder, and in production
-/// when it is empty or shorter than [`MIN_JWT_SECRET_LEN`].
+/// Returns an error in every profile when `jwt_secret` is a known placeholder, empty, or shorter
+/// than [`MIN_JWT_SECRET_LEN`]: the session system refuses to sign with such a key.
 fn validate_auth_secrets(auth: &AuthConfig, production: bool) -> anyhow::Result<()> {
     // Checked in every profile: placeholder strings ship in the reference compose file.
     // Length is safe to log; the value never is (`expose_secret` only measures/compares).
@@ -75,29 +354,24 @@ fn validate_auth_secrets(auth: &AuthConfig, production: bool) -> anyhow::Result<
         );
     }
 
-    if !production {
-        if auth.jwt_secret.expose_secret().len() < MIN_JWT_SECRET_LEN {
-            tracing::warn!(
-                "jwt_secret is short ({} < {MIN_JWT_SECRET_LEN}); acceptable for development but \
-                 set a strong secret and TANKOVAULT_PROFILE=production before deploying",
-                auth.jwt_secret.expose_secret().len()
-            );
-        }
-        return Ok(());
-    }
-
+    // Every profile: the session system signs only with a key of at least this length, so a
+    // shorter one would fail later with a less useful message.
     if auth.jwt_secret.expose_secret().trim().is_empty() {
         anyhow::bail!(
-            "refusing to start: jwt_secret is empty in a production profile; every session could \
-             be forged. Set a strong random secret (at least {MIN_JWT_SECRET_LEN} bytes)."
+            "refusing to start: jwt_secret is empty; every session could be forged. Set a strong \
+             random secret (at least {MIN_JWT_SECRET_LEN} bytes)."
         );
     }
     if auth.jwt_secret.expose_secret().len() < MIN_JWT_SECRET_LEN {
         anyhow::bail!(
-            "refusing to start: jwt_secret is too short ({} < {MIN_JWT_SECRET_LEN}) for a \
-             production profile; it is brute-forceable. Set a strong random secret.",
+            "refusing to start: jwt_secret is too short ({} < {MIN_JWT_SECRET_LEN}); it is \
+             brute-forceable and the session system will not sign with it. Set a strong random \
+             secret.",
             auth.jwt_secret.expose_secret().len()
         );
+    }
+    if !production {
+        return Ok(());
     }
     if auth.password_pepper.expose_secret().is_empty() {
         tracing::warn!(
@@ -277,15 +551,17 @@ async fn serve_once(
     // clears expired sign-in challenges and step-up grants, which have the same shape.
     spawn_credential_sweep(&admin_pool, shutdown.clone());
 
+    let (sessions, access_gate) = start_sessions(&cfg, &pool, &audit, &export_jobs, &shutdown)?;
     let state = AppState {
         pool: pool.clone(),
         export_jobs,
+        sessions,
+        access_gate,
         // The only place these cross from text to key material; `Arc` because axum clones
         // state per request (see `AppState::jwt_secret`).
         jwt_secret: Arc::new(secret_bytes(&cfg.auth.jwt_secret)),
         password_pepper: Arc::new(secret_bytes(&cfg.auth.password_pepper)),
         access_ttl: time::Duration::minutes(cfg.auth.access_ttl_minutes),
-        refresh_ttl: time::Duration::days(cfg.auth.refresh_ttl_days),
         control_plane: tankovault_api::Upstream::new(
             internal_http.clone(),
             cfg.control_plane_url.clone(),
@@ -309,7 +585,6 @@ async fn serve_once(
         audit,
         features,
         tunables,
-        cookie_secure: cfg.auth.cookie_secure,
         totp_issuer: cfg
             .auth
             .totp_issuer
@@ -654,9 +929,8 @@ mod tests {
         AuthConfig {
             jwt_secret: SecretString::from(jwt_secret),
             password_pepper: SecretString::from(pepper),
-            access_ttl_minutes: 15,
+            access_ttl_minutes: 30,
             refresh_ttl_days: 30,
-            cookie_secure: true,
             webauthn_origin: None,
             webauthn_rp_id: None,
             webauthn_rp_name: None,
@@ -665,6 +939,18 @@ mod tests {
             step_up_ttl_minutes: 5,
             step_up_max_ttl_minutes: 60,
             mfa_challenge_ttl_minutes: 5,
+            dpop: tankovault_api::config::DpopMode::Optional,
+            dpop_origin: None,
+            dpop_nonce_secs: 120,
+            dpop_nonce_key: None,
+            dpop_nonce_previous_key: None,
+            token_signing_key: None,
+            token_previous_public_key: None,
+            token_next_public_key: None,
+            token_issuer: None,
+            token_audience: "tankovault-api".to_owned(),
+            signing_key_path: None,
+            signing_key_stage_secs: 120,
         }
     }
 
@@ -727,10 +1013,94 @@ mod tests {
         assert!(validate_auth_secrets(&auth(&strong, ""), true).is_ok());
     }
 
+    /// The bug this pins: development accepted a short secret with a warning, then the session
+    /// system refused to sign with it and startup failed with "the session signing key is
+    /// unusable", which names neither the setting nor the rule.
     #[test]
-    fn development_never_blocks_even_an_empty_secret() {
-        // Local runs, tests and the integration harness must boot with whatever they have.
-        assert!(validate_auth_secrets(&auth("", ""), false).is_ok());
-        assert!(validate_auth_secrets(&auth("short", ""), false).is_ok());
+    fn a_secret_the_session_system_cannot_sign_with_is_refused_in_every_profile() {
+        for production in [false, true] {
+            let err = validate_auth_secrets(&auth("", ""), production).unwrap_err();
+            assert!(err.to_string().contains("empty"), "got: {err}");
+            let short = "x".repeat(MIN_JWT_SECRET_LEN - 1);
+            let err = validate_auth_secrets(&auth(&short, ""), production).unwrap_err();
+            assert!(err.to_string().contains("too short"), "got: {err}");
+        }
+        let strong = "x".repeat(MIN_JWT_SECRET_LEN);
+        assert!(validate_auth_secrets(&auth(&strong, ""), false).is_ok());
+    }
+
+    /// A production deployment without a signing key refuses to start.
+    ///
+    /// The bug this pins: falling back to a per-process key there would sign every reader out at
+    /// each restart and have replicas refuse each other's tokens, with only a warning to show.
+    #[test]
+    fn production_refuses_to_start_without_a_signing_key() {
+        let config = auth(&"x".repeat(MIN_JWT_SECRET_LEN), "");
+        let err = super::build_token_keys(
+            &config,
+            super::token_profile(&config, "https://tanko.example"),
+            true,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("keygen"), "got: {err}");
+        assert!(
+            super::build_token_keys(
+                &config,
+                super::token_profile(&config, "https://tanko.example"),
+                false
+            )
+            .is_ok()
+        );
+    }
+
+    /// The issuer is the public origin unless set, and a configured key is the one that signs.
+    #[test]
+    fn a_configured_key_signs_for_the_public_origin() {
+        use base64::Engine as _;
+        use secrecy::ExposeSecret as _;
+        let key = tessera_core::generate_signing_key();
+        let mut config = auth(&"x".repeat(MIN_JWT_SECRET_LEN), "");
+        config.token_signing_key = Some(SecretString::from(
+            base64::engine::general_purpose::STANDARD.encode(key.expose_secret()),
+        ));
+        let keys = super::build_token_keys(
+            &config,
+            super::token_profile(&config, "https://tanko.example"),
+            true,
+        )
+        .expect("keys");
+        assert_eq!(keys.profile().issuer, "https://tanko.example");
+        assert_eq!(keys.profile().audience, "tankovault-api");
+        let signer = tessera_core::Ed25519Signer::from_pkcs8_der(&key).expect("signer");
+        assert_eq!(
+            keys.current().kid(),
+            tessera_core::TokenSigner::public_key(&signer).kid()
+        );
+
+        config.token_signing_key = Some(SecretString::from("not base64!"));
+        assert!(
+            super::build_token_keys(
+                &config,
+                super::token_profile(&config, "https://tanko.example"),
+                true
+            )
+            .is_err()
+        );
+    }
+
+    /// A production deployment without a `DPoP` nonce key refuses to start.
+    ///
+    /// The bug this pins: a per-process key there makes every replica refuse every other's
+    /// nonces, so a client behind a load balancer retries nonce after nonce.
+    #[test]
+    fn production_refuses_to_start_without_a_nonce_key() {
+        let mut config = auth(&"x".repeat(MIN_JWT_SECRET_LEN), "");
+        let err = super::build_nonce_keys(&config, true).unwrap_err();
+        assert!(err.to_string().contains("DPOP_NONCE_KEY"), "got: {err}");
+        assert!(super::build_nonce_keys(&config, false).is_ok());
+        config.dpop_nonce_key = Some(SecretString::from("too short"));
+        assert!(super::build_nonce_keys(&config, false).is_err());
+        config.dpop_nonce_key = Some(SecretString::from("n".repeat(32)));
+        assert!(super::build_nonce_keys(&config, true).is_ok());
     }
 }

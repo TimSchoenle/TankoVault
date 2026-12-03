@@ -26,9 +26,9 @@ impl MemoryReplayGuard {
     #[must_use]
     pub fn prune(&self, now: OffsetDateTime) -> u64 {
         self.store.claims(|claims| {
-            let before = claims.len();
-            claims.retain(|_, expires_at| *expires_at > now);
-            (before - claims.len()) as u64
+            let before = claims.map.len();
+            claims.map.retain(|_, expires_at| *expires_at > now);
+            (before - claims.map.len()) as u64
         })
     }
 }
@@ -43,13 +43,16 @@ impl ReplayGuard for MemoryReplayGuard {
     ) -> impl Future<Output = Result<bool, Infallible>> + Send {
         ready(Ok(self.store.claims(|claims| {
             // Expired claims go as the map grows, so it stays bounded by the claims still live
-            // even if the host never calls `prune`. Amortised: a sweep at most every
-            // `SWEEP_EVERY` claims.
-            if claims.len() % SWEEP_EVERY == SWEEP_EVERY - 1 {
+            // even if the host never calls `prune`. The next sweep waits until the map has
+            // doubled past what this one left (and at least `SWEEP_EVERY`), so sweeping stays
+            // amortised: a size that a sweep cannot shrink, or replays that never grow the map,
+            // must not turn every claim into a full pass.
+            if claims.map.len() >= claims.sweep_at {
                 let now = OffsetDateTime::now_utc();
-                claims.retain(|_, lapses| *lapses > now);
+                claims.map.retain(|_, lapses| *lapses > now);
+                claims.sweep_at = claims.map.len().saturating_mul(2).max(SWEEP_EVERY);
             }
-            match claims.entry(key) {
+            match claims.map.entry(key) {
                 std::collections::hash_map::Entry::Occupied(_) => false,
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     slot.insert(expires_at);

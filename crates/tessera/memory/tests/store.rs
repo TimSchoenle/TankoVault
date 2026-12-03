@@ -75,7 +75,32 @@ async fn expired_claims_are_swept_without_prune() {
         assert!(guard.claim(key, lapsed).await.expect("claim"));
     }
     assert!(
-        guard.prune(time::OffsetDateTime::now_utc()) < 1_024,
+        guard.prune(time::OffsetDateTime::now_utc()) < 2_048,
         "the expired claims were kept until prune"
+    );
+}
+
+/// The security review caught it: the sweep ran whenever the map held 1,023 claims, and a
+/// replayed proof does not grow the map, so replays at that size made every claim a full pass
+/// over the map. The sweep now waits for the map to double past what the last one left.
+#[tokio::test]
+async fn replays_at_a_sweep_boundary_do_not_sweep_every_time() {
+    use tessera_core::dpop::ReplayGuard as _;
+
+    let guard = tessera_memory::MemoryReplayGuard::new(MemoryStore::new());
+    let lapsed = time::OffsetDateTime::now_utc() - time::Duration::minutes(5);
+    for i in 0..1_023_u32 {
+        let mut key = [0_u8; 32];
+        key[..4].copy_from_slice(&i.to_le_bytes());
+        assert!(guard.claim(key, lapsed).await.expect("claim"));
+    }
+    // A sweep here would drop all 1,023 lapsed claims, and the replay would then be admitted.
+    for _ in 0..3 {
+        assert!(!guard.claim([0; 32], lapsed).await.expect("claim"));
+    }
+    assert_eq!(
+        guard.prune(time::OffsetDateTime::now_utc()),
+        1_023,
+        "a replay swept the map"
     );
 }

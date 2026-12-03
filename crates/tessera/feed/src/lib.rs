@@ -95,6 +95,9 @@ pub enum FeedError<E> {
     /// A [`FeedConfig`] duration is zero, which `tokio::time::interval` cannot take.
     #[error("the change feed's {0} interval is zero")]
     ZeroInterval(&'static str),
+    /// The policy's revocation lag is too long to schedule a deadline with.
+    #[error("the revocation lag is too long to schedule")]
+    LagOutOfRange,
     /// A store call outlasted what was left of the revocation lag.
     #[error("the change feed's store call outlasted the revocation lag")]
     Deadline,
@@ -127,6 +130,12 @@ pub async fn run_feed<S: ChangeSource>(
         if period.is_zero() {
             return Err(FeedError::ZeroInterval(name));
         }
+    }
+    // Checked up front, with room for a long-running process: `Instant + Duration` panics on
+    // overflow, and the loop adds the lag to every moment it hears from the store.
+    let lag = policy.revocation_lag.unsigned_abs();
+    if Instant::now().checked_add(lag.saturating_mul(2)).is_none() {
+        return Err(FeedError::LagOutOfRange);
     }
     loop {
         match follow(&source, &cache, &policy, &config, &cancel).await {
@@ -167,7 +176,7 @@ async fn follow<S: ChangeSource>(
             () = cancel.cancelled() => return Ok(()),
             // Silence is a failure in its own right, not only something a heartbeat tick notices:
             // with the tick slower than the lag, the cache would stay trusted past its promise.
-            () = tokio::time::sleep_until(tokio::time::Instant::from_std(last_heard + lag)) => {
+            () = tokio::time::sleep_until(deadline(last_heard, lag)) => {
                 return Err(FeedError::Stalled);
             }
             received = subscription.recv() => {
@@ -198,6 +207,12 @@ async fn follow<S: ChangeSource>(
             }
         }
     }
+}
+
+/// When silence since `last_heard` exceeds `lag`. `run_feed` refuses a lag this could overflow
+/// on, so the saturation is a last resort, not a schedule anyone relies on.
+fn deadline(last_heard: Instant, lag: Duration) -> tokio::time::Instant {
+    tokio::time::Instant::from_std(last_heard.checked_add(lag).unwrap_or(last_heard))
 }
 
 /// What is left of the revocation lag `elapsed` after the feed last heard from the store;

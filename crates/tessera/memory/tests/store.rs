@@ -59,3 +59,23 @@ async fn reads_and_claims_do_not_wait_for_an_open_transaction() {
             .expect("waited for the transaction")
     );
 }
+
+/// The review caught it: nothing in the app calls `prune`, so the replay guard kept every claim
+/// for the life of the process. Expired claims now go as new ones arrive.
+#[tokio::test]
+async fn expired_claims_are_swept_without_prune() {
+    use tessera_core::dpop::ReplayGuard as _;
+
+    let store = MemoryStore::new();
+    let guard = tessera_memory::MemoryReplayGuard::new(store);
+    let lapsed = time::OffsetDateTime::now_utc() - time::Duration::minutes(5);
+    for i in 0..5_000_u32 {
+        let mut key = [0_u8; 32];
+        key[..4].copy_from_slice(&i.to_le_bytes());
+        assert!(guard.claim(key, lapsed).await.expect("claim"));
+    }
+    assert!(
+        guard.prune(time::OffsetDateTime::now_utc()) < 1_024,
+        "the expired claims were kept until prune"
+    );
+}

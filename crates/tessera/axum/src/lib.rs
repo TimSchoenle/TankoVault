@@ -1,15 +1,20 @@
-//! The HTTP side of the tessera session system: authenticating a request once in a middleware,
-//! the extractor handlers take, the refresh cookie's rules, reading the credential headers, the
-//! `WWW-Authenticate` challenges, and the coarse device label taken from a user agent.
+//! The axum side of the tessera session system: the extractor handlers take, the refresh
+//! cookie's rules, the refresh transports for browsers and for native clients, and the coarse
+//! device label taken from a user agent. The framework-neutral pieces (the authenticating layer,
+//! the credential headers, the challenges) live in `tessera-tower` and are re-exported here.
 
 mod authenticate;
-mod challenge;
 mod cookie;
 mod device;
-mod headers;
+mod transport;
 
-pub use authenticate::{Authenticated, Authenticator, Outcome, Refusal, authenticate};
-pub use challenge::{Challenge, DPOP_NONCE, challenge};
-pub use cookie::RefreshCookie;
+pub use authenticate::{Authenticated, Rejected};
+pub use cookie::{CookieError, RefreshCookie};
 pub use device::classify;
-pub use headers::{Credentials, DPOP, HeaderError, Scheme, credentials, dpop_proof};
+pub use tessera_tower::{
+    AuthLayer, AuthService, Authenticator, Challenge, Credentials, DPOP, DPOP_NONCE, HeaderError,
+    Outcome, Refusal, Scheme, challenge, credentials, dpop_proof,
+};
+pub use transport::{
+    DEFAULT_REFRESH_HEADER, Delivery, RefreshHeader, RefreshTransport, TransportError,
+};

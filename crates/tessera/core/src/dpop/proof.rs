@@ -5,7 +5,6 @@ use super::htu::normalise_htu;
 use super::jti::{JtiClaim, JtiWheel};
 use super::key::{access_token_hash, canonical_coordinate, thumbprint};
 use super::nonce::Nonces;
-use crate::keys::KeyRing;
 use base64::Engine as _;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
@@ -83,7 +82,6 @@ pub fn verify_proof(
     proof: &str,
     check: &ProofCheck<'_>,
     config: &DpopConfig,
-    keys: &KeyRing,
     wheel: &JtiWheel,
     now: OffsetDateTime,
 ) -> Result<VerifiedProof, DpopError> {
@@ -112,7 +110,7 @@ pub fn verify_proof(
         _ => return Err(DpopError::Target),
     }
     let nonce = claims.nonce.as_deref().ok_or(DpopError::UseNonce)?;
-    if !config.nonces.accepts(keys, &jkt, nonce, now) {
+    if !config.nonces.accepts(&jkt, nonce, now) {
         return Err(DpopError::UseNonce);
     }
     // `abs_diff`: `iat` is client input, and `i64::MIN` must be refused, not overflow.
@@ -195,19 +193,18 @@ mod tests {
         OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("timestamp")
     }
 
-    fn keys() -> KeyRing {
-        KeyRing::new(
-            SecretSlice::from(b"signing-key-0123456789abcdefghij".to_vec()),
-            None,
-        )
-        .expect("ring")
-    }
-
     fn config() -> DpopConfig {
         DpopConfig {
             origin: Url::parse(ORIGIN).expect("origin"),
             iat_window: Duration::seconds(300),
-            nonces: Nonces::new(Duration::seconds(120)),
+            nonces: Nonces::new(
+                Duration::seconds(120),
+                crate::NonceKeys::new(
+                    SecretSlice::from(b"nonce-key-0123456789abcdefghijkl".to_vec()),
+                    None,
+                )
+                .expect("keys"),
+            ),
         }
     }
 
@@ -223,7 +220,7 @@ mod tests {
     fn nonce_for(key: &ProofKey) -> String {
         config()
             .nonces
-            .issue(&keys(), &key.thumbprint().expect("thumbprint"), now())
+            .issue(&key.thumbprint().expect("thumbprint"), now())
     }
 
     fn proof(key: &ProofKey, method: &str, htu: &str, token: Option<&str>) -> String {
@@ -232,7 +229,7 @@ mod tests {
     }
 
     fn run(proof: &str, check: &ProofCheck<'_>) -> Result<VerifiedProof, DpopError> {
-        verify_proof(proof, check, &config(), &keys(), &JtiWheel::new(100), now())
+        verify_proof(proof, check, &config(), &JtiWheel::new(100), now())
     }
 
     #[test]
@@ -278,7 +275,6 @@ mod tests {
             .expect("signs");
         assert_eq!(run(&foreign, &check(None, None)), Err(DpopError::UseNonce));
         let old = config().nonces.issue(
-            &keys(),
             &key.thumbprint().expect("thumbprint"),
             now() - Duration::seconds(600),
         );
@@ -320,7 +316,7 @@ mod tests {
         let key = key_a();
         let p = proof(&key, "GET", "https://reader.example/v1/me", None);
         let wheel = JtiWheel::new(100);
-        let go = || verify_proof(&p, &check(None, None), &config(), &keys(), &wheel, now());
+        let go = || verify_proof(&p, &check(None, None), &config(), &wheel, now());
         assert!(go().is_ok());
         assert_eq!(go(), Err(DpopError::Replayed));
     }

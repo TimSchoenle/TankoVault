@@ -9,6 +9,7 @@ use crate::state::capabilities::use_capabilities;
 use crate::state::use_session;
 use crate::Route;
 use dioxus::prelude::*;
+use std::future::Future;
 use tessera_client::{Backoff, Freshness, Mode, Refresher as _};
 
 /// Poll cadence while signed out: there is no cookie to adopt yet, so we just check back.
@@ -287,14 +288,11 @@ fn use_features_sync() {
     use_future(move || async move {
         let mut wake = crate::platform::wake_events();
         loop {
-            let poll = std::pin::pin!(crate::platform::sleep_ms(FEATURES_POLL_MS));
-            match wake.as_mut() {
-                Some(wake) => {
-                    let visible = std::pin::pin!(wake.next());
-                    futures_util::future::select(visible, poll).await;
-                }
-                None => poll.await,
-            }
+            next_features_trigger(
+                wake.as_mut().map(crate::platform::WakeEvents::next),
+                crate::platform::sleep_ms(FEATURES_POLL_MS),
+            )
+            .await;
             capabilities.refetch_features();
         }
     });
@@ -330,6 +328,21 @@ fn use_features_sync() {
             }
         }
     });
+}
+
+/// Resolves at the next wake or when `poll` elapses, whichever is first; on the poll alone where
+/// the platform reports no wakes (desktop).
+async fn next_features_trigger(
+    wake: Option<impl Future<Output = ()>>,
+    poll: impl Future<Output = ()>,
+) {
+    let poll = std::pin::pin!(poll);
+    match wake {
+        Some(wake) => {
+            futures_util::future::select(std::pin::pin!(wake), poll).await;
+        }
+        None => poll.await,
+    }
 }
 
 /// Keeps the cached global source order in step with the session.
@@ -436,6 +449,37 @@ fn use_unread_count() {
 
 #[cfg(test)]
 mod tests {
+    use super::next_features_trigger;
+    use futures_util::future::{pending, ready};
+    use futures_util::FutureExt as _;
+
+    /// The bug the review caught: with no `features` event from the server, features were
+    /// refetched only on a wake, so an operator's flag change never reached an open tab, a
+    /// fetch that failed offline was never retried, and on desktop (which reports no wakes)
+    /// nothing refetched at all. The poll must fire on its own.
+    #[test]
+    fn the_features_poll_fires_with_or_without_a_wake() {
+        assert_eq!(
+            next_features_trigger(None::<std::future::Pending<()>>, ready(())).now_or_never(),
+            Some(()),
+            "no wake source: the poll alone triggers"
+        );
+        assert_eq!(
+            next_features_trigger(Some(pending()), ready(())).now_or_never(),
+            Some(()),
+            "a wake that never comes does not hold the poll back"
+        );
+        assert_eq!(
+            next_features_trigger(Some(ready(())), pending()).now_or_never(),
+            Some(()),
+            "a wake triggers before the poll"
+        );
+        assert_eq!(
+            next_features_trigger(Some(pending::<()>()), pending()).now_or_never(),
+            None
+        );
+    }
+
     use super::{is_reachable_signed_out, Route};
     use crate::views::{
         ConsoleQuery, DiscoverQuery, NotificationsQuery, SearchQuery, WatchlistQuery,

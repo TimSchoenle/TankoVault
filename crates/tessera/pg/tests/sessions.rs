@@ -347,6 +347,42 @@ async fn an_ended_session_reaches_every_instance() {
 
 /// When the listener's connection dies the cache stops vouching, and after reconnecting it has
 /// what changed meanwhile.
+/// The review caught it: `PgListener::try_recv` dropped during its reconnect lost the
+/// notification buffer, and the feed drops `recv` whenever a timer fires first. The listener now
+/// runs in a task of its own; here `recv` is dropped over and over across a killed connection,
+/// and a hint sent afterwards still arrives. The loss window itself cannot be forced from here.
+#[tokio::test]
+async fn a_subscription_dropped_mid_reconnect_still_delivers() {
+    use tessera_feed::{ChangeSource as _, Message, Subscription as _};
+    let pool = support::fresh_pool().await;
+    let source = tessera_pg::PgChangeSource::new(pool.clone());
+    let mut subscription = source.subscribe().await.expect("subscribes");
+    let killed: Vec<bool> = sqlx::query_scalar(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity          WHERE datname = current_database() AND query LIKE 'LISTEN%'",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("terminate");
+    assert!(
+        killed.contains(&true),
+        "the listener's backend was terminated"
+    );
+    for _ in 0..50 {
+        let _dropped = tokio::time::timeout(StdDuration::from_millis(1), subscription.recv()).await;
+    }
+    source.heartbeat().await.expect("heartbeat");
+    let heard = tokio::time::timeout(StdDuration::from_secs(10), async {
+        loop {
+            match subscription.recv().await.expect("receives") {
+                Some(Message::Heard) => return,
+                Some(Message::Hint(_)) | None => {}
+            }
+        }
+    })
+    .await;
+    assert!(heard.is_ok(), "the heartbeat after the reconnect arrived");
+}
+
 #[tokio::test]
 async fn a_killed_listener_degrades_the_cache_and_the_reload_catches_up() {
     let pool = support::fresh_pool().await;

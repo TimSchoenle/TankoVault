@@ -588,8 +588,42 @@ async fn scratch_sqlite(
         .run(&pool)
         .await?;
     pool.close().await;
-    let url = format!("sqlite:{}", path.display()).replace('\\', "/");
+    let url = sqlite_url(&path);
     Ok(ScratchSqlite { path, url })
+}
+
+/// A `sqlite:` URL naming `path`; `SQLx` percent-decodes the filename, so `%`, `?` and `#` in a
+/// temp directory's name are encoded rather than read as the query or fragment.
+#[cfg(feature = "full")]
+fn sqlite_url(path: &std::path::Path) -> String {
+    let mut url = String::from("sqlite:");
+    for c in path.display().to_string().chars() {
+        match c {
+            '\\' => url.push('/'),
+            '%' => url.push_str("%25"),
+            '?' => url.push_str("%3F"),
+            '#' => url.push_str("%23"),
+            c => url.push(c),
+        }
+    }
+    url
+}
+
+#[cfg(all(test, feature = "full"))]
+mod sqlite_url_tests {
+    /// The review caught it: a temp directory like `/tmp/sqlx?cache` was split at the `?`, and
+    /// `SQLx` refused the rest as an unknown parameter after migrating the right file.
+    #[test]
+    fn reserved_characters_in_the_path_are_percent_encoded() {
+        assert_eq!(
+            super::sqlite_url(std::path::Path::new("/tmp/sqlx?cache/50%#1.db")),
+            "sqlite:/tmp/sqlx%3Fcache/50%25%231.db"
+        );
+        assert_eq!(
+            super::sqlite_url(std::path::Path::new("/tmp/plain.db")),
+            "sqlite:/tmp/plain.db"
+        );
+    }
 }
 
 /// Runs one `cargo sqlx prepare` in `dir`, against `database_url` instead of the inherited

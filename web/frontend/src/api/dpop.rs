@@ -29,12 +29,46 @@ const TOKENLESS: &str = "refresh";
 thread_local! {
     // One per process (or tab), like the key it holds; read by the signer of every client and by
     // `Session::clear`, which knows nothing about the API handle.
-    static PROOFS: Rc<Proofs> = Rc::new(Proofs::default());
+    static PROOFS: Rc<Proofs> = Rc::new(Proofs::new(PlatformStore));
+}
+
+/// Where the key is kept and what time it is: the platform's in the app, a script in tests.
+trait KeyStore {
+    fn load(&self) -> impl Future<Output = Result<Option<DpopKey>, KeyError>>;
+    fn create(&self) -> impl Future<Output = Result<DpopKey, KeyError>>;
+    fn delete(&self) -> impl Future<Output = ()>;
+    fn now_ms(&self) -> f64;
+    fn sleep_ms(&self, ms: u32) -> impl Future<Output = ()>;
+}
+
+/// The platform's key store: `IndexedDB` on web, the credential store (or CNG) on desktop.
+struct PlatformStore;
+
+impl KeyStore for PlatformStore {
+    fn load(&self) -> impl Future<Output = Result<Option<DpopKey>, KeyError>> {
+        platform::dpop_key_load()
+    }
+
+    fn create(&self) -> impl Future<Output = Result<DpopKey, KeyError>> {
+        platform::dpop_key_create()
+    }
+
+    fn delete(&self) -> impl Future<Output = ()> {
+        platform::dpop_key_delete()
+    }
+
+    fn now_ms(&self) -> f64 {
+        platform::now_ms()
+    }
+
+    fn sleep_ms(&self, ms: u32) -> impl Future<Output = ()> {
+        platform::sleep_ms(ms)
+    }
 }
 
 /// The process's proof key and the nonce and clock state its proofs depend on.
-#[derive(Default)]
-struct Proofs {
+struct Proofs<S = PlatformStore> {
+    store: S,
     state: ProofState,
     slot: RefCell<Slot>,
     /// Set by a sign-out until the stored key is deleted; see [`Proofs::flush_delete`].
@@ -59,7 +93,19 @@ enum Slot {
     Ready { key: Rc<DpopKey>, jkt: String },
 }
 
-impl Proofs {
+impl<S: KeyStore + 'static> Proofs<S> {
+    fn new(store: S) -> Self {
+        Self {
+            store,
+            state: ProofState::default(),
+            slot: RefCell::default(),
+            delete_pending: Cell::default(),
+            generation: Cell::default(),
+            cooldown: Cooldown::default(),
+            lock: Mutex::new(()),
+        }
+    }
+
     /// The key to sign with: loaded on first use and whenever none is held (another tab may
     /// have created one since), reloaded when the token is bound to another key, created for a
     /// sign-in when there is none.
@@ -75,22 +121,22 @@ impl Proofs {
             Slot::Ready { jkt, .. } => Some(jkt.clone()),
         };
         if needs_load(held.as_deref(), bound_to) {
-            self.cooldown.available(platform::now_ms())?;
+            self.cooldown.available(self.store.now_ms())?;
             let generation = self.generation.get();
-            let outcome = within_deadline(platform::dpop_key_load()).await;
+            let outcome = self.within_deadline(self.store.load()).await;
             let loaded = settle(
                 self.generation.get() != generation,
-                self.cooldown.note(outcome, platform::now_ms()),
+                self.cooldown.note(outcome, self.store.now_ms()),
             )?;
             self.install(loaded);
         }
         if create && matches!(*self.slot.borrow(), Slot::Absent) {
-            self.cooldown.available(platform::now_ms())?;
+            self.cooldown.available(self.store.now_ms())?;
             let generation = self.generation.get();
-            let outcome = within_deadline(platform::dpop_key_create()).await;
+            let outcome = self.within_deadline(self.store.create()).await;
             let created = settle(
                 self.generation.get() != generation,
-                self.cooldown.note(outcome, platform::now_ms()),
+                self.cooldown.note(outcome, self.store.now_ms()),
             )?;
             self.install(Some(created));
         }
@@ -144,7 +190,16 @@ impl Proofs {
         if self.delete_pending.replace(false) {
             // A hung store must not hold every request behind the lock; the next sign-in
             // replaces the key regardless.
-            let _deleted = within_deadline(platform::dpop_key_delete()).await;
+            let _deleted = self.within_deadline(self.store.delete()).await;
+        }
+    }
+
+    async fn within_deadline<T>(&self, operation: impl Future<Output = T>) -> Result<T, KeyError> {
+        let operation = pin!(operation);
+        let deadline = pin!(self.store.sleep_ms(KEY_STORE_DEADLINE_MS));
+        match select(operation, deadline).await {
+            Either::Left((output, _)) => Ok(output),
+            Either::Right(((), _)) => Err(KeyError::Storage),
         }
     }
 }
@@ -152,15 +207,6 @@ impl Proofs {
 /// How long a key-store operation may take before the request goes out without it. `IndexedDB`
 /// has been seen to never settle; every call, sign-in included, would wait on it.
 const KEY_STORE_DEADLINE_MS: u32 = 3_000;
-
-async fn within_deadline<T>(operation: impl Future<Output = T>) -> Result<T, KeyError> {
-    let operation = pin!(operation);
-    let deadline = pin!(platform::sleep_ms(KEY_STORE_DEADLINE_MS));
-    match select(operation, deadline).await {
-        Either::Left((output, _)) => Ok(output),
-        Either::Right(((), _)) => Err(KeyError::Storage),
-    }
-}
 
 /// How long a store that failed is left alone.
 const STORE_COOLDOWN_MS: f64 = 30_000.0;
@@ -545,5 +591,79 @@ mod tests {
             "the default Bearer stands"
         );
         assert_eq!(authorization(true, None), None);
+    }
+
+    /// A store that fails or answers on request, counting what it was asked, on a set clock.
+    #[derive(Default)]
+    struct ScriptedStore {
+        now: std::cell::Cell<f64>,
+        failing: std::cell::Cell<bool>,
+        loads: std::cell::Cell<u32>,
+        creates: std::cell::Cell<u32>,
+    }
+
+    impl super::KeyStore for std::rc::Rc<ScriptedStore> {
+        fn load(
+            &self,
+        ) -> impl std::future::Future<Output = Result<Option<super::DpopKey>, KeyError>> {
+            self.loads.set(self.loads.get() + 1);
+            std::future::ready(if self.failing.get() {
+                Err(KeyError::Storage)
+            } else {
+                Ok(None)
+            })
+        }
+
+        fn create(&self) -> impl std::future::Future<Output = Result<super::DpopKey, KeyError>> {
+            self.creates.set(self.creates.get() + 1);
+            std::future::ready(Err(KeyError::Storage))
+        }
+
+        fn delete(&self) -> impl std::future::Future<Output = ()> {
+            std::future::ready(())
+        }
+
+        fn now_ms(&self) -> f64 {
+            self.now.get()
+        }
+
+        fn sleep_ms(&self, _ms: u32) -> impl std::future::Future<Output = ()> {
+            std::future::pending()
+        }
+    }
+
+    /// The review asked for it: the cooldown unit alone would not catch `Proofs::key` dropping
+    /// either check. Through `key` itself, with a scripted store and clock, queued requests after
+    /// a failure (a load, then a sign-in's create) do not reach the store until the cooldown
+    /// ends, and then it is asked again.
+    #[test]
+    fn requests_after_a_store_failure_wait_out_the_cooldown_then_retry() {
+        use futures_util::FutureExt as _;
+        let store = std::rc::Rc::new(ScriptedStore::default());
+        store.failing.set(true);
+        let proofs = super::Proofs::new(std::rc::Rc::clone(&store));
+        let key = |create: bool| {
+            proofs
+                .key(create, None)
+                .now_or_never()
+                .expect("ready")
+                .map(|k| k.is_some())
+        };
+
+        assert_eq!(key(false), Err(KeyError::Storage));
+        assert_eq!(store.loads.get(), 1);
+        store.now.set(1_000.0);
+        assert_eq!(key(false), Err(KeyError::Storage), "a queued request");
+        assert_eq!(key(true), Err(KeyError::Storage), "a queued sign-in");
+        assert_eq!(
+            (store.loads.get(), store.creates.get()),
+            (1, 0),
+            "the store was left alone"
+        );
+
+        store.now.set(super::STORE_COOLDOWN_MS + 1.0);
+        store.failing.set(false);
+        assert_eq!(key(false), Ok(false), "asked again once the cooldown ended");
+        assert_eq!(store.loads.get(), 2);
     }
 }

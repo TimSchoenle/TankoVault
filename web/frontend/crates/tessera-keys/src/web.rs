@@ -216,7 +216,9 @@ fn commit_of(transaction: &IdbTransaction) -> Promise {
 /// A caller's deadline can drop `open` mid-await while the browser goes on with the request.
 /// Freed then, the closure would throw when the upgrade arrived; detached, the upgrade would
 /// commit version 1 with no store, and no later open would run it again. So a cancelled open
-/// leaves the handler attached and leaks its (small) closure, and the upgrade completes.
+/// leaves the handler attached and leaks its (small) closure, and the upgrade completes; and it
+/// closes the connection the open then yields, which would otherwise hold off a later deletion or
+/// upgrade of the database.
 struct Upgrade<'a> {
     request: &'a web_sys::IdbOpenDbRequest,
     handler: Option<Closure<dyn FnMut()>>,
@@ -229,6 +231,15 @@ impl Drop for Upgrade<'_> {
             self.request.set_onupgradeneeded(None);
         } else if let Some(handler) = self.handler.take() {
             handler.forget();
+            let request = self.request.clone();
+            let close = Closure::<dyn FnMut()>::new(move || {
+                if let Ok(db) = request.result() {
+                    db.unchecked_into::<IdbDatabase>().close();
+                }
+            });
+            self.request
+                .set_onsuccess(Some(close.as_ref().unchecked_ref()));
+            close.forget();
         }
     }
 }

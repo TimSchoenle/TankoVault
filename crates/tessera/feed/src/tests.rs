@@ -212,6 +212,24 @@ async fn a_zero_interval_is_refused_instead_of_panicking() {
     }
 }
 
+/// The review caught it: `Instant + Duration` panics on overflow, and a policy with an extreme
+/// revocation lag (a public field, unchecked) reached that panic at the silence deadline.
+#[tokio::test]
+async fn an_unschedulable_lag_is_refused_instead_of_panicking() {
+    let mut extreme = policy();
+    extreme.revocation_lag = time::Duration::MAX;
+    let cache = Arc::new(RevocationCache::new(extreme, OffsetDateTime::now_utc()));
+    let refused = run_feed(
+        Fake::default(),
+        cache,
+        extreme,
+        config(),
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(matches!(refused, Err(FeedError::LagOutOfRange)));
+}
+
 /// A forged hint changes nothing: only what the store confirms reaches the cache.
 #[tokio::test]
 async fn a_hint_reaches_the_cache_only_once_the_store_confirms_it() {

@@ -6957,6 +6957,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-feed"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "tessera-pg"
 version = "0.1.0"
 dependencies = [
@@ -6964,6 +6977,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tessera-core",
+ "tessera-feed",
  "testcontainers",
  "testcontainers-modules",
  "thiserror 2.0.21",

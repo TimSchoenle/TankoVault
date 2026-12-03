@@ -7,7 +7,7 @@ use dioxus::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
-use tankovault_api_client::Client;
+use tankovault_api_client::{Client, Error};
 use tessera_client::{Claim, Election, Keeper, Pending, RefreshOutcome, Refresher, TabMessage};
 
 /// How long before the access token's `exp` it is refreshed: comfortably inside any configured
@@ -34,6 +34,78 @@ const COOKIE_LOCK: &str = "tessera-refresh-cookie";
 /// replaced. Serialised, every response lands before the next request leaves.
 pub(crate) async fn cookie_exclusive<T>(work: impl Future<Output = T>) -> T {
     platform::exclusive(COOKIE_LOCK, work).await
+}
+
+/// How long a sign-in, registration or sign-out may take, the wait for the cookie lock
+/// included, before it is abandoned and the lock handed on.
+const COOKIE_REQUEST_DEADLINE_MS: u32 = 15_000;
+
+/// What a cookie-writing request that ran out of time answers with.
+pub(crate) const COOKIE_REQUEST_TIMED_OUT: &str = "the server did not answer in time";
+
+/// [`cookie_exclusive`] for an API call, bounded: a request that never answers would otherwise
+/// hold the lock and stall every sign-in, sign-out and refresh in every tab. At the deadline it
+/// answers [`TimesOut::timed_out`].
+///
+/// Boxed: a signed API request's future is large, and every sign-in path awaits one.
+pub(crate) fn cookie_request<'a, R: TimesOut + 'a>(
+    work: impl Future<Output = R> + 'a,
+) -> std::pin::Pin<Box<dyn Future<Output = R> + 'a>> {
+    Box::pin(async move {
+        let work = std::pin::pin!(cookie_exclusive(work));
+        let deadline = std::pin::pin!(platform::sleep_ms(COOKIE_REQUEST_DEADLINE_MS));
+        match futures_util::future::select(work, deadline).await {
+            futures_util::future::Either::Left((result, _)) => result,
+            futures_util::future::Either::Right(((), _)) => R::timed_out(),
+        }
+    })
+}
+
+/// An API call's outcome that can say it ran out of time.
+pub(crate) trait TimesOut {
+    /// The outcome of a call abandoned at its deadline.
+    fn timed_out() -> Self;
+}
+
+impl<T, E> TimesOut for Result<T, Error<E>> {
+    fn timed_out() -> Self {
+        Err(Error::Custom(COOKIE_REQUEST_TIMED_OUT.to_owned()))
+    }
+}
+
+/// Set while a sign-out has not been confirmed by the server, until it is or the reader signs in
+/// again. Shared by every tab and kept across reloads.
+const REVOCATION_OWED: &str = "tessera.revocation_owed";
+
+/// Whether a sign-out is still owed its server-side revocation.
+fn revocation_owed() -> bool {
+    platform::store_get(REVOCATION_OWED).is_some()
+}
+
+/// Forgets an owed revocation, once a sign-in has started a new session; called there rather
+/// than on every token, which a refresh or a peer tab also sets.
+pub(crate) fn forget_owed_revocation() {
+    platform::store_remove(REVOCATION_OWED);
+}
+
+/// Signs the reader out: revokes the session on the server, then clears it here whatever the
+/// server answered.
+///
+/// On web the refresh cookie is `HttpOnly`, so only the server can remove it. Until it confirms,
+/// the revocation stays owed: a reload must not adopt that cookie and restore the session the
+/// reader ended, and it retries the revocation instead.
+pub(crate) async fn sign_out(client: Client, session: Session) {
+    platform::store_set(REVOCATION_OWED, "1");
+    if cookie_request(client.logout().send()).await.is_ok() {
+        forget_owed_revocation();
+    }
+    session.clear();
+}
+
+/// Whether a refresh without a token, the boot adoption, must stand down: a sign-out it would
+/// undo is still owed its revocation.
+fn adoption_blocked(holds_token: bool, owed: bool) -> bool {
+    !holds_token && owed
 }
 
 /// Refreshes through `POST /v1/auth/refresh`, letting another tab do it where one is already
@@ -107,6 +179,10 @@ impl SessionRefresher {
     /// The session's change count is bound here, before any wait: a sign-in and sign-out during
     /// the tab election must still stop this attempt from installing a token.
     async fn run(&self) -> RefreshOutcome {
+        if adoption_blocked(self.session.token.peek().is_some(), revocation_owed()) {
+            self.retry_revocation();
+            return RefreshOutcome::SignedOut;
+        }
         attempt(
             self.session,
             async {
@@ -172,6 +248,18 @@ impl SessionRefresher {
             platform::sleep_ms(FOLLOWER_POLL_MS).await;
             waited += FOLLOWER_POLL_MS;
         }
+    }
+
+    /// Retries an owed revocation in the background, and forgets it once the server confirms.
+    fn retry_revocation(&self) {
+        let base = self.base.read().clone();
+        let signer = super::dpop::signer(self.session, None);
+        dioxus::dioxus_core::spawn_forever(async move {
+            let client = Client::new_with_client(&base, super::build_refresh_client(), signer);
+            if cookie_request(client.logout().send()).await.is_ok() {
+                forget_owed_revocation();
+            }
+        });
     }
 
     async fn request_refresh(&self) -> Answer {
@@ -299,11 +387,15 @@ fn settle(session: Session, changes: u64, answer: Answer) -> RefreshOutcome {
 }
 
 /// Applies a peer tab's sign-out of `sid`: recorded as exchanged so it is not echoed back, then
-/// cleared, unless this tab holds a session newer than the one that ended.
+/// cleared, unless this tab holds a session newer than the one that ended; whether it applied.
 ///
 /// Even without a token held: the clear marks the session changed, which is what stops a
 /// boot-time adoption already in flight from installing its answer.
-fn apply_peer_sign_out(session: Session, mut synced: Signal<Option<String>>, sid: Option<String>) {
+fn apply_peer_sign_out(
+    session: Session,
+    mut synced: Signal<Option<String>>,
+    sid: Option<String>,
+) -> bool {
     let held = session.token.peek().clone();
     let newer_held = match (held.as_deref().and_then(jwt::session_id), sid.as_deref()) {
         (Some(held_sid), Some(ended)) => jwt::newer_session(&held_sid, ended),
@@ -314,11 +406,12 @@ fn apply_peer_sign_out(session: Session, mut synced: Signal<Option<String>>, sid
         // logout have revoked this newer session instead (all tabs share one cookie), the next
         // refresh answers `401` and signs this tab out.
         session.note_ended(sid);
-        return;
+        return false;
     }
     synced.set(None);
     session.clear_after_peer();
     session.note_ended(sid);
+    true
 }
 
 impl Refresher for SessionRefresher {
@@ -581,8 +674,11 @@ fn receive(
             );
         }
         TabMessage::SignedOut { tab, sid } => {
-            apply_peer_sign_out(session, synced, sid);
-            effects.answered(tab);
+            // An ignored sign-out answers nothing: a tab waiting to replace a refused token
+            // would otherwise take the same token back as fresh.
+            if apply_peer_sign_out(session, synced, sid) {
+                effects.answered(tab);
+            }
         }
     }
 }
@@ -1222,5 +1318,45 @@ mod tests {
                 "an unmoved session asks"
             );
         });
+    }
+
+    /// The review caught it: a peer's sign-out of an older session, ignored because this tab
+    /// holds a newer one, still answered a tab waiting on the refresh, which then retried the
+    /// token the server had just refused.
+    #[test]
+    fn an_ignored_sign_out_answers_nothing() {
+        in_runtime(|| {
+            let session = Session::new();
+            let synced = Signal::new(None::<String>);
+            session.set_token(session_token(NEWER, 3_000));
+            let effects = Recorded::default();
+            receive(
+                TabMessage::SignedOut {
+                    tab: 3,
+                    sid: Some(ENDED.to_owned()),
+                },
+                session,
+                synced,
+                1_000.0,
+                &effects,
+            );
+            assert_eq!(effects.answered.get(), 0);
+            assert!(session.token.peek().is_some());
+        });
+    }
+
+    /// The review caught it: a web sign-out whose revocation never reached the server left the
+    /// `HttpOnly` refresh cookie behind, and a reload adopted it and restored the session.
+    #[test]
+    fn a_reload_does_not_adopt_while_a_sign_out_is_owed() {
+        assert!(super::adoption_blocked(false, true));
+        assert!(
+            !super::adoption_blocked(false, false),
+            "an ordinary boot adopts"
+        );
+        assert!(
+            !super::adoption_blocked(true, true),
+            "a held token refreshes; only the tokenless adoption stands down"
+        );
     }
 }

@@ -10,7 +10,7 @@ use crate::platform::{self, DpopKey};
 use crate::state::{jwt, Session};
 use futures_util::future::{select, Either};
 use futures_util::lock::Mutex;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, DATE};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, DATE, WWW_AUTHENTICATE};
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::pin::pin;
@@ -41,6 +41,9 @@ struct Proofs {
     delete_pending: Cell<bool>,
     /// Bumped by every forget, so a load or create that awaited across one discards its result.
     generation: Cell<u64>,
+    /// Epoch milliseconds before which a store that failed is not asked again: a hung store
+    /// would otherwise hold each request behind the lock for a full deadline, one after another.
+    store_down_until: Cell<f64>,
     /// Serialises loading, creating and deleting the stored key: two first requests racing
     /// would otherwise create two keys, and only one of them would be stored.
     lock: Mutex<()>,
@@ -73,19 +76,23 @@ impl Proofs {
             Slot::Ready { jkt, .. } => Some(jkt.clone()),
         };
         if needs_load(held.as_deref(), bound_to) {
+            self.store_available()?;
             let generation = self.generation.get();
-            let loaded = within_deadline(platform::dpop_key_load()).await??;
-            // A sign-out while this awaited: its key is being deleted, so keep the cleared slot.
+            let loaded = self.note_failure(within_deadline(platform::dpop_key_load()).await)?;
+            // A sign-out (here or in another tab) while this awaited: the stored key may already
+            // be another session's, so this request fails rather than read it as lost, which
+            // would sign out and delete that key.
             if self.generation.get() != generation {
-                return Ok(None);
+                return Err(KeyError::Storage);
             }
             self.install(loaded);
         }
         if create && matches!(*self.slot.borrow(), Slot::Absent) {
+            self.store_available()?;
             let generation = self.generation.get();
-            let created = within_deadline(platform::dpop_key_create()).await??;
+            let created = self.note_failure(within_deadline(platform::dpop_key_create()).await)?;
             if self.generation.get() != generation {
-                return Ok(None);
+                return Err(KeyError::Storage);
             }
             self.install(Some(created));
         }
@@ -93,6 +100,28 @@ impl Proofs {
             Slot::Ready { key, .. } => Some(Rc::clone(key)),
             Slot::Unloaded | Slot::Absent => None,
         })
+    }
+
+    /// [`KeyError::Storage`] while a recent failure's cooldown runs.
+    fn store_available(&self) -> Result<(), KeyError> {
+        if platform::now_ms() < self.store_down_until.get() {
+            Err(KeyError::Storage)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Starts the cooldown when a store call failed or timed out.
+    fn note_failure<T>(
+        &self,
+        outcome: Result<Result<T, KeyError>, KeyError>,
+    ) -> Result<T, KeyError> {
+        let outcome = outcome.and_then(|inner| inner);
+        if matches!(outcome, Err(KeyError::Storage)) {
+            self.store_down_until
+                .set(platform::now_ms() + STORE_COOLDOWN_MS);
+        }
+        outcome
     }
 
     fn install(&self, key: Option<DpopKey>) {
@@ -157,6 +186,9 @@ async fn within_deadline<T>(operation: impl Future<Output = T>) -> Result<T, Key
     }
 }
 
+/// How long a store that failed is left alone.
+const STORE_COOLDOWN_MS: f64 = 30_000.0;
+
 /// Whether the store must be read: when no key is held, or the token is bound to another one.
 fn needs_load(held: Option<&str>, bound_to: Option<&str>) -> bool {
     match (held, bound_to) {
@@ -179,8 +211,13 @@ enum Missing {
     Lost,
 }
 
-/// `error` is why no key was available, `None` when there simply is none.
-fn on_missing(error: Option<KeyError>, bound: bool) -> Missing {
+/// `error` is why no key was available, `None` when there simply is none. A refresh carries no
+/// token, so it never looks bound, yet a bound session's refresh without its proof ends the
+/// session: a refresh whose store did not answer fails instead of going out unsigned.
+fn on_missing(error: Option<KeyError>, bound: bool, refresh: bool) -> Missing {
+    if refresh && error == Some(KeyError::Storage) {
+        return Missing::Fail;
+    }
     let gone = matches!(error, None | Some(KeyError::Lost | KeyError::Malformed));
     match (gone, bound) {
         (true, true) => Missing::Lost,
@@ -228,12 +265,12 @@ impl RequestSigner for SessionSigner {
     }
 
     fn observe(&self, headers: &HeaderMap) {
-        // Only a response carrying a nonce is known fresh from the server; a cached one's
-        // `Date` can be minutes old and would drag the clock offset back.
-        if let Some(nonce) = header_text(headers, &DPOP_NONCE) {
-            self.proofs
-                .state
-                .observe(Some(nonce), header_text(headers, &DATE), now_s());
+        if fresh_from_the_server(headers) {
+            self.proofs.state.observe(
+                header_text(headers, &DPOP_NONCE),
+                header_text(headers, &DATE),
+                now_s(),
+            );
         }
     }
 }
@@ -246,10 +283,11 @@ impl SessionSigner {
             .flatten();
         let bound_to = token.and_then(jwt::bound_thumbprint);
         let bound = bound_to.is_some();
+        let refresh = request.operation_id == TOKENLESS;
         let key = match self.proofs.key(sign_in, bound_to.as_deref()).await {
             Ok(Some(key)) => key,
-            Ok(None) => return self.without_key(None, bound),
-            Err(error) => return self.without_key(Some(error), bound),
+            Ok(None) => return self.without_key(None, bound, refresh),
+            Err(error) => return self.without_key(Some(error), bound, refresh),
         };
         let proof = match self
             .proofs
@@ -258,7 +296,7 @@ impl SessionSigner {
             .await
         {
             Ok(proof) => proof,
-            Err(error) => return self.without_key(Some(error), bound),
+            Err(error) => return self.without_key(Some(error), bound, refresh),
         };
         let header = |value: String| {
             let mut value = HeaderValue::from_str(&value)
@@ -276,8 +314,9 @@ impl SessionSigner {
         &self,
         error: Option<KeyError>,
         bound: bool,
+        refresh: bool,
     ) -> Result<SignedHeaders, SignError> {
-        match on_missing(error, bound) {
+        match on_missing(error, bound, refresh) {
             Missing::Unsigned => Ok(SignedHeaders::default()),
             Missing::Discard => {
                 forget_key();
@@ -293,6 +332,18 @@ impl SessionSigner {
         self.session.clear();
         SignError("the proof key is gone".to_owned())
     }
+}
+
+/// Whether a response's `Date` is the server's clock now: one carrying a nonce, or a `DPoP`
+/// refusal of the proof (which carries none, and is the answer to a clock that drifted). A cached
+/// response's `Date` can be minutes old and would drag the clock offset back.
+fn fresh_from_the_server(headers: &HeaderMap) -> bool {
+    headers.contains_key(&DPOP_NONCE)
+        || headers
+            .get_all(WWW_AUTHENTICATE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .any(|value| value.contains("invalid_dpop_proof"))
 }
 
 fn header_text<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h str> {
@@ -332,23 +383,71 @@ mod tests {
     /// deleted a good key. Only a key that is really gone ends a bound session.
     #[test]
     fn only_a_key_that_is_gone_ends_a_bound_session() {
-        assert_eq!(on_missing(None, true), Missing::Lost);
-        assert_eq!(on_missing(Some(KeyError::Lost), true), Missing::Lost);
-        assert_eq!(on_missing(Some(KeyError::Malformed), true), Missing::Lost);
-        assert_eq!(on_missing(Some(KeyError::Storage), true), Missing::Fail);
-        assert_eq!(on_missing(Some(KeyError::Random), true), Missing::Fail);
-        assert_eq!(on_missing(Some(KeyError::Unsupported), true), Missing::Fail);
+        assert_eq!(on_missing(None, true, false), Missing::Lost);
+        assert_eq!(on_missing(Some(KeyError::Lost), true, false), Missing::Lost);
+        assert_eq!(
+            on_missing(Some(KeyError::Malformed), true, false),
+            Missing::Lost
+        );
+        assert_eq!(
+            on_missing(Some(KeyError::Storage), true, false),
+            Missing::Fail
+        );
+        assert_eq!(
+            on_missing(Some(KeyError::Random), true, false),
+            Missing::Fail
+        );
+        assert_eq!(
+            on_missing(Some(KeyError::Unsupported), true, false),
+            Missing::Fail
+        );
     }
 
     /// Against a server that ignores proofs nothing is bound, and nothing may stop a request.
     #[test]
     fn an_unbound_request_always_goes_out() {
-        assert_eq!(on_missing(None, false), Missing::Unsigned);
+        assert_eq!(on_missing(None, false, false), Missing::Unsigned);
         assert_eq!(
-            on_missing(Some(KeyError::Storage), false),
+            on_missing(Some(KeyError::Storage), false, false),
             Missing::Unsigned
         );
-        assert_eq!(on_missing(Some(KeyError::Lost), false), Missing::Discard);
+        assert_eq!(
+            on_missing(Some(KeyError::Lost), false, false),
+            Missing::Discard
+        );
+    }
+
+    /// The review caught it: a refresh carries no token, so it never looked bound, and a store
+    /// timeout sent it out unsigned; for a bound session the server then ended the session as key
+    /// mismatch. A refresh whose store did not answer now fails, which the client retries.
+    #[test]
+    fn a_refresh_whose_store_did_not_answer_fails_instead_of_going_out_unsigned() {
+        assert_eq!(
+            on_missing(Some(KeyError::Storage), false, true),
+            Missing::Fail
+        );
+        assert_eq!(on_missing(None, false, true), Missing::Unsigned);
+        assert_eq!(
+            on_missing(Some(KeyError::Unsupported), false, true),
+            Missing::Unsigned
+        );
+    }
+
+    /// The review caught it: the server refuses a proof whose `iat` drifted with
+    /// `invalid_dpop_proof` and no nonce, and the clock was resynced only from responses with a
+    /// nonce, so the retry repeated the same drift and failed too.
+    #[test]
+    fn a_proof_refusal_counts_as_the_servers_clock() {
+        use reqwest::header::{HeaderValue, WWW_AUTHENTICATE};
+        let mut refused = reqwest::header::HeaderMap::new();
+        refused.insert(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static(r#"DPoP error="invalid_dpop_proof", algs="ES256""#),
+        );
+        assert!(super::fresh_from_the_server(&refused));
+        assert!(!super::fresh_from_the_server(
+            &reqwest::header::HeaderMap::new()
+        ));
     }
 
     /// A bound token sent as `Bearer` is refused, and so is an unbound one sent as `DPoP`.

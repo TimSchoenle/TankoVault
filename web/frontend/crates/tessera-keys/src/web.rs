@@ -63,24 +63,7 @@ impl WebKey {
         let db = open().await?;
         let result = read(&db).await;
         db.close();
-        let stored = result?;
-        if stored.is_undefined() || stored.is_null() {
-            return Ok(None);
-        }
-        let field = |name: &str| Reflect::get(&stored, &JsValue::from_str(name)).ok();
-        let private = field("privateKey")
-            .and_then(|key| key.dyn_into::<CryptoKey>().ok())
-            .ok_or(KeyError::Malformed)?;
-        let (Some(x), Some(y)) = (
-            field("x").and_then(|x| x.as_string()),
-            field("y").and_then(|y| y.as_string()),
-        ) else {
-            return Err(KeyError::Malformed);
-        };
-        Ok(Some(Self {
-            private,
-            jwk: PublicJwk::from_base64(&x, &y)?,
-        }))
+        from_entry(&result?)
     }
 
     /// Persists this key, replacing any stored one.
@@ -89,13 +72,7 @@ impl WebKey {
     /// [`KeyError::Unsupported`] without `IndexedDB`, [`KeyError::Storage`] if the write fails.
     /// Either way the key still signs; it just does not outlive the tab.
     pub async fn store(&self) -> Result<(), KeyError> {
-        let entry = Object::new();
-        let set = |name: &str, value: &JsValue| {
-            Reflect::set(&entry, &JsValue::from_str(name), value).map_err(|_| KeyError::Storage)
-        };
-        set("privateKey", &self.private)?;
-        set("x", &JsValue::from_str(self.jwk.x()))?;
-        set("y", &JsValue::from_str(self.jwk.y()))?;
+        let entry = self.entry()?;
         let db = open().await?;
         let result = write(&db, |store| {
             store.put_with_key(&entry, &JsValue::from_str(ENTRY))
@@ -103,6 +80,32 @@ impl WebKey {
         .await;
         db.close();
         result
+    }
+
+    /// Stores this key unless another is already stored, in one transaction: two tabs signing
+    /// in at once each make a key, and the second `put` used to replace the first, ending the
+    /// first tab's session at its next reload. Returns the key already stored, if there was one,
+    /// which the caller uses instead of this one.
+    ///
+    /// # Errors
+    /// [`KeyError::Unsupported`] without `IndexedDB`, [`KeyError::Storage`] if the write fails.
+    pub async fn store_unless_present(&self) -> Result<Option<Self>, KeyError> {
+        let entry = self.entry()?;
+        let db = open().await?;
+        let result = store_unless_present(&db, &entry).await;
+        db.close();
+        result
+    }
+
+    fn entry(&self) -> Result<Object, KeyError> {
+        let entry = Object::new();
+        let set = |name: &str, value: &JsValue| {
+            Reflect::set(&entry, &JsValue::from_str(name), value).map_err(|_| KeyError::Storage)
+        };
+        set("privateKey", &self.private)?;
+        set("x", &JsValue::from_str(self.jwk.x()))?;
+        set("y", &JsValue::from_str(self.jwk.y()))?;
+        Ok(entry)
     }
 
     /// Deletes the stored key, if any.
@@ -153,6 +156,27 @@ impl ProofSigner for WebKey {
     }
 }
 
+/// The key an entry holds; `None` for no entry.
+fn from_entry(entry: &JsValue) -> Result<Option<WebKey>, KeyError> {
+    if entry.is_undefined() || entry.is_null() {
+        return Ok(None);
+    }
+    let field = |name: &str| Reflect::get(entry, &JsValue::from_str(name)).ok();
+    let private = field("privateKey")
+        .and_then(|key| key.dyn_into::<CryptoKey>().ok())
+        .ok_or(KeyError::Malformed)?;
+    let (Some(x), Some(y)) = (
+        field("x").and_then(|x| x.as_string()),
+        field("y").and_then(|y| y.as_string()),
+    ) else {
+        return Err(KeyError::Malformed);
+    };
+    Ok(Some(WebKey {
+        private,
+        jwk: PublicJwk::from_base64(&x, &y)?,
+    }))
+}
+
 fn crypto() -> Result<Crypto, KeyError> {
     web_sys::window()
         .ok_or(KeyError::Unsupported)?
@@ -187,6 +211,21 @@ fn commit_of(transaction: &IdbTransaction) -> Promise {
     })
 }
 
+/// The upgrade handler, detached before it is freed on every way out of [`open`]: a caller's
+/// deadline can drop `open` mid-await, and a handler left attached to a freed closure would throw
+/// when the browser delivered the event.
+struct Upgrade<'a> {
+    request: &'a web_sys::IdbOpenDbRequest,
+    _handler: Closure<dyn FnMut()>,
+}
+
+impl Drop for Upgrade<'_> {
+    fn drop(&mut self) {
+        // Runs before the fields drop, so the handler is detached before the closure is freed.
+        self.request.set_onupgradeneeded(None);
+    }
+}
+
 /// Opens the database, creating its one store on first use.
 async fn open() -> Result<IdbDatabase, KeyError> {
     let factory = web_sys::window()
@@ -205,10 +244,14 @@ async fn open() -> Result<IdbDatabase, KeyError> {
         }
     });
     request.set_onupgradeneeded(Some(upgrade.as_ref().unchecked_ref()));
-    let opened = completion(&request).await;
-    request.set_onupgradeneeded(None);
-    drop(upgrade);
-    opened?.dyn_into().map_err(|_| KeyError::Storage)
+    let _attached = Upgrade {
+        request: &request,
+        _handler: upgrade,
+    };
+    completion(&request)
+        .await?
+        .dyn_into()
+        .map_err(|_| KeyError::Storage)
 }
 
 async fn read(db: &IdbDatabase) -> Result<JsValue, KeyError> {
@@ -220,6 +263,35 @@ async fn read(db: &IdbDatabase) -> Result<JsValue, KeyError> {
         .get(&JsValue::from_str(ENTRY))
         .map_err(|_| KeyError::Storage)?;
     completion(&request).await
+}
+
+/// Reads the entry and, only when there is none, writes `entry`, in one read-write transaction,
+/// which `IndexedDB` runs alone on the store across every tab.
+async fn store_unless_present(
+    db: &IdbDatabase,
+    entry: &Object,
+) -> Result<Option<WebKey>, KeyError> {
+    let transaction = db
+        .transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite)
+        .map_err(|_| KeyError::Storage)?;
+    let commit = commit_of(&transaction);
+    let store = transaction
+        .object_store(STORE)
+        .map_err(|_| KeyError::Storage)?;
+    let found = store
+        .get(&JsValue::from_str(ENTRY))
+        .map_err(|_| KeyError::Storage)?;
+    let existing = from_entry(&completion(&found).await?)?;
+    if existing.is_none() {
+        let put = store
+            .put_with_key(entry, &JsValue::from_str(ENTRY))
+            .map_err(|_| KeyError::Storage)?;
+        completion(&put).await?;
+    }
+    JsFuture::from(commit)
+        .await
+        .map_err(|_| KeyError::Storage)?;
+    Ok(existing)
 }
 
 async fn write(

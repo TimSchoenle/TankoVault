@@ -162,11 +162,19 @@ fn mint(
 /// protection. The long-lived signing key is wrapped.
 ///
 /// # Errors
-/// [`AuthError::InvalidToken`] if the signature, algorithm or expiry check fails.
+/// [`AuthError::InvalidToken`] if the signature, algorithm or expiry check fails, or the token
+/// is in the session system's format.
 pub fn verify_access_token(
     secret: &SecretSlice<u8>,
     token: &str,
 ) -> Result<AccessClaims, AuthError> {
+    // Session-system tokens are signed with the same key and carry a superset of these claims;
+    // only they name a `kid`. Admitting one here would accept a key-bound token without its
+    // proof.
+    let header = jsonwebtoken::decode_header(token).map_err(|_| AuthError::InvalidToken)?;
+    if header.kid.is_some() {
+        return Err(AuthError::InvalidToken);
+    }
     let mut validation = Validation::new(Algorithm::HS256);
     validation.validate_exp = true;
     decode::<AccessClaims>(
@@ -204,6 +212,35 @@ mod tests {
 
     fn key(bytes: &[u8]) -> SecretSlice<u8> {
         SecretSlice::from(bytes.to_vec())
+    }
+
+    /// The bug this pins: a session-system token bound to a `DPoP` key, signed with the same
+    /// key, verified here too, so presenting it as a bearer token admitted it without its proof.
+    #[test]
+    fn a_session_system_token_is_not_a_legacy_token() {
+        #[derive(serde::Serialize)]
+        struct Host {
+            name: String,
+        }
+        let secret = key(b"test-secret-please-rotate-0123456");
+        let ring = tessera_core::KeyRing::new(secret.clone(), None).unwrap();
+        let bound = tessera_core::mint(
+            &ring,
+            &UserId::new().as_uuid().to_string(),
+            uuid::Uuid::now_v7(),
+            1,
+            Some("a-key-thumbprint"),
+            &Host {
+                name: "aster".to_owned(),
+            },
+            Duration::minutes(15),
+            time::OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+        assert!(matches!(
+            verify_access_token(&secret, bound.expose_secret()),
+            Err(AuthError::InvalidToken)
+        ));
     }
 
     #[test]

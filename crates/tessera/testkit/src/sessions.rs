@@ -1,0 +1,637 @@
+//! The session flows, over any store: the cases `tessera-core` used to run over its private
+//! in-memory store, now run by every backend.
+
+use secrecy::{ExposeSecret as _, SecretSlice, SecretString};
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::future::Future;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use tessera_core::{
+    AccessClaims, Admission, AuditEvent, Ed25519Signer, EndReason, Host, Minted, Policy, Rotation,
+    SessionError, Sessions, Store, Subject, TokenKeys, TokenProfile, Verified,
+    generate_signing_key, verify,
+};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+/// What the cases read back from a store `S` beyond the [`Store`] contract. Implemented by a
+/// type local to each backend's tests.
+pub trait Inspect<S>: Send + Sync {
+    /// How many of `session`'s refresh tokens are live.
+    fn live_tokens(&self, store: &S, session: Uuid) -> impl Future<Output = usize> + Send;
+
+    /// Why `session` ended, if it has.
+    fn end_reason(
+        &self,
+        store: &S,
+        session: Uuid,
+    ) -> impl Future<Output = Option<EndReason>> + Send;
+}
+
+/// The cases' subject: a reader named by its ref.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Reader(pub String);
+
+impl Subject for Reader {
+    fn to_ref(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.0)
+    }
+
+    fn from_ref(subject_ref: &str) -> Option<Self> {
+        Some(Self(subject_ref.to_owned()))
+    }
+}
+
+/// The cases' host claims.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claims {
+    /// The reader's name.
+    pub name: String,
+}
+
+/// A host that admits everyone unless told to refuse, and records its audit trail.
+#[derive(Default)]
+pub struct TestHost {
+    refused: Mutex<bool>,
+    audit: Mutex<Vec<AuditEvent>>,
+}
+
+impl TestHost {
+    /// Refuses every subject from now on.
+    pub fn refuse(&self) {
+        *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// The audit trail so far.
+    pub fn events(&self) -> Vec<AuditEvent> {
+        self.audit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl<S: Store> Host<S> for TestHost {
+    type Subject = Reader;
+    type Claims = Claims;
+    type Refusal = &'static str;
+
+    fn load_claims(
+        &self,
+        _tx: &mut S::Tx,
+        subject: &Reader,
+    ) -> impl Future<Output = Result<Admission<Claims, &'static str>, S::Error>> + Send {
+        let refused = *self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        std::future::ready(Ok(if refused {
+            Admission::Refuse("suspended")
+        } else {
+            Admission::Admit(Claims {
+                name: subject.0.clone(),
+            })
+        }))
+    }
+
+    fn audit(&self, event: AuditEvent) -> impl Future<Output = ()> + Send {
+        self.audit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(event);
+        std::future::ready(())
+    }
+}
+
+/// The policy every case runs under.
+#[must_use]
+pub fn policy() -> Policy {
+    Policy {
+        access_ttl: Duration::minutes(30),
+        leeway: Duration::seconds(30),
+        idle: Duration::days(30),
+        absolute: Duration::days(90),
+        rotation_grace: Duration::seconds(60),
+        revocation_lag: Duration::seconds(5),
+        cache_cap: 1_000,
+    }
+}
+
+/// The cases' clock origin.
+///
+/// # Panics
+/// Never: the timestamp is in range.
+#[must_use]
+pub fn t0() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("timestamp")
+}
+
+/// A second, freshly generated key set, for a key renewal.
+///
+/// # Panics
+/// If a freshly generated key is refused, which would be a bug in `tessera-core`.
+#[must_use]
+pub fn renewed_keys() -> TokenKeys {
+    let signer = Ed25519Signer::from_pkcs8_der(&generate_signing_key()).expect("signer");
+    TokenKeys::signing(
+        TokenProfile {
+            issuer: "https://reader.example".to_owned(),
+            audience: "tessera-testkit".to_owned(),
+        },
+        Arc::new(signer),
+        Rotation::default(),
+    )
+    .expect("keys")
+}
+
+/// The same signing key for the whole test binary, so a token minted by one case's session
+/// system verifies in the same case.
+///
+/// # Panics
+/// If a freshly generated key is refused, which would be a bug in `tessera-core`.
+#[must_use]
+pub fn keys() -> TokenKeys {
+    static KEY: OnceLock<SecretSlice<u8>> = OnceLock::new();
+    let der = KEY.get_or_init(generate_signing_key);
+    let signer = Ed25519Signer::from_pkcs8_der(der).expect("signer");
+    TokenKeys::signing(
+        TokenProfile {
+            issuer: "https://reader.example".to_owned(),
+            audience: "tessera-testkit".to_owned(),
+        },
+        Arc::new(signer),
+        Rotation::default(),
+    )
+    .expect("keys")
+}
+
+/// The session system the cases drive, over `store`.
+pub fn sessions<S: Store>(store: S) -> Sessions<TestHost, S> {
+    Sessions::new(TestHost::default(), store, keys(), policy())
+}
+
+/// The reader every case signs in.
+#[must_use]
+pub fn reader() -> Reader {
+    Reader("reader-1".to_owned())
+}
+
+fn claims_of(minted: &Minted, now: OffsetDateTime) -> AccessClaims<Claims> {
+    match verify::<Claims>(&keys(), minted.access.expose_secret(), Duration::ZERO, now) {
+        Ok(Verified::Current(claims)) => claims,
+        other => panic!("the minted token verifies as current: {other:?}"),
+    }
+}
+
+/// Starting a session mints a token bound to it, carrying the host's claims.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn a_started_session_mints_a_bound_token_with_the_host_claims<S: Store, I: Inspect<S>>(
+    store: S,
+    _inspect: I,
+) {
+    let sessions = sessions(store);
+    let minted = sessions
+        .start(&reader(), Some("jkt-a"), None, t0())
+        .await
+        .expect("start");
+    let claims = claims_of(&minted, t0());
+    assert_eq!(
+        (claims.sub.as_str(), claims.sid, claims.uep),
+        ("reader-1", minted.session, 1)
+    );
+    assert_eq!(claims.host.name, "reader-1");
+    assert_eq!(claims.cnf.map(|c| c.jkt).as_deref(), Some("jkt-a"));
+    assert!(matches!(
+        sessions.host().events()[..],
+        [AuditEvent::SessionStarted { .. }]
+    ));
+}
+
+/// A rotated token presented again after the grace window is theft, and ends the session.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn a_refresh_rotates_and_the_old_token_replayed_later_is_reuse<
+    S: Store,
+    I: Inspect<S>,
+>(
+    store: S,
+    _inspect: I,
+) {
+    let sessions = sessions(store);
+    let first = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let later = t0() + Duration::minutes(10);
+    let second = sessions
+        .refresh(&first.refresh, None, later)
+        .await
+        .expect("refresh");
+    assert_eq!(second.session, first.session);
+
+    let replay = later + Duration::minutes(5);
+    assert!(matches!(
+        sessions.refresh(&first.refresh, None, replay).await,
+        Err(SessionError::ReuseDetected)
+    ));
+    // The session is over for both holders, the thief and the reader.
+    assert!(matches!(
+        sessions.refresh(&second.refresh, None, replay).await,
+        Err(SessionError::SessionEnded)
+    ));
+    assert!(
+        sessions
+            .host()
+            .events()
+            .iter()
+            .any(|e| matches!(e, AuditEvent::ReuseDetected { .. }))
+    );
+}
+
+/// A client that never received its rotated token retries with the old one inside the grace
+/// window and recovers to exactly one live token.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn a_raced_rotation_inside_the_grace_window_recovers_to_one_live_token<
+    S: Store,
+    I: Inspect<S>,
+>(
+    store: S,
+    inspect: I,
+) {
+    let sessions = sessions(store);
+    let first = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let lost = sessions
+        .refresh(&first.refresh, None, t0() + Duration::seconds(1))
+        .await
+        .expect("refresh");
+    // The client never received `lost` and retries with the token it still holds.
+    let retried = sessions
+        .refresh(&first.refresh, None, t0() + Duration::seconds(5))
+        .await
+        .expect("recovered");
+    assert_eq!(
+        inspect.live_tokens(sessions.store(), first.session).await,
+        1
+    );
+    // The successor the recovery revoked, delivered late, is refused without ending anything
+    // inside the window: it mints nothing, and the session stays with the recovered token.
+    assert!(matches!(
+        sessions
+            .refresh(&lost.refresh, None, t0() + Duration::seconds(6))
+            .await,
+        Err(SessionError::SessionEnded)
+    ));
+    assert!(
+        sessions
+            .list(&reader(), t0() + Duration::seconds(6))
+            .await
+            .expect("list")
+            .iter()
+            .any(|s| s.id == first.session)
+    );
+    assert_eq!(retried.session, first.session);
+    // The same stale token presented once more inside the window is theft: its successor was
+    // revoked by the recovery, so a thief cannot keep minting fresh tokens with it.
+    assert!(matches!(
+        sessions
+            .refresh(&first.refresh, None, t0() + Duration::seconds(8))
+            .await,
+        Err(SessionError::ReuseDetected)
+    ));
+    assert!(
+        sessions
+            .host()
+            .events()
+            .iter()
+            .any(|e| matches!(e, AuditEvent::RaceRecovered { .. }))
+    );
+}
+
+/// The false theft alarm: after a sign-out (or an operator's revocation), the device still
+/// holding the old cookie presented it and was reported as `token_reuse_detected`.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn a_refresh_after_logout_is_an_ended_session_not_theft<S: Store, I: Inspect<S>>(
+    store: S,
+    inspect: I,
+) {
+    let sessions = sessions(store);
+    let minted = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    sessions
+        .logout(&minted.refresh, t0())
+        .await
+        .expect("logout");
+    assert!(matches!(
+        sessions
+            .refresh(&minted.refresh, None, t0() + Duration::minutes(1))
+            .await,
+        Err(SessionError::SessionEnded)
+    ));
+    assert!(
+        !sessions
+            .host()
+            .events()
+            .iter()
+            .any(|e| matches!(e, AuditEvent::ReuseDetected { .. }))
+    );
+    assert_eq!(
+        inspect.end_reason(sessions.store(), minted.session).await,
+        Some(EndReason::Logout)
+    );
+}
+
+/// A stolen refresh cookie used without the session's key ends the session instead of
+/// refreshing it.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn a_bound_session_refreshes_only_with_its_key<S: Store, I: Inspect<S>>(
+    store: S,
+    inspect: I,
+) {
+    let sessions = sessions(store);
+    let minted = sessions
+        .start(&reader(), Some("jkt-a"), None, t0())
+        .await
+        .expect("start");
+    for wrong in [None, Some("jkt-thief")] {
+        let fresh = sessions
+            .start(&reader(), Some("jkt-a"), None, t0())
+            .await
+            .expect("start");
+        assert!(matches!(
+            sessions.refresh(&fresh.refresh, wrong, t0()).await,
+            Err(SessionError::KeyMismatch)
+        ));
+        assert_eq!(
+            inspect.end_reason(sessions.store(), fresh.session).await,
+            Some(EndReason::DpopKeyMismatch)
+        );
+    }
+    assert!(
+        sessions
+            .refresh(&minted.refresh, Some("jkt-a"), t0())
+            .await
+            .is_ok()
+    );
+}
+
+/// A subject the host refuses can neither refresh nor start a session, and its session ends.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn a_refused_subject_cannot_refresh_and_its_session_ends<S: Store, I: Inspect<S>>(
+    store: S,
+    inspect: I,
+) {
+    let sessions = sessions(store);
+    let minted = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    sessions.host().refuse();
+    assert!(matches!(
+        sessions.refresh(&minted.refresh, None, t0()).await,
+        Err(SessionError::Refused("suspended"))
+    ));
+    assert_eq!(
+        inspect.end_reason(sessions.store(), minted.session).await,
+        Some(EndReason::Refused)
+    );
+    assert!(matches!(
+        sessions.start(&reader(), None, None, t0()).await,
+        Err(SessionError::Refused("suspended"))
+    ));
+}
+
+/// Ending every session bumps the epoch, so the next token carries the new one.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn ending_every_session_moves_the_epoch_for_the_next_token<S: Store, I: Inspect<S>>(
+    store: S,
+    _inspect: I,
+) {
+    let sessions = sessions(store);
+    let minted = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let store = sessions.store();
+    let mut tx = store.begin().await.expect("begin");
+    let ended = sessions
+        .end_all(&mut tx, &reader(), EndReason::PasswordReset, t0())
+        .await
+        .expect("end all");
+    store.commit(tx).await.expect("commit");
+    assert_eq!(ended, 1);
+    assert!(matches!(
+        sessions.refresh(&minted.refresh, None, t0()).await,
+        Err(SessionError::SessionEnded)
+    ));
+    let next = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    assert_eq!(claims_of(&next, t0()).uep, 2);
+}
+
+/// The idle and absolute limits bound both the refresh and the cookie's lifetime.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn lifetimes_bind_the_refresh_and_the_cookie<S: Store, I: Inspect<S>>(
+    store: S,
+    _inspect: I,
+) {
+    let sessions = sessions(store);
+    let minted = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    assert_eq!(minted.refresh_max_age, Duration::days(30));
+
+    let near_the_end = t0() + Duration::days(75);
+    let mut current = minted;
+    let mut at = t0();
+    while at < near_the_end {
+        at += Duration::days(20);
+        current = sessions
+            .refresh(&current.refresh, None, at)
+            .await
+            .expect("refresh");
+    }
+    assert_eq!(
+        current.refresh_max_age,
+        t0() + Duration::days(90) - at,
+        "capped by the absolute limit"
+    );
+    assert!(matches!(
+        sessions
+            .refresh(&current.refresh, None, t0() + Duration::days(90))
+            .await,
+        Err(SessionError::AbsoluteExpired)
+    ));
+
+    let idle = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    assert!(matches!(
+        sessions
+            .refresh(&idle.refresh, None, t0() + Duration::days(31))
+            .await,
+        Err(SessionError::Expired | SessionError::IdleExpired)
+    ));
+}
+
+/// The list shows live sessions newest first, and a session is ended only by its owner.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn the_session_list_shows_live_sessions_newest_first_and_ending_one_by_id<
+    S: Store,
+    I: Inspect<S>,
+>(
+    store: S,
+    _inspect: I,
+) {
+    let sessions = sessions(store);
+    let first = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let second = sessions
+        .start(&reader(), None, None, t0() + Duration::minutes(1))
+        .await
+        .expect("start");
+    let listed = sessions.list(&reader(), t0()).await.expect("list");
+    assert_eq!(
+        listed.iter().map(|s| s.id).collect::<Vec<_>>(),
+        [second.session, first.session]
+    );
+
+    let store = sessions.store();
+    let mut tx = store.begin().await.expect("begin");
+    let other = Reader("someone-else".to_owned());
+    assert!(
+        !sessions
+            .end_session(&mut tx, &other, first.session, EndReason::UserRevoked, t0())
+            .await
+            .expect("end"),
+        "a session is ended only by its owner"
+    );
+    assert!(
+        sessions
+            .end_session(
+                &mut tx,
+                &reader(),
+                first.session,
+                EndReason::UserRevoked,
+                t0()
+            )
+            .await
+            .expect("end")
+    );
+    store.commit(tx).await.expect("commit");
+    let listed = sessions.list(&reader(), t0()).await.expect("list");
+    assert_eq!(
+        listed.iter().map(|s| s.id).collect::<Vec<_>>(),
+        [second.session]
+    );
+}
+
+/// An unknown refresh token and a malformed subject are refused; logout is idempotent.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn an_unknown_token_and_an_invalid_subject_are_refused<S: Store, I: Inspect<S>>(
+    store: S,
+    _inspect: I,
+) {
+    let sessions = sessions(store);
+    assert!(matches!(
+        sessions
+            .refresh(&SecretString::from("nope"), None, t0())
+            .await,
+        Err(SessionError::NoSession)
+    ));
+    assert!(matches!(
+        sessions
+            .start(&Reader(" padded".to_owned()), None, None, t0())
+            .await,
+        Err(SessionError::InvalidSubject)
+    ));
+    sessions
+        .logout(&SecretString::from("nope"), t0())
+        .await
+        .expect("logout is idempotent");
+}
+
+/// The `Store` contract: a transaction dropped without committing must roll back. A store that
+/// wrote through would let a failed host step half-end a reader's sessions.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn an_uncommitted_transaction_leaves_nothing_behind<S: Store, I: Inspect<S>>(
+    store: S,
+    inspect: I,
+) {
+    let sessions = sessions(store);
+    let minted = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let store = sessions.store();
+    let mut tx = store.begin().await.expect("begin");
+    sessions
+        .end_all(&mut tx, &reader(), EndReason::AdminRevoked, t0())
+        .await
+        .expect("end all");
+    drop(tx);
+    assert_eq!(inspect.end_reason(store, minted.session).await, None);
+    let refreshed = sessions
+        .refresh(&minted.refresh, None, t0() + Duration::minutes(1))
+        .await
+        .expect("still live");
+    assert_eq!(claims_of(&refreshed, t0() + Duration::minutes(1)).uep, 1);
+}
+
+/// A renewed key takes effect without a restart: tokens minted after `replace_keys` verify under
+/// the new keys, and `keys()` hands the gate the same set.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn replaced_keys_sign_the_next_token<S: Store, I: Inspect<S>>(store: S, _inspect: I) {
+    let sessions = sessions(store);
+    let first = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let renewed = renewed_keys();
+    let renewed_kid = renewed.current().kid().to_owned();
+    sessions.replace_keys(renewed);
+    assert_eq!(sessions.keys().current().kid(), renewed_kid);
+    let next = sessions
+        .refresh(&first.refresh, None, t0() + Duration::minutes(1))
+        .await
+        .expect("refresh");
+    assert!(matches!(
+        verify::<serde_json::Value>(
+            &sessions.keys(),
+            next.access.expose_secret(),
+            Duration::ZERO,
+            t0() + Duration::minutes(1)
+        ),
+        Ok(Verified::Current(_))
+    ));
+}

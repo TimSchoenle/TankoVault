@@ -6959,6 +6959,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-feed"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "tessera-memory"
+version = "0.1.0"
+dependencies = [
+ "tessera-core",
+ "tessera-feed",
+ "tessera-testkit",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "tessera-pg"
 version = "0.1.0"
 dependencies = [
@@ -6966,6 +6992,8 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tessera-core",
+ "tessera-feed",
+ "tessera-testkit",
  "testcontainers",
  "testcontainers-modules",
  "thiserror 2.0.21",
@@ -6973,6 +7001,21 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "tessera-testkit"
+version = "0.1.0"
+dependencies = [
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tessera-core",
+ "tessera-feed",
+ "time",
+ "tokio",
+ "tokio-util",
  "uuid",
 ]
 

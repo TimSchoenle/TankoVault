@@ -14,7 +14,10 @@ directly or through anything else.
 | `tessera-core` | Ed25519 token keys with issuer and audience, `at+jwt` token mint and verify, the request gate, the revocation cache, refresh decisions and the session flows over a `Store`, `DPoP` proofs and nonces, device labels, opaque handles | none |
 | `tessera-tower` | `AuthLayer`, a tower layer over `http::Request` that authenticates once and leaves the `Outcome` in the extensions (adding `DPoP-Nonce` for bound tokens); credential headers; `WWW-Authenticate` challenges | HTTP types only |
 | `tessera-axum` | the `Authenticated` extractor, the configurable refresh cookie (`__Host-` rules enforced at construction), refresh transports for browsers (cookie) and native clients (a header, accepted only with a `DPoP` proof and delivered only to bound sessions), user-agent classification; re-exports `tessera-tower` | HTTP types only |
-| `tessera-pg` | the `tessera` schema and its migrations, `PgStore`, the change feed, the shared `DPoP` replay guard | Postgres |
+| `tessera-feed` | the `ChangeSource` contract and the loop that keeps a `RevocationCache` within its revocation lag: subscribe before loading, confirm every hint, re-read the whole marker window on each poll, degrade on any doubt | none (Tokio) |
+| `tessera-pg` | the `tessera` schema and its migrations, `PgStore`, `PgChangeSource` over `LISTEN`/`NOTIFY`, the shared `DPoP` replay guard | Postgres |
+| `tessera-memory` | `MemoryStore`, `MemoryReplayGuard` and `MemoryChangeSource` for an application that runs as one process; nothing survives a restart | none |
+| `tessera-testkit` | the behaviour every backend must show (session flows, replay guard, change source), as cases each backend's tests run against itself | none |
 
 ## Adopting it
 
@@ -27,8 +30,20 @@ directly or through anything else.
   spells it.
 - Lock host rows before calling into `Sessions`, never after: the session system takes the
   subject lock second, and `Host::load_claims` must only read.
-- Spawn `tessera_pg::run_feed` per instance before serving requests; while the cache reports
-  `Degraded`, check tokens against the database.
+- Spawn `tessera_pg::run_feed` (or `tessera_feed::run_feed` over another backend's
+  `ChangeSource`) per instance before serving requests; while the cache reports `Degraded`, check
+  tokens against the database.
+
+## Choosing a backend
+
+- **Postgres** (`tessera-pg`): several instances on one database; hints arrive by
+  `LISTEN`/`NOTIFY`.
+- **In memory** (`tessera-memory`): one process, no persistence. Bump an epoch with
+  `MemoryStore::bump_epoch` inside the transaction that changes the subject; transactions run
+  one at a time, so never open a second one on the same task while holding one.
+
+A new backend implements `Store`, `ReplayGuard` and `ChangeSource`, and runs
+`tessera_testkit::{session_suite, replay_suite, feed_suite}` against itself.
 
 `tessera-pg` keeps its own offline query cache in `crates/tessera/pg/.sqlx/`;
 `cargo run -p xtask -- sqlx-prepare` migrates its schema and regenerates it.

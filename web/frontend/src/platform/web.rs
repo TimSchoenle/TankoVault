@@ -7,6 +7,8 @@ use dioxus::history::History;
 use futures_util::StreamExt as _;
 use wasm_bindgen::JsCast as _;
 
+pub(crate) const REFRESH_CREDENTIAL_OUTLIVES_CLEAR: bool = true;
+
 pub(crate) fn store_get(key: &str) -> Option<String> {
     storage()?.get_item(key).ok().flatten()
 }

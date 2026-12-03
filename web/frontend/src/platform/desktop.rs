@@ -57,6 +57,9 @@ const CLOSE_TO_TRAY_KEY: &str = "tv-close-to-tray";
 struct Settings {
     path: Option<PathBuf>,
     values: BTreeMap<String, String>,
+    /// The document exists but could not be read or parsed, and nothing has replaced it since:
+    /// a key missing from `values` may still be in it.
+    unreadable: bool,
 }
 
 /// The one place this app's directories are named. Everything below derives from it, because
@@ -93,6 +96,7 @@ impl Settings {
     /// Reads the settings document once, tolerating every way it can be absent or unreadable.
     fn load() -> Self {
         let path = config_dir().map(|dir| dir.join(SETTINGS_FILE_NAME));
+        let mut unreadable = false;
         let values = match path.as_ref().map(std::fs::read_to_string) {
             Some(Ok(text)) => match serde_json::from_str::<BTreeMap<String, String>>(&text) {
                 Ok(values) => values,
@@ -104,16 +108,31 @@ impl Settings {
                         %error,
                         "settings document is unreadable; starting from defaults"
                     );
+                    unreadable = true;
                     BTreeMap::new()
                 }
             },
             Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => {
                 tracing::warn!(?path, %error, "settings document could not be read");
+                unreadable = true;
                 BTreeMap::new()
             }
             _ => BTreeMap::new(),
         };
-        Self { path, values }
+        Self {
+            path,
+            values,
+            unreadable,
+        }
+    }
+
+    /// `key`'s value, or `Err` when it may sit in a document that could not be read.
+    fn read(&self, key: &str) -> Result<Option<String>, ()> {
+        match self.values.get(key) {
+            Some(value) => Ok(Some(value.clone())),
+            None if self.unreadable => Err(()),
+            None => Ok(None),
+        }
     }
 
     /// Writes the document out through a temporary file and a rename.
@@ -121,7 +140,7 @@ impl Settings {
     /// Not a plain truncate-and-write: a crash or a full disk partway through that leaves a
     /// half-written JSON document, which the next start silently discards; taking the reader's
     /// configured server with it and dropping them back on the first-run screen.
-    fn flush(&self) {
+    fn flush(&mut self) {
         let Some(path) = self.path.as_ref() else {
             return;
         };
@@ -141,8 +160,9 @@ impl Settings {
         };
         let staged = path.with_extension("json.tmp");
         let written = std::fs::write(&staged, text).and_then(|()| std::fs::rename(&staged, path));
-        if let Err(error) = written {
-            tracing::warn!(?path, %error, "settings could not be written");
+        match written {
+            Ok(()) => self.unreadable = false,
+            Err(error) => tracing::warn!(?path, %error, "settings could not be written"),
         }
     }
 }
@@ -155,13 +175,16 @@ pub(crate) fn settings_path() -> Option<PathBuf> {
     settings().read().ok()?.path.clone()
 }
 
+pub(crate) const REFRESH_CREDENTIAL_OUTLIVES_CLEAR: bool = false;
+
 pub(crate) fn store_get(key: &str) -> Option<String> {
     settings().read().ok()?.values.get(key).cloned()
 }
 
-/// `key`'s value, or `Err` when the settings cannot be read.
+/// `key`'s value, or `Err` when the settings cannot be read: an unreadable document must not pass
+/// for one without the key.
 pub(crate) fn store_read(key: &str) -> Result<Option<String>, ()> {
-    Ok(settings().read().map_err(|_| ())?.values.get(key).cloned())
+    settings().read().map_err(|_| ())?.read(key)
 }
 
 pub(crate) fn store_set(key: &str, value: &str) {
@@ -1534,6 +1557,26 @@ pub(crate) async fn dpop_key_delete() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The review caught it: a settings document that failed to read or parse made the owed
+    /// sign-out record look absent, and a restart adopted the session the reader had ended.
+    #[test]
+    fn an_unreadable_settings_document_does_not_read_as_an_absent_key() {
+        let mut settings = Settings {
+            path: None,
+            values: BTreeMap::new(),
+            unreadable: true,
+        };
+        assert_eq!(settings.read("tessera.revocation_owed"), Err(()));
+        settings.values.insert("k".to_owned(), "v".to_owned());
+        assert_eq!(
+            settings.read("k"),
+            Ok(Some("v".to_owned())),
+            "a value set since"
+        );
+        settings.unreadable = false;
+        assert_eq!(settings.read("absent"), Ok(None));
+    }
 
     /// Work areas the sweeps below stand in for: a laptop, two desktop sizes and an ultrawide.
     ///

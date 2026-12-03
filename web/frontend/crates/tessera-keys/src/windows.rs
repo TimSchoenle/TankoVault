@@ -80,6 +80,20 @@ impl Drop for Key {
     }
 }
 
+/// Deletes `key` from its provider, freeing its handle whether or not the deletion succeeds.
+///
+/// # Errors
+/// [`KeyError::Storage`] when the provider refuses.
+fn delete_key(key: Key) -> Result<(), KeyError> {
+    // No flags: the platform provider refuses `NCRYPT_SILENT_FLAG` here (`NTE_BAD_FLAGS`).
+    // SAFETY: the handle is open and not used after this call.
+    unsafe { NCryptDeleteKey(key.0, 0) }.map_err(|_| KeyError::Storage)?;
+    // A successful `NCryptDeleteKey` has freed the handle, so the guard must not free it again;
+    // after a failure the handle stays valid and the guard frees it.
+    std::mem::forget(key);
+    Ok(())
+}
+
 /// A persisted, non-exportable CNG proof key, found again by its name.
 pub struct CngKey {
     // Declared before the provider: a key handle is freed before the provider it came from.
@@ -136,7 +150,15 @@ impl CngKey {
         // SAFETY: `key` is open and not yet finalized.
         unsafe { NCryptFinalizeKey(key.0, NCRYPT_SILENT_FLAG) }
             .map_err(|_| KeyError::Unsupported)?;
-        let jwk = public_jwk(&key)?;
+        let jwk = match public_jwk(&key) {
+            Ok(jwk) => jwk,
+            Err(error) => {
+                // The key is persisted once finalized: releasing the handle alone would leave it
+                // on disk with nothing referring to it.
+                let _deleted = delete_key(key);
+                return Err(error);
+            }
+        };
         Ok(Self {
             key,
             _provider: store,
@@ -187,14 +209,9 @@ impl CngKey {
     /// # Errors
     /// [`KeyError::Storage`] when the provider refuses.
     pub fn delete(self) -> Result<(), KeyError> {
+        // The key is handed on first, so on failure its handle is freed before the provider's.
         let Self { key, _provider, .. } = self;
-        let handle = key.0;
-        // `NCryptDeleteKey` frees the handle when it succeeds, so the guard must not free it
-        // again. After a failure the handle is left unfreed rather than risk a double free.
-        std::mem::forget(key);
-        // No flags: the platform provider refuses `NCRYPT_SILENT_FLAG` here (`NTE_BAD_FLAGS`).
-        // SAFETY: the handle is open, and is not used or freed again after this call.
-        unsafe { NCryptDeleteKey(handle, 0) }.map_err(|_| KeyError::Storage)
+        delete_key(key)
     }
 
     /// The provider holding it.

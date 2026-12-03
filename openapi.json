@@ -5050,6 +5050,13 @@
               "null"
             ]
           },
+          "token_type": {
+            "description": "The scheme `access_token` is presented with: `DPoP` when the registration proved a key,\notherwise `Bearer`. Present exactly when `access_token` is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "verification_required": {
             "description": "`true` when a confirmation email was sent and the account must be verified before it\ncan sign in. When `true`, no session was issued and `access_token` is absent.",
             "type": "boolean"

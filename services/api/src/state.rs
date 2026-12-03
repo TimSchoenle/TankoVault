@@ -359,9 +359,25 @@ pub(crate) async fn redeem_principal(
     state: &AppState,
     grant: crate::stream_tickets::StreamGrant,
 ) -> Result<tankovault_db::repo::permissions::Principal, ApiError> {
-    let principal = resolve_principal(&state.pool, grant.user, grant.session).await?;
-    if let Some(epoch) = grant.epoch
-        && tankovault_db::repo::users::subject_epoch(&state.pool, grant.user).await? > epoch
+    confirm_unvouched(state, grant.user, grant.session, grant.epoch).await
+}
+
+/// Settles in the database what the revocation cache would have: whether the account may act,
+/// whether the session ended, and whether the token predates the account's last change. A
+/// database error refuses.
+///
+/// # Errors
+/// [`ApiError::Unauthorized`], the refused-status errors, [`ApiError::TokenStale`], or the
+/// database error.
+pub(crate) async fn confirm_unvouched(
+    state: &AppState,
+    user: UserId,
+    session: Option<uuid::Uuid>,
+    epoch: Option<i64>,
+) -> Result<tankovault_db::repo::permissions::Principal, ApiError> {
+    let principal = resolve_principal(&state.pool, user, session).await?;
+    if let Some(epoch) = epoch
+        && tankovault_db::repo::users::subject_epoch(&state.pool, user).await? > epoch
     {
         return Err(ApiError::TokenStale);
     }
@@ -414,22 +430,15 @@ impl FromRequestParts<AppState> for AuthUser {
                     mfa_enrolled: claims.mfa,
                 },
             ),
-            // Without the cache, the database settles what the cache would have: whether the
-            // account may act and holds what it holds, whether the session ended, and whether
-            // the token predates the account's last change. A database error refuses.
             Credential::Unvouched {
                 user,
                 session,
                 epoch,
-            } => {
-                let principal = resolve_principal(&state.pool, user, session).await?;
-                if let Some(epoch) = epoch
-                    && tankovault_db::repo::users::subject_epoch(&state.pool, user).await? > epoch
-                {
-                    return Err(ApiError::TokenStale);
-                }
-                (user, session, principal)
-            }
+            } => (
+                user,
+                session,
+                confirm_unvouched(state, user, session, epoch).await?,
+            ),
         };
 
         // The deployment-wide requirement, distinct from the privileged-account one in

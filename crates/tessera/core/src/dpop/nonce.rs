@@ -137,7 +137,9 @@ mod tests {
         let nonce = ours.issue("jkt-a", at(0));
         assert!(!ours.accepts("jkt-b", &nonce, at(0)));
         assert!(!nonces(key(), None).accepts("jkt-a", &nonce, at(0)));
-        assert!(!ours.accepts("jkt-a", "not-a-nonce", at(0)));
+        // A truncated nonce: the right bucket, a tag too short to verify.
+        let truncated = &nonce[..nonce.len() - 4];
+        assert!(!ours.accepts("jkt-a", truncated, at(0)));
     }
 
     /// The review caught it: a nonce decoding to bucket `u64::MAX` overflowed `bucket + 1` and

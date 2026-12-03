@@ -102,15 +102,46 @@ fn owed_from(read: &Result<Option<String>, ()>) -> Owed {
     }
 }
 
-/// Forgets an owed revocation, once a sign-in has started a new session; called there rather
-/// than on every token, which a refresh or a peer tab also sets.
-pub(crate) fn forget_owed_revocation() {
+/// Forgets an owed revocation, once a sign-in has started a new session (see [`cookie_sign_in`]);
+/// there rather than on every token, which a refresh or a peer tab also sets.
+fn forget_owed_revocation() {
     platform::store_remove(REVOCATION_OWED);
 }
 
-/// A record naming one sign-out, so a later reader can tell it from a sign-out recorded since.
-fn new_owed_record() -> String {
-    format!("{:x}-{}", platform::tab_id(), platform::now_ms())
+/// A record naming one sign-out, so a later reader can tell it from a sign-out recorded since,
+/// and the session it ended, if the token named one.
+fn new_owed_record(ended: Option<&str>) -> String {
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(
+        "{:x}-{}-{sequence} {}",
+        platform::tab_id(),
+        platform::now_ms(),
+        ended.unwrap_or_default()
+    )
+}
+
+/// The session an owed `record` ended, if it names one.
+fn record_session(record: &str) -> Option<&str> {
+    record
+        .split_once(' ')
+        .map(|(_, sid)| sid)
+        .filter(|sid| !sid.is_empty())
+}
+
+/// Whether a peer's `incoming` token is refused while the sign-out `owed` records waits: unless
+/// it names a session that began after the one that ended, it may be the ended session's.
+///
+/// Decided from the token, not from the store: a sign-in in another tab forgets the record before
+/// it broadcasts, but that removal can reach this tab after the broadcast does.
+fn refused_while_owed(owed: Option<&str>, incoming: &str) -> bool {
+    let Some(record) = owed else {
+        return false;
+    };
+    match (record_session(record), jwt::session_id(incoming)) {
+        (Some(ended), Some(new)) => !jwt::newer_session(&new, ended),
+        _ => true,
+    }
 }
 
 /// Whether `read` still holds `record`: not forgotten by a sign-in, nor replaced by another
@@ -126,6 +157,36 @@ fn forget_owed_record(record: &str) {
     }
 }
 
+/// Whether a sign-out's logout is still due, decided inside the cookie lock: not once a sign-in
+/// that ran first forgot the record it `written`, since the cookie is now that sign-in's. A
+/// record the store refused proves nothing either way, so the logout goes out.
+fn logout_due(written: bool, read: &Result<Option<String>, ()>, record: &str) -> bool {
+    !written || still_owed(read, record)
+}
+
+/// [`cookie_request`] for a sign-in: forgets an owed revocation once `issued` says the response
+/// started a session, while the cookie lock is still held. Forgotten after the lock is released,
+/// a revocation retry queued behind it still found the record and revoked the new session.
+pub(crate) fn cookie_sign_in<'a, R: TimesOut + 'a>(
+    work: impl Future<Output = R> + 'a,
+    issued: impl FnOnce(&R) -> bool + 'a,
+) -> std::pin::Pin<Box<dyn Future<Output = R> + 'a>> {
+    cookie_request(forgetting_on_sign_in(work, issued, forget_owed_revocation))
+}
+
+/// `work`'s result, after running `forget` if `issued` says it started a session.
+async fn forgetting_on_sign_in<R>(
+    work: impl Future<Output = R>,
+    issued: impl FnOnce(&R) -> bool,
+    forget: impl FnOnce(),
+) -> R {
+    let result = work.await;
+    if issued(&result) {
+        forget();
+    }
+    result
+}
+
 /// Signs the reader out: revokes the session on the server, then clears it here; whether it did.
 ///
 /// On web the refresh cookie is `HttpOnly`, so only the server can remove it. Until it confirms,
@@ -133,16 +194,25 @@ fn forget_owed_record(record: &str) {
 /// reader ended, and it retries the revocation instead. Where the owed record cannot be stored
 /// either, nothing would stop that reload, so the reader stays signed in and is told.
 pub(crate) async fn sign_out(client: Client, session: Session) -> bool {
-    let record = new_owed_record();
+    let ended = session.token.peek().as_deref().and_then(jwt::session_id);
+    let record = new_owed_record(ended.as_deref());
     platform::store_set(REVOCATION_OWED, &record);
-    let confirmed = cookie_request(client.logout().send()).await.is_ok();
-    // Read back, not trusted, and only after the request: a refused write leaves a reload nothing
-    // to stand down on, and a sign-in that ran first in the cookie lock forgot the record while
-    // this waited.
+    // Read back, not trusted: a refused write leaves a reload nothing to stand down on.
+    let written = still_owed(&platform::store_read(REVOCATION_OWED), &record);
+    let confirmed = cookie_request(async {
+        if !logout_due(written, &platform::store_read(REVOCATION_OWED), &record) {
+            return Ok(());
+        }
+        let sent = client.logout().send().await.map(|_| ());
+        if sent.is_ok() {
+            forget_owed_record(&record);
+        }
+        sent
+    })
+    .await
+    .is_ok();
+    // Read again: a sign-in that ran first in the cookie lock forgot the record while this waited.
     let recorded = still_owed(&platform::store_read(REVOCATION_OWED), &record);
-    if confirmed && recorded {
-        forget_owed_revocation();
-    }
     let ends = sign_out_ends(
         confirmed,
         recorded,
@@ -338,17 +408,18 @@ impl SessionRefresher {
         let signer = super::dpop::signer(self.session, None);
         dioxus::dioxus_core::spawn_forever(async move {
             let client = Client::new_with_client(&base, super::build_refresh_client(), signer);
-            let retried = cookie_request(async {
-                if still_owed(&platform::store_read(REVOCATION_OWED), &record) {
-                    client.logout().send().await.map(|_| true)
-                } else {
-                    Ok(false)
+            // A failure leaves the record owed, and the next boot retries.
+            let _retried = cookie_request(async {
+                if !still_owed(&platform::store_read(REVOCATION_OWED), &record) {
+                    return Ok(());
                 }
+                let sent = client.logout().send().await.map(|_| ());
+                if sent.is_ok() {
+                    forget_owed_record(&record);
+                }
+                sent
             })
             .await;
-            if matches!(retried, Ok(true)) {
-                forget_owed_record(&record);
-            }
         });
     }
 
@@ -662,11 +733,8 @@ fn replaces_held(incoming: &str, exp: i64, current: Option<&str>) -> bool {
     }
 }
 
-/// Installs a peer tab's token into `session` if [`adoptable`] and no sign-out is owed, then
-/// runs `adopted`; whether it did.
-///
-/// While a sign-out is owed, a token can only come from a peer that has not seen it yet: a
-/// sign-in forgets the record before it shares its token.
+/// Installs a peer tab's token into `session` if [`adoptable`] and not [`refused_while_owed`]
+/// against the `owed` sign-out record, then runs `adopted`; whether it did.
 ///
 /// Only an installed token answers a tab waiting on the election: counting a refused one had
 /// `follow_peer` report the token the server had just refused as fresh, and the call retried
@@ -677,10 +745,10 @@ fn take_peer_token(
     incoming: &str,
     expires_at_ms: f64,
     now_ms: f64,
-    sign_out_owed: bool,
+    owed: Option<&str>,
     adopted: impl FnOnce(),
 ) -> bool {
-    if sign_out_owed {
+    if refused_while_owed(owed, incoming) {
         return false;
     }
     let current = session.token.peek().clone();
@@ -734,8 +802,8 @@ trait PeerEffects {
     fn adopted(&self, token: &str, expires_at_ms: f64);
     /// A peer answered a tab waiting on the election.
     fn answered(&self, tab: u64);
-    /// Whether a sign-out made here or in another tab is still owed its revocation.
-    fn sign_out_owed(&self) -> bool;
+    /// The record of a sign-out, made here or in another tab, still owed its revocation.
+    fn owed_sign_out(&self) -> Option<String>;
 }
 
 impl PeerEffects for Keeper<SessionRefresher> {
@@ -752,8 +820,11 @@ impl PeerEffects for Keeper<SessionRefresher> {
         self.refresher().peer_answered(tab);
     }
 
-    fn sign_out_owed(&self) -> bool {
-        matches!(revocation_owed(), Owed::Recorded(_))
+    fn owed_sign_out(&self) -> Option<String> {
+        match revocation_owed() {
+            Owed::Recorded(record) => Some(record),
+            Owed::Nothing | Owed::Unknown => None,
+        }
     }
 }
 
@@ -778,7 +849,7 @@ fn receive(
                 &access_token,
                 expires_at_ms,
                 now_ms,
-                effects.sign_out_owed(),
+                effects.owed_sign_out().as_deref(),
                 || {
                     effects.adopted(&access_token, expires_at_ms);
                     effects.answered(tab);
@@ -917,7 +988,7 @@ mod tests {
     fn take(session: Session, incoming: &str, now: f64) -> (bool, u32) {
         let synced = Signal::new(None::<String>);
         let mut answered = 0;
-        let took = take_peer_token(session, synced, incoming, now + 1.0, now, false, || {
+        let took = take_peer_token(session, synced, incoming, now + 1.0, now, None, || {
             answered += 1;
         });
         (took, answered)
@@ -1011,7 +1082,7 @@ mod tests {
     struct Recorded {
         adopted: std::cell::Cell<u32>,
         answered: std::cell::Cell<u32>,
-        owed: std::cell::Cell<bool>,
+        owed: std::cell::RefCell<Option<String>>,
     }
 
     impl PeerEffects for Recorded {
@@ -1022,8 +1093,8 @@ mod tests {
         fn answered(&self, _tab: u64) {
             self.answered.set(self.answered.get() + 1);
         }
-        fn sign_out_owed(&self) -> bool {
-            self.owed.get()
+        fn owed_sign_out(&self) -> Option<String> {
+            self.owed.borrow().clone()
         }
     }
 
@@ -1093,7 +1164,7 @@ mod tests {
                 &token(1_500),
                 now - 1.0,
                 now,
-                false,
+                None,
                 || answered += 1
             ));
             assert_eq!(answered, 0);
@@ -1540,32 +1611,87 @@ mod tests {
     }
 
     /// The review caught it: a peer that had not yet seen an unconfirmed sign-out broadcast its
-    /// token for the ended session, and a tab holding none installed it.
+    /// token for the ended session, and a tab holding none installed it. A sign-in's token, a
+    /// newer session, is still taken: the record's removal can reach this tab after the token.
     #[test]
-    fn a_peer_token_is_refused_while_a_sign_out_is_owed() {
+    fn a_peer_token_for_the_owed_sign_out_is_refused() {
         in_runtime(|| {
             let now = 1_000.0;
             let session = Session::new();
             let synced = Signal::new(None::<String>);
             let effects = Recorded::default();
-            effects.owed.set(true);
-            let message = || TabMessage::Token {
+            *effects.owed.borrow_mut() = Some(format!("0-1-0 {ENDED}"));
+            let message = |sid| TabMessage::Token {
                 tab: 3,
-                access_token: token(3_000),
+                access_token: session_token(sid, 3_000),
                 expires_at_ms: now + 1.0,
             };
-            receive(message(), session, synced, now, &effects);
+            receive(message(ENDED), session, synced, now, &effects);
             assert_eq!((effects.adopted.get(), effects.answered.get()), (0, 0));
             assert_eq!(session.token.peek().clone(), None);
 
-            effects.owed.set(false);
-            receive(message(), session, synced, now, &effects);
+            receive(message(NEWER), session, synced, now, &effects);
             assert_eq!(
                 effects.adopted.get(),
                 1,
-                "once a sign-in forgot the record, its token is shared"
+                "a sign-in's newer session is shared"
             );
         });
+    }
+
+    /// A record that names no session cannot tell the ended session from a new one: every peer
+    /// token is refused while it waits.
+    #[test]
+    fn an_unnamed_owed_sign_out_refuses_every_peer_token() {
+        use super::refused_while_owed;
+        assert!(refused_while_owed(
+            Some("0-1-0 "),
+            &session_token(NEWER, 3_000)
+        ));
+        assert!(refused_while_owed(
+            Some(&format!("0-1-0 {ENDED}")),
+            &token(3_000)
+        ));
+        assert!(!refused_while_owed(None, &token(3_000)));
+    }
+
+    /// The review caught it: a sign-in forgot the owed record only after it released the cookie
+    /// lock, so a revocation retry queued behind it still found the record and revoked the new
+    /// session. The record is forgotten before the sign-in's result is handed back.
+    #[test]
+    fn a_sign_in_forgets_the_owed_record_before_it_returns() {
+        let forgot = std::cell::Cell::new(false);
+        let result = block_on(super::forgetting_on_sign_in(
+            async { 7 },
+            |_| true,
+            || forgot.set(true),
+        ));
+        assert_eq!(result, 7);
+        assert!(forgot.get());
+
+        let forgot = std::cell::Cell::new(false);
+        block_on(super::forgetting_on_sign_in(
+            async {},
+            |()| false,
+            || forgot.set(true),
+        ));
+        assert!(
+            !forgot.get(),
+            "a response that started no session keeps the record"
+        );
+    }
+
+    /// The review caught it: a sign-out queued behind another tab's sign-in still sent its
+    /// logout, with the new session's cookie.
+    #[test]
+    fn a_sign_out_behind_a_sign_in_sends_no_logout() {
+        use super::logout_due;
+        assert!(logout_due(true, &Ok(Some("a".to_owned())), "a"));
+        assert!(!logout_due(true, &Ok(None), "a"), "a sign-in forgot it");
+        assert!(
+            logout_due(false, &Ok(None), "a"),
+            "the store refused the record"
+        );
     }
 
     /// The review caught it: a peer token that replaced the session during a refresh was

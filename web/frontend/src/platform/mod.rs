@@ -113,6 +113,12 @@ pub(crate) fn store_get(key: &str) -> Option<String> {
     imp::store_get(key)
 }
 
+/// Reads `key`, telling an unset key (`Ok(None)`) from a store that cannot be read (`Err`): for
+/// the rare caller that must not take the one for the other.
+pub(crate) fn store_read(key: &str) -> Result<Option<String>, ()> {
+    imp::store_read(key)
+}
+
 /// Persists `value` under `key`. A refusal is silent; see the module contract.
 pub(crate) fn store_set(key: &str, value: &str) {
     imp::store_set(key, value);

@@ -180,6 +180,23 @@ async fn a_cancelled_first_open_still_creates_the_store() {
     delete_database().await;
 }
 
+/// The review caught it: when `success` fired before the cancelled open was polled again, the
+/// guard set its closing handler after the event, so that connection stayed open and blocked
+/// deleting the database. An open whose success is already in when it is dropped closes it too.
+#[wasm_bindgen_test]
+async fn an_open_cancelled_after_it_succeeded_closes_its_connection() {
+    WebKey::delete().await.expect("the store exists");
+    let mut first = Box::pin(WebKey::load());
+    assert!(
+        futures_util::FutureExt::now_or_never(&mut first).is_none(),
+        "the open is issued"
+    );
+    // Opens of one database settle in order: once this one is done, the first has succeeded.
+    WebKey::load().await.expect("loads");
+    drop(first);
+    delete_database().await;
+}
+
 /// Deletes the whole database, so the next open runs the upgrade. Fails on `blocked`: a
 /// connection something left open is what that event reports.
 async fn delete_database() {

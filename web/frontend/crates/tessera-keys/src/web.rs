@@ -231,6 +231,12 @@ impl Drop for Upgrade<'_> {
             self.request.set_onupgradeneeded(None);
         } else if let Some(handler) = self.handler.take() {
             handler.forget();
+            // `success` may have fired already, with the open's future not yet polled again: then
+            // the connection is here to close, and a handler set now would never run.
+            if let Ok(db) = self.request.result() {
+                db.unchecked_into::<IdbDatabase>().close();
+                return;
+            }
             let request = self.request.clone();
             let close = Closure::<dyn FnMut()>::new(move || {
                 if let Ok(db) = request.result() {

@@ -149,6 +149,8 @@ tessera-core = { path = "crates/tessera/core" }
 tessera-feed = { path = "crates/tessera/feed" }
 tessera-testkit = { path = "crates/tessera/testkit" }
 tessera-tower = { path = "crates/tessera/tower" }
+tessera-axum = { path = "crates/tessera/axum" }
+tessera-pg = { path = "crates/tessera/pg" }
 tankovault-email = { path = "crates/email" }
 tankovault-matcher = { path = "crates/matcher" }
 tankovault-recsys = { path = "crates/recsys" }

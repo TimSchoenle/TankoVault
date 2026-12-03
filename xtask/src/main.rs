@@ -135,6 +135,11 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
         return sqlx_prepare(check).await;
     }
 
+    // Offline: prints a key, touches nothing.
+    if cmd == "keygen" {
+        return keygen();
+    }
+
     // Offline: reads an exported file, never the database.
     if cmd == "matching-replay" {
         let args: Vec<String> = std::env::args().skip(2).collect();
@@ -190,7 +195,7 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
                  privacy reapply-erasures --blob-root <dir>|\
                  repair-series [--split <series-id>] [--apply]|\
                  matching-replay --input <jsonl> [--out <jsonl>]|\
-                 openapi [--check]|\
+                 openapi [--check]|keygen|\
                  config-contract|config-docs [--check]|notices [--check|--json <path>]|\
                  sqlx-prepare [--check]|\
                  release-plan <bases.json>|--all>"
@@ -308,11 +313,37 @@ const SELF_CACHED: [SelfCached; 3] = [
     },
 ];
 
+/// Prints a new access-token signing key and its public JWK.
+///
+/// The private key goes in `auth.token_signing_key` (or a file `auth.token_signing_key_file`
+/// names); the public JWK is what the other instances get as `auth.token_next_public_key` while
+/// the key is staged, and as `auth.token_previous_public_key` once it has been replaced.
+///
+/// # Errors
+/// None in practice: a freshly generated key always parses.
+#[cfg(feature = "full")]
+fn keygen() -> anyhow::Result<()> {
+    use base64::Engine as _;
+    use tessera_core::TokenSigner as _;
+
+    let key = tessera_core::generate_signing_key();
+    let public = tessera_core::Ed25519Signer::from_pkcs8_der(&key)?
+        .public_key()
+        .jwk();
+    // The one place this key is shown: printing it is the command's whole purpose.
+    let private = base64::engine::general_purpose::STANDARD.encode(key.expose_secret());
+    println!("# private key: TANKOVAULT_AUTH__TOKEN_SIGNING_KEY (keep it secret)");
+    println!("{private}");
+    println!("# public JWK: TANKOVAULT_AUTH__TOKEN_NEXT_PUBLIC_KEY, later _PREVIOUS_PUBLIC_KEY");
+    println!("{public}");
+    Ok(())
+}
+
 /// Regenerates (or, with `check = true`, verify) the committed sqlx offline query caches via
 /// `cargo sqlx prepare`: the workspace's in `.sqlx/`, and each [`SELF_CACHED`] crate's in its own
-/// `.sqlx/`. Needs `DATABASE_URL` pointing at a migrated database and `sqlx-cli` installed. The
-/// crates' own schemas are migrated here even under `check`, because their queries cannot be
-/// described without them: point it at a disposable database.
+/// `.sqlx/`. Needs `DATABASE_URL` and `sqlx-cli`. Every schema is migrated here, even under
+/// `check`, in the order a deployment applies them: the crates' own first, then the host's, whose
+/// migrations call into `tessera` and copy rows into it. Point it at a disposable database.
 ///
 /// This binary links `dsr-store-pg` through the API, so on a database without that schema build it
 /// with `SQLX_OFFLINE=true`.
@@ -337,6 +368,9 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
             migrate_own_schema(&url, &dir.join("migrations"), schema).await?;
         }
     }
+    let pool = tankovault_db::connect(&url, tankovault_db::PoolSettings::new(1, 10)).await?;
+    tankovault_db::migrate(&pool).await?;
+    pool.close().await;
 
     // First, because the workspace run reads these caches. Their integration tests use checked
     // queries too.

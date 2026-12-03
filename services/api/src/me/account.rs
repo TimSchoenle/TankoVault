@@ -103,7 +103,12 @@ pub async fn patch_profile(
     let link = if email_changing {
         // The credential the address protects has changed hands: same rule as a password reset,
         // every session dies. In the transaction, so no later failure can keep them alive.
-        tankovault_db::repo::users::revoke_all_for_user(&mut *tx, user.user_id).await?;
+        tankovault_db::repo::users::revoke_all_sessions(
+            &mut *tx,
+            user.user_id,
+            tankovault_db::repo::users::reason::EMAIL_CHANGED,
+        )
+        .await?;
         tankovault_db::repo::users::void_email_verifications(&mut *tx, user.user_id).await?;
         tankovault_db::repo::users::void_password_resets(&mut *tx, user.user_id).await?;
         tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, user.user_id).await?;
@@ -185,7 +190,12 @@ pub async fn change_password(
     user.reauthorize(&state, &mut tx).await?;
     tankovault_db::repo::users::update_password(&mut *tx, user.user_id, &hash).await?;
     tankovault_db::repo::users::void_password_resets(&mut *tx, user.user_id).await?;
-    tankovault_db::repo::users::revoke_all_for_user(&mut *tx, user.user_id).await?;
+    tankovault_db::repo::users::revoke_all_sessions(
+        &mut *tx,
+        user.user_id,
+        tankovault_db::repo::users::reason::PASSWORD_CHANGED,
+    )
+    .await?;
     tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, user.user_id).await?;
     tankovault_db::commit(tx).await?;
     state.export_jobs.void_tickets(user.user_id).await;

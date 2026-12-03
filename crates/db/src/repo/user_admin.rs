@@ -207,8 +207,12 @@ pub async fn detail<'e, E: PgExecutor<'e>>(exec: E, id: UserId) -> DbResult<User
                 u.status AS \"status: AccountStatus\", \
                 (u.email_verified_at IS NOT NULL) AS \"email_verified!\", \
                 u.suspension_reason, u.suspended_at, u.last_login_at, u.created_at, \
-                (SELECT count(*) FROM refresh_tokens r \
-                  WHERE r.user_id = u.id AND r.revoked_at IS NULL AND r.expires_at > now()) \
+                (SELECT count(*) FROM tessera.sessions s \
+                  WHERE s.subject = u.id::text AND s.revoked_at IS NULL \
+                    AND s.absolute_expires_at > now() \
+                    AND EXISTS (SELECT 1 FROM tessera.refresh_tokens t \
+                                 WHERE t.session_id = s.id AND t.revoked_at IS NULL \
+                                   AND t.expires_at > now())) \
                   AS \"active_sessions!\", \
                 (SELECT count(*) FROM watchlist_entries w WHERE w.user_id = u.id) \
                   AS \"tracked_count!\", \

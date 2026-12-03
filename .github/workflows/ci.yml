@@ -690,14 +690,10 @@ jobs:
       - name: install sqlx-cli
         run: cargo install sqlx-cli --no-default-features --features rustls,postgres,sqlite --locked --version "$SQLX_CLI_VERSION"
 
-      - name: apply migrations
-        run: sqlx migrate run --source migrations
-
-      # Also migrates the `tessera` and `dsr` schemas the self-cached crates' queries are described
-      # against, and a scratch SQLite file for `tessera-sqlite`'s, then checks every cache: the
-      # workspace's, `tessera-pg`'s, `dsr-store-pg`'s and `tessera-sqlite`'s. A
-      # bare `cargo sqlx prepare --workspace --check` skips those schemas and fails with
-      # `relation "dsr.tasks" does not exist`.
+      # Migrates every schema, `tessera` and `dsr` before the host's (a host migration copies rows
+      # into `tessera`, so `sqlx migrate run --source migrations` alone fails on an empty database),
+      # and a scratch SQLite file for `tessera-sqlite`, then checks every cache: the workspace's,
+      # `tessera-pg`'s, `dsr-store-pg`'s and `tessera-sqlite`'s.
       #
       # `xtask` itself is built offline: it links `dsr-store-pg` through the API, and the schema
       # those queries need does not exist until the command runs.
@@ -1462,6 +1458,7 @@ jobs:
       - name: compose file parses
         env:
           TANKOVAULT_AUTH__JWT_SECRET: ci-validation-only
+          TANKOVAULT_AUTH__TOKEN_SIGNING_KEY: ci-validation-only
           TANKOVAULT_SEED_ADMIN_PASSWORD: ci-validation-only
           TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY: ci-validation-only
           TANKOVAULT_INTERNAL_TOKEN_API: ci-validation-only

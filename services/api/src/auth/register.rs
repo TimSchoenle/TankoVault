@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use tankovault_db::DbError;
 use tankovault_domain::Feature;
 use utoipa::ToSchema;
-use uuid::Uuid;
 
 use super::session::issue_session_tokens;
 use super::validate::{validate_email, validate_password, validate_username};
@@ -155,7 +154,7 @@ pub async fn register(
         &state,
         mailer::welcome(state.branding.name(), &user.email, &user.username),
     );
-    let (jar, token) = issue_session_tokens(&state, jar, &user, Uuid::now_v7()).await?;
+    let (jar, token) = issue_session_tokens(&state, jar, &user).await?;
     Ok((
         jar,
         Json(RegisterResponse {

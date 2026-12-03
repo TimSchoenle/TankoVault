@@ -10,7 +10,6 @@ use axum::http::request::Parts;
 use secrecy::SecretSlice;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tankovault_auth::verify_access_token;
 use tankovault_db::PgPool;
 use tankovault_domain::{Permission, PermissionSet, UserId};
 use tankovault_service::{AuditEvent, AuditSink, FeatureGate, TunableSet};
@@ -34,10 +33,11 @@ pub struct AppState {
     ///
     /// `Arc` for the same reason as [`Self::jwt_secret`].
     pub password_pepper: Arc<SecretSlice<u8>>,
+    /// The session system: sessions, refresh-token rotation, and minting and verifying access
+    /// tokens.
+    pub sessions: Arc<crate::session_host::TankoSessions>,
     /// How long a minted access token stays valid, from `auth.access_ttl_minutes`.
     pub access_ttl: time::Duration,
-    /// How long a refresh family stays renewable, from `auth.refresh_ttl_days`.
-    pub refresh_ttl: time::Duration,
     /// The control-plane, for proxying "Scan now".
     pub control_plane: crate::upstream::Upstream,
     /// The external-sync service, for proxying `/v1/me/sync/*` and the admin sync console.
@@ -62,8 +62,6 @@ pub struct AppState {
     /// Held here for the same two reasons [`Self::features`] is: the tuning-write handler has
     /// to refresh it, and the shelf reads it on every request.
     pub tunables: TunableSet,
-    /// Whether refresh cookies are marked `Secure` (true in production/TLS).
-    pub cookie_secure: bool,
     /// The `WebAuthn` relying party, or `None` when this deployment configured no origin for
     /// it. `None` is a working state, not a broken one: passkeys are simply unavailable.
     pub webauthn: Option<crate::passkey::SharedRelyingParty>,
@@ -363,9 +361,9 @@ impl FromRequestParts<AppState> for AuthUser {
             .strip_prefix("Bearer ")
             .ok_or(ApiError::Unauthorized)?;
 
-        let claims = verify_access_token(&state.jwt_secret, token)?;
-        let user_id = claims.user_id().ok_or(ApiError::Unauthorized)?;
-        let session = claims.session_id().map_err(|_| ApiError::Unauthorized)?;
+        let (user_id, session) =
+            crate::session_host::verify_bearer(&state.sessions, &state.jwt_secret, token)
+                .ok_or(ApiError::Unauthorized)?;
 
         // A valid signature proves the token was ours; it does not prove the account still
         // exists, is still permitted to act, or still holds what it held when the token was

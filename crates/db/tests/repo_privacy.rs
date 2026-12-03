@@ -154,6 +154,34 @@ async fn tables_referencing_a_user(db: &TestDb) -> BTreeSet<String> {
         .collect()
 }
 
+/// A session in each store: the legacy `refresh_tokens` row the migration left behind, and one
+/// in the session system's tables holding a refresh token whose digest is `token_hash`.
+async fn seed_sessions(db: &TestDb, subject: UserId, token_hash: &str) {
+    sqlx::query(
+        "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at) \
+         VALUES (gen_random_uuid(), $1, gen_random_uuid(), $2 || '-legacy', now() + interval '1 day')",
+    )
+    .bind(subject.as_uuid())
+    .bind(token_hash)
+    .execute(&db.pool)
+    .await
+    .expect("seed a legacy session");
+    sqlx::query(
+        "WITH s AS ( \
+             INSERT INTO tessera.sessions (id, subject, created_at, absolute_expires_at, last_refreshed_at) \
+             VALUES (gen_random_uuid(), $1::uuid::text, now(), now() + interval '90 days', now()) \
+             RETURNING id \
+         ) \
+         INSERT INTO tessera.refresh_tokens (id, session_id, token_hash, expires_at) \
+         SELECT gen_random_uuid(), id, $2, now() + interval '1 day' FROM s",
+    )
+    .bind(subject.as_uuid())
+    .bind(token_hash)
+    .execute(&db.pool)
+    .await
+    .expect("seed a session");
+}
+
 async fn seed_subject(db: &TestDb, name: &str) -> UserId {
     db.seed_user(name, &[Permission::AuditRead], AccountStatus::Active)
         .await
@@ -241,16 +269,9 @@ async fn the_export_carries_no_credential_material() {
     let db = TestDb::spawn().await;
     let subject = seed_subject(&db, "credentialed").await;
 
-    // A live session, so `sessions` is non-empty and its redaction is actually exercised.
-    users::insert_refresh(
-        &db.pool,
-        subject,
-        uuid::Uuid::now_v7(),
-        "a-recognisable-session-token-hash",
-        time::OffsetDateTime::now_utc() + time::Duration::days(1),
-    )
-    .await
-    .expect("seed a session");
+    // A live session in each store, so `sessions` and `sign_in_sessions` are non-empty and their
+    // redaction is actually exercised.
+    seed_sessions(&db, subject, "a-recognisable-session-token-hash").await;
 
     // A second factor, so its redaction is exercised too. The TOTP secret is the worst thing in
     // this schema to leak: it is symmetric, so a reader of the export can mint the subject's
@@ -282,6 +303,20 @@ async fn the_export_carries_no_credential_material() {
             .expect("sessions is an array")
             .is_empty(),
         "the session fixture did not land, so this test would pass vacuously"
+    );
+    assert!(
+        !export["sign_in_sessions"]
+            .as_array()
+            .expect("sign_in_sessions is an array")
+            .is_empty(),
+        "a session started since the switch to the session system must be exported"
+    );
+    assert_eq!(
+        export["sign_in_sessions"][0]["renewals"]
+            .as_array()
+            .map(Vec::len),
+        Some(1),
+        "a session's refresh history is exported with it, without the digests"
     );
     assert!(
         !export["two_factor"]
@@ -376,15 +411,7 @@ async fn erasing_a_subject_leaves_no_row_referencing_them_anywhere() {
     let db = TestDb::spawn().await;
     let subject = seed_subject(&db, "erasable").await;
 
-    users::insert_refresh(
-        &db.pool,
-        subject,
-        uuid::Uuid::now_v7(),
-        "session-to-be-erased",
-        time::OffsetDateTime::now_utc() + time::Duration::days(1),
-    )
-    .await
-    .expect("seed a session");
+    seed_sessions(&db, subject, "session-to-be-erased").await;
     users::insert_password_reset(
         &db.pool,
         subject,
@@ -422,6 +449,17 @@ async fn erasing_a_subject_leaves_no_row_referencing_them_anywhere() {
             .expect("erase the subject"),
         "erasing an existing subject reports that it happened"
     );
+
+    // The session system names the subject by text, so the scan below cannot see its rows.
+    let sessions: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM tessera.sessions WHERE subject = $1::uuid::text) \
+              + (SELECT count(*) FROM tessera.refresh_tokens WHERE token_hash = 'session-to-be-erased')",
+    )
+    .bind(subject.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("count sessions");
+    assert_eq!(sessions, 0, "the subject's sessions survived the erasure");
 
     // `ON DELETE SET NULL` by design: the accountability record survives, the identity link
     // does not.

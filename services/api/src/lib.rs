@@ -30,6 +30,7 @@ pub mod passkey;
 mod privacy_download;
 mod secret;
 mod series;
+pub mod session_host;
 mod slug;
 mod state;
 mod step_up;
@@ -301,7 +302,7 @@ pub fn build_router(
         router
     };
 
-    let principal = bearer_principal_resolver(state.jwt_secret.clone());
+    let principal = bearer_principal_resolver(state.sessions.clone(), state.jwt_secret.clone());
 
     let app = HttpStack::new(security, metrics.clone())
         .with_rate_limit(limiter)
@@ -331,6 +332,7 @@ pub fn build_router(
 /// fresh buckets. Cheaper than [`crate::state::AuthUser`] (no DB round trip or permission
 /// check), since this only needs to name a bucket; the handler refuses a suspended account.
 fn bearer_principal_resolver(
+    sessions: std::sync::Arc<crate::session_host::TankoSessions>,
     jwt_secret: std::sync::Arc<secrecy::SecretSlice<u8>>,
 ) -> tankovault_service::http::PrincipalResolver {
     std::sync::Arc::new(move |headers: &axum::http::HeaderMap| {
@@ -339,8 +341,8 @@ fn bearer_principal_resolver(
             .to_str()
             .ok()?
             .strip_prefix("Bearer ")?;
-        let claims = tankovault_auth::verify_access_token(&jwt_secret, token).ok()?;
-        Some(claims.user_id()?.as_uuid().to_string())
+        let (user, _) = crate::session_host::verify_bearer(&sessions, &jwt_secret, token)?;
+        Some(user.as_uuid().to_string())
     })
 }
 

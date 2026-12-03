@@ -35,7 +35,6 @@ use tower::ServiceExt as _;
 pub struct TestConfig {
     mailer: Arc<dyn EmailService>,
     rate_limit: RateLimitConfig,
-    cookie_secure: bool,
     features: FeatureGate,
     tunables: tankovault_service::TunableSet,
     webauthn: Option<tankovault_api::SharedRelyingParty>,
@@ -51,8 +50,6 @@ impl Default for TestConfig {
         Self {
             mailer: tankovault_email::build(&tankovault_config::EmailConfig::default()),
             rate_limit: RateLimitConfig::default(),
-            // Matches production, so the suite exercises the real `__Host-refresh_token` shape.
-            cookie_secure: true,
             features: FeatureGate::defaults(),
             tunables: tankovault_service::TunableSet::defaults(),
             webauthn: Some(Arc::new(
@@ -154,14 +151,6 @@ impl TestConfig {
         self
     }
 
-    /// Wires the local-HTTP development cookie shape: no `Secure`, no `__Host-` prefix, and the
-    /// narrow `Path=/v1/auth`.
-    #[must_use]
-    pub fn with_insecure_cookies(mut self) -> Self {
-        self.cookie_secure = false;
-        self
-    }
-
     /// Switches `disabled` off, as an operator would on the feature-flag page.
     ///
     /// Lets a test drive a route whose feature is off: `flags.rs`'s unit tests cover resolution
@@ -201,6 +190,18 @@ pub struct TestApp {
     router: axum::Router,
     /// The same store the router was built with, so [`Self::stream_ticket`] can mint one.
     stream_tickets: Arc<MemoryStreamTickets>,
+    /// The session system the router issues through, so [`Self::sign_in`] can start one.
+    sessions: Arc<tankovault_api::session_host::TankoSessions>,
+}
+
+/// A session started as a sign-in starts one.
+pub struct SignedIn {
+    /// The session's id.
+    pub session: uuid::Uuid,
+    /// An `Authorization` header value carrying its access token.
+    pub bearer: String,
+    /// A `Cookie` header value carrying its refresh token.
+    pub cookie: String,
 }
 
 /// The key set the harness opens export volumes with; a suite that writes volumes seals them
@@ -215,6 +216,24 @@ pub fn test_kek() -> tankovault_config::KekConfig {
         current: "test".to_owned(),
         keys: [("test".to_owned(), key)].into(),
     }
+}
+
+/// The issuer and audience the harness's access tokens carry.
+pub const TOKEN_ISSUER: &str = "http://localhost";
+
+/// Access-token keys for one harness: a fresh signing key each time, so no suite can rely on
+/// another's tokens.
+fn harness_token_keys() -> tessera_core::TokenKeys {
+    tankovault_api::session_host::token_keys(
+        &tessera_core::generate_signing_key(),
+        None,
+        None,
+        tessera_core::TokenProfile {
+            issuer: TOKEN_ISSUER.to_owned(),
+            audience: "tankovault-api".to_owned(),
+        },
+    )
+    .expect("a generated key is usable")
 }
 
 impl TestApp {
@@ -237,22 +256,31 @@ impl TestApp {
         // suspended one the mint endpoint itself would refuse. See `Self::stream_ticket`.
         let stream_tickets = Arc::new(MemoryStreamTickets::new());
 
+        let export_jobs = tankovault_api::ExportJobs::new(
+            db.pool.clone(),
+            &tankovault_config::PrivacyJobsConfig {
+                blob_root: cfg.export_blob_root,
+                ..tankovault_config::PrivacyJobsConfig::with_kek(test_kek())
+            },
+        )
+        .expect("the harness export key set validates");
+        let sessions = Arc::new(tankovault_api::session_host::sessions(
+            db.pool.clone(),
+            audit.clone(),
+            export_jobs.clone(),
+            harness_token_keys(),
+            Duration::minutes(15),
+            Duration::days(30),
+        ));
         let state = AppState {
             pool: db.pool.clone(),
-            export_jobs: tankovault_api::ExportJobs::new(
-                db.pool.clone(),
-                &tankovault_config::PrivacyJobsConfig {
-                    blob_root: cfg.export_blob_root,
-                    ..tankovault_config::PrivacyJobsConfig::with_kek(test_kek())
-                },
-            )
-            .expect("the harness export key set validates"),
+            export_jobs,
+            sessions: Arc::clone(&sessions),
             jwt_secret: Arc::new(test_jwt_secret()),
             // Empty: the harness hashes un-peppered, matching a deployment that configured
             // no pepper. `SecretSlice::default()` is an empty slice, not a missing one.
             password_pepper: Arc::new(secrecy::SecretSlice::default()),
             access_ttl: Duration::minutes(15),
-            refresh_ttl: Duration::days(30),
             control_plane: tankovault_api::Upstream::new(
                 reqwest::Client::new(),
                 "http://control-plane.invalid",
@@ -276,7 +304,6 @@ impl TestApp {
             audit: audit.clone(),
             features: cfg.features.clone(),
             tunables: cfg.tunables.clone(),
-            cookie_secure: cfg.cookie_secure,
             // A real relying party, so passkey routes answer their genuine statuses instead of
             // a blanket `503`. No test drives a browser, so nothing here verifies a signature;
             // only the surrounding surface (auth gates, feature flags, ownership scoping) is
@@ -321,6 +348,28 @@ impl TestApp {
             audit,
             router,
             stream_tickets,
+            sessions,
+        }
+    }
+
+    /// Starts a session for `user` through the session system, bypassing the sign-in endpoints.
+    pub async fn sign_in(&self, user: UserId) -> SignedIn {
+        let minted = self
+            .sessions
+            .start(
+                &tankovault_api::session_host::SessionSubject(user),
+                None,
+                None,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await
+            .expect("the harness starts a session");
+        let name = tessera_axum::RefreshCookie::default().name().to_owned();
+        // Unwrapped here because both values are going into headers a test will send.
+        SignedIn {
+            session: minted.session,
+            bearer: format!("Bearer {}", minted.access.expose_secret()),
+            cookie: format!("{name}={}", minted.refresh.expose_secret()),
         }
     }
 

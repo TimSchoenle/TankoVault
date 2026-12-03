@@ -28,11 +28,13 @@ enthalten.
   die Zwei-Faktor-Anmeldung aktiv ist; und Ihre Wiederherstellungscodes. Deren geheime Teile
   (Sitzungs-Token, Passkey-Schlüssel, das Zwei-Faktor-Geheimnis, die Codes selbst) werden nie
   exportiert; der Export zeigt nur, wann sie angelegt und benutzt wurden. _Exportiert
-  (`sessions`, `webauthn_credentials`, `two_factor`, `recovery_codes`)._
+  (`sessions`, `sign_in_sessions`, `webauthn_credentials`, `two_factor`, `recovery_codes`)._
 - **Zweck:** Ihr Konto schützen und Ihnen die Verwaltung Ihrer Anmeldung ermöglichen.
 - **Rechtsgrundlage:** Vertragserfüllung, Art. 6 Abs. 1 lit. b, und Sicherheit der Verarbeitung,
   Art. 32.
-- **Dauer:** bis Sie die Sitzung oder den Zugang widerrufen oder Ihr Konto löschen.
+- **Dauer:** bis Sie die Sitzung oder den Zugang widerrufen oder Ihr Konto löschen. Der
+  Sitzungsverlauf (`sign_in_sessions`) bleibt bis zur Löschung Ihres Kontos gespeichert,
+  einschließlich beendeter Sitzungen und ihrer Verlängerungen.
 - **Empfänger:** keine.
 
 Kurzlebige Anmeldedaten (Links zum Zurücksetzen des Passworts und zur E-Mail-Bestätigung,

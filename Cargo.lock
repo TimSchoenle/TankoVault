@@ -6279,6 +6279,9 @@ dependencies = [
  "terrace-config",
  "terrace-legal",
  "terrace-legal-axum",
+ "tessera-axum",
+ "tessera-core",
+ "tessera-pg",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -6325,8 +6328,11 @@ dependencies = [
  "tankovault-service",
  "tankovault-test-support",
  "terrace-legal",
+ "tessera-axum",
+ "tessera-core",
  "time",
  "tower",
+ "uuid",
 ]
 
 [[package]]
@@ -8725,6 +8731,7 @@ name = "xtask"
 version = "12.1.1"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "dsr-blob",
  "openapiv3",
  "progenitor-impl",
@@ -8742,6 +8749,7 @@ dependencies = [
  "tankovault-domain",
  "tankovault-matcher",
  "tankovault-privacy",
+ "tessera-core",
  "tokio",
  "uuid",
 ]

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT tessera.bump_epoch($1, $2) AS \"epoch!\"",
+  "query": "SELECT tessera.lock_subject($1::uuid::text) AS \"epoch!\"",
   "describe": {
     "columns": [
       {
@@ -12,13 +12,12 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
       null
     ]
   },
-  "hash": "24101f95713ed5c205e98284805b733b70f42bbfd4f051d42120cee5fdb2d440"
+  "hash": "322ac1713531b22f12a35d4d863ca0b087ce4641b0db80b209a46c41fd9b0e27"
 }

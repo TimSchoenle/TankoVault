@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.id, u.email::text AS \"email!\", u.username::text AS \"username!\", u.status AS \"status: AccountStatus\", (u.email_verified_at IS NOT NULL) AS \"email_verified!\", u.suspension_reason, u.suspended_at, u.last_login_at, u.created_at, (SELECT count(*) FROM refresh_tokens r WHERE r.user_id = u.id AND r.revoked_at IS NULL AND r.expires_at > now()) AS \"active_sessions!\", (SELECT count(*) FROM watchlist_entries w WHERE w.user_id = u.id) AS \"tracked_count!\", (SELECT count(*) FROM external_accounts e WHERE e.user_id = u.id) AS \"linked_accounts!\", (SELECT count(*) FROM gdpr_requests g WHERE g.user_id = u.id AND g.status IN ('pending','in_progress')) AS \"open_privacy_requests!\" FROM users u WHERE u.id = $1",
+  "query": "SELECT u.id, u.email::text AS \"email!\", u.username::text AS \"username!\", u.status AS \"status: AccountStatus\", (u.email_verified_at IS NOT NULL) AS \"email_verified!\", u.suspension_reason, u.suspended_at, u.last_login_at, u.created_at, (SELECT count(*) FROM tessera.sessions s WHERE s.subject = u.id::text AND s.revoked_at IS NULL AND s.absolute_expires_at > now() AND EXISTS (SELECT 1 FROM tessera.refresh_tokens t WHERE t.session_id = s.id AND t.revoked_at IS NULL AND t.expires_at > now())) AS \"active_sessions!\", (SELECT count(*) FROM watchlist_entries w WHERE w.user_id = u.id) AS \"tracked_count!\", (SELECT count(*) FROM external_accounts e WHERE e.user_id = u.id) AS \"linked_accounts!\", (SELECT count(*) FROM gdpr_requests g WHERE g.user_id = u.id AND g.status IN ('pending','in_progress')) AS \"open_privacy_requests!\" FROM users u WHERE u.id = $1",
   "describe": {
     "columns": [
       {
@@ -144,5 +144,5 @@
       null
     ]
   },
-  "hash": "58a1dcb2a9c6d0f2e5be6558592d31de42000fe326aed3a34052a1e095586902"
+  "hash": "a6859d4c5fe2a9e666fcb0af96f11006298e6f3ce9827907fcd6814f72516df9"
 }

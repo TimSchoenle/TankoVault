@@ -12,7 +12,6 @@ use tankovault_db::repo::users::throttle::ThrottleKind;
 use tankovault_domain::Feature;
 use tankovault_service::AuditOutcome;
 use utoipa::ToSchema;
-use uuid::Uuid;
 
 use crate::audit::audit_anonymous;
 use crate::error::{ApiError, ApiResult};
@@ -166,8 +165,7 @@ pub async fn login(
     }
 
     let (jar, session) =
-        crate::auth::session::issue_session_tokens(&state, jar, &creds.user, Uuid::now_v7())
-            .await?;
+        crate::auth::session::issue_session_tokens(&state, jar, &creds.user).await?;
     Ok((
         jar,
         Json(LoginResponse {

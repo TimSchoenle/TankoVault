@@ -39,6 +39,10 @@ tower = { workspace = true }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }
+uuid = { workspace = true }
+# The harness generates its access-token signing key.
+tessera-core = { workspace = true }
+tessera-axum = { workspace = true }
 
 [lints]
 workspace = true

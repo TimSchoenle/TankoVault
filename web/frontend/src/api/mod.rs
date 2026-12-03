@@ -7,7 +7,7 @@ mod error;
 #[cfg(feature = "desktop")]
 pub(crate) mod session_store;
 
-pub(crate) use auth::{use_tab_sync, SessionRefresher, REFRESH_BUFFER_MS};
+pub(crate) use auth::{cookie_exclusive, use_tab_sync, SessionRefresher, REFRESH_BUFFER_MS};
 pub(crate) use error::{
     accepted, admission, error_status, friendly_error, guarded_error, problem_detail, Refusal,
 };

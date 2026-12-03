@@ -530,4 +530,3 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         })
     }
 }
-

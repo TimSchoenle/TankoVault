@@ -34,6 +34,9 @@ use inkstone_ui::Button;
 use std::fmt;
 use std::str::FromStr;
 
+/// How long sign-out waits for the server to revoke the session before clearing it locally.
+const SIGN_OUT_DEADLINE_MS: u32 = 15_000;
+
 /// One settings panel.
 ///
 /// Public because it is a route segment: [`AccountPanel::slug`] *is* the URL, so
@@ -262,8 +265,14 @@ pub(crate) fn AccountSection(panel: AccountPanel) -> Element {
         spawn(async move {
             // Clear locally regardless of the response: the refresh cookie may already be gone,
             // and leaving the reader "signed in" after opting out is worse than a quietly
-            // failed revocation call.
-            let _ = client.logout().send().await;
+            // failed revocation call. Bounded, lock wait included: another tab's hung request
+            // holding the cookie lock must not keep this reader signed in.
+            let logout = crate::api::cookie_exclusive(client.logout().send());
+            let _ = futures_util::future::select(
+                std::pin::pin!(logout),
+                std::pin::pin!(crate::platform::sleep_ms(SIGN_OUT_DEADLINE_MS)),
+            )
+            .await;
             session.clear();
             caps.clear();
         });

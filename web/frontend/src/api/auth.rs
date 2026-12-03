@@ -22,6 +22,20 @@ const REFRESH_DEADLINE_MS: u32 = 15_000;
 /// How often a tab that lost the refresh election checks whether the leader answered.
 const FOLLOWER_POLL_MS: u32 = 100;
 
+/// The Web Lock every request that writes the refresh cookie holds: see [`cookie_exclusive`].
+const COOKIE_LOCK: &str = "tessera-refresh-cookie";
+
+/// Runs `work`, a request whose response writes the refresh cookie, while no other such request
+/// is in flight in any tab.
+///
+/// The browser keeps whichever `Set-Cookie` it processes last. Two overlapping refreshes could
+/// leave it holding the cookie the server had already rotated away, signing the reader out at
+/// the next refresh; a refresh answering after a sign-in could restore the session the sign-in
+/// replaced. Serialised, every response lands before the next request leaves.
+pub(crate) async fn cookie_exclusive<T>(work: impl Future<Output = T>) -> T {
+    platform::exclusive(COOKIE_LOCK, work).await
+}
+
 /// Refreshes through `POST /v1/auth/refresh`, letting another tab do it where one is already
 /// about to.
 #[derive(Clone)]
@@ -102,7 +116,18 @@ impl SessionRefresher {
                     None
                 }
             },
-            || self.request_refresh(),
+            // Boxed: the native HTTP client's request future is large, and it would otherwise be
+            // inlined into every future that awaits a refresh. The deadline covers the wait for
+            // the lock as well: another tab's hung sign-in must not hold every caller here.
+            |changes| {
+                Box::pin(within_deadline(
+                    cookie_exclusive(unless_moved(self.session, changes, || {
+                        self.request_refresh()
+                    })),
+                    platform::sleep_ms(REFRESH_DEADLINE_MS),
+                ))
+            },
+            || self.remaining_ms().is_some_and(|remaining| remaining > 0.0),
         )
         .await
     }
@@ -158,18 +183,27 @@ impl SessionRefresher {
             super::build_refresh_client(),
             super::dpop::signer(self.session, None),
         );
-        let request = async move {
-            match client.refresh().send().await {
-                Ok(response) => Answer::Token(response.into_inner().access_token),
-                // Only a genuine 401 means the session is gone (expired, rotated away or
-                // reuse-revoked). Anything else leaves the cookie valid and is retried.
-                Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => {
-                    Answer::Unauthorized
-                }
-                Err(_) => Answer::Transient,
-            }
-        };
-        within_deadline(request, platform::sleep_ms(REFRESH_DEADLINE_MS)).await
+        match client.refresh().send().await {
+            Ok(response) => Answer::Token(response.into_inner().access_token),
+            // Only a genuine 401 means the session is gone (expired, rotated away or
+            // reuse-revoked). Anything else leaves the cookie valid and is retried.
+            Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => Answer::Unauthorized,
+            Err(_) => Answer::Transient,
+        }
+    }
+}
+
+/// `request`'s answer, unless `session` moved since `changes` while this waited for the cookie
+/// lock: another tab's refresh, a sign-in or a sign-out finished first, its answer stands, and
+/// rotating again would only spend the cookie it just wrote.
+async fn unless_moved<Req>(session: Session, changes: u64, request: impl FnOnce() -> Req) -> Answer
+where
+    Req: Future<Output = Answer>,
+{
+    if session.changes() == changes {
+        request().await
+    } else {
+        Answer::Superseded
     }
 }
 
@@ -188,14 +222,16 @@ async fn within_deadline(
 }
 
 /// One refresh attempt against `session`: wait for a peer tab through `follow`, else `request`
-/// one, applying the answer only to the session that asked.
+/// one, applying the answer only to the session that asked. `live` says whether the token held
+/// now is still unexpired.
 ///
 /// The change count is bound before any wait: a sign-in and sign-out during the tab election
 /// must still stop this attempt from requesting, let alone installing, a token.
 async fn attempt<Req>(
     session: Session,
     follow: impl Future<Output = Option<RefreshOutcome>>,
-    request: impl FnOnce() -> Req,
+    request: impl FnOnce(u64) -> Req,
+    live: impl Fn() -> bool,
 ) -> RefreshOutcome
 where
     Req: Future<Output = Answer>,
@@ -204,19 +240,24 @@ where
     if !may_refresh(session.token.peek().is_some(), changes) {
         return RefreshOutcome::SignedOut;
     }
-    if let Some(outcome) = follow.await {
-        return outcome;
+    match follow.await {
+        Some(RefreshOutcome::Fresh) | None if session.changes() != changes => {
+            if session.token.peek().is_none() {
+                return RefreshOutcome::SignedOut;
+            }
+            // A token a peer handed over before this tab slept can be expired by the time it
+            // wakes; reporting it fresh sends the caller's request into a `401`.
+            if live() {
+                return RefreshOutcome::Fresh;
+            }
+        }
+        Some(RefreshOutcome::Fresh) if live() => return RefreshOutcome::Fresh,
+        Some(RefreshOutcome::Fresh) | None => {}
+        Some(outcome) => return outcome,
     }
-    if session.changes() != changes {
-        // A newer token stands; a sign-out stays a sign-out.
-        let holds_token = session.token.peek().is_some();
-        return if holds_token {
-            RefreshOutcome::Fresh
-        } else {
-            RefreshOutcome::SignedOut
-        };
-    }
-    let answer = request().await;
+    // Settled against the session as it stands now, which an expired peer token moved.
+    let changes = session.changes();
+    let answer = request(changes).await;
     settle(session, changes, answer)
 }
 
@@ -225,6 +266,8 @@ enum Answer {
     Token(String),
     Unauthorized,
     Transient,
+    /// Not asked: the session moved while the request waited for the cookie lock.
+    Superseded,
 }
 
 /// Applies a refresh's `answer` to `session`, unless the session moved since `changes` was read.
@@ -237,31 +280,54 @@ fn settle(session: Session, changes: u64, answer: Answer) -> RefreshOutcome {
             session.set_token(token);
             RefreshOutcome::Fresh
         }
-        (Answer::Transient, Meanwhile::Unchanged) => RefreshOutcome::Transient,
-        // A 401 for the session that asked, or a sign-out while this was in flight (here or in
-        // another tab, with or without a token held). Installing an answer would sign the reader
-        // back in; clearing again also forgets, on desktop, the credential it wrote back.
-        (Answer::Unauthorized, Meanwhile::Unchanged) | (_, Meanwhile::SignedOut) => {
+        // `Superseded` is only produced once the session moved, and the count never goes back:
+        // unreachable, and harmless as a retryable failure.
+        (Answer::Transient | Answer::Superseded, Meanwhile::Unchanged) => RefreshOutcome::Transient,
+        (Answer::Unauthorized, Meanwhile::Unchanged) => {
             session.clear();
             RefreshOutcome::SignedOut
         }
+        // A sign-out while this was in flight, here or in another tab. Installing the answer
+        // would sign the reader back in. Not cleared again: that sign-out already forgot the
+        // session, the desktop jar refuses this refresh's late cookie, and a second clear could
+        // delete the credential of a sign-in that has written its cookie but not yet its token.
+        (_, Meanwhile::SignedOut) => RefreshOutcome::SignedOut,
         // A sign-in or a peer's token landed meanwhile and is newer than this answer, a failure
         // included: a late 401 must not end the session that replaced it.
         (_, Meanwhile::Replaced) => RefreshOutcome::Fresh,
     }
 }
 
-/// Applies a peer tab's sign-out: recorded as exchanged so it is not echoed back, then cleared.
+/// Applies a peer tab's sign-out of `sid`: recorded as exchanged so it is not echoed back, then
+/// cleared, unless this tab holds a session newer than the one that ended.
 ///
 /// Even without a token held: the clear marks the session changed, which is what stops a
 /// boot-time adoption already in flight from installing its answer.
 fn apply_peer_sign_out(session: Session, mut synced: Signal<Option<String>>, sid: Option<String>) {
+    let held = session.token.peek().clone();
+    let newer_held = match (held.as_deref().and_then(jwt::session_id), sid.as_deref()) {
+        (Some(held_sid), Some(ended)) => jwt::newer_session(&held_sid, ended),
+        _ => false,
+    };
+    if newer_held {
+        // A late sign-out of a session this tab already moved past; its token stays. Should the
+        // logout have revoked this newer session instead (all tabs share one cookie), the next
+        // refresh answers `401` and signs this tab out.
+        session.note_ended(sid);
+        return;
+    }
     synced.set(None);
     session.clear_after_peer();
     session.note_ended(sid);
 }
 
 impl Refresher for SessionRefresher {
+    /// The session id, or the account for a token that names no session.
+    fn session_key(&self) -> Option<String> {
+        let token = self.session.token.peek().clone()?;
+        jwt::session_id(&token).or_else(|| jwt::subject(&token))
+    }
+
     /// Measured on this tab's clock from when it first saw the token, not by comparing `exp`
     /// with the wall clock: a device clock running ahead by more than a token lifetime made every
     /// token look expired, and every call then refreshed first. `exp - iat` is the lifetime the
@@ -386,11 +452,23 @@ fn adoptable(
         }),
         _ => true,
     };
-    expires_at_ms > now_ms
-        && after_sign_out
-        && current
-            .and_then(jwt::expires_at)
-            .is_none_or(|held| exp > held)
+    expires_at_ms > now_ms && after_sign_out && replaces_held(incoming, exp, current)
+}
+
+/// Whether `incoming`, expiring at `exp`, supersedes `current`: a different session only when it
+/// began later, a renewal of the same session (or a token that names none) only when it
+/// outlives the one held.
+///
+/// Sessions first: a late renewal of the session a sign-in replaced can expire after the new
+/// session's token, and comparing expiries alone switched the tab back to the old account.
+fn replaces_held(incoming: &str, exp: i64, current: Option<&str>) -> bool {
+    let Some(current) = current else {
+        return true;
+    };
+    match (jwt::session_id(incoming), jwt::session_id(current)) {
+        (Some(new), Some(held)) if new != held => jwt::newer_session(&new, &held),
+        _ => jwt::expires_at(current).is_none_or(|held| exp > held),
+    }
 }
 
 /// Installs a peer tab's token into `session` if [`adoptable`], then runs `adopted`; whether it
@@ -969,10 +1047,11 @@ mod tests {
                     session.clear();
                     None
                 },
-                || {
+                |_| {
                     requested.set(true);
                     async { Answer::Token(token(3_000)) }
                 },
+                || true,
             ));
             assert_eq!(outcome, RefreshOutcome::SignedOut);
             assert!(!requested.get(), "the server was asked after the sign-out");
@@ -986,22 +1065,162 @@ mod tests {
     fn a_boot_adoption_retries_after_a_transient_failure_until_the_session_changes() {
         in_runtime(|| {
             let session = Session::new();
-            let failed = block_on(attempt(session, async { None }, || async {
-                Answer::Transient
-            }));
+            let failed = block_on(attempt(
+                session,
+                async { None },
+                |_| async { Answer::Transient },
+                || true,
+            ));
             assert_eq!(failed, RefreshOutcome::Transient);
-            let adopted = block_on(attempt(session, async { None }, || async {
-                Answer::Token(token(2_000))
-            }));
+            let adopted = block_on(attempt(
+                session,
+                async { None },
+                |_| async { Answer::Token(token(2_000)) },
+                || true,
+            ));
             assert_eq!(adopted, RefreshOutcome::Fresh);
             assert_eq!(session.token.peek().clone(), Some(token(2_000)));
 
             session.clear();
-            let after_sign_out = block_on(attempt(session, async { None }, || async {
-                Answer::Token(token(3_000))
-            }));
+            let after_sign_out = block_on(attempt(
+                session,
+                async { None },
+                |_| async { Answer::Token(token(3_000)) },
+                || true,
+            ));
             assert_eq!(after_sign_out, RefreshOutcome::SignedOut);
             assert_eq!(session.token.peek().clone(), None);
+        });
+    }
+
+    /// The review caught it: a peer's token handed over before this tab slept was reported fresh
+    /// though it had expired, and the caller's request went out into a `401`.
+    #[test]
+    fn an_expired_token_from_a_peer_is_refreshed_not_reported_fresh() {
+        in_runtime(|| {
+            let session = Session::new();
+            session.set_token(token(1_000));
+            let requested = std::cell::Cell::new(false);
+            let outcome = block_on(attempt(
+                session,
+                async {
+                    session.set_token(token(1_500));
+                    Some(RefreshOutcome::Fresh)
+                },
+                |_| {
+                    requested.set(true);
+                    async { Answer::Token(token(3_000)) }
+                },
+                || false,
+            ));
+            assert!(requested.get(), "the expired peer token was taken as fresh");
+            assert_eq!(outcome, RefreshOutcome::Fresh);
+            assert_eq!(session.token.peek().clone(), Some(token(3_000)));
+        });
+    }
+
+    /// The review caught it: a refresh answering after a sign-out cleared the session again,
+    /// which on desktop could delete the credential a sign-in had just written.
+    #[test]
+    fn a_late_answer_after_a_sign_out_does_not_clear_again() {
+        in_runtime(|| {
+            let session = Session::new();
+            session.set_token(token(1_000));
+            let changes = session.changes();
+            session.clear();
+            let cleared = session.changes();
+            assert_eq!(
+                settle(session, changes, Answer::Unauthorized),
+                RefreshOutcome::SignedOut
+            );
+            assert_eq!(
+                session.changes(),
+                cleared,
+                "the session was cleared a second time"
+            );
+        });
+    }
+
+    /// The review caught it: a peer's sign-out naming an older session cleared the newer
+    /// session this tab had signed into since.
+    #[test]
+    fn a_sign_out_of_an_older_session_keeps_the_newer_one() {
+        in_runtime(|| {
+            let session = Session::new();
+            let synced = Signal::new(None::<String>);
+            let held = session_token(NEWER, 3_000);
+            session.set_token(held.clone());
+            apply_peer_sign_out(session, synced, Some(ENDED.to_owned()));
+            assert_eq!(session.token.peek().clone(), Some(held));
+
+            apply_peer_sign_out(session, synced, Some(NEWER.to_owned()));
+            assert_eq!(session.token.peek().clone(), None, "its own end clears it");
+        });
+    }
+
+    /// The review caught it: a late renewal of the session a sign-in replaced expired after the
+    /// new token, so comparing expiries switched the tab back to the old account.
+    #[test]
+    fn a_renewal_of_an_older_session_never_replaces_a_newer_one() {
+        let now = 1_000.0;
+        let held = session_token(NEWER, 2_000);
+        assert!(
+            !adoptable(
+                &session_token(ENDED, 9_000),
+                now + 1.0,
+                Some(&held),
+                None,
+                now
+            ),
+            "an older session, however late it expires"
+        );
+        assert!(adoptable(
+            &session_token(NEWER, 3_000),
+            now + 1.0,
+            Some(&held),
+            None,
+            now
+        ));
+        assert!(
+            !adoptable(
+                &session_token(NEWER, 1_500),
+                now + 1.0,
+                Some(&held),
+                None,
+                now
+            ),
+            "a stale renewal of the same session"
+        );
+    }
+
+    /// The refresh re-checks the session once it holds the cookie lock: one that waited behind a
+    /// sign-in would otherwise spend the cookie the sign-in had just written, and its answer is
+    /// then settled without touching the newer token.
+    #[test]
+    fn a_refresh_that_waited_behind_a_sign_in_does_not_ask() {
+        in_runtime(|| {
+            let session = Session::new();
+            session.set_token(token(1_000));
+            let changes = session.changes();
+            session.set_token(token(3_000));
+            let requested = std::cell::Cell::new(false);
+            let answer = block_on(super::unless_moved(session, changes, || {
+                requested.set(true);
+                async { Answer::Token(token(2_000)) }
+            }));
+            assert!(matches!(answer, Answer::Superseded));
+            assert!(!requested.get(), "the refresh was sent after the sign-in");
+            assert_eq!(settle(session, changes, answer), RefreshOutcome::Fresh);
+            assert_eq!(session.token.peek().clone(), Some(token(3_000)));
+
+            let current = session.changes();
+            let answer = block_on(super::unless_moved(session, current, || async {
+                Answer::Transient
+            }));
+            assert!(
+                matches!(answer, Answer::Transient),
+                "an unmoved session asks"
+            );
         });
     }
 }

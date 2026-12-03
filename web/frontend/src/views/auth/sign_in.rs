@@ -101,15 +101,17 @@ impl SignIn {
             // register and login return different bodies (RegisterResponse vs TokenResponse),
             // so each branch is handled inline instead of through a shared result.
             if is_register {
-                match client
-                    .register()
-                    .body(RegisterRequest {
-                        email: email_v,
-                        username: username_v,
-                        password: password_v,
-                    })
-                    .send()
-                    .await
+                match api::cookie_exclusive(
+                    client
+                        .register()
+                        .body(RegisterRequest {
+                            email: email_v,
+                            username: username_v,
+                            password: password_v,
+                        })
+                        .send(),
+                )
+                .await
                 {
                     Ok(res) => {
                         let body = res.into_inner();
@@ -133,14 +135,16 @@ impl SignIn {
                     Err(e) => error.set(Some(api::friendly_error(i18n, e))),
                 }
             } else {
-                match client
-                    .login()
-                    .body(LoginRequest {
-                        login: login_v,
-                        password: password_v,
-                    })
-                    .send()
-                    .await
+                match api::cookie_exclusive(
+                    client
+                        .login()
+                        .body(LoginRequest {
+                            login: login_v,
+                            password: password_v,
+                        })
+                        .send(),
+                )
+                .await
                 {
                     Ok(res) => {
                         let body = res.into_inner();
@@ -219,7 +223,7 @@ impl SignIn {
                 recovery_code: recovery.then_some(entered),
                 security_key: None,
             };
-            match client.mfa_verify().body(body).send().await {
+            match api::cookie_exclusive(client.mfa_verify().body(body).send()).await {
                 Ok(res) => {
                     session.set_token(res.into_inner().access_token);
                     pending_mfa.set(None);
@@ -282,14 +286,16 @@ impl SignIn {
                 Err(e) => return report(&e, error, busy, i18n),
             };
 
-            match client
-                .passkey_login_finish()
-                .body(PasskeyLoginRequest {
-                    ceremony_id: started.ceremony_id,
-                    credential: envelope,
-                })
-                .send()
-                .await
+            match api::cookie_exclusive(
+                client
+                    .passkey_login_finish()
+                    .body(PasskeyLoginRequest {
+                        ceremony_id: started.ceremony_id,
+                        credential: envelope,
+                    })
+                    .send(),
+            )
+            .await
             {
                 Ok(res) => {
                     session.set_token(res.into_inner().access_token);

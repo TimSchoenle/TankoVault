@@ -151,15 +151,6 @@ pub struct AuthConfig {
     /// come back. Each use rotates the token and revokes its predecessor.
     #[serde(default = "default_refresh_days")]
     pub refresh_ttl_days: i64,
-    /// Marks the refresh cookie `Secure`.
-    ///
-    /// Defaults to true: a `bool`'s implicit default is `false`, which would silently send a
-    /// 30-day refresh credential over plain HTTP.
-    ///
-    /// Also selects the cookie's name/path (`__Host-` vs unprefixed), since a `__Host-`
-    /// cookie without `Secure` is refused by the browser. Flipping this forces one re-login.
-    #[serde(default = "tankovault_config::default_true")]
-    pub cookie_secure: bool,
     /// Public origin of the web app, for passkeys, such as `https://tanko.example.com`.
     ///
     /// Cannot be inferred from a request: `Host` is attacker-controlled, and trusting it
@@ -209,6 +200,17 @@ pub struct AuthConfig {
     #[config(secret)]
     #[serde(skip_serializing)]
     pub token_signing_key: Option<SecretString>,
+    /// A file holding the Ed25519 key that signs access tokens, PKCS#8 as PEM (what cert-manager
+    /// writes to `tls.key`) or DER, instead of [`Self::token_signing_key`]. The file is reread
+    /// every few seconds: a renewed key verifies as soon as it is read and signs
+    /// [`Self::signing_key_stage_secs`] later, so a key rotates with no deploy at all.
+    #[serde(default)]
+    pub signing_key_path: Option<String>,
+    /// Seconds a renewed key from [`Self::signing_key_path`] only verifies before it signs: longer
+    /// than the slowest replica takes to see the renewed file (for a Kubernetes Secret, the
+    /// kubelet's sync period, about a minute).
+    #[serde(default = "default_signing_key_stage_secs")]
+    pub signing_key_stage_secs: i64,
     /// During a key rotation's last phase: the public JWK of the key the current one replaced,
     /// which still verifies the tokens it signed until they expire.
     #[serde(default)]
@@ -291,6 +293,12 @@ fn default_worker() -> String {
 
 fn default_access_minutes() -> i64 {
     15
+}
+
+/// Two minutes: past the kubelet's default Secret sync, so every replica holds a renewed key
+/// before any signs with it.
+fn default_signing_key_stage_secs() -> i64 {
+    120
 }
 
 fn default_token_audience() -> String {

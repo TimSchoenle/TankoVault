@@ -448,6 +448,53 @@ Skipping **stage** is safe for correctness but not for users: during the roll, a
 on the old configuration refuses the new key's tokens, and their holders refresh. Refresh tokens
 are opaque and stored as digests, so no step of a rotation touches them.
 
+#### Rotating with cert-manager
+
+With `auth.signing_key_path`, a key renewed in place rotates without a deploy: each replica
+rereads the file, stages the renewed key (it verifies at once), promotes it after
+`auth.signing_key_stage_secs`, and retires the replaced key once its tokens have expired. cert-manager
+can issue and renew the key as a self-signed certificate whose only use is its private key:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: { name: tankovault-selfsigned }
+spec: { selfSigned: {} }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: tankovault-token-key }
+spec:
+  secretName: tankovault-token-key
+  commonName: tankovault-access-tokens
+  duration: 2160h      # 90 days
+  renewBefore: 720h    # renewed 30 days before it expires
+  privateKey:
+    algorithm: Ed25519
+    encoding: PKCS8
+    rotationPolicy: Always   # a new key on every renewal, not the old key re-signed
+  issuerRef: { name: tankovault-selfsigned, kind: Issuer }
+```
+
+Mount the Secret and point the API at its key:
+
+```yaml
+containers:
+  - name: api
+    env:
+      - { name: TANKOVAULT_AUTH__SIGNING_KEY_PATH, value: /var/run/tankovault/token-key/tls.key }
+    volumeMounts:
+      - { name: token-key, mountPath: /var/run/tankovault/token-key, readOnly: true }
+volumes:
+  - name: token-key
+    secret: { secretName: tankovault-token-key }
+```
+
+Mount the whole Secret, not one key with `subPath`: the kubelet never updates a `subPath`
+mount, so the file would never be renewed. Keep `signing_key_stage_secs` above the kubelet's
+sync period, or a replica that has not reread the Secret yet refuses the tokens its peers have
+started signing.
+
 A key that leaked is not rotated but replaced: set a new signing key without listing the old
 one anywhere and roll every replica. Every outstanding access token is refused and its holder
 refreshes; to end the sessions too, revoke them from the console.

@@ -38,3 +38,9 @@ e511d13a44376b1b83872ec7d6af43786d95408d:services/privacy/src/finisher.rs:generi
 # are compose references to environment variables, not credentials, and 1789a7f rewrote the line
 # so no later commit matches. Only this one commit of the S3 backend PR carries it.
 a2cddee1c42eab36fb398c6f6ed5ec6a4fcf9b88:deploy/docker-compose.s3.yml:curl-auth-user:53
+
+# PEM loader added in 8790d89. Not a key: the "private-key" rule matched the PEM armour strings
+# the loader searches for and the test's synthetic armour around a key generated at test time.
+# The next commit builds the armour from its label, so no later commit carries the pattern.
+8790d8952b5f90a292f1aa9685a8a83faa355d09:crates/tessera/core/src/token_keys.rs:private-key:207
+8790d8952b5f90a292f1aa9685a8a83faa355d09:crates/tessera/core/src/token_keys.rs:private-key:528

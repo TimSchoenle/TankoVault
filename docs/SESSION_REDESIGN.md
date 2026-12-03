@@ -1025,6 +1025,17 @@ fixture table.
    app with a keychain-access-group entitlement. The `macos-se` backend compiles behind its `cfg`
    but cannot ship until a signed macOS build and CI job exist.
 
+3. **cert-manager signing keys (later, not scheduled).** Load the token signing key from a
+   cert-manager `Certificate` Secret (`privateKey: {algorithm: Ed25519, encoding: PKCS8,
+   rotationPolicy: Always}`): PEM decoding in the host, and a file watch that stages a renewed key
+   as `next`, promotes it after a delay longer than the kubelet's Secret sync (about two minutes),
+   and keeps the old public key as `previous` for `access_ttl` plus leeway, so a renewal signs
+   nobody out. A test with a cert-manager-generated key confirms the PKCS#8 layout. Optional
+   beyond that: CA-anchored verification against a trust-manager bundle, which needs an X.509
+   path-validation dependency (needs approval) and the signing certificate in each token (`x5c`)
+   or a fetched JWKS. Not started; the reuse seams (§8.8) already allow it without changing
+   `tessera-core`.
+
 ## 18. Decision log
 
 | # | Decision | Answer |

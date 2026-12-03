@@ -4,7 +4,7 @@
 //! - `web`: a non-extractable `WebCrypto` ECDSA P-256 key, persisted in `IndexedDB` by structured
 //!   clone, so script can use it but never read it.
 //! - `software`: a P-256 key in process memory, for a native client that stores the scalar in the
-//!   OS credential store; [`NativeKey`] picks it when nothing better is there.
+//!   OS credential store; `NativeKey` picks it when nothing better is there.
 //! - `windows-cng`: a non-exportable Windows CNG key, on the TPM where there is one. The crate's
 //!   only `unsafe` is `NCrypt`'s FFI, confined to its module.
 

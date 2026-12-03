@@ -18,12 +18,14 @@
 //!
 //! A credential the access gate admits ([`crate::state::admit`]): the token, its `DPoP` proof
 //! when it is bound, and the revocation cache, which refuses a token whose session ended or
-//! whose account changed. No permission resolution: this gate decides whether the caller is
-//! *the public*, not what they may do, and every route that grants anything still resolves the
-//! principal through [`crate::state::AuthUser`]. The verdict is reached once per request, so the
-//! route's extractors reuse it rather than verifying a single-use proof again.
+//! whose account changed; when the cache cannot vouch, the database settles both. No permission
+//! resolution: this gate decides whether the caller is *the public*, not what they may do, and
+//! every route that grants anything still resolves the principal through
+//! [`crate::state::AuthUser`]. The verdict is reached once per request, so the route's
+//! extractors reuse it rather than verifying a single-use proof again.
 
 use crate::error::ApiError;
+use crate::session_host::Credential;
 use crate::state::AppState;
 use axum::extract::{MatchedPath, Request, State};
 use axum::middleware::Next;
@@ -50,17 +52,38 @@ pub(crate) async fn enforce(State(state): State<AppState>, req: Request, next: N
     // The full admission, not a signature peek: a copied key-bound token without its proof is
     // no account. Reached once; the route's own extractors reuse the verdict.
     let (mut parts, body) = req.into_parts();
-    match crate::state::admit(&mut parts, &state).await {
-        Ok(Some(_)) => next.run(Request::from_parts(parts, body)).await,
+    let admitted = match crate::state::admit(&mut parts, &state).await {
+        // The cache could not vouch, so it has not ruled out an ended session or a changed
+        // account: the database must, or a route that never resolves the principal (`/v1/tags`)
+        // would serve a signed-out caller for as long as the cache stays degraded.
+        Ok(Some(Credential::Unvouched {
+            user,
+            session,
+            epoch,
+        })) => crate::state::confirm_unvouched(&state, user, session, epoch)
+            .await
+            .map(|_| true),
+        Ok(Some(Credential::Vouched { .. })) => Ok(true),
+        Ok(None) => Ok(false),
+        Err(error) => Err(error),
+    };
+    match admitted {
+        Ok(true) => next.run(Request::from_parts(parts, body)).await,
         // A credential the client can repair answers as such, so it refreshes or retries
-        // instead of showing the sign-in screen.
+        // instead of showing the sign-in screen. A refused account keeps its own refusal, as
+        // `AuthUser` would answer it, and a failed lookup is the server's fault, not a missing
+        // account.
         Err(
             error @ (ApiError::TokenStale
             | ApiError::UseDpopNonce(_)
             | ApiError::InvalidDpopProof
-            | ApiError::Unavailable),
+            | ApiError::Unavailable
+            | ApiError::Erasing
+            | ApiError::Suspended
+            | ApiError::Internal
+            | ApiError::GatewayTimeout),
         ) => error.into_response(),
-        Ok(None) | Err(_) => {
+        Ok(false) | Err(_) => {
             metrics::counter!(tankovault_service::metrics::names::ACCOUNT_REQUIRED).increment(1);
             ApiError::AccountRequired.into_response()
         }

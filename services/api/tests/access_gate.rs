@@ -260,20 +260,54 @@ async fn a_replayed_proof_is_refused() {
     );
 }
 
-/// Waits up to five seconds for `GET /v1/me/sessions` with `bearer` to answer `expected`.
-async fn eventually(app: &TestApp, bearer: &str, expected: (StatusCode, Option<&str>)) {
+/// Two requests carrying one proof at once: exactly one is served.
+///
+/// The bug this pins: a lookup-then-record replay check lets both requests pass the lookup
+/// before either records the proof, which a sequential replay never exercises.
+#[tokio::test]
+async fn a_proof_sent_twice_at_once_is_served_once() {
+    let app = TestApp::spawn().await;
+    let user = app
+        .seed_user("concurrent", &[], AccountStatus::Active)
+        .await;
+    let key = proof_key(0);
+    let session = app.sign_in_bound(user, &key).await;
+    let authorization = format!("DPoP {}", session.token);
+    let proof = app.proof(&key, "GET", ME, Some(&session.token));
+    let send = || request("GET", ME, Some(&authorization), Some(&proof), None);
+    let (first, second) = tokio::join!(app.request(send()), app.request(send()));
+    let mut outcomes = vec![outcome(first).await, outcome(second).await];
+    outcomes.sort();
+    assert_eq!(
+        outcomes,
+        vec![
+            (StatusCode::OK, None),
+            (
+                StatusCode::UNAUTHORIZED,
+                Some("invalid_dpop_proof".to_owned())
+            ),
+        ]
+    );
+}
+
+/// Waits up to five seconds for `GET /v1/me/sessions` with `bearer` to answer `expected`
+/// from the revocation cache: an answer counts only while the cache is healthy on both sides of
+/// the request, so the database fallback cannot stand in for a change the feed never delivered.
+async fn eventually_cached(app: &TestApp, bearer: &str, expected: (StatusCode, Option<&str>)) {
     for _ in 0..100 {
+        let healthy_before = app.revocation_cache_healthy();
         let got = outcome(
             app.request(request("GET", ME, Some(bearer), None, None))
                 .await,
         )
         .await;
-        if (got.0, got.1.as_deref()) == expected {
+        if healthy_before && app.revocation_cache_healthy() && (got.0, got.1.as_deref()) == expected
+        {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    panic!("GET /v1/me never answered {expected:?}");
+    panic!("GET /v1/me never answered {expected:?} from a healthy cache");
 }
 
 /// Waits up to five seconds for the revocation cache to load.
@@ -302,11 +336,11 @@ async fn the_feed_carries_revocations_and_account_changes_to_the_cache() {
         .seed_user("feed-reader", &[], AccountStatus::Active)
         .await;
     let ended = app.sign_in(reader).await;
-    eventually(&app, &ended.bearer, (StatusCode::OK, None)).await;
+    eventually_cached(&app, &ended.bearer, (StatusCode::OK, None)).await;
     tankovault_db::repo::users::revoke_session(&app.db.pool, reader, ended.session)
         .await
         .expect("revoke");
-    eventually(
+    eventually_cached(
         &app,
         &ended.bearer,
         (StatusCode::UNAUTHORIZED, Some("unauthorized")),
@@ -314,11 +348,11 @@ async fn the_feed_carries_revocations_and_account_changes_to_the_cache() {
     .await;
 
     let changed = app.sign_in(reader).await;
-    eventually(&app, &changed.bearer, (StatusCode::OK, None)).await;
+    eventually_cached(&app, &changed.bearer, (StatusCode::OK, None)).await;
     tankovault_db::repo::permissions::grant(&app.db.pool, reader, Permission::AuditRead, None)
         .await
         .expect("grant");
-    eventually(
+    eventually_cached(
         &app,
         &changed.bearer,
         (StatusCode::UNAUTHORIZED, Some("token_stale")),
@@ -546,18 +580,23 @@ async fn a_token_gone_stale_during_the_wait_can_no_longer_act() {
             .await
         })
     };
+    // The request must be parked on this account's session lock before the epoch moves, or it
+    // would be refused at admission and never reach the revalidation under test.
+    let mut parked = false;
     for _ in 0..200 {
         let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+            "SELECT count(*) FROM pg_stat_activity              WHERE datname = current_database() AND pid <> pg_backend_pid()              AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'",
         )
         .fetch_one(&app.db.pool)
         .await
         .expect("waiters");
         if waiting > 0 {
+            parked = true;
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    assert!(parked, "the request never waited on the session lock");
     sqlx::query("SELECT tessera.bump_epoch($1::uuid::text, 'test')")
         .bind(user.as_uuid())
         .execute(&mut *owner)

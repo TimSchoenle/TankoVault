@@ -1419,6 +1419,7 @@ jobs:
       - name: compose file parses
         env:
           TANKOVAULT_AUTH__JWT_SECRET: ci-validation-only
+          TANKOVAULT_AUTH__TOKEN_SIGNING_KEY: ci-validation-only
           TANKOVAULT_SEED_ADMIN_PASSWORD: ci-validation-only
           TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY: ci-validation-only
           TANKOVAULT_INTERNAL_TOKEN_API: ci-validation-only

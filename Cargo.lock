@@ -6327,6 +6327,7 @@ dependencies = [
  "tankovault-service",
  "tankovault-test-support",
  "terrace-legal",
+ "tessera-core",
  "time",
  "tower",
  "uuid",
@@ -8649,6 +8650,7 @@ name = "xtask"
 version = "12.1.1"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "dsr-blob",
  "openapiv3",
  "progenitor-impl",
@@ -8666,6 +8668,7 @@ dependencies = [
  "tankovault-domain",
  "tankovault-matcher",
  "tankovault-privacy",
+ "tessera-core",
  "tokio",
  "uuid",
 ]

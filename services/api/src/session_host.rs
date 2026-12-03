@@ -2,14 +2,15 @@
 //! carry, and where its events go.
 
 use crate::export_jobs::ExportJobs;
-use secrecy::{ExposeSecret as _, SecretSlice};
+use secrecy::SecretSlice;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::Arc;
 use tankovault_domain::{AccountStatus, UserId};
 use tankovault_service::{AuditEvent as AuditRecord, AuditOutcome, AuditSink};
 use tessera_core::{
-    Admission, AuditEvent, Host, KeyError, KeyRing, Policy, Sessions, Store, Subject, Verified,
+    Admission, AuditEvent, Ed25519Signer, Host, Policy, PublicKey, Rotation, Sessions, Store,
+    Subject, TokenKeyError, TokenKeys, TokenProfile, Verified,
 };
 use tessera_pg::{PgStore, PgStoreError};
 use time::{Duration, OffsetDateTime};
@@ -168,20 +169,36 @@ impl Host<PgStore> for TankoHost {
     }
 }
 
-/// The session system for this deployment: signing with `jwt_secret`, storing in `pool`.
+/// The keys access tokens are signed and verified with: signing with `signing`, a PKCS#8 Ed25519
+/// private key, and also verifying the rotation's `previous` and `next` public keys, given as
+/// JWKs.
 ///
 /// # Errors
-/// [`KeyError::Empty`] or [`KeyError::TooShort`] when `jwt_secret` is empty or shorter than
-/// [`tessera_core::MIN_KEY_BYTES`].
+/// [`TokenKeyError`] for a key that does not parse, a blank profile, or a key repeated across the
+/// rotation.
+pub fn token_keys(
+    signing: &SecretSlice<u8>,
+    previous: Option<&str>,
+    next: Option<&str>,
+    profile: TokenProfile,
+) -> Result<TokenKeys, TokenKeyError> {
+    let signer = Arc::new(Ed25519Signer::from_pkcs8_der(signing)?);
+    let rotation = Rotation {
+        previous: previous.map(PublicKey::from_jwk).transpose()?,
+        next: next.map(PublicKey::from_jwk).transpose()?,
+    };
+    TokenKeys::signing(profile, signer, rotation)
+}
+
+/// The session system for this deployment: signing with `keys`, storing in `pool`.
 pub fn sessions(
     pool: tankovault_db::PgPool,
     audit: Arc<dyn AuditSink>,
     export_jobs: ExportJobs,
-    jwt_secret: &SecretSlice<u8>,
+    keys: TokenKeys,
     access_ttl: Duration,
     refresh_ttl: Duration,
-) -> Result<TankoSessions, KeyError> {
-    let keys = KeyRing::new(SecretSlice::from(jwt_secret.expose_secret().to_vec()), None)?;
+) -> TankoSessions {
     let policy = Policy {
         access_ttl,
         leeway: LEEWAY,
@@ -191,7 +208,7 @@ pub fn sessions(
         revocation_lag: Duration::seconds(5),
         cache_cap: 1_000_000,
     };
-    Ok(Sessions::new(
+    Sessions::new(
         TankoHost {
             pool: pool.clone(),
             audit,
@@ -200,7 +217,7 @@ pub fn sessions(
         PgStore::new(pool),
         keys,
         policy,
-    ))
+    )
 }
 
 /// The user and session an access token names, if its signature verifies and it has not expired.

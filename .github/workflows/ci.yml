@@ -653,13 +653,9 @@ jobs:
       - name: install sqlx-cli
         run: cargo install sqlx-cli --no-default-features --features rustls,postgres --locked --version "$SQLX_CLI_VERSION"
 
-      - name: apply migrations
-        run: sqlx migrate run --source migrations
-
-      # Also migrates the `tessera` and `dsr` schemas the self-cached crates' queries are described
-      # against, then checks every cache: the workspace's, `tessera-pg`'s and `dsr-store-pg`'s. A
-      # bare `cargo sqlx prepare --workspace --check` skips those schemas and fails with
-      # `relation "dsr.tasks" does not exist`.
+      # Migrates every schema, `tessera` and `dsr` before the host's (a host migration copies rows
+      # into `tessera`, so `sqlx migrate run --source migrations` alone fails on an empty database),
+      # then checks every cache: the workspace's, `tessera-pg`'s and `dsr-store-pg`'s.
       #
       # `xtask` itself is built offline: it links `dsr-store-pg` through the API, and the schema
       # those queries need does not exist until the command runs.

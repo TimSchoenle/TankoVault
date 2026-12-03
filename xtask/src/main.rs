@@ -294,9 +294,9 @@ const SELF_CACHED: [SelfCached; 2] = [
 
 /// Regenerates (or, with `check = true`, verify) the committed sqlx offline query caches via
 /// `cargo sqlx prepare`: the workspace's in `.sqlx/`, and each [`SELF_CACHED`] crate's in its own
-/// `.sqlx/`. Needs `DATABASE_URL` pointing at a migrated database and `sqlx-cli` installed. The
-/// crates' own schemas are migrated here even under `check`, because their queries cannot be
-/// described without them: point it at a disposable database.
+/// `.sqlx/`. Needs `DATABASE_URL` and `sqlx-cli`. Every schema is migrated here, even under
+/// `check`, in the order a deployment applies them: the crates' own first, then the host's, whose
+/// migrations call into `tessera` and copy rows into it. Point it at a disposable database.
 ///
 /// This binary links `dsr-store-pg` through the API, so on a database without that schema build it
 /// with `SQLX_OFFLINE=true`.
@@ -319,6 +319,9 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
         let dir = workspace_root.join(crate_.dir);
         migrate_own_schema(&url, &dir.join("migrations"), crate_.schema).await?;
     }
+    let pool = tankovault_db::connect(&url, tankovault_db::PoolSettings::new(1, 10)).await?;
+    tankovault_db::migrate(&pool).await?;
+    pool.close().await;
 
     // First, because the workspace run reads these caches. Their integration tests use checked
     // queries too.

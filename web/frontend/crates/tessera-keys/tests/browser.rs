@@ -114,3 +114,27 @@ async fn verify(proof: &str, key: &WebKey) {
     .expect("verification runs");
     assert_eq!(verified.as_bool(), Some(true), "the proof verifies");
 }
+
+/// The review caught it: two tabs signing in at once each made a key, and the second `put`
+/// replaced the first, ending the first tab's session at its next reload. The second store now
+/// finds the first key and hands it back instead.
+#[wasm_bindgen_test]
+async fn a_second_key_stored_concurrently_adopts_the_first() {
+    WebKey::delete().await.expect("starts empty");
+    let first = WebKey::generate().await.expect("generates");
+    let second = WebKey::generate().await.expect("generates");
+    assert!(first
+        .store_unless_present()
+        .await
+        .expect("stores")
+        .is_none());
+    let adopted = second
+        .store_unless_present()
+        .await
+        .expect("stores")
+        .expect("the first key was there");
+    assert_eq!(adopted.public_jwk(), first.public_jwk());
+    let stored = WebKey::load().await.expect("loads").expect("a key");
+    assert_eq!(stored.public_jwk(), first.public_jwk());
+    WebKey::delete().await.expect("deletes");
+}

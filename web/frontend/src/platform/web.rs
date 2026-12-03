@@ -541,10 +541,15 @@ pub(crate) async fn dpop_key_load() -> Result<Option<DpopKey>, tessera_client::K
 
 pub(crate) async fn dpop_key_create() -> Result<DpopKey, tessera_client::KeyError> {
     let key = DpopKey::generate().await?;
-    if let Err(error) = key.store().await {
-        tracing::warn!(%error, "the proof key could not be stored and lasts for this tab only");
+    match key.store_unless_present().await {
+        Ok(None) => Ok(key),
+        // Another tab stored one first; sharing it keeps both tabs' sessions on one key.
+        Ok(Some(stored)) => Ok(stored),
+        Err(error) => {
+            tracing::warn!(%error, "the proof key could not be stored and lasts for this tab only");
+            Ok(key)
+        }
     }
-    Ok(key)
 }
 
 pub(crate) async fn dpop_key_delete() {

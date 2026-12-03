@@ -101,7 +101,7 @@ impl SignIn {
             // register and login return different bodies (RegisterResponse vs TokenResponse),
             // so each branch is handled inline instead of through a shared result.
             if is_register {
-                match api::cookie_exclusive(
+                match api::cookie_request(
                     client
                         .register()
                         .body(RegisterRequest {
@@ -122,6 +122,7 @@ impl SignIn {
                             password.set(String::new());
                         } else if let Some(token) = body.access_token {
                             // No mailer: the account was activated immediately.
+                            api::forget_owed_revocation();
                             session.set_token(token);
                             nav.push(Route::Discover {
                                 query: DiscoverQuery::default(),
@@ -135,7 +136,7 @@ impl SignIn {
                     Err(e) => error.set(Some(api::friendly_error(i18n, e))),
                 }
             } else {
-                match api::cookie_exclusive(
+                match api::cookie_request(
                     client
                         .login()
                         .body(LoginRequest {
@@ -151,6 +152,7 @@ impl SignIn {
                         match body.session {
                             // No second factor on this account: signed in, as it always was.
                             Some(session_tokens) => {
+                                api::forget_owed_revocation();
                                 session.set_token(session_tokens.access_token);
                                 nav.push(Route::Discover {
                                     query: DiscoverQuery::default(),
@@ -223,8 +225,9 @@ impl SignIn {
                 recovery_code: recovery.then_some(entered),
                 security_key: None,
             };
-            match api::cookie_exclusive(client.mfa_verify().body(body).send()).await {
+            match api::cookie_request(client.mfa_verify().body(body).send()).await {
                 Ok(res) => {
+                    api::forget_owed_revocation();
                     session.set_token(res.into_inner().access_token);
                     pending_mfa.set(None);
                     second_factor.set(String::new());
@@ -286,7 +289,7 @@ impl SignIn {
                 Err(e) => return report(&e, error, busy, i18n),
             };
 
-            match api::cookie_exclusive(
+            match api::cookie_request(
                 client
                     .passkey_login_finish()
                     .body(PasskeyLoginRequest {
@@ -298,6 +301,7 @@ impl SignIn {
             .await
             {
                 Ok(res) => {
+                    api::forget_owed_revocation();
                     session.set_token(res.into_inner().access_token);
                     nav.push(Route::Discover {
                         query: DiscoverQuery::default(),

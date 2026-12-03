@@ -8,6 +8,8 @@
 //! A hint is only a hint: whoever can publish on the channel could forge one, so each is
 //! confirmed against the store before it changes the cache, and a forged one changes nothing.
 
+pub mod hint;
+
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,6 +33,9 @@ pub trait Subscription: Send {
     type Error: std::error::Error + Send + Sync + 'static;
 
     /// The next message; `Ok(None)` when the subscription is lost.
+    ///
+    /// Must be cancel-safe: the feed races it against its timers and drops it whenever one fires
+    /// first, so a message must not be lost, nor a wait restarted, by a drop.
     fn recv(&mut self) -> impl Future<Output = Result<Option<Message>, Self::Error>> + Send;
 }
 

@@ -27,6 +27,8 @@ members = [
     "crates/tessera/feed",
     "crates/tessera/memory",
     "crates/tessera/testkit",
+    "crates/tessera/sqlite",
+    "crates/tessera/redis",
     "crates/api-client",
     "crates/test-support",
     "services/api",

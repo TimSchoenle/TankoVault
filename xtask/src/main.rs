@@ -273,22 +273,38 @@ fn load_privacy_blob() -> anyhow::Result<tankovault_config::PrivacyBlobConfig> {
 struct SelfCached {
     package: &'static str,
     dir: &'static str,
-    schema: &'static str,
+    database: OwnDatabase,
+}
+
+/// What a [`SelfCached`] crate's queries are described against.
+#[cfg(feature = "full")]
+#[derive(Clone, Copy)]
+enum OwnDatabase {
+    /// Its own schema in the `DATABASE_URL` database, migrated there first.
+    Postgres { schema: &'static str },
+    /// A scratch SQLite file this command creates, migrates and deletes. No host crate compiles
+    /// its queries, so its entries are never lent to the workspace cache.
+    Sqlite,
 }
 
 /// Every self-cached crate, in migration order: `tessera` first, because host migrations call
 /// its functions, then `dsr`, which a host migration grants on.
 #[cfg(feature = "full")]
-const SELF_CACHED: [SelfCached; 2] = [
+const SELF_CACHED: [SelfCached; 3] = [
     SelfCached {
         package: "tessera-pg",
         dir: "crates/tessera/pg",
-        schema: "tessera",
+        database: OwnDatabase::Postgres { schema: "tessera" },
     },
     SelfCached {
         package: "dsr-store-pg",
         dir: "crates/dsr/store-pg",
-        schema: "dsr",
+        database: OwnDatabase::Postgres { schema: "dsr" },
+    },
+    SelfCached {
+        package: "tessera-sqlite",
+        dir: "crates/tessera/sqlite",
+        database: OwnDatabase::Sqlite,
     },
 ];
 
@@ -316,18 +332,26 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
             .map_err(|_| anyhow::anyhow!("DATABASE_URL is not valid UTF-8"))?,
     );
     for crate_ in &SELF_CACHED {
-        let dir = workspace_root.join(crate_.dir);
-        migrate_own_schema(&url, &dir.join("migrations"), crate_.schema).await?;
+        if let OwnDatabase::Postgres { schema } = crate_.database {
+            let dir = workspace_root.join(crate_.dir);
+            migrate_own_schema(&url, &dir.join("migrations"), schema).await?;
+        }
     }
 
     // First, because the workspace run reads these caches. Their integration tests use checked
     // queries too.
     for crate_ in &SELF_CACHED {
-        run_sqlx_prepare(
-            &workspace_root.join(crate_.dir),
-            check,
-            &["--", "--all-targets", "--features", "integration"],
-        )?;
+        let dir = workspace_root.join(crate_.dir);
+        let args = ["--", "--all-targets", "--features", "integration"];
+        match crate_.database {
+            OwnDatabase::Postgres { .. } => run_sqlx_prepare(&dir, check, &args, None)?,
+            OwnDatabase::Sqlite => {
+                let scratch = scratch_sqlite(&dir.join("migrations"), crate_.package).await?;
+                let prepared = run_sqlx_prepare(&dir, check, &args, Some(&scratch.url));
+                scratch.remove();
+                prepared?;
+            }
+        }
     }
     prepare_workspace_cache(workspace_root, check)?;
     println!(
@@ -355,6 +379,7 @@ fn prepare_workspace_cache(workspace_root: &std::path::Path, check: bool) -> any
     let cache = workspace_root.join(".sqlx");
     let own_caches: Vec<_> = SELF_CACHED
         .iter()
+        .filter(|crate_| matches!(crate_.database, OwnDatabase::Postgres { .. }))
         .map(|crate_| workspace_root.join(crate_.dir).join(".sqlx"))
         .collect();
     let mut lent = Vec::new();
@@ -378,7 +403,7 @@ fn prepare_workspace_cache(workspace_root: &std::path::Path, check: bool) -> any
     for crate_ in &SELF_CACHED {
         args.extend(["--exclude", crate_.package]);
     }
-    let prepared = run_sqlx_prepare(workspace_root, check, &args);
+    let prepared = run_sqlx_prepare(workspace_root, check, &args, None);
 
     let dropped = if check {
         remove_files(&lent)
@@ -486,11 +511,101 @@ async fn migrate_own_schema(
     Ok(())
 }
 
-/// Runs one `cargo sqlx prepare` in `dir`.
+/// A migrated SQLite file to describe a crate's queries against, deleted after use.
 #[cfg(feature = "full")]
-fn run_sqlx_prepare(dir: &std::path::Path, check: bool, args: &[&str]) -> anyhow::Result<()> {
+struct ScratchSqlite {
+    path: std::path::PathBuf,
+    url: String,
+}
+
+#[cfg(feature = "full")]
+impl ScratchSqlite {
+    fn remove(self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut path = self.path.clone().into_os_string();
+            path.push(suffix);
+            // Best effort: a leftover file in the temp directory harms nothing.
+            let _removed = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Creates a scratch SQLite database for `package` and runs `migrations` on it.
+#[cfg(feature = "full")]
+async fn scratch_sqlite(
+    migrations: &std::path::Path,
+    package: &str,
+) -> anyhow::Result<ScratchSqlite> {
+    // Unique per run: a file left by a crashed run under a reused pid, migrated by older
+    // migrations, would fail this run's checksums.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let path = std::env::temp_dir().join(format!(
+        "xtask-sqlx-{package}-{}-{nonce}.db",
+        std::process::id()
+    ));
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await?;
+    sqlx::migrate::Migrator::new(migrations)
+        .await?
+        .run(&pool)
+        .await?;
+    pool.close().await;
+    let url = sqlite_url(&path);
+    Ok(ScratchSqlite { path, url })
+}
+
+/// A `sqlite:` URL naming `path`; `SQLx` percent-decodes the filename, so `%`, `?` and `#` in a
+/// temp directory's name are encoded rather than read as the query or fragment.
+#[cfg(feature = "full")]
+fn sqlite_url(path: &std::path::Path) -> String {
+    let mut url = String::from("sqlite:");
+    for c in path.display().to_string().chars() {
+        match c {
+            '\\' => url.push('/'),
+            '%' => url.push_str("%25"),
+            '?' => url.push_str("%3F"),
+            '#' => url.push_str("%23"),
+            c => url.push(c),
+        }
+    }
+    url
+}
+
+#[cfg(all(test, feature = "full"))]
+mod sqlite_url_tests {
+    /// The review caught it: a temp directory like `/tmp/sqlx?cache` was split at the `?`, and
+    /// `SQLx` refused the rest as an unknown parameter after migrating the right file.
+    #[test]
+    fn reserved_characters_in_the_path_are_percent_encoded() {
+        assert_eq!(
+            super::sqlite_url(std::path::Path::new("/tmp/sqlx?cache/50%#1.db")),
+            "sqlite:/tmp/sqlx%3Fcache/50%25%231.db"
+        );
+        assert_eq!(
+            super::sqlite_url(std::path::Path::new("/tmp/plain.db")),
+            "sqlite:/tmp/plain.db"
+        );
+    }
+}
+
+/// Runs one `cargo sqlx prepare` in `dir`, against `database_url` instead of the inherited
+/// `DATABASE_URL` when given.
+#[cfg(feature = "full")]
+fn run_sqlx_prepare(
+    dir: &std::path::Path,
+    check: bool,
+    args: &[&str],
+    database_url: Option<&str>,
+) -> anyhow::Result<()> {
     let mut cmd = std::process::Command::new("cargo");
     cmd.current_dir(dir).arg("sqlx").arg("prepare");
+    if let Some(url) = database_url {
+        cmd.env("DATABASE_URL", url);
+    }
     if check {
         cmd.arg("--check");
     }
@@ -499,7 +614,7 @@ fn run_sqlx_prepare(dir: &std::path::Path, check: bool, args: &[&str]) -> anyhow
     let status = cmd.status().map_err(|e| {
         anyhow::anyhow!(
             "failed to run `cargo sqlx prepare` ({e}); install sqlx-cli with \
-             `cargo install sqlx-cli --no-default-features --features rustls,postgres`"
+             `cargo install sqlx-cli --no-default-features --features rustls,postgres,sqlite`"
         )
     })?;
     if !status.success() {

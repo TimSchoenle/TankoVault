@@ -72,9 +72,10 @@ tankovault-config = { workspace = true, optional = true }
 tankovault-auth = { workspace = true, optional = true }
 dsr-blob = { path = "../crates/dsr/blob", optional = true }
 tokio = { workspace = true, optional = true }
+# `sqlite` is for `sqlx-prepare`'s scratch database for `tessera-sqlite`.
 # `prune-chapters` re-judges stored chapter numbers, which is a query no repository exposes:
 # it is a one-off maintenance sweep, not part of any service's contract.
-sqlx = { workspace = true, default-features = false, features = ["postgres", "uuid", "runtime-tokio"], optional = true }
+sqlx = { workspace = true, default-features = false, features = ["postgres", "sqlite", "uuid", "runtime-tokio"], optional = true }
 uuid = { workspace = true, optional = true }
 progenitor-impl = { workspace = true, optional = true }
 openapiv3 = { version = "2.2.0", optional = true }

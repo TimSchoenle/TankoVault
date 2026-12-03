@@ -192,6 +192,7 @@
             "unavailable": "Passwortänderung und Zwei-Faktor-Authentifizierung sind noch nicht verfügbar."
         },
         "signOut": "Abmelden",
+        "signOutFailed": "Abmelden fehlgeschlagen: Der Server hat nicht geantwortet. Du bist weiterhin angemeldet; versuche es erneut.",
         "sources": {
             "empty": "Noch nichts bewertet — Serien öffnen auf der Quelle mit den meisten Kapiteln.",
             "intro": "Auf welchem Anbieter eine Serie geöffnet wird. Bewertete Anbieter gewinnen in dieser Reihenfolge; alles Unbewertete fällt auf die Quelle mit den meisten Kapiteln zurück. Eine Anheftung an einer einzelnen Serie schlägt alles davon.",

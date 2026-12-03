@@ -37,10 +37,10 @@ const CREDENTIAL_ACCOUNT: &str = "session";
 /// What is written to the credential store.
 ///
 /// The `Set-Cookie` lines are kept **verbatim**, keyed by cookie name, not reduced to the
-/// token they carry. The name and `Path` this server issues depend on its own `cookie_secure`
-/// setting (`__Host-refresh_token` at `/` when it is on, an unprefixed name at `/v1/auth` when
-/// it is not), and a frontend that hard-coded either would be mirroring a constant it has no
-/// compile-time relationship with. Replaying the line the server sent needs to know none of that.
+/// token they carry. The name and `Path` are the server's to choose (`__Host-refresh_token` at
+/// `/` by default, or a configured name), and a frontend that hard-coded either would be
+/// mirroring a constant it has no compile-time relationship with. Replaying the line the server
+/// sent needs to know none of that.
 #[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
 struct StoredSession {
     /// Serialised origin of the server these came from, so a document left behind by a server

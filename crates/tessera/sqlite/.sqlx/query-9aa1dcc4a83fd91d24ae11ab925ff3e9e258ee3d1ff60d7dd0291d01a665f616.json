@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id: Uuid\", revoked_at AS \"revoked_at!\", revoked_stamp AS \"revoked_stamp!\" FROM tessera_sessions WHERE revoked_stamp > $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "revoked_at!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "revoked_at"
+          }
+        }
+      },
+      {
+        "name": "revoked_stamp!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "revoked_stamp"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "9aa1dcc4a83fd91d24ae11ab925ff3e9e258ee3d1ff60d7dd0291d01a665f616"
+}

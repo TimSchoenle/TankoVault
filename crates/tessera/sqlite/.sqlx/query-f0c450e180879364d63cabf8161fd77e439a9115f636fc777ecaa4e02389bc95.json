@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM tessera_sessions WHERE subject = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "f0c450e180879364d63cabf8161fd77e439a9115f636fc777ecaa4e02389bc95"
+}

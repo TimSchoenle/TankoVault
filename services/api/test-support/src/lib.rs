@@ -36,7 +36,6 @@ use tower::ServiceExt as _;
 pub struct TestConfig {
     mailer: Arc<dyn EmailService>,
     rate_limit: RateLimitConfig,
-    cookie_secure: bool,
     features: FeatureGate,
     tunables: tankovault_service::TunableSet,
     webauthn: Option<tankovault_api::SharedRelyingParty>,
@@ -73,8 +72,6 @@ impl Default for TestConfig {
         Self {
             mailer: tankovault_email::build(&tankovault_config::EmailConfig::default()),
             rate_limit: RateLimitConfig::default(),
-            // Matches production, so the suite exercises the real `__Host-refresh_token` shape.
-            cookie_secure: true,
             features: FeatureGate::defaults(),
             tunables: tankovault_service::TunableSet::defaults(),
             webauthn: Some(Arc::new(
@@ -192,14 +189,6 @@ impl TestConfig {
         self
     }
 
-    /// Wires the local-HTTP development cookie shape: no `Secure`, no `__Host-` prefix, and the
-    /// narrow `Path=/v1/auth`.
-    #[must_use]
-    pub fn with_insecure_cookies(mut self) -> Self {
-        self.cookie_secure = false;
-        self
-    }
-
     /// Switches `disabled` off, as an operator would on the feature-flag page.
     ///
     /// Lets a test drive a route whose feature is off: `flags.rs`'s unit tests cover resolution
@@ -243,7 +232,6 @@ pub struct TestApp {
     sessions: Arc<tankovault_api::session_host::TankoSessions>,
     /// The gate the router admits through, for nonces and the revocation cache.
     access_gate: Arc<tankovault_api::session_host::AccessGate>,
-    cookie_secure: bool,
 }
 
 /// A session started as a sign-in starts one.
@@ -403,7 +391,6 @@ impl TestApp {
             audit: audit.clone(),
             features: cfg.features.clone(),
             tunables: cfg.tunables.clone(),
-            cookie_secure: cfg.cookie_secure,
             // A real relying party, so passkey routes answer their genuine statuses instead of
             // a blanket `503`. No test drives a browser, so nothing here verifies a signature;
             // only the surrounding surface (auth gates, feature flags, ownership scoping) is
@@ -450,7 +437,6 @@ impl TestApp {
             stream_tickets,
             sessions,
             access_gate,
-            cookie_secure: cfg.cookie_secure,
         }
     }
 
@@ -498,11 +484,7 @@ impl TestApp {
             )
             .await
             .expect("the harness starts a session");
-        let name = if self.cookie_secure {
-            "__Host-refresh_token"
-        } else {
-            "refresh_token"
-        };
+        let name = tessera_axum::RefreshCookie::default().name().to_owned();
         // Unwrapped here because both values are going into headers a test will send.
         SignedIn {
             session: minted.session,

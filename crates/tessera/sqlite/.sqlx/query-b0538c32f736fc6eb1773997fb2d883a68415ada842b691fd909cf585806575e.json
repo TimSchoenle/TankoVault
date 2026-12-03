@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tessera_sessions SET revoked_at = $2, revoked_reason = $3, revoked_stamp = CAST(unixepoch('subsec') * 1000000 AS INTEGER) WHERE id = $1 AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "b0538c32f736fc6eb1773997fb2d883a68415ada842b691fd909cf585806575e"
+}

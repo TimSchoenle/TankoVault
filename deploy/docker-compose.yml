@@ -2,8 +2,8 @@
 # step, every TankoVault backend service, and the frontend, all built from deploy/docker/Dockerfile.
 # Run: docker compose -f deploy/docker-compose.yml up --build, then open http://localhost:3000.
 #
-# A DEVELOPMENT stack only, not a deployment: it serves plain HTTP with `COOKIE_SECURE=false` and
-# HSTS off, and permits an empty password pepper. Secrets here are DEV-ONLY placeholders, refused
+# A DEVELOPMENT stack only, not a deployment: it serves plain HTTP on localhost (where browsers
+# still keep the `Secure` refresh cookie) with HSTS off, and permits an empty password pepper. Secrets here are DEV-ONLY placeholders, refused
 # at boot when TANKOVAULT_PROFILE=production. Copy deploy/local.env.example to deploy/local.env,
 # fill it in, and pass `--env-file deploy/local.env`.
 #
@@ -343,8 +343,6 @@ services:
       # here would be a signing key anybody can read.
       TANKOVAULT_AUTH__TOKEN_SIGNING_KEY: "${TANKOVAULT_AUTH__TOKEN_SIGNING_KEY:?set it in deploy/local.env — see deploy/local.env.example; generate with `cargo run -p xtask -- keygen`}"
       TANKOVAULT_AUTH__DPOP_NONCE_KEY: "${TANKOVAULT_AUTH__DPOP_NONCE_KEY:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
-      # Plain HTTP on localhost never sends a Secure cookie anyway; do not copy into a TLS deployment.
-      TANKOVAULT_AUTH__COOKIE_SECURE: "false"
       TANKOVAULT_AUTH__PASSWORD_PEPPER: "${TANKOVAULT_AUTH__PASSWORD_PEPPER:-}"
       # Must agree with TANKOVAULT_EMAIL__BASE_URL (the API falls back to it): passkeys are bound
       # to this origin by the browser. `localhost` is a secure context over plain HTTP; no other

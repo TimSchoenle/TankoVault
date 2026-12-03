@@ -1,0 +1,24 @@
+[package]
+name = "tessera-memory"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "In-memory storage for the tessera session system, for single-process applications: a Store, a DPoP replay guard and an in-process change source."
+# Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
+publish = false
+
+[dependencies]
+tessera-core = { workspace = true }
+tessera-feed = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+# The store's lock is held across a transaction's awaits, and hints go out on a broadcast.
+tokio = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tessera-testkit = { workspace = true }
+
+[lints]
+workspace = true

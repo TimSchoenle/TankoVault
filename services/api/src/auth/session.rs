@@ -6,7 +6,6 @@ use axum::Json;
 use axum::extract::{FromRequestParts, OriginalUri, State};
 use axum::http::request::Parts;
 use axum_extra::extract::cookie::CookieJar;
-use secrecy::ExposeSecret as _;
 use tankovault_domain::User;
 use tessera_axum::RefreshCookie;
 use tessera_core::{Minted, SessionError};
@@ -40,14 +39,14 @@ pub async fn refresh(
     ProvenKey(key): ProvenKey,
     jar: CookieJar,
 ) -> ApiResult<(CookieJar, Json<TokenResponse>)> {
-    let cookie = RefreshCookie::new(state.cookie_secure);
+    let cookie = RefreshCookie::default();
     let presented = cookie.read(&jar).ok_or(ApiError::Unauthorized)?;
     match state
         .sessions
         .refresh(&presented, key.as_deref(), OffsetDateTime::now_utc())
         .await
     {
-        Ok(minted) => Ok(respond(&state, jar, minted)),
+        Ok(minted) => Ok(respond(jar, minted)),
         // A suspension applied since this session began ends it: the holder of a live refresh
         // cookie must not keep minting access tokens until the cookie expires.
         Err(SessionError::Refused(status)) => Err(ApiError::refused_status(status)),
@@ -70,7 +69,7 @@ pub async fn refresh(
     responses((status = 200, description = "Logged out; refresh cookie cleared"))
 )]
 pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> ApiResult<CookieJar> {
-    let cookie = RefreshCookie::new(state.cookie_secure);
+    let cookie = RefreshCookie::default();
     if let Some(presented) = cookie.read(&jar) {
         state
             .sessions
@@ -148,25 +147,16 @@ pub(super) async fn issue_session_tokens(
                 ApiError::Internal
             }
         })?;
-    let (jar, Json(resp)) = respond(state, jar, minted);
+    let (jar, Json(resp)) = respond(jar, minted);
     Ok((jar, resp))
 }
 
 /// The response to a minted pair: the refresh cookie, and the access token in the body.
-fn respond(state: &AppState, jar: CookieJar, minted: Minted) -> (CookieJar, Json<TokenResponse>) {
-    let cookie =
-        RefreshCookie::new(state.cookie_secure).build(&minted.refresh, minted.refresh_max_age);
+fn respond(jar: CookieJar, minted: Minted) -> (CookieJar, Json<TokenResponse>) {
+    let cookie = RefreshCookie::default().build(&minted.refresh, minted.refresh_max_age);
     // RFC 9449 §5: a bound token is announced as `DPoP`, so the client presents it under that
     // scheme with a proof.
-    let bound = matches!(
-        tessera_core::verify::<crate::session_host::TankoClaims>(
-            state.sessions.keys(),
-            minted.access.expose_secret(),
-            time::Duration::ZERO,
-            OffsetDateTime::now_utc(),
-        ),
-        Ok(tessera_core::Verified::Current(claims)) if claims.cnf.is_some()
-    );
+    let bound = minted.jkt.is_some();
     let resp = TokenResponse {
         access_token: minted.access,
         token_type: if bound { "DPoP" } else { "Bearer" },

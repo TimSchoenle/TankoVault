@@ -65,8 +65,6 @@ pub struct AppState {
     /// Held here for the same two reasons [`Self::features`] is: the tuning-write handler has
     /// to refresh it, and the shelf reads it on every request.
     pub tunables: TunableSet,
-    /// Whether refresh cookies are marked `Secure` (true in production/TLS).
-    pub cookie_secure: bool,
     /// The `WebAuthn` relying party, or `None` when this deployment configured no origin for
     /// it. `None` is a working state, not a broken one: passkeys are simply unavailable.
     pub webauthn: Option<crate::passkey::SharedRelyingParty>,

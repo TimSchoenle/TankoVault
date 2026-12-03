@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tessera_sessions (id, subject, jkt, device_browser, device_os, created_at, absolute_expires_at, last_refreshed_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "91a1b2b13593b7098ef59b2e40f8f15a210d19de1c56e426239daaf7d9e79ac0"
+}

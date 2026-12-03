@@ -46,6 +46,7 @@ tessera-core = { workspace = true }
 base64 = { workspace = true }
 url = { workspace = true }
 tokio-util = { workspace = true }
+tessera-axum = { workspace = true }
 
 [lints]
 workspace = true

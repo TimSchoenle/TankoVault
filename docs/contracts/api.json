@@ -827,33 +827,6 @@
         "reserved": false
       },
       {
-        "path": "auth.cookie_secure",
-        "env": "TANKOVAULT_AUTH__COOKIE_SECURE",
-        "env_file": "TANKOVAULT_AUTH__COOKIE_SECURE_FILE",
-        "secrets_file": "auth__cookie_secure",
-        "docs": "Marks the refresh cookie `Secure`.\n\nDefaults to true: a `bool`'s implicit default is `false`, which would silently send a\n30-day refresh credential over plain HTTP.\n\nAlso selects the cookie's name/path (`__Host-` vs unprefixed), since a `__Host-`\ncookie without `Secure` is refused by the browser. Flipping this forces one re-login.",
-        "ty": "bool",
-        "values": [],
-        "constraint": {
-          "type": "boolean"
-        },
-        "text_constraint": {
-          "pattern": "^\\s*(true|false)\\s*$",
-          "type": "string"
-        },
-        "text_form": "boolean",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": "true",
-        "default_value": true,
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
         "path": "auth.webauthn_origin",
         "env": "TANKOVAULT_AUTH__WEBAUTHN_ORIGIN",
         "env_file": "TANKOVAULT_AUTH__WEBAUTHN_ORIGIN_FILE",
@@ -1070,6 +1043,56 @@
         "note": null,
         "required": false,
         "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "auth.signing_key_path",
+        "env": "TANKOVAULT_AUTH__SIGNING_KEY_PATH",
+        "env_file": "TANKOVAULT_AUTH__SIGNING_KEY_PATH_FILE",
+        "secrets_file": "auth__signing_key_path",
+        "docs": "A file holding the Ed25519 key that signs access tokens, PKCS#8 as PEM (what cert-manager\nwrites to `tls.key`) or DER, instead of [`Self::token_signing_key`]. The file is reread\nevery few seconds: a renewed key verifies as soon as it is read and signs\n[`Self::signing_key_stage_secs`] later, so a key rotates with no deploy at all.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "auth.signing_key_stage_secs",
+        "env": "TANKOVAULT_AUTH__SIGNING_KEY_STAGE_SECS",
+        "env_file": "TANKOVAULT_AUTH__SIGNING_KEY_STAGE_SECS_FILE",
+        "secrets_file": "auth__signing_key_stage_secs",
+        "docs": "Seconds a renewed key from [`Self::signing_key_path`] only verifies before it signs: longer\nthan the slowest replica takes to see the renewed file (for a Kubernetes Secret, the\nkubelet's sync period, about a minute).",
+        "ty": "i64",
+        "values": [],
+        "constraint": {
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[-+]?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "120",
+        "default_value": 120,
+        "note": null,
+        "required": false,
+        "secret": false,
         "reserved": false
       },
       {
@@ -3627,11 +3650,6 @@
             "description": "How long an access token stays valid, 5 to 60 minutes. A revocation or a change to what\nthe account may do refuses it on the next request anyway; the lifetime bounds only how\nlong a copied token stays usable.",
             "type": "integer"
           },
-          "cookie_secure": {
-            "default": true,
-            "description": "Marks the refresh cookie `Secure`.\n\nDefaults to true: a `bool`'s implicit default is `false`, which would silently send a\n30-day refresh credential over plain HTTP.\n\nAlso selects the cookie's name/path (`__Host-` vs unprefixed), since a `__Host-`\ncookie without `Secure` is refused by the browser. Flipping this forces one re-login.",
-            "type": "boolean"
-          },
           "dpop": {
             "default": "optional",
             "description": "Proof-of-possession (`DPoP`, RFC 9449) for access tokens: `optional` binds a session to\nthe key a sign-in proves and then requires that key; `required` refuses unbound tokens.",
@@ -3683,6 +3701,15 @@
           "refresh_ttl_days": {
             "default": 30,
             "description": "How long a refresh token stays valid, and so how long a signed-out-of-sight session can\ncome back. Each use rotates the token and revokes its predecessor.",
+            "type": "integer"
+          },
+          "signing_key_path": {
+            "description": "A file holding the Ed25519 key that signs access tokens, PKCS#8 as PEM (what cert-manager\nwrites to `tls.key`) or DER, instead of [`Self::token_signing_key`]. The file is reread\nevery few seconds: a renewed key verifies as soon as it is read and signs\n[`Self::signing_key_stage_secs`] later, so a key rotates with no deploy at all.",
+            "type": "string"
+          },
+          "signing_key_stage_secs": {
+            "default": 120,
+            "description": "Seconds a renewed key from [`Self::signing_key_path`] only verifies before it signs: longer\nthan the slowest replica takes to see the renewed file (for a Kubernetes Secret, the\nkubelet's sync period, about a minute).",
             "type": "integer"
           },
           "step_up_max_ttl_minutes": {

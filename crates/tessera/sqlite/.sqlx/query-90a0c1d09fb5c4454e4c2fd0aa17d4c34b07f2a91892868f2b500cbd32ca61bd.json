@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id: Uuid\", created_at, last_refreshed_at, absolute_expires_at, device_browser, device_os FROM tessera_sessions WHERE subject = $1 AND revoked_at IS NULL AND absolute_expires_at > $2 ORDER BY created_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "last_refreshed_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "last_refreshed_at"
+          }
+        }
+      },
+      {
+        "name": "absolute_expires_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "absolute_expires_at"
+          }
+        }
+      },
+      {
+        "name": "device_browser",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "device_browser"
+          }
+        }
+      },
+      {
+        "name": "device_os",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tessera_sessions",
+            "name": "device_os"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "90a0c1d09fb5c4454e4c2fd0aa17d4c34b07f2a91892868f2b500cbd32ca61bd"
+}

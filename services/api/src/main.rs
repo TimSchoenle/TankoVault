@@ -66,42 +66,60 @@ fn build_sessions(
     auth: &AuthConfig,
     email_base_url: &str,
     policy: tessera_core::Policy,
-) -> anyhow::Result<tankovault_api::session_host::TankoSessions> {
-    let keys = build_token_keys(auth, email_base_url, tankovault_config::is_production())?;
-    Ok(tankovault_api::session_host::sessions(
+    shutdown: &CancellationToken,
+) -> anyhow::Result<Arc<tankovault_api::session_host::TankoSessions>> {
+    let profile = token_profile(auth, email_base_url);
+    let access_ttl = policy.access_ttl;
+    let (keys, key_file) = match &auth.signing_key_path {
+        Some(path) => {
+            if auth.token_signing_key.is_some()
+                || auth.token_previous_public_key.is_some()
+                || auth.token_next_public_key.is_some()
+            {
+                anyhow::bail!(
+                    "auth.signing_key_path rotates its own keys; unset auth.token_signing_key, \
+                     token_previous_public_key and token_next_public_key"
+                );
+            }
+            if auth.signing_key_stage_secs < 1 {
+                anyhow::bail!("auth.signing_key_stage_secs must be at least 1");
+            }
+            let (key_file, keys) = tankovault_api::session_host::KeyFile::open(
+                std::path::Path::new(path),
+                profile,
+                time::Duration::seconds(auth.signing_key_stage_secs),
+                access_ttl,
+            )?;
+            (keys, Some(key_file))
+        }
+        None => (
+            build_token_keys(auth, profile, tankovault_config::is_production())?,
+            None,
+        ),
+    };
+    let sessions = Arc::new(tankovault_api::session_host::sessions(
         pool.clone(),
         audit.clone(),
         export_jobs.clone(),
         keys,
         policy,
-    ))
+    ));
+    if let Some(key_file) = key_file {
+        tankovault_api::session_host::spawn_key_file_watch(
+            Arc::clone(&sessions),
+            key_file,
+            KEY_FILE_POLL,
+            shutdown.clone(),
+        );
+    }
+    Ok(sessions)
 }
 
-/// The access-token keys `auth` configures.
-///
-/// # Errors
-/// When no signing key is configured in production, the key does not parse, a rotation key is
-/// not a public Ed25519 JWK, or the issuer is blank.
-fn build_token_keys(
-    auth: &AuthConfig,
-    email_base_url: &str,
-    production: bool,
-) -> anyhow::Result<tessera_core::TokenKeys> {
-    let signing = match &auth.token_signing_key {
-        Some(key) => decode_signing_key(key)?,
-        None if production => anyhow::bail!(
-            "refusing to start: no access-token signing key. Generate one with \
-             `cargo run -p xtask -- keygen` and set TANKOVAULT_AUTH__TOKEN_SIGNING_KEY (or its \
-             `_FILE` variant)."
-        ),
-        None => {
-            tracing::warn!(
-                "no access-token signing key configured; using one generated for this process, \
-                 so a restart signs everyone out and replicas reject each other's tokens"
-            );
-            tessera_core::generate_signing_key()
-        }
-    };
+/// How often `auth.signing_key_path` is reread: well inside its stage delay.
+const KEY_FILE_POLL: Duration = Duration::from_secs(10);
+
+/// The issuer and audience access tokens carry. The issuer defaults to the public origin.
+fn token_profile(auth: &AuthConfig, email_base_url: &str) -> tessera_core::TokenProfile {
     let issuer = [
         auth.token_issuer.as_deref(),
         auth.webauthn_origin.as_deref(),
@@ -112,14 +130,42 @@ fn build_token_keys(
     .find(|issuer| !issuer.is_empty())
     .unwrap_or(email_base_url)
     .to_owned();
+    tessera_core::TokenProfile {
+        issuer,
+        audience: auth.token_audience.clone(),
+    }
+}
+
+/// The access-token keys `auth` configures inline, for `profile`.
+///
+/// # Errors
+/// When no signing key is configured in production, the key does not parse, a rotation key is
+/// not a public Ed25519 JWK, or the issuer is blank.
+fn build_token_keys(
+    auth: &AuthConfig,
+    profile: tessera_core::TokenProfile,
+    production: bool,
+) -> anyhow::Result<tessera_core::TokenKeys> {
+    let signing = match &auth.token_signing_key {
+        Some(key) => decode_signing_key(key)?,
+        None if production => anyhow::bail!(
+            "refusing to start: no access-token signing key. Generate one with \
+             `cargo run -p xtask -- keygen` and set TANKOVAULT_AUTH__TOKEN_SIGNING_KEY, or point \
+             TANKOVAULT_AUTH__SIGNING_KEY_PATH at a key file."
+        ),
+        None => {
+            tracing::warn!(
+                "no access-token signing key configured; using one generated for this process, \
+                 so a restart signs everyone out and replicas reject each other's tokens"
+            );
+            tessera_core::generate_signing_key()
+        }
+    };
     tankovault_api::session_host::token_keys(
         &signing,
         auth.token_previous_public_key.as_deref(),
         auth.token_next_public_key.as_deref(),
-        tessera_core::TokenProfile {
-            issuer,
-            audience: auth.token_audience.clone(),
-        },
+        profile,
     )
     .map_err(|error| anyhow::anyhow!("the access-token keys are unusable: {error}"))
 }
@@ -141,7 +187,7 @@ fn start_sessions(
     export_jobs: &tankovault_api::ExportJobs,
     shutdown: &CancellationToken,
 ) -> anyhow::Result<(
-    tankovault_api::session_host::TankoSessions,
+    Arc<tankovault_api::session_host::TankoSessions>,
     Arc<tankovault_api::session_host::AccessGate>,
 )> {
     let policy = session_policy(&cfg.auth)?;
@@ -152,6 +198,7 @@ fn start_sessions(
         &cfg.auth,
         &cfg.email.base_url,
         policy,
+        shutdown,
     )?;
     let access_gate = start_access_gate(cfg, pool, policy, shutdown)?;
     Ok((sessions, access_gate))
@@ -508,7 +555,7 @@ async fn serve_once(
     let state = AppState {
         pool: pool.clone(),
         export_jobs,
-        sessions: Arc::new(sessions),
+        sessions,
         access_gate,
         // The only place these cross from text to key material; `Arc` because axum clones
         // state per request (see `AppState::jwt_secret`).
@@ -538,7 +585,6 @@ async fn serve_once(
         audit,
         features,
         tunables,
-        cookie_secure: cfg.auth.cookie_secure,
         totp_issuer: cfg
             .auth
             .totp_issuer
@@ -885,7 +931,6 @@ mod tests {
             password_pepper: SecretString::from(pepper),
             access_ttl_minutes: 30,
             refresh_ttl_days: 30,
-            cookie_secure: true,
             webauthn_origin: None,
             webauthn_rp_id: None,
             webauthn_rp_name: None,
@@ -904,6 +949,8 @@ mod tests {
             token_next_public_key: None,
             token_issuer: None,
             token_audience: "tankovault-api".to_owned(),
+            signing_key_path: None,
+            signing_key_stage_secs: 120,
         }
     }
 
@@ -989,9 +1036,21 @@ mod tests {
     #[test]
     fn production_refuses_to_start_without_a_signing_key() {
         let config = auth(&"x".repeat(MIN_JWT_SECRET_LEN), "");
-        let err = super::build_token_keys(&config, "https://tanko.example", true).unwrap_err();
+        let err = super::build_token_keys(
+            &config,
+            super::token_profile(&config, "https://tanko.example"),
+            true,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("keygen"), "got: {err}");
-        assert!(super::build_token_keys(&config, "https://tanko.example", false).is_ok());
+        assert!(
+            super::build_token_keys(
+                &config,
+                super::token_profile(&config, "https://tanko.example"),
+                false
+            )
+            .is_ok()
+        );
     }
 
     /// The issuer is the public origin unless set, and a configured key is the one that signs.
@@ -1004,7 +1063,12 @@ mod tests {
         config.token_signing_key = Some(SecretString::from(
             base64::engine::general_purpose::STANDARD.encode(key.expose_secret()),
         ));
-        let keys = super::build_token_keys(&config, "https://tanko.example", true).expect("keys");
+        let keys = super::build_token_keys(
+            &config,
+            super::token_profile(&config, "https://tanko.example"),
+            true,
+        )
+        .expect("keys");
         assert_eq!(keys.profile().issuer, "https://tanko.example");
         assert_eq!(keys.profile().audience, "tankovault-api");
         let signer = tessera_core::Ed25519Signer::from_pkcs8_der(&key).expect("signer");
@@ -1014,7 +1078,14 @@ mod tests {
         );
 
         config.token_signing_key = Some(SecretString::from("not base64!"));
-        assert!(super::build_token_keys(&config, "https://tanko.example", true).is_err());
+        assert!(
+            super::build_token_keys(
+                &config,
+                super::token_profile(&config, "https://tanko.example"),
+                true
+            )
+            .is_err()
+        );
     }
 
     /// A production deployment without a `DPoP` nonce key refuses to start.

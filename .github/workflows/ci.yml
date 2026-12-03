@@ -922,6 +922,42 @@ jobs:
           export GECKODRIVER="$GECKOWEBDRIVER/geckodriver"
           cargo test -p tessera-keys --features web --target wasm32-unknown-unknown
 
+  # `tessera-keys`' Windows CNG backend, the crate's only `unsafe`, compiles and runs nowhere
+  # else. Hosted runners have no TPM, so this exercises the software key storage provider: create,
+  # sign (verified with `p256`), export refused, reopen by name, delete. The TPM case skips itself.
+  frontend-windows-keys:
+    name: frontend-windows-keys (CNG keys on Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true'
+    permissions:
+      contents: read # to check out the code
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master, 2026-07-16 # zizmor: ignore[superfluous-actions,stale-action-refs]
+        with:
+          toolchain: ${{ needs.changes.outputs.toolchain }}
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: web/frontend
+          shared-key: frontend-windows-keys
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      - name: clippy (windows-cng)
+        working-directory: web/frontend
+        run: cargo clippy -p tessera-keys --features windows-cng --all-targets -- -D warnings
+
+      - name: cargo test (windows-cng)
+        working-directory: web/frontend
+        run: cargo test -p tessera-keys --features windows-cng
+
   # `assets/main.css` is Tailwind output committed so a build without Node works. Unchecked, a
   # class used in `rsx!` can silently have no style behind it.
   css:
@@ -2063,6 +2099,7 @@ jobs:
       - openapi-breaking
       - frontend
       - frontend-browser
+      - frontend-windows-keys
       - css
       - secrets
       - msrv

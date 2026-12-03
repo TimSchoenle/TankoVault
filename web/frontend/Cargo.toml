@@ -331,7 +331,8 @@ desktop = [
     "dep:sys-locale",
     "dep:tokio",
     "dep:tracing-subscriber",
-    "tessera-keys/software",
+    # Windows CNG keys where the target is Windows, the software key everywhere else.
+    "tessera-keys/windows-cng",
     # Both resolve to nothing off Windows (the dependencies are declared per-target), so these
     # enable Windows Hello and the `Run`-key autostart where there is one, and change nothing
     # where there is not. Linux gets its autostart entry from `std::fs`.

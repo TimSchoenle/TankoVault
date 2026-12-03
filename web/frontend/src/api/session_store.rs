@@ -27,6 +27,7 @@ use reqwest::header::HeaderValue;
 use secrecy::{ExposeSecret as _, SecretString};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use tessera_keys::StoredRef;
 
 /// The credential-store account the session document is filed under, beside the service name in
 /// `crate::platform`. One account, not one per server: the app talks to a single server at a
@@ -63,25 +64,60 @@ struct StoredSession {
 struct StoredKey {
     kind: String,
     /// The software key's scalar, base64url.
-    #[serde(serialize_with = "expose")]
-    secret: SecretString,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "expose_option"
+    )]
+    secret: Option<SecretString>,
+    /// A hardware or OS key's name in its store; not a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handle: Option<String>,
+}
+
+impl StoredKey {
+    fn to_ref(&self) -> StoredRef {
+        StoredRef {
+            kind: self.kind.clone(),
+            secret: self.secret.clone(),
+            handle: self.handle.clone(),
+        }
+    }
+}
+
+/// Deletes a key that lives outside this document (a Windows CNG key) along with its entry, so
+/// a session's end leaves no key behind in the TPM. Logged, not returned: the session is over.
+fn delete_native(key: Option<StoredKey>) {
+    let Some(key) = key else {
+        return;
+    };
+    if let Err(error) = tessera_keys::NativeKey::delete(&key.to_ref()) {
+        tracing::warn!(%error, kind = key.kind, "the proof key could not be deleted");
+    }
 }
 
 /// Writes a secret in the clear: only for the document the credential store keeps.
-fn expose<S: serde::Serializer>(secret: &SecretString, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(secret.expose_secret())
+#[expect(
+    clippy::ref_option,
+    reason = "serde's `serialize_with` hands the field over as `&Option<T>`"
+)]
+fn expose_option<S: serde::Serializer>(
+    secret: &Option<SecretString>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match secret {
+        Some(secret) => serializer.serialize_some(secret.expose_secret()),
+        None => serializer.serialize_none(),
+    }
 }
 
-/// [`expose`] for each value of a map.
+/// [`expose_option`] for each value of a map.
 fn expose_map<S: serde::Serializer>(
     map: &BTreeMap<String, SecretString>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.collect_map(map.iter().map(|(name, line)| (name, line.expose_secret())))
 }
-
-/// [`StoredKey::kind`] for `tessera_keys::SoftwareKey`.
-const SOFTWARE_KEY: &str = "software";
 
 impl StoredSession {
     /// Folds one response's `Set-Cookie` lines into this document, reporting whether it changed.
@@ -184,7 +220,7 @@ impl SessionJar {
     /// under the same name.
     pub(crate) fn forget(&self) {
         if let Ok(mut stored) = self.stored.lock() {
-            *stored = StoredSession::default();
+            delete_native(std::mem::take(&mut *stored).dpop);
         }
         crate::platform::credential_delete(CREDENTIAL_ACCOUNT);
     }
@@ -204,25 +240,22 @@ impl SessionJar {
         }
     }
 
-    /// The stored software proof key's scalar, if one is on file.
-    pub(crate) fn dpop_secret(&self) -> Option<SecretString> {
+    /// Where the session's proof key is, if one is on file.
+    pub(crate) fn dpop_key(&self) -> Option<StoredRef> {
         let stored = self.stored.lock().ok()?;
-        stored
-            .dpop
-            .as_ref()
-            .filter(|key| key.kind == SOFTWARE_KEY)
-            .map(|key| key.secret.clone())
+        stored.dpop.as_ref().map(StoredKey::to_ref)
     }
 
-    /// Records a new software proof key. Written out with the cookie: before sign-in has set
-    /// one there is no session for the key to outlive the process with.
-    pub(crate) fn set_dpop_secret(&self, secret: SecretString) {
+    /// Records a new proof key. Written out with the cookie: before sign-in has set one there is
+    /// no session for the key to outlive the process with.
+    pub(crate) fn set_dpop_key(&self, key: StoredRef) {
         let Ok(mut stored) = self.stored.lock() else {
             return;
         };
         stored.dpop = Some(StoredKey {
-            kind: SOFTWARE_KEY.to_owned(),
-            secret,
+            kind: key.kind,
+            secret: key.secret,
+            handle: key.handle,
         });
         if !stored.cookies.is_empty() {
             write_document(&stored);
@@ -234,9 +267,11 @@ impl SessionJar {
         let Ok(mut stored) = self.stored.lock() else {
             return;
         };
-        if stored.dpop.take().is_some() && !stored.cookies.is_empty() {
+        let key = stored.dpop.take();
+        if key.is_some() && !stored.cookies.is_empty() {
             write_document(&stored);
         }
+        delete_native(key);
     }
 }
 
@@ -302,7 +337,7 @@ fn normalised_origin(origin: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{StoredKey, StoredSession, SOFTWARE_KEY};
+    use super::{StoredKey, StoredSession};
     use secrecy::ExposeSecret as _;
     use secrecy::SecretString;
 
@@ -385,8 +420,9 @@ mod tests {
         let mut stored = StoredSession::default();
         stored.record(ORIGIN, &[SET]);
         stored.dpop = Some(StoredKey {
-            kind: SOFTWARE_KEY.to_owned(),
-            secret: SecretString::from("scalar"),
+            kind: "software".to_owned(),
+            secret: Some(SecretString::from("scalar")),
+            handle: None,
         });
         stored
     }
@@ -432,7 +468,9 @@ mod tests {
         let written = serde_json::to_string(&with_key()).expect("serialises");
         let read: StoredSession = serde_json::from_str(&written).expect("parses");
         assert_eq!(
-            read.dpop.map(|key| key.secret.expose_secret().to_owned()),
+            read.dpop
+                .and_then(|key| key.secret)
+                .map(|secret| secret.expose_secret().to_owned()),
             Some("scalar".to_owned())
         );
     }
@@ -464,5 +502,27 @@ mod tests {
         assert_eq!(written, before);
         let read: StoredSession = serde_json::from_str(&before).expect("parses");
         assert_eq!(read.cookies["__Host-refresh_token"].expose_secret(), SET);
+    }
+
+    /// A Windows CNG key is stored by its name, which is not a secret, with no scalar; a
+    /// document of either shape reads back to the same entry.
+    #[test]
+    fn a_hardware_key_is_stored_by_handle() {
+        let mut stored = StoredSession::default();
+        stored.record(ORIGIN, &[SET]);
+        stored.dpop = Some(StoredKey {
+            kind: "windows-tpm".to_owned(),
+            secret: None,
+            handle: Some("app-dpop-1".to_owned()),
+        });
+        let written = serde_json::to_string(&stored).expect("serialises");
+        assert!(written.contains(r#""dpop":{"kind":"windows-tpm","handle":"app-dpop-1"}"#));
+        let read: StoredSession = serde_json::from_str(&written).expect("parses");
+        let key = read.dpop.expect("the key");
+        assert_eq!(
+            (key.kind.as_str(), key.handle.as_deref()),
+            ("windows-tpm", Some("app-dpop-1"))
+        );
+        assert!(key.secret.is_none());
     }
 }

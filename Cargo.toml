@@ -24,6 +24,8 @@ members = [
     "crates/tessera/axum",
     "crates/tessera/pg",
     "crates/tessera/feed",
+    "crates/tessera/memory",
+    "crates/tessera/testkit",
     "crates/api-client",
     "crates/test-support",
     "services/api",
@@ -142,6 +144,7 @@ tankovault-adapters = { path = "crates/adapters" }
 tankovault-auth = { path = "crates/auth" }
 tessera-core = { path = "crates/tessera/core" }
 tessera-feed = { path = "crates/tessera/feed" }
+tessera-testkit = { path = "crates/tessera/testkit" }
 tankovault-email = { path = "crates/email" }
 tankovault-matcher = { path = "crates/matcher" }
 tankovault-recsys = { path = "crates/recsys" }

@@ -26,6 +26,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+tessera-testkit = { workspace = true }
 serde = { workspace = true }
 # Postgres for the `integration` tests, started directly rather than through a host test
 # harness, which the boundary rule bans here. Pinned to `dsr-store-pg`'s versions.

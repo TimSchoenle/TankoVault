@@ -97,12 +97,24 @@ fn tag(secret: &SecretSlice<u8>, bucket: u64, jkt: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::Rng as _;
 
-    fn nonces(key: &[u8]) -> Nonces {
+    /// A fresh random key: the tests need distinct keys, never particular ones.
+    fn key() -> SecretSlice<u8> {
+        let mut bytes = vec![0_u8; 32];
+        rand::rng().fill_bytes(&mut bytes);
+        SecretSlice::from(bytes)
+    }
+
+    fn nonces(current: SecretSlice<u8>, previous: Option<SecretSlice<u8>>) -> Nonces {
         Nonces::new(
             Duration::seconds(120),
-            NonceKeys::new(SecretSlice::from(key.to_vec()), None).expect("keys"),
+            NonceKeys::new(current, previous).expect("keys"),
         )
+    }
+
+    fn copy(key: &SecretSlice<u8>) -> SecretSlice<u8> {
+        SecretSlice::from(key.expose_secret().to_vec())
     }
 
     fn at(seconds: i64) -> OffsetDateTime {
@@ -111,7 +123,7 @@ mod tests {
 
     #[test]
     fn a_nonce_lives_in_its_bucket_and_the_next_only() {
-        let nonces = nonces(b"key-0123456789abcdefghijklmnopqr");
+        let nonces = nonces(key(), None);
         let start = at(0) - Duration::seconds(at(0).unix_timestamp() % 120);
         let nonce = nonces.issue("jkt", start);
         assert!(nonces.accepts("jkt", &nonce, start + Duration::seconds(119)));
@@ -121,10 +133,10 @@ mod tests {
 
     #[test]
     fn a_nonce_is_bound_to_its_key_and_to_the_ring() {
-        let ours = nonces(b"key-0123456789abcdefghijklmnopqr");
+        let ours = nonces(key(), None);
         let nonce = ours.issue("jkt-a", at(0));
         assert!(!ours.accepts("jkt-b", &nonce, at(0)));
-        assert!(!nonces(b"other-0123456789abcdefghijklmnop").accepts("jkt-a", &nonce, at(0)));
+        assert!(!nonces(key(), None).accepts("jkt-a", &nonce, at(0)));
         assert!(!ours.accepts("jkt-a", "not-a-nonce", at(0)));
     }
 
@@ -133,24 +145,15 @@ mod tests {
     #[test]
     fn a_nonce_at_the_largest_bucket_is_refused_without_panicking() {
         let mut bytes = u64::MAX.to_be_bytes().to_vec();
-        bytes.extend_from_slice(&[0u8; TAG_BYTES]);
+        bytes.resize(bytes.len() + TAG_BYTES, 0);
         let forged = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-        assert!(!nonces(b"key-0123456789abcdefghijklmnopqr").accepts("jkt", &forged, at(0)));
+        assert!(!nonces(key(), None).accepts("jkt", &forged, at(0)));
     }
 
     #[test]
     fn nonces_under_the_previous_key_survive_a_rotation() {
-        let nonce = nonces(b"old-0123456789abcdefghijklmnopqr").issue("jkt", at(0));
-        let rotated = Nonces::new(
-            Duration::seconds(120),
-            NonceKeys::new(
-                SecretSlice::from(b"new-0123456789abcdefghijklmnopqr".to_vec()),
-                Some(SecretSlice::from(
-                    b"old-0123456789abcdefghijklmnopqr".to_vec(),
-                )),
-            )
-            .expect("keys"),
-        );
-        assert!(rotated.accepts("jkt", &nonce, at(0)));
+        let old = key();
+        let nonce = nonces(copy(&old), None).issue("jkt", at(0));
+        assert!(nonces(key(), Some(old)).accepts("jkt", &nonce, at(0)));
     }
 }

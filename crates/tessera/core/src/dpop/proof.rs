@@ -31,7 +31,8 @@ impl DpopConfig {
     /// about which bucket that moment falls in.
     #[must_use]
     pub fn claim_expiry(&self, now: OffsetDateTime) -> OffsetDateTime {
-        now + self.nonces.lifetime() + self.iat_window
+        // `abs`: the skew `check_proof` accepts is the window's magnitude, whatever its sign.
+        now + self.nonces.lifetime() + self.iat_window.abs()
     }
 
     /// The nonce to send with a refusal for `error`: one for the refused proof's key, when the
@@ -500,6 +501,15 @@ mod tests {
             config.claim_expiry(now()),
             now() + config.nonces.lifetime() + config.iat_window
         );
+    }
+
+    /// A negative window accepts the same skew as its magnitude, so it must not shorten the
+    /// claim: the proof could otherwise be presented again while still inside the window.
+    #[test]
+    fn a_negative_iat_window_does_not_shorten_a_claim() {
+        let mut negative = config();
+        negative.iat_window = -negative.iat_window;
+        assert_eq!(negative.claim_expiry(now()), config().claim_expiry(now()));
     }
 
     #[test]

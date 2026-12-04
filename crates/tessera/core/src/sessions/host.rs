@@ -80,8 +80,9 @@ pub trait Host<S: Store>: Send + Sync {
     /// Records `event`. After the commit it describes.
     fn audit(&self, event: AuditEvent) -> impl Future<Output = ()> + Send;
 
-    /// Called after any commit that ended one of `subject`'s sessions, for host-side state tied
-    /// to a session (download tickets, stream tickets).
+    /// Called after any commit that ended one of `subject`'s sessions, and after every
+    /// [`Sessions::end_all`](crate::Sessions::end_all) even when none was left, for host-side state
+    /// tied to a session (download tickets, stream tickets).
     fn sessions_ended(&self, subject: &Self::Subject) -> impl Future<Output = ()> + Send {
         let _ = subject;
         async {}

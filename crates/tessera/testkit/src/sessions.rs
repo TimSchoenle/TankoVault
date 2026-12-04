@@ -661,7 +661,8 @@ pub async fn replaced_keys_sign_the_next_token<S: Store, I: Inspect<S>>(store: S
 ///
 /// Sessions a host ended in its own transaction used to skip the host's hooks and audit unless
 /// each call site repeated them by hand, and the copies drifted: some voided download tickets
-/// but left step-up grants alive.
+/// but left step-up grants alive. Then `finish` skipped the hook when an `end_all` found no live
+/// session, so a download ticket minted by an already-expired session survived the sign-out.
 ///
 /// # Panics
 /// When the backend breaks the contract.
@@ -726,8 +727,27 @@ pub async fn ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_pe
     sessions.finish(nothing).await;
     assert_eq!(
         sessions.host().ended_hooks(),
-        1,
-        "ending nothing runs no hook"
+        2,
+        "an end_all with nothing left still runs the hook"
+    );
+
+    let mut tx = store.begin().await.expect("begin");
+    let unknown = sessions
+        .end_session(
+            &mut tx,
+            &reader(),
+            first.session,
+            EndReason::UserRevoked,
+            t0(),
+        )
+        .await
+        .expect("end session");
+    store.commit(tx).await.expect("commit");
+    sessions.finish(unknown).await;
+    assert_eq!(
+        sessions.host().ended_hooks(),
+        2,
+        "ending one session that has already ended runs no hook"
     );
 }
 

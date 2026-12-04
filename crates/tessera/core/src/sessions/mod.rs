@@ -110,6 +110,9 @@ pub struct Ended {
     subject: String,
     sessions: Vec<Uuid>,
     reason: EndReason,
+    /// From [`Sessions::end_all`]: the hook runs even when no session was left to end, because
+    /// host state such as a download ticket can outlive the session that minted it.
+    whole_subject: bool,
 }
 
 impl Ended {
@@ -512,6 +515,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             subject: subject_ref.into_owned(),
             sessions: if ended { vec![session] } else { Vec::new() },
             reason,
+            whole_subject: false,
         })
     }
 
@@ -535,16 +539,19 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             subject: subject_ref.into_owned(),
             sessions,
             reason,
+            whole_subject: true,
         })
     }
 
     /// Runs what ending sessions in a host's transaction owes, once it has committed: an audit
-    /// record per ended session, then [`Host::sessions_ended`] once if any ended.
+    /// record per ended session, then [`Host::sessions_ended`] once if any ended or the end was
+    /// [`Sessions::end_all`].
     pub async fn finish(&self, ended: Ended) {
         let Ended {
             subject,
             sessions,
             reason,
+            whole_subject,
         } = ended;
         for session in &sessions {
             self.host
@@ -555,7 +562,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
                 })
                 .await;
         }
-        if sessions.is_empty() {
+        if sessions.is_empty() && !whole_subject {
             return;
         }
         if let Some(subject) = H::Subject::from_ref(&subject) {

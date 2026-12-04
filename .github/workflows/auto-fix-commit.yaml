@@ -109,7 +109,7 @@ jobs:
     # Read by the patch check and by the commit action's `file_pattern`, so what is checked and
     # what is committed cannot diverge.
     env:
-      FIX_PATHS: "${{ startsWith(github.event.workflow_run.head_branch, 'renovate/') && 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json openapi.json crates/api-client/src/lib.rs THIRD-PARTY-NOTICES docs/contracts web/frontend/assets/main.css' || 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json crates services xtask fuzz openapi.json THIRD-PARTY-NOTICES docs/contracts web/frontend/src web/frontend/assets/main.css' }}"
+      FIX_PATHS: "${{ startsWith(github.event.workflow_run.head_branch, 'renovate/') && 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json openapi.json crates/api-client/src/lib.rs THIRD-PARTY-NOTICES docs/contracts web/frontend/assets/main.css deny.toml' || 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json crates services xtask fuzz openapi.json THIRD-PARTY-NOTICES docs/contracts web/frontend/src web/frontend/assets/main.css deny.toml' }}"
     steps:
       # `audit`, not `block`: the artefact service hands out storage URLs whose hosts are not a
       # documented fixed list, and a guessed allowlist that misses one drops the commit silently
@@ -233,6 +233,36 @@ jobs:
           fi
           git apply "$PATCH"
           git status --short
+
+      # `deny.toml` is in `FIX_PATHS` for one fix only: deleting `[bans] skip` entries cargo-deny
+      # calls unnecessary. A deletion of that shape can only make the bans check stricter, while any
+      # other edit could loosen policy (drop a `deny` entry, add an advisory ignore) on a Renovate
+      # pull request that merges without a human. So the applied file must be the committed one with
+      # lines removed, and every removed line must lie inside the `skip` array and be a single entry,
+      # a comment or a blank line. The action compares bytes, so a NUL byte that would make git call
+      # the change binary is refused rather than read as no change.
+      #
+      # `base_ref` is `HEAD`, the tree re-created above: the patch is applied uncommitted, so `HEAD`
+      # cannot hold the change it is checked against. Not `steps.tree.outputs.head`: after the merge
+      # above, only `HEAD`'s tree is the one the patch was diffed from.
+      - name: check the deny.toml change only deletes skip entries
+        id: deny
+        if: steps.tree.outputs.current == 'true'
+        continue-on-error: true
+        uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@7b64475e8451f0845ed0687fe2b5af9f6c7e6dc8 # tag=actions-rust-cargo-deny-prune-v1.2.0
+        with:
+          mode: verify
+          base_ref: HEAD
+
+      # A refusal reverts `deny.toml` instead of failing the job: the rest of the patch (lockfiles,
+      # generated artefacts) is still committed, and the skip entry left behind keeps `cargo-deny`
+      # red until someone looks.
+      - name: revert a refused deny.toml change
+        if: steps.tree.outputs.current == 'true' && steps.deny.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --worktree -- deny.toml
+          echo "::warning::deny.toml: the skip-deletion check failed (see the step above); reverted it, the rest of the patch is still committed"
 
       # commit-changes guards the branch head it reads itself, not the one the fixes were checked
       # against. Checked again here, before the token is minted, so a push that landed while the

@@ -359,7 +359,8 @@ that. **[R]** A `too_many_arguments` suppression is a parameter struct waiting t
 adjacent same-typed arguments are the real hazard, because transposing them compiles.
 
 Same idea in two other places: `-D unnecessary-skip` on `deny.toml`'s duplicate-version budget,
-so a skip cannot outlive the duplicate it records; and `crates/api-client/tests/workspace_lints.rs`.
+so a skip cannot outlive the duplicate it records (`auto-fix.yaml` deletes it, never adds one);
+and `crates/api-client/tests/workspace_lints.rs`.
 
 ### 3.5 Error handling
 

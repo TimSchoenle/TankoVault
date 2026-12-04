@@ -169,7 +169,9 @@ matcher, the feature gate, the sync merge and its plan), which argues the scope.
 survivor is a missing assertion, not a build failure. Worth running after touching any of the four.
 
 **Dependencies.** `cargo deny` denies duplicate versions against an explicit skip list, and
-`-D unnecessary-skip` fails on a skip whose duplicate has resolved. Adding a dependency to
+`-D unnecessary-skip` fails on a skip whose duplicate has resolved; `auto-fix.yaml` deletes that
+skip on a same-repository pull request (from a fork, delete it yourself), and a new duplicate
+stays yours to judge. Adding a dependency to
 `services/api` needs a look at `cargo tree -p tankovault-api -i btls-sys`: that binary deliberately
 links one TLS stack.
 

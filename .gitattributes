@@ -10,6 +10,8 @@
 # --- Rust workspaces (root, web/frontend, web/frontend/crates/inkstone-ui, xtask) ----------
 *.rs   text diff=rust
 *.toml text
+# The auto-fix commit job compares deny.toml with its committed blob byte for byte.
+deny.toml text eol=lf
 
 # --- Frontend sources -----------------------------------------------------------------------
 *.css  text diff=css

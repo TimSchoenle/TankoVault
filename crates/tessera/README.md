@@ -55,8 +55,10 @@ what a host must keep true once it is running.
   subject lock second, and `Host::load_claims` must only read.
 - End sessions only through `Sessions::end_session` and `Sessions::end_all`, inside the host's
   own transaction when the end belongs to a host change (a password reset, a suspension). Both
-  return an `Ended` receipt: pass it to `Sessions::finish` after the commit, which audits each
-  ended session and runs `Host::sessions_ended`. A statement of the host's own skips both.
+  run `Host::end_credentials` in that transaction, so credentials the host ties to a session
+  (download tickets, step-up grants) are revoked atomically with it. Both return an `Ended`
+  receipt: pass it to `Sessions::finish` after the commit, which audits each ended session. A
+  statement of the host's own skips both.
 - Name the host's own end reasons with an enum of its own and `impl From<YourEnd> for
   HostReason` via `HostReason::from_static`, so `end_all(.., YourEnd::PasswordChanged.into(), ..)`
   reads as the host's vocabulary. A reason is `[a-z][a-z0-9_]{0,63}` and not one of tessera's

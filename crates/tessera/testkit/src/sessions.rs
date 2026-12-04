@@ -67,7 +67,7 @@ impl TestHost {
         *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = true;
     }
 
-    /// How often [`Host::sessions_ended`] ran.
+    /// How often [`Host::end_credentials`] ran.
     pub fn ended_hooks(&self) -> u32 {
         *self
             .ended_hooks
@@ -112,12 +112,16 @@ impl<S: Store> Host<S> for TestHost {
         std::future::ready(())
     }
 
-    fn sessions_ended(&self, _subject: &Reader) -> impl Future<Output = ()> + Send {
+    fn end_credentials(
+        &self,
+        _tx: &mut S::Tx,
+        _subject: &Reader,
+    ) -> impl Future<Output = Result<(), S::Error>> + Send {
         *self
             .ended_hooks
             .lock()
             .unwrap_or_else(PoisonError::into_inner) += 1;
-        std::future::ready(())
+        std::future::ready(Ok(()))
     }
 }
 
@@ -663,12 +667,15 @@ pub async fn replaced_keys_sign_the_next_token<S: Store, I: Inspect<S>>(store: S
     ));
 }
 
-/// Ending sessions in a host transaction owes one hook and one audit per session to `finish`.
+/// Ending sessions in a host transaction runs the credential hook in that transaction, and owes
+/// one audit per session to `finish`.
 ///
 /// Sessions a host ended in its own transaction used to skip the host's hooks and audit unless
 /// each call site repeated them by hand, and the copies drifted: some voided download tickets
 /// but left step-up grants alive. Then `finish` skipped the hook when an `end_all` found no live
 /// session, so a download ticket minted by an already-expired session survived the sign-out.
+/// Then the hook ran in `finish`, after the commit, so a request dropped in between left the
+/// tickets alive and a retry, finding nothing to end, never ran it again.
 ///
 /// # Panics
 /// When the backend breaks the contract.
@@ -694,20 +701,28 @@ pub async fn ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_pe
         .end_all(&mut tx, &reader(), host_end("password_changed"), t0())
         .await
         .expect("end all");
+    assert_eq!(
+        sessions.host().ended_hooks(),
+        1,
+        "the hook runs in the transaction that ends the sessions"
+    );
     store.commit(tx).await.expect("commit");
     let mut reported = ended.sessions().to_vec();
     reported.sort_unstable();
     let mut expected = vec![first.session, second.session];
     expected.sort_unstable();
     assert_eq!(reported, expected);
-    assert_eq!(
-        sessions.host().ended_hooks(),
-        0,
-        "nothing runs before finish"
+    assert!(
+        sessions
+            .host()
+            .events()
+            .iter()
+            .all(|event| !matches!(event, AuditEvent::SessionEnded { .. })),
+        "nothing is audited before finish"
     );
 
     sessions.finish(ended).await;
-    assert_eq!(sessions.host().ended_hooks(), 1);
+    assert_eq!(sessions.host().ended_hooks(), 1, "finish runs no hook");
     let mut audited: Vec<Uuid> = sessions
         .host()
         .events()
@@ -728,6 +743,7 @@ pub async fn ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_pe
         .await
         .expect("end all");
     store.commit(tx).await.expect("commit");
+    assert_eq!(nothing.count(), 0);
     sessions.finish(nothing).await;
     assert_eq!(
         sessions.host().ended_hooks(),

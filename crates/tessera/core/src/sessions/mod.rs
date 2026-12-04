@@ -103,19 +103,16 @@ pub enum Standing {
     SessionEnded,
 }
 
-/// Sessions ended in a host's transaction, whose host hooks and audit records are still owed.
+/// Sessions ended in a host's transaction, whose audit records are still owed.
 ///
-/// Pass it to [`Sessions::finish`] once that transaction has committed: before, the hooks could
-/// act on an end that is then rolled back.
+/// Pass it to [`Sessions::finish`] once that transaction has committed: before, the records
+/// could describe an end that is then rolled back.
 #[derive(Debug, PartialEq, Eq)]
-#[must_use = "pass it to Sessions::finish after the commit, or the host's hooks and audit never run"]
+#[must_use = "pass it to Sessions::finish after the commit, or the ends are never audited"]
 pub struct Ended {
     subject: String,
     sessions: Vec<Uuid>,
     reason: EndReason,
-    /// From [`Sessions::end_all`]: the hook runs even when no session was left to end, because
-    /// host state such as a download ticket can outlive the session that minted it.
-    whole_subject: bool,
 }
 
 impl Ended {
@@ -416,6 +413,12 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             .end_session(&mut tx, session.id, &EndReason::ReuseDetected, now)
             .await
             .map_err(SessionError::Store)?;
+        if ended {
+            self.host
+                .end_credentials(&mut tx, subject)
+                .await
+                .map_err(SessionError::Store)?;
+        }
         self.store.commit(tx).await.map_err(SessionError::Store)?;
         self.host
             .audit(AuditEvent::ReuseDetected {
@@ -423,9 +426,6 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
                 session: session.id,
             })
             .await;
-        if ended {
-            self.host.sessions_ended(subject).await;
-        }
         Err(SessionError::ReuseDetected)
     }
 
@@ -493,11 +493,12 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
     }
 
     /// Ends one of `subject`'s sessions in the host's transaction; a session that is not
-    /// `subject`'s, or has already ended, ends nothing. Pass the result to [`Sessions::finish`]
+    /// `subject`'s, or has already ended, ends nothing. One that ends runs
+    /// [`Host::end_credentials`] in the same transaction. Pass the result to [`Sessions::finish`]
     /// after committing.
     ///
     /// # Errors
-    /// The store's error.
+    /// The store's error, or the host's from [`Host::end_credentials`].
     pub async fn end_session(
         &self,
         tx: &mut S::Tx,
@@ -514,20 +515,23 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             }
             _ => false,
         };
+        if ended {
+            self.host.end_credentials(tx, subject).await?;
+        }
         Ok(Ended {
             subject: subject_ref.into_owned(),
             sessions: if ended { vec![session] } else { Vec::new() },
             reason,
-            whole_subject: false,
         })
     }
 
     /// Ends every session of `subject` and makes its outstanding access tokens stale, in the
     /// host's transaction: for a password change or reset, an email change, an operator's
-    /// sign-out, an erasure. Pass the result to [`Sessions::finish`] after committing.
+    /// sign-out, an erasure. Runs [`Host::end_credentials`] in the same transaction. Pass the
+    /// result to [`Sessions::finish`] after committing.
     ///
     /// # Errors
-    /// The store's error.
+    /// The store's error, or the host's from [`Host::end_credentials`].
     pub async fn end_all(
         &self,
         tx: &mut S::Tx,
@@ -538,31 +542,22 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         let subject_ref = subject.to_ref();
         self.store.lock_subject(tx, &subject_ref).await?;
         let sessions = self.store.end_all(tx, &subject_ref, &reason, now).await?;
+        // Even with no session left: a credential can outlive the session that minted it.
+        self.host.end_credentials(tx, subject).await?;
         Ok(Ended {
             subject: subject_ref.into_owned(),
             sessions,
             reason,
-            whole_subject: true,
         })
     }
 
-    /// Runs what ending sessions in a host's transaction owes, once it has committed:
-    /// [`Host::sessions_ended`] once if any ended or the end was [`Sessions::end_all`], then an
-    /// audit record per ended session.
+    /// Audits each session a host's transaction ended, once it has committed.
     pub async fn finish(&self, ended: Ended) {
         let Ended {
             subject,
             sessions,
             reason,
-            whole_subject,
         } = ended;
-        // The hook first: it revokes credentials (download tickets, step-ups), and a request
-        // dropped during the audit writes must not leave them alive.
-        if (whole_subject || !sessions.is_empty())
-            && let Some(host_subject) = H::Subject::from_ref(&subject)
-        {
-            self.host.sessions_ended(&host_subject).await;
-        }
         for session in sessions {
             self.host
                 .audit(AuditEvent::SessionEnded {
@@ -635,6 +630,12 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             .end_session(&mut tx, session, &reason, now)
             .await
             .map_err(SessionError::Store)?;
+        if ended {
+            self.host
+                .end_credentials(&mut tx, subject)
+                .await
+                .map_err(SessionError::Store)?;
+        }
         self.store.commit(tx).await.map_err(SessionError::Store)?;
         if ended {
             self.host
@@ -644,7 +645,6 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
                     reason,
                 })
                 .await;
-            self.host.sessions_ended(subject).await;
         }
         Ok(())
     }

@@ -33,8 +33,10 @@ reaches a host crate, directly or through anything else.
   subject lock second, and `Host::load_claims` must only read.
 - End sessions only through `Sessions::end_session` and `Sessions::end_all`, inside the host's
   own transaction when the end belongs to a host change (a password reset, a suspension). Both
-  return an `Ended` receipt: pass it to `Sessions::finish` after the commit, which audits each
-  ended session and runs `Host::sessions_ended`. A statement of the host's own skips both.
+  run `Host::end_credentials` in that transaction, so credentials the host ties to a session
+  (download tickets, step-up grants) are revoked atomically with it. Both return an `Ended`
+  receipt: pass it to `Sessions::finish` after the commit, which audits each ended session. A
+  statement of the host's own skips both.
 - Spawn `tessera_pg::run_feed` (or `tessera_feed::run_feed` over another backend's
   `ChangeSource`) per instance before serving requests; while the cache reports `Degraded`, check
   tokens against the database. The feed degrades the cache itself whenever it stops for any

@@ -166,8 +166,7 @@ pub async fn login(
     }
 
     let (jar, session) =
-        crate::auth::session::issue_session_tokens(&state, jar, &creds.user, key.as_deref())
-            .await?;
+        crate::auth::session::issue_session_tokens(&state, jar, &creds.user, &key).await?;
     Ok((
         jar,
         Json(LoginResponse {

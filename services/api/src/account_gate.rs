@@ -60,7 +60,7 @@ pub(crate) async fn enforce(State(state): State<AppState>, req: Request, next: N
             user,
             session,
             epoch,
-        })) => crate::state::confirm_unvouched(&state, user, session, epoch)
+        })) => crate::state::confirm_unvouched(&state, user, Some(session), Some(epoch))
             .await
             .map(|_| true),
         Ok(Some(Credential::Vouched { .. })) => Ok(true),

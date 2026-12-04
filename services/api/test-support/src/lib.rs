@@ -24,7 +24,7 @@ use tankovault_db::repo::users::mfa::StepUpMethod;
 use tankovault_domain::{AccountStatus, Permission, UserId};
 use tankovault_email::EmailService;
 use tankovault_service::{FeatureGate, Health, MetricsRegistry};
-use tankovault_test_support::{RecordingAuditSink, TestDb, bearer, test_jwt_secret};
+use tankovault_test_support::{RecordingAuditSink, TestDb};
 use tessera_core::dpop::ProofKey;
 use time::Duration;
 use tower::ServiceExt as _;
@@ -45,19 +45,36 @@ pub struct TestConfig {
     step_up_max_ttl: Duration,
     export_blob_root: String,
     revocation_feed: bool,
-    dpop_required: bool,
 }
 
 /// The origin `DPoP` proofs name in the harness.
 pub const DPOP_ORIGIN: &str = "http://localhost";
 
 /// Throwaway P-256 keys (PKCS#8 DER, base64) for signing proofs. They protect nothing.
-const PROOF_KEYS: [&str; 2] = [
+const PROOF_KEYS: [&str; 3] = [
     "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgo/bg2K0F/NAbYH5esUsjRn9eEHtwj5bjmUCPKY1XtwihRANCAARA8CQxf9TtU0MNXuKmpFMbYa6CF7NBrYsx4GY0fmOCAGLhQWlIf4GUJlgD3NJe8q89wTLfFTptFp0rwLnCtDHF",
     "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgI+nMdASBt/qh+DPwkRD9S2zDJRMko5bD/BtRTYBj2M2hRANCAAT4JfO4CO+M8YYAYyGvSKEUFRcPu12k9231m8x8VwcNTiO6Yaaeuu8t3ZJbeTnQEk6Y+31P9l31V0XS12ekHU7J",
+    "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLxVUyEpztze5K2+zcnfr8hVFVopzA/RiH7qaXiX5a4OhRANCAARR8voWf/V3U6qE4YCPXTrkRA3s8VqwPjeOJg9Gs/eLw4zHfUeIMFN5dlRz4eTNSa5rchGCiOfX9RiPvuvtErO3",
 ];
 
-/// The `index`th throwaway proof key (0 or 1).
+/// The key the harness itself proves: tokens from [`TestApp::bearer`] and [`TestApp::sign_in`]
+/// are bound to it and signed by [`TestApp::request`]. Never one a test names, so a test's own
+/// keys stay its own.
+const HARNESS_KEY: usize = 2;
+
+/// What [`TestApp::bearer`] returns; [`TestApp::request`] replaces it with a bound token.
+const ACCOUNT_MARKER: &str = "Bearer harness-account-";
+
+/// The endpoints that start or renew a session, and so need a proof without an access token.
+const SIGN_IN_PATHS: [&str; 5] = [
+    "/v1/auth/login",
+    "/v1/auth/register",
+    "/v1/auth/mfa/verify",
+    "/v1/auth/passkey/login/finish",
+    "/v1/auth/refresh",
+];
+
+/// The `index`th throwaway proof key a test may use (0 or 1).
 #[must_use]
 pub fn proof_key(index: usize) -> ProofKey {
     use base64::Engine as _;
@@ -96,7 +113,6 @@ impl Default for TestConfig {
             // Nowhere: only a suite that downloads an export names a directory.
             export_blob_root: "/nonexistent".to_owned(),
             revocation_feed: false,
-            dpop_required: false,
         }
     }
 }
@@ -113,13 +129,6 @@ impl TestConfig {
     #[must_use]
     pub fn with_revocation_feed(mut self) -> Self {
         self.revocation_feed = true;
-        self
-    }
-
-    /// Refuses every token not bound to a `DPoP` key (`auth.dpop = "required"`).
-    #[must_use]
-    pub fn with_dpop_required(mut self) -> Self {
-        self.dpop_required = true;
         self
     }
 
@@ -232,6 +241,8 @@ pub struct TestApp {
     sessions: Arc<tankovault_api::session_host::TankoSessions>,
     /// The gate the router admits through, for nonces and the revocation cache.
     access_gate: Arc<tankovault_api::session_host::AccessGate>,
+    /// The key the harness proves its own tokens and sign-ins with.
+    harness_key: ProofKey,
 }
 
 /// A session started as a sign-in starts one.
@@ -285,7 +296,6 @@ fn session_system(
     audit: &Arc<RecordingAuditSink>,
     export_jobs: &tankovault_api::ExportJobs,
     revocation_feed: bool,
-    dpop_required: bool,
 ) -> (
     Arc<tankovault_api::session_host::TankoSessions>,
     Arc<tankovault_api::session_host::AccessGate>,
@@ -309,7 +319,6 @@ fn session_system(
             None,
         )
         .expect("the harness nonce key is usable"),
-        dpop_required,
         db.pool.clone(),
     ));
     if revocation_feed {
@@ -351,19 +360,13 @@ impl TestApp {
             },
         )
         .expect("the harness export key set validates");
-        let (sessions, access_gate) = session_system(
-            &db,
-            &audit,
-            &export_jobs,
-            cfg.revocation_feed,
-            cfg.dpop_required,
-        );
+        let (sessions, access_gate) =
+            session_system(&db, &audit, &export_jobs, cfg.revocation_feed);
         let state = AppState {
             pool: db.pool.clone(),
             export_jobs,
             sessions: Arc::clone(&sessions),
             access_gate: Arc::clone(&access_gate),
-            jwt_secret: Arc::new(test_jwt_secret()),
             // Empty: the harness hashes un-peppered, matching a deployment that configured
             // no pepper. `SecretSlice::default()` is an empty slice, not a missing one.
             password_pepper: Arc::new(secrecy::SecretSlice::default()),
@@ -437,12 +440,32 @@ impl TestApp {
             stream_tickets,
             sessions,
             access_gate,
+            harness_key: proof_key(HARNESS_KEY),
         }
     }
 
     /// Starts a session for `user` through the session system, bypassing the sign-in endpoints.
+    ///
+    /// Bound to the harness's own key: [`Self::request`] presents its token as a `DPoP` token
+    /// with a proof, so `bearer` is sent as a test would write it.
     pub async fn sign_in(&self, user: UserId) -> SignedIn {
-        self.start_session(user, None).await
+        self.start_session(user, Some(&self.harness_jkt())).await
+    }
+
+    /// The thumbprint of the key the harness proves with, for a fixture that writes a session
+    /// the harness then refreshes.
+    #[must_use]
+    pub fn harness_jkt(&self) -> String {
+        self.harness_key
+            .thumbprint()
+            .expect("the harness key has a thumbprint")
+    }
+
+    /// An access token for `user` that names no key, as no sign-in mints any more: for the test
+    /// that it is refused.
+    pub async fn unbound_token(&self, user: UserId) -> String {
+        self.mint_for_session(user, uuid::Uuid::now_v7(), None)
+            .await
     }
 
     /// As [`Self::sign_in`], with the session bound to `key`.
@@ -518,10 +541,140 @@ impl TestApp {
         self.db.seed_user(username, perms, status).await
     }
 
-    /// Returns a `Bearer …` header value carrying a freshly-minted, valid access token for `user`.
+    /// Returns an `Authorization` value [`Self::request`] turns into a token for `user`, bound to
+    /// the harness key, from a session started for that one request.
+    ///
+    /// A fresh session per request, so the token is always current: a suite that changes the
+    /// account between two requests sees the change, as it would after a refresh. The session is
+    /// written directly, past the account checks a sign-in makes, so a suspended account still
+    /// presents one and is refused by the route, which is what the matrices assert. It is deleted
+    /// once the response is in, so it leaves nothing an assertion could count.
     #[must_use]
     pub fn bearer(&self, user: UserId) -> String {
-        bearer(user)
+        format!("{ACCOUNT_MARKER}{}", user.as_uuid())
+    }
+
+    /// The token behind [`Self::bearer`], and the session it belongs to.
+    async fn account_token(&self, user: UserId) -> (String, uuid::Uuid) {
+        let session = uuid::Uuid::now_v7();
+        let token = self
+            .mint_for_session(user, session, Some(&self.harness_jkt()))
+            .await;
+        (token, session)
+    }
+
+    /// Writes a session `session` for `user` bound to the harness key, past the sign-in checks,
+    /// and mints an access token for it at the account's current epoch, naming `token_jkt` as its
+    /// key.
+    async fn mint_for_session(
+        &self,
+        user: UserId,
+        session: uuid::Uuid,
+        token_jkt: Option<&str>,
+    ) -> String {
+        let jkt = self.harness_jkt();
+        sqlx::query(
+            "INSERT INTO tessera.sessions \
+                 (id, subject, jkt, created_at, absolute_expires_at, last_refreshed_at) \
+             VALUES ($1, $2::uuid::text, $3, now(), now() + interval '1 day', now())",
+        )
+        .bind(session)
+        .bind(user.as_uuid())
+        .bind(&jkt)
+        .execute(&self.db.pool)
+        .await
+        .expect("the harness writes a session");
+        let epoch = tankovault_db::repo::users::subject_epoch(&self.db.pool, user)
+            .await
+            .expect("the harness reads the epoch");
+        let claims = tankovault_api::session_host::TankoClaims {
+            name: "harness".to_owned(),
+            perms: Vec::new(),
+            mfa: false,
+            adult: false,
+        };
+        // Unwrapped here because it is going into a header a test will send.
+        tessera_core::mint(
+            &self.sessions.keys(),
+            &user.as_uuid().to_string(),
+            session,
+            epoch,
+            token_jkt,
+            &claims,
+            Duration::minutes(15),
+            time::OffsetDateTime::now_utc(),
+        )
+        .await
+        .expect("the harness mints a token")
+        .expose_secret()
+        .to_owned()
+    }
+
+    /// Turns a harness credential into what a client sends: the token under the `DPoP` scheme,
+    /// with a proof by the harness key for this request. A sign-in or refresh without a proof
+    /// gets one by the harness key. Any other credential is left as written. Returns the session
+    /// written for this one request, if any.
+    async fn present_harness_credential(&self, request: &mut Request<Body>) -> Option<uuid::Uuid> {
+        let authorization = request
+            .headers()
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let mut ephemeral = None;
+        let token = match authorization.as_deref() {
+            Some(value) if value.starts_with(ACCOUNT_MARKER) => {
+                let user = uuid::Uuid::parse_str(&value[ACCOUNT_MARKER.len()..])
+                    .expect("a harness marker names a user");
+                let (token, session) = self.account_token(UserId::from_uuid(user)).await;
+                ephemeral = Some(session);
+                Some(token)
+            }
+            Some(value) => match value.strip_prefix("Bearer ") {
+                Some(token) if self.bound_to_harness(token) => Some(token.to_owned()),
+                _ => return None,
+            },
+            None => None,
+        };
+        let path = request.uri().path().to_owned();
+        if token.is_none()
+            && !(request.method() == axum::http::Method::POST
+                && SIGN_IN_PATHS.contains(&path.as_str())
+                && !request.headers().contains_key("dpop"))
+        {
+            return None;
+        }
+        let proof = self.proof(
+            &self.harness_key,
+            request.method().as_str(),
+            &path,
+            token.as_deref(),
+        );
+        let headers = request.headers_mut();
+        if let Some(token) = token {
+            headers.insert(
+                axum::http::header::AUTHORIZATION,
+                format!("DPoP {token}")
+                    .parse()
+                    .expect("a token is a header value"),
+            );
+        }
+        headers.insert("dpop", proof.parse().expect("a proof is a header value"));
+        ephemeral
+    }
+
+    /// Whether `token` is one of this harness's, bound to the harness key.
+    fn bound_to_harness(&self, token: &str) -> bool {
+        let Ok(tessera_core::Verified::Current(claims) | tessera_core::Verified::Stale(claims)) =
+            tessera_core::verify::<serde_json::Value>(
+                &self.sessions.keys(),
+                token,
+                time::Duration::seconds(30),
+                time::OffsetDateTime::now_utc(),
+            )
+        else {
+            return false;
+        };
+        claims.cnf.is_some_and(|cnf| cnf.jkt == self.harness_jkt())
     }
 
     /// Enrols a confirmed authenticator app for `user`, returning its secret.
@@ -600,8 +753,24 @@ impl TestApp {
         self.step_up(user, StepUpMethod::Totp).await
     }
 
-    /// Drives a raw request through the real router.
-    pub async fn request(&self, req: Request<Body>) -> Response<Body> {
+    /// Drives a raw request through the real router, presenting a harness credential the way a
+    /// client would (see [`Self::bearer`] and [`Self::sign_in`]).
+    pub async fn request(&self, mut req: Request<Body>) -> Response<Body> {
+        let ephemeral = self.present_harness_credential(&mut req).await;
+        let response = self.request_as_written(req).await;
+        if let Some(session) = ephemeral {
+            sqlx::query("DELETE FROM tessera.sessions WHERE id = $1")
+                .bind(session)
+                .execute(&self.db.pool)
+                .await
+                .expect("the harness removes its session");
+        }
+        response
+    }
+
+    /// Drives `req` through the router exactly as written, with no harness credential or proof
+    /// added: for a test of what happens without one.
+    pub async fn request_as_written(&self, req: Request<Body>) -> Response<Body> {
         self.router
             .clone()
             .oneshot(req)

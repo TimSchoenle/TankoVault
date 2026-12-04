@@ -35,6 +35,8 @@ full = [
     "dep:tankovault-auth",
     "dep:tessera-core",
     "dep:base64",
+    "dep:reqwest",
+    "dep:time",
     "dep:dsr-blob",
     "dep:secrecy",
     "dep:tokio",
@@ -75,6 +77,10 @@ tankovault-auth = { workspace = true, optional = true }
 # `keygen` generates an access-token signing key with the session system's own generator.
 tessera-core = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
+# `dpop` is a command-line client of a running API: it signs in, proves its key on every request,
+# and renews its session.
+reqwest = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
 dsr-blob = { path = "../crates/dsr/blob", optional = true }
 tokio = { workspace = true, optional = true }
 # `sqlite` is for `sqlx-prepare`'s scratch database for `tessera-sqlite`.

@@ -727,29 +727,6 @@
         "reserved": false
       },
       {
-        "path": "auth.jwt_secret",
-        "env": "TANKOVAULT_AUTH__JWT_SECRET",
-        "env_file": "TANKOVAULT_AUTH__JWT_SECRET_FILE",
-        "secrets_file": "auth__jwt_secret",
-        "docs": "HS256 signing key for access tokens; wrapped in `SecretString` so a `tracing::debug!(?cfg)`\non this Debug-deriving, nested struct can't publish the key that authenticates every\nsession.",
-        "ty": "SecretString",
-        "values": [],
-        "constraint": {
-          "type": "string"
-        },
-        "text_form": "text",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": null,
-        "default_value": null,
-        "note": null,
-        "required": true,
-        "secret": true,
-        "reserved": false
-      },
-      {
         "path": "auth.password_pepper",
         "env": "TANKOVAULT_AUTH__PASSWORD_PEPPER",
         "env_file": "TANKOVAULT_AUTH__PASSWORD_PEPPER_FILE",
@@ -900,7 +877,7 @@
         "env": "TANKOVAULT_AUTH__MFA_ENCRYPTION_KEY",
         "env_file": "TANKOVAULT_AUTH__MFA_ENCRYPTION_KEY_FILE",
         "secrets_file": "auth__mfa_encryption_key",
-        "docs": "Base64 (standard alphabet) 32-byte key that seals TOTP secrets at rest.\n\nDeliberately *not* derived from [`Self::jwt_secret`]: rotating the signing key is a\nroutine operation, and deriving from it would silently invalidate every enrolled\nauthenticator app, the same class of failure as rotating `password_pepper` and\nstranding the seeded admin. Unset disables TOTP enrolment only; security keys and\nrecovery codes are unaffected, since neither stores a symmetric secret.",
+        "docs": "Base64 (standard alphabet) 32-byte key that seals TOTP secrets at rest.\n\nDeliberately *not* derived from [`Self::token_signing_key`]: rotating the signing key is a\nroutine operation, and deriving from it would silently invalidate every enrolled\nauthenticator app, the same class of failure as rotating `password_pepper` and\nstranding the seeded admin. Unset disables TOTP enrolment only; security keys and\nrecovery codes are unaffected, since neither stores a symmetric secret.",
         "ty": "SecretString",
         "values": [],
         "constraint": {
@@ -1182,40 +1159,6 @@
         "secrets_file_aliases": [],
         "default": "tankovault-api",
         "default_value": "tankovault-api",
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
-        "path": "auth.dpop",
-        "env": "TANKOVAULT_AUTH__DPOP",
-        "env_file": "TANKOVAULT_AUTH__DPOP_FILE",
-        "secrets_file": "auth__dpop",
-        "docs": "Proof-of-possession (`DPoP`, RFC 9449) for access tokens: `optional` binds a session to\nthe key a sign-in proves and then requires that key; `required` refuses unbound tokens.",
-        "ty": "DpopMode",
-        "values": [
-          "optional",
-          "required"
-        ],
-        "constraint": {
-          "enum": [
-            "optional",
-            "required"
-          ],
-          "type": "string"
-        },
-        "text_constraint": {
-          "pattern": "^\\s*(optional|required)\\s*$",
-          "type": "string"
-        },
-        "text_form": "choice",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": "optional",
-        "default_value": "optional",
         "note": null,
         "required": false,
         "secret": false,
@@ -3650,15 +3593,6 @@
             "description": "How long an access token stays valid, 5 to 60 minutes. A revocation or a change to what\nthe account may do refuses it on the next request anyway; the lifetime bounds only how\nlong a copied token stays usable.",
             "type": "integer"
           },
-          "dpop": {
-            "default": "optional",
-            "description": "Proof-of-possession (`DPoP`, RFC 9449) for access tokens: `optional` binds a session to\nthe key a sign-in proves and then requires that key; `required` refuses unbound tokens.",
-            "enum": [
-              "optional",
-              "required"
-            ],
-            "type": "string"
-          },
           "dpop_nonce_key": {
             "description": "The key `DPoP` nonces are derived with, at least 32 bytes and the same on every replica,\nso a nonce one issues every other accepts. Required in production; elsewhere an unset key\nis generated per process.",
             "type": "string",
@@ -3678,18 +3612,13 @@
             "description": "The public origin `DPoP` proofs name, such as `https://tanko.example.com`, with any path\nprefix a proxy strips. Never read from the request's `Host`, which the client controls.\nDefaults to [`Self::webauthn_origin`], then to `email.base_url`.",
             "type": "string"
           },
-          "jwt_secret": {
-            "description": "HS256 signing key for access tokens; wrapped in `SecretString` so a `tracing::debug!(?cfg)`\non this Debug-deriving, nested struct can't publish the key that authenticates every\nsession.",
-            "type": "string",
-            "writeOnly": true
-          },
           "mfa_challenge_ttl_minutes": {
             "default": 5,
             "description": "How long a half-finished sign-in (password accepted, second factor still owed) may\nsit before the user has to start again.",
             "type": "integer"
           },
           "mfa_encryption_key": {
-            "description": "Base64 (standard alphabet) 32-byte key that seals TOTP secrets at rest.\n\nDeliberately *not* derived from [`Self::jwt_secret`]: rotating the signing key is a\nroutine operation, and deriving from it would silently invalidate every enrolled\nauthenticator app, the same class of failure as rotating `password_pepper` and\nstranding the seeded admin. Unset disables TOTP enrolment only; security keys and\nrecovery codes are unaffected, since neither stores a symmetric secret.",
+            "description": "Base64 (standard alphabet) 32-byte key that seals TOTP secrets at rest.\n\nDeliberately *not* derived from [`Self::token_signing_key`]: rotating the signing key is a\nroutine operation, and deriving from it would silently invalidate every enrolled\nauthenticator app, the same class of failure as rotating `password_pepper` and\nstranding the seeded admin. Unset disables TOTP enrolment only; security keys and\nrecovery codes are unaffected, since neither stores a symmetric secret.",
             "type": "string",
             "writeOnly": true
           },

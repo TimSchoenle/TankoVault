@@ -31,7 +31,6 @@ pub mod seed;
 use std::sync::Mutex;
 use std::time::Duration as StdDuration;
 
-use secrecy::{ExposeSecret as _, SecretSlice};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection as _, PgConnection, PgPool};
 use tankovault_domain::{AccountStatus, Permission, UserId};
@@ -40,46 +39,8 @@ use tankovault_service::{AuditEvent, AuditOutcome, AuditSink};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ImageExt as _, ReuseDirective};
 use testcontainers_modules::postgres::Postgres;
-use time::Duration;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
-
-/// The JWT signing secret every harness signs with.
-///
-/// Fixed so a test can mint a token that the router will accept, and long enough to satisfy the
-/// production strength check. Kept as raw bytes, not a [`SecretSlice`], because a `const` cannot
-/// hold a heap allocation. [`test_jwt_secret`] is the wrapped form the auth API takes; this
-/// constant is the one place in the workspace where the two spellings meet, and it is test-only.
-pub const TEST_JWT_SECRET: &[u8] = b"integration-test-jwt-secret-please-rotate-0123456789";
-
-/// Returns [`TEST_JWT_SECRET`] in the [`SecretSlice`] form `tankovault_auth` and the API's
-/// `AppState` both take.
-#[must_use]
-pub fn test_jwt_secret() -> SecretSlice<u8> {
-    SecretSlice::from(TEST_JWT_SECRET.to_vec())
-}
-
-/// Returns a `Bearer …` header value carrying a freshly-minted, valid access token for `user`,
-/// signed with [`TEST_JWT_SECRET`].
-///
-/// Lives here, not on the HTTP harness, so a repository-layer test can mint the same token
-/// the router would accept.
-///
-/// # Panics
-/// If signing fails, which in a test always means the secret is wrong.
-#[must_use]
-pub fn bearer(user: UserId) -> String {
-    let token = tankovault_auth::issue_access_token(
-        &test_jwt_secret(),
-        user,
-        "seed",
-        Duration::minutes(15),
-    )
-    .expect("mint access token");
-    // One of the few places a minted token is deliberately unwrapped: it is going into an
-    // `Authorization` header a test will send, which is the value's whole purpose.
-    format!("Bearer {}", token.expose_secret())
-}
 
 /// The password hash every seeded user stores: a well-formed argon2id PHC string whose
 /// password was discarded, so it parses and verifies against nothing.
@@ -144,7 +105,7 @@ const STALE_DB_AFTER: StdDuration = StdDuration::from_hours(1);
 ///
 /// The name deliberately does not match the `tv_test_%` pattern [`sweep_stale_dbs`] drops: it is
 /// meant to outlive a run.
-const CATALOGUE_TEMPLATE: &str = "tv_catalogue_template_v35";
+const CATALOGUE_TEMPLATE: &str = "tv_catalogue_template_v36";
 
 /// Advisory-lock key serialising catalogue-template creation and cloning across test binaries.
 ///
@@ -520,7 +481,7 @@ impl TestDb {
     /// Seeds a user with the given username, capabilities and account status.
     ///
     /// The email is derived from the username so callers need only supply a name unique within
-    /// the test. The harness authenticates by minting access tokens directly (see [`bearer`]);
+    /// the test. The API harness authenticates by writing sessions directly;
     /// the stored hash is [`SEED_PASSWORD_HASH`], so a password login answers a plain refusal.
     pub async fn seed_user(
         &self,

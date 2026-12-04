@@ -28,12 +28,11 @@ campaign came back green:
 | Target | Mutation | Seed that caught it |
 | --- | --- | --- |
 | `solver_challenge_detection` | differential flipped to `is_none()` | `turnstile-widget` |
-| `auth_jwt_verify` | header pinned to `HS384` | `valid-hs256` |
 | `config_env_load` | refresh clamp raised to an hour | `minimal-valid` |
 
-`auth_jwt_verify`'s is the one worth reading: the inverted assertion failed with *"a token
-verified while its own header declared HS256"*, which says in one line that a token really did
-verify, that its header really was decoded, and that the comparison really ran.
+`auth_jwt_verify` is not in the table: it now checks the session system's Ed25519 tokens, and
+no committed seed verifies under its key, so its verifying-branch oracles have no seed to
+catch an inverted assertion with.
 
 ## Why this is its own workspace
 
@@ -164,7 +163,7 @@ cmake error for the first time and reads it as a fuzzing problem.
 | `adapters_json_body` | `json::parse_json_body`, reached through the `#[doc(hidden)] __fuzz` seam | No panic **and** completion inside `-timeout=2` at `-rss_limit_mb=512`. |
 | `adapters_generic_series_page` | `GenericConfigAdapter`'s four entry points against the `manhuaus` preset, fed malformed HTML through a fake `Fetcher` | `Ok` or a typed `AdapterError`; never a panic, never a hang. |
 | `solver_challenge_detection` | `detection::{detect_challenge, detect_challenge_body, is_rate_limit_page}` over arbitrary UTF-8 | No panic, **and** two differentials: the narrow body-only classifier never accepts what the envelope-aware one rejects, and a rate-limit notice never buys a solve. |
-| `auth_jwt_verify` | `verify_access_token`, then `AccessClaims::user_id` | No panic, **and** a token that verifies must carry `alg: HS256` in its own header and must not verify under a second secret. |
+| `auth_jwt_verify` | `tessera_core::verify`, the session system's access-token check | No panic, **and** a token that verifies must carry `alg: EdDSA` and `typ: at+jwt` in its own header and must not verify under a second key or for another audience. |
 | `config_env_load` | `tankovault_config::load` over the union of every published config block, then the post-parse accessors | `Ok` or a `ConfigError`, never a panic, **and** the internal-token length floor and the feature-refresh clamp hold over values that came through env parsing. |
 | `adapters_astro_props` | `astro::unwrap_astro` after a `serde_json` parse, reached through the `__fuzz` seam | No panic, no stack overflow. |
 | `fetch_decode_gzip` | `base::decode_gzip`, reached through `tankovault_fetch::__fuzz` | No panic, **and** a decoded body never exceeds the 16 MiB body cap. |
@@ -189,8 +188,9 @@ gates, and the overlap is the point, not a duplication to remove:
   assertions are the same, anything found here is reproducible there, which is where the
   regression test should land.
 - `auth_jwt_verify` sits over `jsonwebtoken`, which is not our parser. It is not looking for a
-  crash in that library; it is looking at the two things this repository adds around it: the
-  pinned algorithm, and `Uuid::from_str` on a `sub` the token's holder chose.
+  crash in that library; it is looking at what the session system adds around it: the key chosen
+  by `kid` among held keys only, the algorithm taken from that key, and the required `typ`,
+  `iss` and `aud`.
 
 Measured, on `nightly-x86_64-pc-windows-msvc` with `cargo-fuzz 0.13.2`, at the invocations above:
 **7,167,430** / **1,781,078** / **16,774** executions for targets 4, 5 and 6, and
@@ -209,12 +209,10 @@ three-order-of-magnitude spread is harness cost, not code under test: see the no
   The three newer sets follow the same rule and each has one detail worth knowing.
   `solver_challenge_detection` carries every marker the classifier branches on and the two cases
   the fragment list alone cannot express: a title *past* the 4096-byte scan cut, and three-byte
-  characters positioned so the cut lands inside one. `auth_jwt_verify` holds tokens minted against
-  the secret named in the target, mutated the ways that matter: `alg` swapped to `none`/`RS256`/
-  `HS384`, signature stripped, payload edited without re-signing, `sub` made non-UUID. Their `exp`
-  is deliberately in the year 2286: an expiry baked into a committed file would eventually pass,
-  every "this one verifies" seed would silently become a rejection seed, and three of that
-  target's four oracles would stop being reachable with nothing to say so. The `config_env_load`
+  characters positioned so the cut lands inside one. `auth_jwt_verify` holds the legacy HS256
+  tokens it was first seeded with, mutated the ways that matter: `alg` swapped to `none`/`RS256`/
+  `HS384`, signature stripped, payload edited without re-signing. None verifies under the
+  session system's Ed25519 key; they keep the header and signature parse reachable. The `config_env_load`
   seeds are plain `KEY=VALUE` lines: `arbitrary::Arbitrary` over `Vec<(String, String)>` would make every
   seed an opaque blob in a directory whose whole convention is that seeds are readable.
 - `corpus/`: git-ignored working corpus; only the per-target directories are tracked, via

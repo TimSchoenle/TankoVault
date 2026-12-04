@@ -336,9 +336,6 @@ services:
       TANKOVAULT_TELEMETRY__SERVICE_NAME: api
       TANKOVAULT_PRIVACY__BLOB_ROOT: /var/lib/tankovault/privacy
       TANKOVAULT_DATABASE__URL: *db-url
-      # Required, no fallback: the previous published default made every session forgeable.
-      # `validate_auth_secrets` refuses it in every profile.
-      TANKOVAULT_AUTH__JWT_SECRET: "${TANKOVAULT_AUTH__JWT_SECRET:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
       # Required, no fallback: a production profile refuses to start without it, and a default
       # here would be a signing key anybody can read.
       TANKOVAULT_AUTH__TOKEN_SIGNING_KEY: "${TANKOVAULT_AUTH__TOKEN_SIGNING_KEY:?set it in deploy/local.env — see deploy/local.env.example; generate with `cargo run -p xtask -- keygen`}"

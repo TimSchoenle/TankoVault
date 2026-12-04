@@ -37,6 +37,37 @@ impl PgStore {
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
+
+    /// Deletes what can no longer change any answer: sessions that ended or passed their absolute
+    /// limit before `before`, with their tokens, and refresh tokens revoked or expired before it.
+    /// Returns how many sessions and tokens went.
+    ///
+    /// Choose `before` at least one access-token lifetime ago: an ended session's access tokens
+    /// are refused by its row until they expire. A token pruned while its session lives was
+    /// already useless: a replay of it finds no row and is refused, which is what reuse detection
+    /// would have ended in.
+    ///
+    /// # Errors
+    /// The database's error.
+    pub async fn prune(&self, before: OffsetDateTime) -> Result<(u64, u64), PgStoreError> {
+        let sessions = sqlx::query!(
+            "DELETE FROM tessera.sessions \
+              WHERE revoked_at < $1 OR absolute_expires_at < $1",
+            before,
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        let tokens = sqlx::query!(
+            "DELETE FROM tessera.refresh_tokens \
+              WHERE revoked_at < $1 OR expires_at < $1",
+            before,
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok((sessions, tokens))
+    }
 }
 
 fn device(browser: Option<String>, os: Option<String>) -> Option<DeviceLabel> {

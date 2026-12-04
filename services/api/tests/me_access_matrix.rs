@@ -1139,9 +1139,12 @@ async fn a_stream_ticket_cannot_open_the_stream_twice() {
 async fn the_minted_ticket_is_the_one_the_stream_accepts() {
     let app = TestApp::spawn_with(matrix_config()).await;
     let reader = a_user(&app, "minter", AccountStatus::Active).await;
+    // A session that outlives the mint: a ticket is bound to the session that minted it, and
+    // `bearer`'s per-request session is gone once its response is in.
+    let session = app.sign_in(reader.user).await;
 
     let (status, body) = app
-        .call("POST", "/v1/me/stream-ticket", Some(&reader.bearer), None)
+        .call("POST", "/v1/me/stream-ticket", Some(&session.bearer), None)
         .await;
     assert_eq!(status, StatusCode::OK);
     let ticket = body["ticket"].as_str().expect("a ticket value").to_owned();

@@ -44,6 +44,7 @@ pub struct Config {
     #[config(nested)]
     pub telemetry: tankovault_config::TelemetryConfig,
     /// Token lifetimes, signing and hashing keys, and the passkey relying-party identity.
+    #[serde(default)]
     #[config(nested)]
     pub auth: AuthConfig,
     /// The public listener. Everything a reader's browser and the native client reach is
@@ -130,12 +131,6 @@ pub struct Config {
 /// Everything the API needs to issue a credential and to recognise one it issued.
 #[derive(Debug, serde::Deserialize, serde::Serialize, Describe)]
 pub struct AuthConfig {
-    /// HS256 signing key for access tokens; wrapped in `SecretString` so a `tracing::debug!(?cfg)`
-    /// on this Debug-deriving, nested struct can't publish the key that authenticates every
-    /// session.
-    #[config(secret)]
-    #[serde(skip_serializing)]
-    pub jwt_secret: SecretString,
     /// Server-side password pepper: mixed into every argon2id hash so a leak alone can't be
     /// brute-forced offline. Empty (default) is un-peppered and offers no such protection;
     /// once configured it must stay stable or passwords stop verifying.
@@ -169,7 +164,7 @@ pub struct AuthConfig {
     pub webauthn_rp_name: Option<String>,
     /// Base64 (standard alphabet) 32-byte key that seals TOTP secrets at rest.
     ///
-    /// Deliberately *not* derived from [`Self::jwt_secret`]: rotating the signing key is a
+    /// Deliberately *not* derived from [`Self::token_signing_key`]: rotating the signing key is a
     /// routine operation, and deriving from it would silently invalidate every enrolled
     /// authenticator app, the same class of failure as rotating `password_pepper` and
     /// stranding the seeded admin. Unset disables TOTP enrolment only; security keys and
@@ -227,11 +222,6 @@ pub struct AuthConfig {
     /// The `aud` every access token carries and must carry: the service tokens are for.
     #[serde(default = "default_token_audience")]
     pub token_audience: String,
-    /// Proof-of-possession (`DPoP`, RFC 9449) for access tokens: `optional` binds a session to
-    /// the key a sign-in proves and then requires that key; `required` refuses unbound tokens.
-    #[config(values)]
-    #[serde(default)]
-    pub dpop: DpopMode,
     /// The public origin `DPoP` proofs name, such as `https://tanko.example.com`, with any path
     /// prefix a proxy strips. Never read from the request's `Host`, which the client controls.
     /// Defaults to [`Self::webauthn_origin`], then to `email.base_url`.
@@ -255,17 +245,34 @@ pub struct AuthConfig {
     pub dpop_nonce_previous_key: Option<SecretString>,
 }
 
-/// How `DPoP` is enforced.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize, Describe,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum DpopMode {
-    /// A token bound at sign-in needs its proof; an unbound one is accepted as a bearer token.
-    #[default]
-    Optional,
-    /// Every token must be bound and presented with its proof.
-    Required,
+impl Default for AuthConfig {
+    /// Every key's own default: the block may be left out entirely.
+    fn default() -> Self {
+        Self {
+            password_pepper: SecretString::default(),
+            access_ttl_minutes: default_access_minutes(),
+            refresh_ttl_days: default_refresh_days(),
+            webauthn_origin: None,
+            webauthn_rp_id: None,
+            webauthn_rp_name: None,
+            mfa_encryption_key: None,
+            totp_issuer: None,
+            step_up_ttl_minutes: default_step_up_minutes(),
+            step_up_max_ttl_minutes: default_step_up_max_minutes(),
+            mfa_challenge_ttl_minutes: default_mfa_challenge_minutes(),
+            token_signing_key: None,
+            token_previous_public_key: None,
+            token_next_public_key: None,
+            token_issuer: None,
+            token_audience: default_token_audience(),
+            signing_key_path: None,
+            signing_key_stage_secs: default_signing_key_stage_secs(),
+            dpop_origin: None,
+            dpop_nonce_secs: default_dpop_nonce_secs(),
+            dpop_nonce_key: None,
+            dpop_nonce_previous_key: None,
+        }
+    }
 }
 
 /// Server-side statement ceilings for the two route classes.

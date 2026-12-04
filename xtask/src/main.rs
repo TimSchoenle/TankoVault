@@ -9,6 +9,8 @@ mod config_contract;
 mod config_docs;
 mod coverage;
 #[cfg(feature = "full")]
+mod dpop;
+#[cfg(feature = "full")]
 mod matching_replay;
 mod notices;
 #[cfg(feature = "full")]
@@ -140,6 +142,12 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
         return keygen();
     }
 
+    // Talks to a running API over HTTP, never to its database.
+    if cmd == "dpop" {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        return dpop::run(&args).await;
+    }
+
     // Offline: reads an exported file, never the database.
     if cmd == "matching-replay" {
         let args: Vec<String> = std::env::args().skip(2).collect();
@@ -195,7 +203,7 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
                  privacy reapply-erasures --blob-root <dir>|\
                  repair-series [--split <series-id>] [--apply]|\
                  matching-replay --input <jsonl> [--out <jsonl>]|\
-                 openapi [--check]|keygen|\
+                 openapi [--check]|keygen|dpop <session start|curl|session end>|\
                  config-contract|config-docs [--check]|notices [--check|--json <path>]|\
                  sqlx-prepare [--check]|\
                  release-plan <bases.json>|--all>"

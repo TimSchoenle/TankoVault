@@ -26,7 +26,6 @@ tankovault-domain = { workspace = true }
 # For `MatchingConfig`, which is the workspace's only `Canonicaliser` implementation and so what
 # `seed::series` has to hand `ingest_series`.
 tankovault-config = { workspace = true }
-tankovault-auth = { workspace = true }
 secrecy = { workspace = true }
 tankovault-email = { workspace = true }
 tankovault-service = { workspace = true }

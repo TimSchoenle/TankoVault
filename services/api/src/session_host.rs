@@ -407,15 +407,15 @@ pub enum Credential {
         /// What the account held at mint time, which no change since has made stale.
         claims: TankoClaims,
     },
-    /// The cache cannot vouch, or the token predates the session system: the account, the
-    /// session and the epoch are read from the database.
+    /// The cache cannot vouch: the account, the session and the epoch are read from the
+    /// database.
     Unvouched {
         /// The account.
         user: UserId,
-        /// The session; `None` only on legacy tooling tokens.
-        session: Option<Uuid>,
-        /// The epoch the token was minted at; `None` on a legacy token.
-        epoch: Option<i64>,
+        /// The session.
+        session: Uuid,
+        /// The epoch the token was minted at.
+        epoch: i64,
     },
 }
 
@@ -428,12 +428,19 @@ impl Credential {
         }
     }
 
-    /// The epoch the token was minted at; `None` on a legacy token.
+    /// The session the token belongs to.
     #[must_use]
-    pub fn epoch(&self) -> Option<i64> {
+    pub fn session(&self) -> Uuid {
         match self {
-            Self::Vouched { epoch, .. } => Some(*epoch),
-            Self::Unvouched { epoch, .. } => *epoch,
+            Self::Vouched { session, .. } | Self::Unvouched { session, .. } => *session,
+        }
+    }
+
+    /// The epoch the token was minted at.
+    #[must_use]
+    pub fn epoch(&self) -> i64 {
+        match self {
+            Self::Vouched { epoch, .. } | Self::Unvouched { epoch, .. } => *epoch,
         }
     }
 }
@@ -478,7 +485,6 @@ pub struct AccessGate {
     wheel: JtiWheel,
     replay: PgReplayGuard,
     nonce_bucket: Duration,
-    require_binding: bool,
 }
 
 impl AccessGate {
@@ -490,7 +496,6 @@ impl AccessGate {
         origin: Url,
         nonce_bucket: Duration,
         nonce_keys: NonceKeys,
-        require_binding: bool,
         pool: tankovault_db::PgPool,
     ) -> Self {
         Self {
@@ -503,7 +508,6 @@ impl AccessGate {
             wheel: JtiWheel::new(JTI_CAP),
             replay: PgReplayGuard::new(pool),
             nonce_bucket,
-            require_binding,
         }
     }
 
@@ -538,7 +542,6 @@ impl AccessGate {
     pub async fn authenticate(
         &self,
         sessions: &TankoSessions,
-        legacy_secret: &SecretSlice<u8>,
         headers: &HeaderMap,
         method: &str,
         path: &str,
@@ -559,7 +562,8 @@ impl AccessGate {
             dpop: &self.dpop,
             wheel: &self.wheel,
             leeway: LEEWAY,
-            require_binding: self.require_binding,
+            // Every token is bound: a bearer token is what a thief without the key would send.
+            require_binding: true,
         };
         let presented = Presented {
             token: credentials.token,
@@ -582,8 +586,8 @@ impl AccessGate {
                 Ok(Some(if admitted.needs_database {
                     Credential::Unvouched {
                         user,
-                        session: Some(session),
-                        epoch: Some(epoch),
+                        session,
+                        epoch,
                     }
                 } else {
                     Credential::Vouched {
@@ -594,49 +598,28 @@ impl AccessGate {
                     }
                 }))
             }
-            // Tokens minted before this release, admitted through the database until they
-            // expire, and never once binding is required.
-            Err(Rejection::Invalid)
-                if credentials.scheme == Scheme::Bearer && !self.require_binding =>
-            {
-                let claims = tankovault_auth::verify_access_token(legacy_secret, credentials.token)
-                    .map_err(|_| Refusal::Unauthorized)?;
-                let user = claims.user_id().ok_or(Refusal::Unauthorized)?;
-                let session = claims.session_id().map_err(|_| Refusal::Unauthorized)?;
-                Ok(Some(Credential::Unvouched {
-                    user,
-                    session,
-                    epoch: None,
-                }))
-            }
             Err(Rejection::Invalid | Rejection::SessionEnded) => Err(Refusal::Unauthorized),
             Err(Rejection::Stale) => Err(Refusal::TokenStale),
             Err(Rejection::Proof(error)) => Err(self.proof_refusal(error, credentials.proof, now)),
         }
     }
 
-    /// The thumbprint of the key a sign-in or refresh proves; `None` when it carries no proof
-    /// and binding is optional. The proof is claimed in the shared replay store.
+    /// The thumbprint of the key a sign-in or refresh proves. The proof is claimed in the shared
+    /// replay store.
     ///
     /// # Errors
-    /// The proof refusals, for a proof that fails or is missing while binding is required, and
-    /// [`Refusal::Unavailable`] when the replay store cannot be asked.
+    /// The proof refusals, for a proof that fails or is missing, and [`Refusal::Unavailable`] when
+    /// the replay store cannot be asked.
     pub async fn proven_key(
         &self,
         headers: &HeaderMap,
         method: &str,
         path: &str,
-    ) -> Result<Option<String>, Refusal> {
-        let proof = tessera_axum::dpop_proof(headers).map_err(|_| Refusal::InvalidDpopProof)?;
-        let Some(proof) = proof else {
-            // An unbound session's tokens would all be refused: say so now, not on every
-            // request after.
-            return if self.require_binding {
-                Err(Refusal::InvalidDpopProof)
-            } else {
-                Ok(None)
-            };
-        };
+    ) -> Result<String, Refusal> {
+        // Every session is bound to a key, so one without a proof cannot start or renew.
+        let proof = tessera_axum::dpop_proof(headers)
+            .map_err(|_| Refusal::InvalidDpopProof)?
+            .ok_or(Refusal::InvalidDpopProof)?;
         let now = OffsetDateTime::now_utc();
         let check = ProofCheck {
             method,
@@ -647,7 +630,7 @@ impl AccessGate {
         let verified = verify_proof(proof, &check, &self.dpop, &self.wheel, now)
             .map_err(|error| self.proof_refusal(error, Some(proof), now))?;
         self.claim_once(&verified, now).await?;
-        Ok(Some(verified.jkt))
+        Ok(verified.jkt)
     }
 
     /// Claims `proof` in the shared replay store until no nonce it could carry is accepted.
@@ -726,29 +709,19 @@ pub fn presented_token(headers: &HeaderMap) -> Option<&str> {
         .map(|credentials| credentials.token)
 }
 
-/// The user and session an access token names, if its signature verifies and it has not expired.
+/// The account an access token names, if its signature verifies and it has not expired.
 ///
-/// A peek that grants nothing: it neither checks a proof nor asks the revocation cache. Tokens
-/// minted before this release, in the old format, are admitted until they expire.
-pub fn verify_bearer(
-    sessions: &TankoSessions,
-    legacy_secret: &SecretSlice<u8>,
-    token: &str,
-) -> Option<(UserId, Option<Uuid>)> {
+/// A peek that grants nothing: it neither checks a proof nor asks the revocation cache, so it
+/// only names a rate-limit bucket.
+pub fn token_subject(sessions: &TankoSessions, token: &str) -> Option<UserId> {
     match tessera_core::verify::<TankoClaims>(
         &sessions.keys(),
         token,
         LEEWAY,
         OffsetDateTime::now_utc(),
     ) {
-        Ok(Verified::Current(claims)) => {
-            SessionSubject::from_ref(&claims.sub).map(|s| (s.0, Some(claims.sid)))
-        }
-        Ok(Verified::Stale(_)) => None,
-        Err(_) => {
-            let claims = tankovault_auth::verify_access_token(legacy_secret, token).ok()?;
-            Some((claims.user_id()?, claims.session_id().ok()?))
-        }
+        Ok(Verified::Current(claims)) => SessionSubject::from_ref(&claims.sub).map(|s| s.0),
+        Ok(Verified::Stale(_)) | Err(_) => None,
     }
 }
 

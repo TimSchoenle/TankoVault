@@ -26,6 +26,10 @@ struct Claims {
     name: String,
 }
 
+impl tessera_core::VersionedClaims for Claims {
+    const VERSION: u16 = 1;
+}
+
 /// A replay guard in memory that clones share, as instances share one store.
 #[derive(Clone, Default)]
 struct Guard(Arc<std::sync::Mutex<std::collections::HashSet<[u8; 32]>>>);
@@ -236,4 +240,49 @@ async fn a_state_changing_proof_is_admitted_by_one_instance_only() {
     assert_eq!(once.body(), "reader");
     let replayed = seen(&second).oneshot(post()).await.expect("response");
     assert_eq!(replayed.body(), "refused");
+}
+
+/// [`Claims`] one host format later.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct NextClaims {
+    name: String,
+}
+
+impl tessera_core::VersionedClaims for NextClaims {
+    const VERSION: u16 = 2;
+}
+
+/// A token in an older host format was once refused like a forged one, with the bare challenge
+/// a client answers by signing out; it must ask for a refresh, like an expired token.
+#[tokio::test]
+async fn a_token_in_an_older_host_format_is_refused_with_the_refresh_challenge() {
+    let authenticator = authenticator();
+    let token = mint(
+        &authenticator.keys,
+        "u-1",
+        Uuid::nil(),
+        1,
+        None,
+        &Claims {
+            name: "reader".to_owned(),
+        },
+        Duration::minutes(30),
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .expect("mint")
+    .expose_secret()
+    .to_owned();
+    let (parts, ()) = Request::get(format!("{ORIGIN}/v1/me"))
+        .header("authorization", format!("Bearer {token}"))
+        .body(())
+        .expect("request")
+        .into_parts();
+    let outcome = authenticator
+        .authenticate::<NextClaims>(&parts, OffsetDateTime::now_utc())
+        .await;
+    let Outcome::Refused(refusal) = outcome else {
+        panic!("an outdated token is refused: {outcome:?}");
+    };
+    assert_eq!(refusal.challenge, tessera_tower::Challenge::InvalidToken);
 }

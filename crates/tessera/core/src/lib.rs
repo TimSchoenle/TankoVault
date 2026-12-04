@@ -35,8 +35,8 @@ pub use sessions::{
 pub use staged::StagedKeys;
 pub use subject::{Subject, valid_ref};
 pub use token::{
-    AccessClaims, Confirmation, RESERVED_CLAIMS, TOKEN_TYPE, TOKEN_VERSION, TokenError, Verified,
-    mint, reserved_claim_collision, verify,
+    AccessClaims, Confirmation, Outdated, RESERVED_CLAIMS, TOKEN_TYPE, TOKEN_VERSION, TokenError,
+    Verified, VersionPolicy, VersionedClaims, mint, reserved_claim_collision, verify,
 };
 pub use token_keys::{
     Ed25519Signer, PublicKey, Rotation, SignError, SigningAlgorithm, TokenKeyError, TokenKeys,

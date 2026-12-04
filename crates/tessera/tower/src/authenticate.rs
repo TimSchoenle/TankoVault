@@ -9,7 +9,9 @@ use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use tessera_core::dpop::{DpopConfig, JtiWheel, ReplayGuard};
-use tessera_core::{AdmitError, Admitted, Gate, Presented, Rejection, RevocationCache, TokenKeys};
+use tessera_core::{
+    AdmitError, Admitted, Gate, Presented, Rejection, RevocationCache, TokenKeys, VersionedClaims,
+};
 use time::{Duration, OffsetDateTime};
 
 /// Everything authenticating a request needs; shared by the layer.
@@ -86,7 +88,7 @@ impl Refusal {
 
 impl<G: ReplayGuard> Authenticator<G> {
     /// Authenticates a request with `parts` at `now`.
-    pub async fn authenticate<C: DeserializeOwned>(
+    pub async fn authenticate<C: DeserializeOwned + VersionedClaims>(
         &self,
         parts: &Parts,
         now: OffsetDateTime,
@@ -131,7 +133,7 @@ impl<G: ReplayGuard> Authenticator<G> {
                 challenge: Challenge::Unauthorized,
                 nonce: None,
             },
-            Rejection::Stale => Refusal {
+            Rejection::Stale | Rejection::Outdated => Refusal {
                 challenge: Challenge::InvalidToken,
                 nonce: None,
             },

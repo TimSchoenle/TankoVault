@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use tessera_core::VersionedClaims;
 use tessera_core::dpop::ReplayGuard;
 use time::OffsetDateTime;
 use tower::{Layer, Service};
@@ -76,7 +77,7 @@ where
     S: Service<Request<B>, Response = Response<R>> + Clone + Send + 'static,
     S::Future: Send,
     B: Send + 'static,
-    C: DeserializeOwned + Clone + Send + Sync + 'static,
+    C: DeserializeOwned + VersionedClaims + Clone + Send + Sync + 'static,
 {
     type Response = Response<R>;
     type Error = S::Error;

@@ -49,6 +49,10 @@ pub struct Claims {
     pub name: String,
 }
 
+impl tessera_core::VersionedClaims for Claims {
+    const VERSION: u16 = 1;
+}
+
 /// A host that admits everyone unless told to refuse, and records its audit trail.
 #[derive(Default)]
 pub struct TestHost {

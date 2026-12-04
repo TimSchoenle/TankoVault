@@ -6,7 +6,7 @@ use crate::dpop::{
     ClaimError, DpopConfig, DpopError, JtiWheel, ProofCheck, ReplayGuard, changes_state,
     check_proof, claim_shared, verify_proof,
 };
-use crate::token::{AccessClaims, Verified, verify};
+use crate::token::{AccessClaims, Verified, VersionedClaims, verify};
 use crate::token_keys::TokenKeys;
 use serde::de::DeserializeOwned;
 use time::{Duration, OffsetDateTime};
@@ -64,6 +64,10 @@ pub enum Rejection {
     /// Genuine but stale (expired, or minted before its subject's epoch): refresh and retry.
     #[error("the access token is stale")]
     Stale,
+    /// Genuine but in a format this release no longer reads: refresh and retry. Answered like
+    /// [`Rejection::Stale`]; kept apart so the two can be told apart in logs.
+    #[error("the access token is in an outdated format")]
+    Outdated,
     /// Its session ended.
     #[error("the session ended")]
     SessionEnded,
@@ -117,7 +121,7 @@ impl Gate<'_> {
     /// # Errors
     /// [`AdmitError::Rejected`] with the first [`Rejection`] that applies: the token, the proof,
     /// the cache, then the shared claim. [`AdmitError::Unavailable`] when `guard` fails.
-    pub async fn admit<C: DeserializeOwned, G: ReplayGuard>(
+    pub async fn admit<C: DeserializeOwned + VersionedClaims, G: ReplayGuard>(
         &self,
         presented: &Presented<'_>,
         guard: &G,
@@ -133,7 +137,7 @@ impl Gate<'_> {
     }
 
     /// Everything [`Gate::admit`] checks but the shared claim.
-    fn verify_request<C: DeserializeOwned>(
+    fn verify_request<C: DeserializeOwned + VersionedClaims>(
         &self,
         presented: &Presented<'_>,
         now: OffsetDateTime,
@@ -141,6 +145,7 @@ impl Gate<'_> {
         let claims = match verify::<C>(self.keys, presented.token, self.leeway, now) {
             Ok(Verified::Current(claims)) => claims,
             Ok(Verified::Stale(_)) => return Err(Rejection::Stale),
+            Ok(Verified::Outdated(_)) => return Err(Rejection::Outdated),
             Err(_) => return Err(Rejection::Invalid),
         };
         let mut verified = None;
@@ -201,6 +206,20 @@ mod tests {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     struct Claims {
         name: String,
+    }
+
+    impl VersionedClaims for Claims {
+        const VERSION: u16 = 1;
+    }
+
+    /// The same claims one host format later.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    struct NextClaims {
+        name: String,
+    }
+
+    impl VersionedClaims for NextClaims {
+        const VERSION: u16 = 2;
     }
 
     fn now() -> OffsetDateTime {
@@ -529,6 +548,20 @@ mod tests {
                 .gate(false)
                 .verify_request::<Claims>(&presented("forged.token.here", false, None), now()),
             Err(Rejection::Invalid)
+        );
+    }
+
+    /// A token in an older host format must be told to refresh, not signed out, and before its
+    /// binding is judged: the proof rules belong to a format this release no longer reads.
+    #[test]
+    fn a_token_in_an_older_host_format_is_outdated_before_its_binding_is_checked() {
+        let world = World::new();
+        let token = world.token(Uuid::nil(), None);
+        assert_eq!(
+            world
+                .gate(true)
+                .verify_request::<NextClaims>(&presented(&token, false, None), now()),
+            Err(Rejection::Outdated)
         );
     }
 }

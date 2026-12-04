@@ -37,6 +37,10 @@ struct Claims {
     name: String,
 }
 
+impl tessera_core::VersionedClaims for Claims {
+    const VERSION: u16 = 1;
+}
+
 struct ToyHost;
 
 impl Host<PgStore> for ToyHost {

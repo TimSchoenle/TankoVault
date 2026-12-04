@@ -17,10 +17,90 @@ pub const TOKEN_VERSION: u8 = 2;
 /// minted for another purpose under the same key cannot be passed off as an access token.
 pub const TOKEN_TYPE: &str = "at+jwt";
 
+/// Earlier token formats [`verify`] reports as [`Verified::Outdated`] instead of invalid; any
+/// other version but [`TOKEN_VERSION`] is refused.
+const REFRESHABLE_TOKEN_VERSIONS: &[u8] = &[];
+
 /// Claim names this crate owns or the JWT library acts on; a host's claims must use none of them.
-pub const RESERVED_CLAIMS: [&str; 11] = [
-    "ver", "sub", "sid", "uep", "cnf", "iat", "exp", "jti", "aud", "iss", "nbf",
+pub const RESERVED_CLAIMS: [&str; 12] = [
+    "ver", "hv", "sub", "sid", "uep", "cnf", "iat", "exp", "jti", "aud", "iss", "nbf",
 ];
+
+/// The host claims version a token without `hv` is read at: tokens minted before the claim
+/// existed carry the first version's shape.
+const FIRST_CLAIMS_VERSION: u16 = 1;
+
+/// What [`verify`] does with a genuine token whose host claims are at a version other than the
+/// current one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionPolicy {
+    /// Parse it with the current claims type: the old shape still deserialises.
+    Accept,
+    /// Do not parse it: report [`Verified::Outdated`], so the client refreshes into the current
+    /// format.
+    Refresh,
+    /// Refuse it as invalid.
+    Reject,
+}
+
+/// A host claims type and the format version it mints, written into every token as `hv`.
+///
+/// Bump [`VersionedClaims::VERSION`] for any change an older token would not deserialise into
+/// or would be misread under; an additive field with a serde default needs no bump.
+pub trait VersionedClaims {
+    /// The version [`mint`] writes. Starts at 1.
+    const VERSION: u16;
+
+    /// The policy for a genuine token at `version`. Never asked about
+    /// [`VersionedClaims::VERSION`] itself, so a release cannot send its own tokens to refresh.
+    ///
+    /// The default refreshes older versions and rejects newer ones; a release that must read a
+    /// newer version during a rolling deploy returns [`VersionPolicy::Accept`] for it.
+    #[must_use]
+    fn policy(version: u16) -> VersionPolicy {
+        if version < Self::VERSION {
+            VersionPolicy::Refresh
+        } else {
+            VersionPolicy::Reject
+        }
+    }
+}
+
+/// Introspection: every version parses as a plain JSON value.
+impl VersionedClaims for serde_json::Value {
+    const VERSION: u16 = FIRST_CLAIMS_VERSION;
+
+    fn policy(_version: u16) -> VersionPolicy {
+        VersionPolicy::Accept
+    }
+}
+
+/// A genuine token in a format this release does not read: the client refreshes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outdated {
+    /// Its token format version.
+    pub ver: u8,
+    /// Its host claims version.
+    pub hv: u16,
+    /// Expires at, in unix seconds.
+    pub exp: i64,
+}
+
+/// The claims every token format carries, read before the format is known.
+///
+/// Must stay stable across every token and host claims version: [`verify`] reads them to decide
+/// how to read the rest.
+#[derive(Deserialize)]
+struct Envelope {
+    ver: u8,
+    #[serde(default = "first_claims_version")]
+    hv: u16,
+    exp: i64,
+}
+
+const fn first_claims_version() -> u16 {
+    FIRST_CLAIMS_VERSION
+}
 
 /// The key a token is bound to (RFC 9449 §6): only proofs signed by it may present the token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +114,9 @@ pub struct Confirmation {
 pub struct AccessClaims<C> {
     /// The format version, [`TOKEN_VERSION`].
     pub ver: u8,
+    /// The host claims version, [`VersionedClaims::VERSION`] at mint time.
+    #[serde(default = "first_claims_version")]
+    pub hv: u16,
     /// The issuing deployment, [`TokenProfile::issuer`].
     pub iss: String,
     /// The service the token is for, [`TokenProfile::audience`].
@@ -88,6 +171,9 @@ pub enum Verified<C> {
     /// Genuine but past `exp` and the leeway. Distinct from [`TokenError::Invalid`] so the
     /// client is told to refresh, not that its credential is forged.
     Stale(AccessClaims<C>),
+    /// Genuine but in a token or host claims format this release refreshes; its claims are not
+    /// read.
+    Outdated(Outdated),
 }
 
 /// Mints a token for `subject_ref` in `session` at `epoch`, valid for `ttl` from `now`, bound to
@@ -101,7 +187,7 @@ pub enum Verified<C> {
     clippy::too_many_arguments,
     reason = "each is a distinct claim input; a builder would only rename them"
 )]
-pub async fn mint<C: Serialize>(
+pub async fn mint<C: Serialize + VersionedClaims>(
     keys: &TokenKeys,
     subject_ref: &str,
     session: Uuid,
@@ -118,6 +204,7 @@ pub async fn mint<C: Serialize>(
     let TokenProfile { issuer, audience } = keys.profile();
     let claims = AccessClaims {
         ver: TOKEN_VERSION,
+        hv: C::VERSION,
         iss: issuer.clone(),
         aud: audience.clone(),
         sub: subject_ref.to_owned(),
@@ -160,7 +247,8 @@ pub(crate) async fn compact(
     Ok(format!("{input}.{}", b64.encode(signature)))
 }
 
-/// Verifies `token` against `keys`, classifying a genuine but expired token as stale.
+/// Verifies `token` against `keys`, classifying a genuine but expired token as stale and a
+/// genuine one in a format this release refreshes as outdated.
 ///
 /// The key is chosen by `kid` among the keys held only, and the algorithm is the one that key was
 /// configured with: trusting the header's `alg` is the JWT confusion attack (`none`, or a
@@ -168,9 +256,9 @@ pub(crate) async fn compact(
 /// match.
 ///
 /// # Errors
-/// [`TokenError::Invalid`] for anything but a well-formed version-[`TOKEN_VERSION`] access token
-/// signed by a key in `keys` for its profile.
-pub fn verify<C: DeserializeOwned>(
+/// [`TokenError::Invalid`] for anything but a well-formed access token signed by a key in `keys`
+/// for its profile, in a format [`TOKEN_VERSION`] and `C`'s [`VersionedClaims::policy`] admit.
+pub fn verify<C: DeserializeOwned + VersionedClaims>(
     keys: &TokenKeys,
     token: &str,
     leeway: Duration,
@@ -194,12 +282,32 @@ pub fn verify<C: DeserializeOwned>(
     validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
     validation.set_issuer(&[&profile.issuer]);
     validation.set_audience(&[&profile.audience]);
-    let claims = decode::<AccessClaims<C>>(token, key, &validation)
+    // Every version decision below comes after the signature check: a forger must only ever
+    // see `Invalid`, never learn which formats a deployment refreshes.
+    let payload = decode::<serde_json::Value>(token, key, &validation)
         .map_err(|_| TokenError::Invalid)?
         .claims;
-    if claims.ver != TOKEN_VERSION {
-        return Err(TokenError::Invalid);
+    let envelope = Envelope::deserialize(&payload).map_err(|_| TokenError::Invalid)?;
+    let outdated = Outdated {
+        ver: envelope.ver,
+        hv: envelope.hv,
+        exp: envelope.exp,
+    };
+    if envelope.ver != TOKEN_VERSION {
+        return if REFRESHABLE_TOKEN_VERSIONS.contains(&envelope.ver) {
+            Ok(Verified::Outdated(outdated))
+        } else {
+            Err(TokenError::Invalid)
+        };
     }
+    if envelope.hv != C::VERSION {
+        match C::policy(envelope.hv) {
+            VersionPolicy::Accept => {}
+            VersionPolicy::Refresh => return Ok(Verified::Outdated(outdated)),
+            VersionPolicy::Reject => return Err(TokenError::Invalid),
+        }
+    }
+    let claims = AccessClaims::<C>::deserialize(payload).map_err(|_| TokenError::Invalid)?;
     // Exclusive (RFC 7519 §4.1.4): at `exp` itself the token has expired.
     if claims.exp.saturating_add(leeway.whole_seconds()) <= now.unix_timestamp() {
         Ok(Verified::Stale(claims))
@@ -236,6 +344,57 @@ mod tests {
         perms: Vec<String>,
     }
 
+    impl VersionedClaims for Claims {
+        const VERSION: u16 = 1;
+    }
+
+    /// [`Claims`] after a format change that renamed `name`: an older token no longer parses.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    struct Renamed {
+        display_name: String,
+        perms: Vec<String>,
+    }
+
+    impl VersionedClaims for Renamed {
+        const VERSION: u16 = 2;
+    }
+
+    /// [`Claims`] after an additive change, released with a policy that keeps reading version 1.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    struct Extended {
+        name: String,
+        perms: Vec<String>,
+        #[serde(default)]
+        mfa: bool,
+    }
+
+    impl VersionedClaims for Extended {
+        const VERSION: u16 = 2;
+
+        fn policy(version: u16) -> VersionPolicy {
+            if version == 1 {
+                VersionPolicy::Accept
+            } else {
+                VersionPolicy::Reject
+            }
+        }
+    }
+
+    /// A claims type whose policy refreshes everything, its own version included.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    struct RefreshesAll {
+        name: String,
+        perms: Vec<String>,
+    }
+
+    impl VersionedClaims for RefreshesAll {
+        const VERSION: u16 = 1;
+
+        fn policy(_version: u16) -> VersionPolicy {
+            VersionPolicy::Refresh
+        }
+    }
+
     fn claims() -> Claims {
         Claims {
             name: "reader".to_owned(),
@@ -261,7 +420,10 @@ mod tests {
         .expect("mint")
     }
 
-    fn try_mint<C: Serialize>(keys: &TokenKeys, host: &C) -> Result<SecretString, TokenError> {
+    fn try_mint<C: Serialize + VersionedClaims>(
+        keys: &TokenKeys,
+        host: &C,
+    ) -> Result<SecretString, TokenError> {
         block_on(mint(
             keys,
             "s",
@@ -311,8 +473,8 @@ mod tests {
             panic!("a fresh token is current");
         };
         assert_eq!(
-            (read.sub.as_str(), read.uep, read.ver),
-            ("subject-1", 7, TOKEN_VERSION)
+            (read.sub.as_str(), read.uep, read.ver, read.hv),
+            ("subject-1", 7, TOKEN_VERSION, 1)
         );
         assert_eq!((read.iss, read.aud), (profile().issuer, profile().audience));
         assert_eq!(read.host, claims());
@@ -508,6 +670,9 @@ mod tests {
         struct WithAudience {
             aud: String,
         }
+        impl VersionedClaims for WithAudience {
+            const VERSION: u16 = 1;
+        }
         let keys = keys_from_seed(1);
         let host = WithAudience {
             aud: "elsewhere".to_owned(),
@@ -526,5 +691,125 @@ mod tests {
         }
         assert_eq!(reserved_claim_collision(&claims()), None);
         assert_eq!(reserved_claim_collision(&Clashing { exp: 1 }), Some("exp"));
+    }
+
+    /// Before host claims were versioned, a token in a format the release could no longer parse
+    /// was `Invalid`, which the host answers as a sign-out: every format change signed every
+    /// reader out. An older format is now outdated, and the client refreshes.
+    #[test]
+    fn a_genuine_token_in_an_older_host_format_is_outdated_not_invalid() {
+        let keys = keys_from_seed(1);
+        let token = minted(&keys, Duration::minutes(30));
+        assert_eq!(
+            verify::<Renamed>(&keys, token.expose_secret(), Duration::ZERO, now()).ok(),
+            Some(Verified::Outdated(Outdated {
+                ver: TOKEN_VERSION,
+                hv: 1,
+                exp: now().unix_timestamp() + 1_800,
+            }))
+        );
+    }
+
+    /// An outdated format wins over expiry: the expired token's claims cannot be parsed for
+    /// `Stale`, and both answers send the client to refresh.
+    #[test]
+    fn an_expired_token_in_an_older_host_format_is_outdated() {
+        let keys = keys_from_seed(1);
+        let token = minted(&keys, Duration::minutes(30));
+        let later = now() + Duration::hours(1);
+        assert!(matches!(
+            verify::<Renamed>(&keys, token.expose_secret(), Duration::ZERO, later),
+            Ok(Verified::Outdated(_))
+        ));
+    }
+
+    #[test]
+    fn an_accepted_older_host_format_is_parsed_with_the_current_type() {
+        let keys = keys_from_seed(1);
+        let token = minted(&keys, Duration::minutes(30));
+        let Ok(Verified::Current(read)) =
+            verify::<Extended>(&keys, token.expose_secret(), Duration::ZERO, now())
+        else {
+            panic!("an accepted version is current");
+        };
+        assert_eq!(
+            (read.hv, read.host.name.as_str(), read.host.mfa),
+            (1, "reader", false)
+        );
+    }
+
+    /// A newer host format than this release knows is refused by default: reading it needs an
+    /// expand release whose policy accepts it, and refreshing would only mint the old format again.
+    #[test]
+    fn a_newer_or_rejected_host_format_is_invalid() {
+        let keys = keys_from_seed(1);
+        let mut claims = payload(minted(&keys, Duration::minutes(30)).expose_secret());
+        claims["hv"] = serde_json::json!(2);
+        let newer = resigned(&keys, &header_of(&keys), &claims);
+        assert_eq!(check(&keys, &newer), None, "newer than the release");
+        claims["hv"] = serde_json::json!(0);
+        let rejected = resigned(&keys, &header_of(&keys), &claims);
+        assert!(
+            verify::<Extended>(&keys, &rejected, Duration::ZERO, now()).is_err(),
+            "a version the policy rejects"
+        );
+    }
+
+    /// Tokens minted before `hv` existed carry the first host format, so the release that adds
+    /// the claim reads the tokens already in circulation instead of refreshing all of them.
+    #[test]
+    fn a_token_without_a_host_claims_version_is_read_at_the_first() {
+        let keys = keys_from_seed(1);
+        let mut claims = payload(minted(&keys, Duration::minutes(30)).expose_secret());
+        claims.as_object_mut().expect("object").remove("hv");
+        let legacy = resigned(&keys, &header_of(&keys), &claims);
+        let Some(Verified::Current(read)) = check(&keys, &legacy) else {
+            panic!("a token without hv is current at version 1");
+        };
+        assert_eq!(read.hv, 1);
+    }
+
+    /// The version decision must come after the signature: a forger must not learn which
+    /// formats a deployment refreshes.
+    #[test]
+    fn a_token_in_an_older_host_format_from_another_key_is_invalid() {
+        let token = minted(&keys_from_seed(1), Duration::minutes(30));
+        assert!(
+            verify::<Renamed>(
+                &keys_from_seed(2),
+                token.expose_secret(),
+                Duration::ZERO,
+                now()
+            )
+            .is_err()
+        );
+    }
+
+    /// A policy that refreshed its own version would send every fresh token straight back to
+    /// refresh, forever.
+    #[test]
+    fn the_current_host_format_never_asks_the_policy() {
+        let keys = keys_from_seed(1);
+        let token = minted(&keys, Duration::minutes(30));
+        assert!(matches!(
+            verify::<RefreshesAll>(&keys, token.expose_secret(), Duration::ZERO, now()),
+            Ok(Verified::Current(_))
+        ));
+    }
+
+    #[test]
+    fn a_host_claim_named_hv_is_refused_at_mint() {
+        #[derive(Serialize)]
+        struct WithVersion {
+            hv: u16,
+        }
+        impl VersionedClaims for WithVersion {
+            const VERSION: u16 = 1;
+        }
+        let keys = keys_from_seed(1);
+        assert!(matches!(
+            try_mint(&keys, &WithVersion { hv: 9 }),
+            Err(TokenError::ReservedClaim("hv"))
+        ));
     }
 }

@@ -119,8 +119,10 @@ deny = [
 ]
 
 # Duplicate versions, all transitive. A record of the current state, not an approval: CI's
-# `-D unnecessary-skip` fails any entry whose duplicate has resolved, so the PR that collapses
-# one deletes its line here.
+# `-D unnecessary-skip` fails any entry whose duplicate has resolved, and `auto-fix.yaml` deletes
+# it on the pull request that collapsed it. Comment lines directly above entries go with them; a
+# heading set off by a blank line stays, and so do the notes below, which are pruned by hand.
+# Keep entries in the bare `{ crate = "..." }` form: the auto-fix commit refuses to delete any other.
 #
 #   * `rand` at three majors is not collapsible by bumping our own pin: ours are 2 of 8
 #     dependents of 0.8. Revisit when `jsonwebtoken`/`fred` move, not before.
@@ -175,6 +177,7 @@ skip = [
     { crate = "synstructure" },
     # The passkey stack (added 2026-08-01 with `webauthn-rs` 0.6): every entry below is a
     # second copy arriving only through `webauthn-rs-core`.
+
     # Password-hashing cluster: `crypto-glue` pins `argon2 0.5`; `crates/auth` uses 0.6.
     # Collapses when `crypto-glue` bumps.
     { crate = "argon2" },

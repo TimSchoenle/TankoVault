@@ -47,6 +47,18 @@
       "groupName": "webauthn"
     },
     {
+      "description": "`metrics-exporter-prometheus` 0.19 requires `metrics` ^0.25, so either bump alone leaves two `metrics` copies in the graph, a new duplicate `cargo deny check bans` rejects. Grouped so the pair lands in one pull request.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["metrics", "metrics-exporter-prometheus"],
+      "groupName": "metrics"
+    },
+    {
+      "description": "`jsonwebtoken` 12 requires `ed25519-dalek` ^3, so either bump alone leaves two `ed25519-dalek` majors in the graph, a new duplicate `cargo deny check bans` rejects. Grouped so the pair lands in one pull request.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["jsonwebtoken", "ed25519-dalek"],
+      "groupName": "jsonwebtoken"
+    },
+    {
       "description": "Postgres majors need the committed `.sqlx` cache re-verified byte-identical before the `sqlx` job's result means anything — needs a human.",
       "matchPackageNames": ["postgres"],
       "matchUpdateTypes": ["major"],

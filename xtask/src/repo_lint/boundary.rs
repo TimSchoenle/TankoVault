@@ -229,7 +229,9 @@ pub(super) fn host_sql_stays_out_of_tessera(root: &Path) -> Vec<Finding> {
                 continue;
             };
             for (number, line) in text.lines().enumerate() {
-                if !super::text::is_comment(line) && names_a_tessera_object(line) {
+                // Only `//`: a line of a raw SQL string may start with `*`, which
+                // `text::is_comment` reads as a block-comment continuation.
+                if !line.trim_start().starts_with("//") && names_a_tessera_object(line) {
                     findings.push(Finding {
                         rule: "tessera-sql",
                         file: relative.clone(),
@@ -245,14 +247,30 @@ pub(super) fn host_sql_stays_out_of_tessera(root: &Path) -> Vec<Finding> {
     findings
 }
 
-/// Whether `line` names an object in the `tessera` schema (`tessera.sessions`), not a crate path
-/// (`tessera_core::`).
+/// Whether `line` names an object in the `tessera` schema (`tessera.sessions`, `"tessera"."x"`,
+/// `tessera . x`), not a crate path (`tessera_core::`).
 fn names_a_tessera_object(line: &str) -> bool {
-    line.match_indices("tessera.").any(|(at, _)| {
-        let before = line[..at].chars().next_back();
-        let after = line[at + "tessera.".len()..].chars().next();
-        !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-            && after.is_some_and(|c| c.is_ascii_lowercase())
+    let line = line.replace("\\\"", "\"");
+    line.match_indices("tessera").any(|(at, _)| {
+        let mut before = line[..at].chars().rev();
+        let mut rest = line[at + "tessera".len()..].chars().peekable();
+        if line[..at].ends_with('"') && rest.peek() == Some(&'"') {
+            before.next();
+            rest.next();
+        }
+        if before
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return false;
+        }
+        while rest.next_if(|c| c.is_whitespace()).is_some() {}
+        if rest.next() != Some('.') {
+            return false;
+        }
+        while rest.next_if(|c| c.is_whitespace()).is_some() {}
+        rest.next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '"')
     })
 }
 
@@ -311,6 +329,31 @@ mod tests {
         assert!(!names_a_tessera_object("use tessera_core::Sessions;"));
         assert!(!names_a_tessera_object("crate_tessera.sessions"));
         assert!(!names_a_tessera_object("see tessera.README"));
+        assert!(names_a_tessera_object("\"tessera.sessions\""));
+        assert!(names_a_tessera_object(r#"FROM "tessera"."sessions""#));
+        assert!(names_a_tessera_object(
+            r#""SELECT 1 FROM \"tessera\".sessions""#
+        ));
+        assert!(names_a_tessera_object("FROM tessera . sessions"));
+        assert!(!names_a_tessera_object(r#""tessera" . README"#));
+        assert!(!names_a_tessera_object(r#"x"tessera".sessions"#));
+    }
+
+    /// A raw SQL string's line that starts with `*` is SQL, not a block-comment continuation, and
+    /// was skipped as one.
+    #[test]
+    fn a_raw_query_line_starting_with_a_star_is_scanned() {
+        let root = std::env::temp_dir().join(format!("tessera-sql-{}", std::process::id()));
+        let file = root.join("crates/host/src/lib.rs");
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("create");
+        std::fs::write(
+            &file,
+            "const Q: &str = r\"SELECT\n    * FROM tessera.sessions\";\n// tessera.sessions in a comment\n",
+        )
+        .expect("write");
+        let findings = host_sql_stays_out_of_tessera(&root);
+        std::fs::remove_dir_all(&root).expect("clean up");
+        assert_eq!(findings.iter().map(|f| f.line).collect::<Vec<_>>(), vec![2]);
     }
 
     #[test]

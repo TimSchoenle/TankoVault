@@ -39,6 +39,6 @@ pub use token::{
     Verified, VersionPolicy, VersionedClaims, mint, reserved_claim_collision, verify,
 };
 pub use token_keys::{
-    Ed25519Signer, PublicKey, Rotation, SignError, SigningAlgorithm, TokenKeyError, TokenKeys,
-    TokenProfile, TokenSigner, generate_signing_key,
+    Ed25519Signer, PublicKey, Rotation, SharedKeys, SignError, SigningAlgorithm, TokenKeyError,
+    TokenKeys, TokenProfile, TokenSigner, generate_signing_key,
 };

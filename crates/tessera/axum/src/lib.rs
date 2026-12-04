@@ -13,7 +13,7 @@ pub use cookie::{CookieError, RefreshCookie};
 pub use device::classify;
 pub use tessera_tower::{
     AuthLayer, AuthService, Authenticator, Challenge, Credentials, DPOP, DPOP_NONCE, HeaderError,
-    Outcome, Refusal, Scheme, challenge, credentials, dpop_proof,
+    Outcome, ProofRefused, Refusal, Scheme, challenge, credentials, dpop_proof,
 };
 pub use transport::{
     DEFAULT_REFRESH_HEADER, Delivery, RefreshHeader, RefreshTransport, TransportError,

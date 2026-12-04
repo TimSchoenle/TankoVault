@@ -320,6 +320,7 @@ fn session_system(
         )
         .expect("the harness nonce key is usable"),
         db.pool.clone(),
+        sessions.shared_keys(),
     ));
     if revocation_feed {
         tankovault_api::session_host::spawn_feed(

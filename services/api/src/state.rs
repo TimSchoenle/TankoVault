@@ -516,12 +516,7 @@ pub(crate) async fn admit(
         .to_owned();
     let verdict = state
         .access_gate
-        .authenticate(
-            &state.sessions,
-            &parts.headers,
-            parts.method.as_str(),
-            &path,
-        )
+        .authenticate(&parts.headers, parts.method.as_str(), &path)
         .await;
     parts.extensions.insert(Verdict(verdict.clone()));
     verdict.map_err(ApiError::from)

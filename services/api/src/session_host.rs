@@ -31,7 +31,7 @@ pub type TankoSessions = Sessions<TankoHost, PgStore>;
 /// in that order. Take it before anything else the transaction reads or writes.
 ///
 /// # Errors
-/// [`ApiError::Internal`] (or a timeout) when the database fails.
+/// `ApiError::Internal` (or a timeout) when the database fails.
 pub async fn lock_sessions(
     sessions: &TankoSessions,
     tx: &mut tankovault_db::PgTransaction<'static>,

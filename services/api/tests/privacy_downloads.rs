@@ -596,6 +596,8 @@ async fn ending_the_sessions_voids_outstanding_tickets() {
     assert!(status.is_success(), "{body}");
     assert_eq!(setup.redeem(&ticket).await.0, StatusCode::NOT_FOUND);
 
+    // Ending the sessions revokes the step-up as well.
+    let owner = setup.caller(owner.user).await;
     let ticket = setup.ticket(&owner, &job, 1).await;
     let (status, body) = setup
         .app

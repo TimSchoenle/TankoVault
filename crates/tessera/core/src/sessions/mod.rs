@@ -526,9 +526,9 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         })
     }
 
-    /// Runs what ending sessions in a host's transaction owes, once it has committed: an audit
-    /// record per ended session, then [`Host::sessions_ended`] once if any ended or the end was
-    /// [`Sessions::end_all`].
+    /// Runs what ending sessions in a host's transaction owes, once it has committed:
+    /// [`Host::sessions_ended`] once if any ended or the end was [`Sessions::end_all`], then an
+    /// audit record per ended session.
     pub async fn finish(&self, ended: Ended) {
         let Ended {
             subject,
@@ -536,20 +536,21 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             reason,
             whole_subject,
         } = ended;
-        for session in &sessions {
+        // The hook first: it revokes credentials (download tickets, step-ups), and a request
+        // dropped during the audit writes must not leave them alive.
+        if (whole_subject || !sessions.is_empty())
+            && let Some(host_subject) = H::Subject::from_ref(&subject)
+        {
+            self.host.sessions_ended(&host_subject).await;
+        }
+        for session in sessions {
             self.host
                 .audit(AuditEvent::SessionEnded {
                     subject: subject.clone(),
-                    session: *session,
+                    session,
                     reason,
                 })
                 .await;
-        }
-        if sessions.is_empty() && !whole_subject {
-            return;
-        }
-        if let Some(subject) = H::Subject::from_ref(&subject) {
-            self.host.sessions_ended(&subject).await;
         }
     }
 

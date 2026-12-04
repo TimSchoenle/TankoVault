@@ -84,7 +84,7 @@ async fn transactions_that_read_before_they_write_wait_their_turn_instead_of_fai
                 .end_session(
                     &mut tx,
                     second.session,
-                    tessera_core::EndReason::Logout,
+                    &tessera_core::EndReason::Logout,
                     now,
                 )
                 .await?;
@@ -100,7 +100,7 @@ async fn transactions_that_read_before_they_write_wait_their_turn_instead_of_fai
         .end_session(
             &mut holder,
             first.session,
-            tessera_core::EndReason::Logout,
+            &tessera_core::EndReason::Logout,
             now,
         )
         .await
@@ -275,4 +275,101 @@ async fn bumping_a_forgotten_subject_keeps_it_at_the_maximum() {
         i64::MAX
     );
     store.commit(tx).await.expect("commit");
+}
+
+/// The end-reason migration rebuilds `tessera_sessions`. Done with foreign keys on, dropping the
+/// old table cascaded into `tessera_refresh_tokens` and signed every reader out, and the rename
+/// pointed the tokens' reference at a table that no longer existed.
+#[tokio::test]
+async fn upgrading_to_host_end_reasons_keeps_every_session_and_refresh_token() {
+    let path = std::env::temp_dir().join(format!(
+        "tessera-upgrade-{}.db",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(tessera_sqlite::connect_options(path))
+        .await
+        .expect("open");
+    let mut before = sqlx::migrate!("./migrations");
+    before.dangerous_set_table_name(tessera_sqlite::HISTORY_TABLE);
+    before.migrations = std::borrow::Cow::Owned(before.migrations[..1].to_vec());
+    before.run(&pool).await.expect("migrate to 0001");
+
+    let store = SqliteStore::new(pool.clone());
+    let sessions = tessera_testkit::sessions::sessions(store.clone());
+    let now = tessera_testkit::sessions::t0();
+    let reader = tessera_testkit::sessions::reader();
+    let live = sessions
+        .start(&reader, None, None, now)
+        .await
+        .expect("start");
+    let ended = sessions
+        .start(&reader, None, None, now)
+        .await
+        .expect("start");
+    let mut tx = store.begin().await.expect("begin");
+    store
+        .end_session(
+            &mut tx,
+            ended.session,
+            &tessera_core::EndReason::Logout,
+            now,
+        )
+        .await
+        .expect("end");
+    store.commit(tx).await.expect("commit");
+    let count = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&pool)
+                .await
+                .expect("count")
+        }
+    };
+    let tokens = count("SELECT count(*) FROM tessera_refresh_tokens").await;
+    assert_eq!(tokens, 2);
+
+    tessera_sqlite::migrate(&pool).await.expect("migrate");
+
+    assert_eq!(count("SELECT count(*) FROM tessera_sessions").await, 2);
+    assert_eq!(
+        count("SELECT count(*) FROM tessera_refresh_tokens").await,
+        tokens
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM pragma_foreign_key_check").await,
+        0
+    );
+    let reference: String = sqlx::query_scalar(
+        "SELECT \"table\" FROM pragma_foreign_key_list('tessera_refresh_tokens')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("reference");
+    assert_eq!(reference, "tessera_sessions");
+
+    let host =
+        tessera_core::EndReason::Host(tessera_core::HostReason::from_static("erased_by_operator"));
+    let mut tx = store.begin().await.expect("begin");
+    assert!(
+        store
+            .end_session(&mut tx, live.session, &host, now)
+            .await
+            .expect("end")
+    );
+    store.commit(tx).await.expect("commit");
+    let stored: String =
+        sqlx::query_scalar("SELECT revoked_reason FROM tessera_sessions WHERE id = $1")
+            .bind(live.session)
+            .fetch_one(&pool)
+            .await
+            .expect("reason");
+    assert_eq!(tessera_core::EndReason::parse(&stored), Some(host));
+    assert_eq!(
+        count("SELECT count(*) FROM tessera_changes WHERE session IS NOT NULL").await,
+        2,
+        "the rebuilt table still announces its ends"
+    );
 }

@@ -13,9 +13,9 @@ use tankovault_service::{AuditEvent as AuditRecord, AuditOutcome, AuditSink};
 use tessera_axum::{Authenticator, Challenge, Outcome, ProofRefused};
 use tessera_core::dpop::{DpopConfig, JtiWheel, Nonces};
 use tessera_core::{
-    Admission, AuditEvent, Ed25519Signer, Host, NonceKeys, Policy, PublicKey, RevocationCache,
-    Rotation, Sessions, SharedKeys, StagedKeys, Store, Subject, TokenKeyError, TokenKeys,
-    TokenProfile, TokenSigner, Verified,
+    Admission, AuditEvent, Ed25519Signer, EndReason, Host, HostReason, NonceKeys, Policy,
+    PublicKey, RevocationCache, Rotation, Sessions, SharedKeys, StagedKeys, Store, Subject,
+    TokenKeyError, TokenKeys, TokenProfile, TokenSigner, Verified,
 };
 use tessera_pg::{PgReplayGuard, PgStore, PgStoreError};
 use time::{Duration, OffsetDateTime};
@@ -24,6 +24,50 @@ use uuid::Uuid;
 
 /// The session system as the API runs it.
 pub type TankoSessions = Sessions<TankoHost, PgStore>;
+
+/// Why the API ends a reader's sessions, beyond the ends tessera makes itself.
+///
+/// The stored tokens are the ones tessera's own list used before hosts named their reasons, so
+/// rows written then read back unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionEnd {
+    /// The reader signed one of their sessions out.
+    UserRevoked,
+    /// An operator signed the reader out.
+    AdminRevoked,
+    /// The reader changed their password.
+    PasswordChanged,
+    /// The reader reset their password.
+    PasswordReset,
+    /// The reader changed their email address.
+    EmailChanged,
+}
+
+impl SessionEnd {
+    /// The stored token.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UserRevoked => "user_revoked",
+            Self::AdminRevoked => "admin_revoked",
+            Self::PasswordChanged => "password_changed",
+            Self::PasswordReset => "password_reset",
+            Self::EmailChanged => "email_changed",
+        }
+    }
+}
+
+impl From<SessionEnd> for HostReason {
+    fn from(end: SessionEnd) -> Self {
+        Self::from_static(end.as_str())
+    }
+}
+
+impl From<SessionEnd> for EndReason {
+    fn from(end: SessionEnd) -> Self {
+        HostReason::from(end).into()
+    }
+}
 
 /// Takes `user`'s session lock in `tx`: the account row, then the session system's subject lock,
 /// in that order. Take it before anything else the transaction reads or writes.
@@ -686,9 +730,26 @@ pub fn token_subject(sessions: &TankoSessions, token: &str) -> Option<UserId> {
 
 #[cfg(test)]
 mod tests {
-    use super::SessionSubject;
+    use super::{SessionEnd, SessionSubject};
     use tankovault_domain::UserId;
-    use tessera_core::{Subject as _, valid_ref};
+    use tessera_core::{EndReason, Subject as _, valid_ref};
+
+    /// Each end reads back as the same end, and as the token rows stored before hosts named
+    /// their own reasons.
+    #[test]
+    fn every_session_end_is_a_storable_host_reason() {
+        for end in [
+            SessionEnd::UserRevoked,
+            SessionEnd::AdminRevoked,
+            SessionEnd::PasswordChanged,
+            SessionEnd::PasswordReset,
+            SessionEnd::EmailChanged,
+        ] {
+            let reason = EndReason::from(end);
+            assert!(matches!(reason, EndReason::Host(_)), "{end:?}");
+            assert_eq!(EndReason::parse(end.as_str()), Some(reason));
+        }
+    }
 
     /// The epoch triggers write `users.id::text`; a different spelling here would be a bump
     /// that never reaches the tokens it should make stale.

@@ -7,9 +7,9 @@ use std::borrow::Cow;
 use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use tessera_core::{
-    AccessClaims, Admission, AuditEvent, Ed25519Signer, EndReason, Host, Minted, Policy, Rotation,
-    SessionError, Sessions, Standing, Store, Subject, TokenKeys, TokenProfile, Verified,
-    generate_signing_key, verify,
+    AccessClaims, Admission, AuditEvent, Ed25519Signer, EndReason, Host, HostReason, Minted,
+    Policy, Rotation, SessionError, Sessions, Standing, Store, Subject, TokenKeys, TokenProfile,
+    Verified, generate_signing_key, verify,
 };
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
@@ -450,7 +450,7 @@ pub async fn ending_every_session_moves_the_epoch_for_the_next_token<S: Store, I
     let store = sessions.store();
     let mut tx = store.begin().await.expect("begin");
     let ended = sessions
-        .end_all(&mut tx, &reader(), EndReason::PasswordReset, t0())
+        .end_all(&mut tx, &reader(), host_end("password_reset"), t0())
         .await
         .expect("end all");
     store.commit(tx).await.expect("commit");
@@ -546,7 +546,13 @@ pub async fn the_session_list_shows_live_sessions_newest_first_and_ending_one_by
     let mut tx = store.begin().await.expect("begin");
     let other = Reader("someone-else".to_owned());
     let foreign = sessions
-        .end_session(&mut tx, &other, first.session, EndReason::UserRevoked, t0())
+        .end_session(
+            &mut tx,
+            &other,
+            first.session,
+            host_end("user_revoked"),
+            t0(),
+        )
         .await
         .expect("end");
     assert_eq!(foreign.count(), 0, "a session is ended only by its owner");
@@ -555,7 +561,7 @@ pub async fn the_session_list_shows_live_sessions_newest_first_and_ending_one_by
             &mut tx,
             &reader(),
             first.session,
-            EndReason::UserRevoked,
+            host_end("user_revoked"),
             t0(),
         )
         .await
@@ -615,7 +621,7 @@ pub async fn an_uncommitted_transaction_leaves_nothing_behind<S: Store, I: Inspe
     let store = sessions.store();
     let mut tx = store.begin().await.expect("begin");
     let _rolled_back = sessions
-        .end_all(&mut tx, &reader(), EndReason::AdminRevoked, t0())
+        .end_all(&mut tx, &reader(), host_end("admin_revoked"), t0())
         .await
         .expect("end all");
     drop(tx);
@@ -685,7 +691,7 @@ pub async fn ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_pe
     let store = sessions.store();
     let mut tx = store.begin().await.expect("begin");
     let ended = sessions
-        .end_all(&mut tx, &reader(), EndReason::PasswordChanged, t0())
+        .end_all(&mut tx, &reader(), host_end("password_changed"), t0())
         .await
         .expect("end all");
     store.commit(tx).await.expect("commit");
@@ -708,10 +714,8 @@ pub async fn ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_pe
         .into_iter()
         .filter_map(|event| match event {
             AuditEvent::SessionEnded {
-                session,
-                reason: EndReason::PasswordChanged,
-                ..
-            } => Some(session),
+                session, reason, ..
+            } if reason == host_end("password_changed") => Some(session),
             _ => None,
         })
         .collect();
@@ -720,7 +724,7 @@ pub async fn ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_pe
 
     let mut tx = store.begin().await.expect("begin");
     let nothing = sessions
-        .end_all(&mut tx, &reader(), EndReason::PasswordChanged, t0())
+        .end_all(&mut tx, &reader(), host_end("password_changed"), t0())
         .await
         .expect("end all");
     store.commit(tx).await.expect("commit");
@@ -737,7 +741,7 @@ pub async fn ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_pe
             &mut tx,
             &reader(),
             first.session,
-            EndReason::UserRevoked,
+            host_end("user_revoked"),
             t0(),
         )
         .await
@@ -837,7 +841,7 @@ pub async fn confirm_settles_a_token_as_the_cache_would<S: Store, I: Inspect<S>>
     let store = sessions.store();
     let mut tx = store.begin().await.expect("begin");
     let ended = sessions
-        .end_all(&mut tx, &reader(), EndReason::PasswordChanged, t0())
+        .end_all(&mut tx, &reader(), host_end("password_changed"), t0())
         .await
         .expect("end all");
     store.commit(tx).await.expect("commit");
@@ -862,4 +866,9 @@ pub async fn confirm_settles_a_token_as_the_cache_would<S: Store, I: Inspect<S>>
         confirm(reader(), second.session, current, t0()).await,
         Standing::Current
     );
+}
+
+/// An end reason the host names, as a host's own enum would convert into.
+fn host_end(token: &'static str) -> EndReason {
+    HostReason::from_static(token).into()
 }

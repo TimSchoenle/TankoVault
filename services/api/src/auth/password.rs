@@ -203,7 +203,7 @@ pub async fn reset_password(
         .end_all(
             &mut tx,
             &crate::session_host::SessionSubject(record.user_id),
-            tessera_core::EndReason::PasswordReset,
+            crate::session_host::SessionEnd::PasswordReset.into(),
             OffsetDateTime::now_utc(),
         )
         .await?;

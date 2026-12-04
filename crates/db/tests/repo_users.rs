@@ -27,7 +27,7 @@ use tankovault_db::DbError;
 use tankovault_db::repo::{user_admin, users};
 use tankovault_domain::{AccountStatus, NotificationPrefs, StatusPrefs, UserId};
 use tankovault_test_support::{TestDb, seed};
-use tessera_core::{EndReason, SessionInfo, Sessions, Store as _};
+use tessera_core::{EndReason, HostReason, SessionInfo, Sessions, Store as _};
 use tessera_pg::PgStore;
 use tessera_testkit::sessions::{Reader, TestHost};
 use time::{Duration, OffsetDateTime};
@@ -85,7 +85,7 @@ async fn end_session(db: &TestDb, user: UserId, session: Uuid) -> usize {
             &mut tx,
             &subject(user),
             session,
-            EndReason::UserRevoked,
+            ended_by("user_revoked"),
             OffsetDateTime::now_utc(),
         )
         .await
@@ -97,6 +97,11 @@ async fn end_session(db: &TestDb, user: UserId, session: Uuid) -> usize {
 }
 
 /// Ends every session of `user`, committed, returning how many ended.
+/// An end reason as the API names it.
+fn ended_by(token: &'static str) -> EndReason {
+    HostReason::from_static(token).into()
+}
+
 async fn end_all(db: &TestDb, user: UserId, reason: EndReason) -> usize {
     let sessions = sessions(db);
     let mut tx = sessions.store().begin().await.expect("begin");
@@ -477,7 +482,7 @@ async fn a_password_reset_invalidates_only_the_resetting_users_sessions() {
     users::update_password(&db.pool, subject, "$argon2id$rotated")
         .await
         .expect("update password");
-    end_all(&db, subject, EndReason::PasswordReset).await;
+    end_all(&db, subject, ended_by("password_reset")).await;
 
     assert_eq!(
         users::find_credentials(&db.pool, "subject")
@@ -1138,9 +1143,9 @@ async fn revoking_all_sessions_reports_the_count_and_is_scoped_to_one_user() {
     a_session(&db, user, "sweep-2").await;
     let other = a_session(&db, bystander, "sweep-other-1").await;
 
-    assert_eq!(end_all(&db, user, EndReason::AdminRevoked).await, 2);
+    assert_eq!(end_all(&db, user, ended_by("admin_revoked")).await, 2);
     assert_eq!(
-        end_all(&db, user, EndReason::AdminRevoked).await,
+        end_all(&db, user, ended_by("admin_revoked")).await,
         0,
         "a second forced sign-out has nothing left to revoke"
     );
@@ -1173,7 +1178,7 @@ async fn revoking_all_sessions_bumps_the_subjects_epoch() {
         .unwrap_or(0)
     };
     let before = epoch().await;
-    end_all(&db, user, EndReason::PasswordChanged).await;
+    end_all(&db, user, ended_by("password_changed")).await;
     assert!(epoch().await > before);
 }
 

@@ -29,8 +29,8 @@ pub use keys::{KeyError, MIN_KEY_BYTES, NonceKeys};
 pub use policy::Policy;
 pub use refresh::{Decision, Refusal, SessionState, TokenState, decide};
 pub use sessions::{
-    Admission, AuditEvent, EndReason, Ended, Host, Minted, NewSession, NewToken, SessionError,
-    SessionInfo, SessionRow, Sessions, Standing, Store, TokenRow,
+    Admission, AuditEvent, EndReason, Ended, Host, HostReason, InvalidReason, Minted, NewSession,
+    NewToken, SessionError, SessionInfo, SessionRow, Sessions, Standing, Store, TokenRow,
 };
 pub use staged::StagedKeys;
 pub use subject::{Subject, valid_ref};

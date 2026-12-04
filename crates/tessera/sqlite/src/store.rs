@@ -307,7 +307,7 @@ impl Store for SqliteStore {
         &self,
         tx: &mut Self::Tx,
         id: Uuid,
-        reason: EndReason,
+        reason: &EndReason,
         now: OffsetDateTime,
     ) -> Result<bool, SqliteStoreError> {
         let at = micros(now);
@@ -331,7 +331,7 @@ impl Store for SqliteStore {
         &self,
         tx: &mut Self::Tx,
         subject: &str,
-        reason: EndReason,
+        reason: &EndReason,
         now: OffsetDateTime,
     ) -> Result<Vec<Uuid>, SqliteStoreError> {
         let live = sqlx::query_scalar!(

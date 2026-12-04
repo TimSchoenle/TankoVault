@@ -267,7 +267,7 @@ impl Store for PgStore {
         &self,
         tx: &mut Self::Tx,
         id: Uuid,
-        reason: EndReason,
+        reason: &EndReason,
         now: OffsetDateTime,
     ) -> Result<bool, PgStoreError> {
         let ended = sqlx::query!(
@@ -288,7 +288,7 @@ impl Store for PgStore {
         &self,
         tx: &mut Self::Tx,
         subject: &str,
-        reason: EndReason,
+        reason: &EndReason,
         _now: OffsetDateTime,
     ) -> Result<Vec<Uuid>, PgStoreError> {
         // Read under the subject lock the caller holds, so no session can start or end between

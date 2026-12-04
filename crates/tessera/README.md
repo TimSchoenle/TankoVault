@@ -57,6 +57,11 @@ what a host must keep true once it is running.
   own transaction when the end belongs to a host change (a password reset, a suspension). Both
   return an `Ended` receipt: pass it to `Sessions::finish` after the commit, which audits each
   ended session and runs `Host::sessions_ended`. A statement of the host's own skips both.
+- Name the host's own end reasons with an enum of its own and `impl From<YourEnd> for
+  HostReason` via `HostReason::from_static`, so `end_all(.., YourEnd::PasswordChanged.into(), ..)`
+  reads as the host's vocabulary. A reason is `[a-z][a-z0-9_]{0,63}` and not one of tessera's
+  four (`logout`, `reuse_detected`, `refused`, `dpop_key_mismatch`); audit records carry it as
+  `EndReason::Host`.
 - Spawn `tessera_pg::run_feed` (or `tessera_feed::run_feed` over another backend's
   `ChangeSource`) per instance before serving requests; while the cache reports `Degraded`, settle
   each token with `Sessions::confirm`, which answers as the cache would from storage. The feed degrades the cache itself whenever it stops for any

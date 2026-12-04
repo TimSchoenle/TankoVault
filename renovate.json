@@ -53,7 +53,8 @@
       "groupName": "metrics"
     },
     {
-      "description": "`jsonwebtoken` 12 requires `ed25519-dalek` ^3, so either bump alone leaves two `ed25519-dalek` majors in the graph, a new duplicate `cargo deny check bans` rejects. Grouped so the pair lands in one pull request.",
+      "description": "`jsonwebtoken` 12 requires `ed25519-dalek` ^3, so the two move in one pull request. Even together they leave a duplicate: `nkeys` 0.4 under `async-nats` still holds `ed25519-dalek` 2, so the pull request fails `cargo deny check bans` until a human adds an `ed25519-dalek` skip or `async-nats` moves. Never automerged for that reason.",
+      "automerge": false,
       "matchManagers": ["cargo"],
       "matchPackageNames": ["jsonwebtoken", "ed25519-dalek"],
       "groupName": "jsonwebtoken"

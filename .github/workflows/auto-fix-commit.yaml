@@ -240,7 +240,11 @@ jobs:
       # pull request that merges without a human. So the applied file must be the committed one with
       # lines removed, and every removed line must lie inside the `skip` array and be a bare
       # `{ crate = "..." }` entry, a comment or a blank line. A skip entry written any other way is
-      # refused too: that fails closed, and a human deletes it.
+      # refused too, and a human deletes it.
+      #
+      # A refusal reverts `deny.toml` to the committed copy and warns, instead of failing the job: the
+      # rest of the patch (lockfiles, generated artefacts) is still committed, and the skip entry left
+      # behind keeps `cargo-deny` red until someone looks.
       #
       # The two files are compared as bytes, not through `git diff`: a NUL byte makes git call the
       # change binary and print no lines at all, which a line-based check would read as no change.
@@ -252,9 +256,13 @@ jobs:
           import subprocess
           import sys
 
+          old = subprocess.run(["git", "cat-file", "blob", "HEAD:deny.toml"], check=True, capture_output=True).stdout
+
           def refuse(reason):
-              print(f"::error::deny.toml: {reason}; only deleting [bans] skip entries is committed")
-              sys.exit(1)
+              with open("deny.toml", "wb") as handle:
+                  handle.write(old)
+              print(f"::warning::deny.toml: {reason}; reverted it, the rest of the patch is still committed")
+              sys.exit(0)
 
           def lines_of(data):
               if b"\0" in data:
@@ -281,7 +289,6 @@ jobs:
                           return i, close
               refuse("the committed file has no multi-line [bans] skip array")
 
-          old = subprocess.run(["git", "show", "HEAD:deny.toml"], check=True, capture_output=True).stdout
           with open("deny.toml", "rb") as handle:
               new = handle.read()
           if new == old:

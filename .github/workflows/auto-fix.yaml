@@ -153,8 +153,8 @@ name: auto-fix
 # `deny.toml` is fixed in one direction only. A `[bans] skip` entry cargo-deny calls unnecessary
 # has one correct fix, deleting it, and that can only make the check stricter; a new duplicate
 # needs a decision about the graph and is never written here. `commit` enforces the direction:
-# a patch that adds a line to `deny.toml`, or removes anything but a bare skip entry, a comment or
-# a blank line inside the skip array, is refused.
+# if a patch adds a line to `deny.toml`, or removes anything but a bare skip entry, a comment or a
+# blank line inside the skip array, its `deny.toml` change is reverted and the rest is committed.
 
 # **Unfiltered on purpose, and it must stay that way while this workflow reports a required
 # check.** A trigger GitHub declines to fire creates no run and therefore no check run, so a

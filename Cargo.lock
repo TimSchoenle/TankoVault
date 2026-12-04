@@ -1673,7 +1673,7 @@ dependencies = [
  "dsr-core",
  "flate2",
  "futures",
- "metrics",
+ "metrics 0.25.1",
  "rand 0.10.4",
  "secrecy",
  "serde",
@@ -1728,7 +1728,7 @@ dependencies = [
  "dsr-core",
  "dsr-store-pg",
  "futures",
- "metrics",
+ "metrics 0.25.1",
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
@@ -3553,6 +3553,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "metrics"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
+dependencies = [
+ "portable-atomic",
+ "rapidhash",
+]
+
+[[package]]
 name = "metrics-exporter-prometheus"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3561,7 +3571,7 @@ dependencies = [
  "base64 0.22.1",
  "evmap",
  "indexmap 2.14.2",
- "metrics",
+ "metrics 0.24.6",
  "metrics-util",
  "quanta",
  "thiserror 2.0.21",
@@ -3576,7 +3586,7 @@ dependencies = [
  "crossbeam-epoch",
  "crossbeam-utils",
  "hashbrown 0.16.1",
- "metrics",
+ "metrics 0.24.6",
  "quanta",
  "rand 0.9.5",
  "rand_xoshiro",
@@ -6255,7 +6265,7 @@ dependencies = [
  "dsr-store-pg",
  "fred",
  "futures",
- "metrics",
+ "metrics 0.25.1",
  "reqwest",
  "secrecy",
  "serde",
@@ -6468,7 +6478,7 @@ dependencies = [
  "anyhow",
  "axum",
  "fred",
- "metrics",
+ "metrics 0.25.1",
  "secrecy",
  "serde",
  "serde_json",
@@ -6552,7 +6562,7 @@ dependencies = [
  "flate2",
  "futures",
  "governor",
- "metrics",
+ "metrics 0.25.1",
  "rand 0.10.4",
  "secrecy",
  "serde_json",
@@ -6606,7 +6616,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
- "metrics",
+ "metrics 0.25.1",
  "reqwest",
  "secrecy",
  "serde",
@@ -6678,7 +6688,7 @@ dependencies = [
  "axum",
  "chromiumoxide",
  "futures",
- "metrics",
+ "metrics 0.25.1",
  "serde",
  "serde_json",
  "tankovault-config",
@@ -6700,7 +6710,7 @@ dependencies = [
  "fred",
  "futures",
  "governor",
- "metrics",
+ "metrics 0.25.1",
  "metrics-exporter-prometheus",
  "pkcs8 0.11.0",
  "proptest",
@@ -6735,7 +6745,7 @@ dependencies = [
  "async-trait",
  "axum",
  "futures",
- "metrics",
+ "metrics 0.25.1",
  "proptest",
  "serde",
  "serde_json",
@@ -6756,7 +6766,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.23.1",
- "metrics",
+ "metrics 0.25.1",
  "reqwest",
  "secrecy",
  "serde",
@@ -6809,7 +6819,7 @@ dependencies = [
  "anyhow",
  "axum",
  "futures",
- "metrics",
+ "metrics 0.25.1",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -6838,7 +6848,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

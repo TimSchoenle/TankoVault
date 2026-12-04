@@ -71,6 +71,10 @@ pub struct TankoClaims {
     pub adult: bool,
 }
 
+impl tessera_core::VersionedClaims for TankoClaims {
+    const VERSION: u16 = 1;
+}
+
 /// The host: reads claims from the catalogue, records session events in the audit trail, and
 /// voids the download tickets a session held when it ends.
 pub struct TankoHost {
@@ -596,7 +600,9 @@ impl AccessGate {
             Err(AdmitError::Rejected(Rejection::Invalid | Rejection::SessionEnded)) => {
                 Err(Refusal::Unauthorized)
             }
-            Err(AdmitError::Rejected(Rejection::Stale)) => Err(Refusal::TokenStale),
+            Err(AdmitError::Rejected(Rejection::Stale | Rejection::Outdated)) => {
+                Err(Refusal::TokenStale)
+            }
             Err(AdmitError::Rejected(Rejection::Proof(error))) => {
                 Err(self.proof_refusal(error, credentials.proof, now))
             }
@@ -703,7 +709,7 @@ pub fn token_subject(sessions: &TankoSessions, token: &str) -> Option<UserId> {
         OffsetDateTime::now_utc(),
     ) {
         Ok(Verified::Current(claims)) => SessionSubject::from_ref(&claims.sub).map(|s| s.0),
-        Ok(Verified::Stale(_)) | Err(_) => None,
+        Ok(Verified::Stale(_) | Verified::Outdated(_)) | Err(_) => None,
     }
 }
 

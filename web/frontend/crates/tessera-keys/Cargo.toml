@@ -61,7 +61,7 @@ sha2 = { version = "0.11", optional = true }
 # `notify-rust`); `winsafe`, which the app prefers, has no NCrypt bindings. Every call is
 # `unsafe`, so it is confined to `src/windows.rs` (see `[lints.rust]` below).
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", optional = true, features = ["Win32_Security_Cryptography"] }
+windows = { version = "0.101", optional = true, features = ["Win32_Security_Cryptography"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

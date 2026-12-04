@@ -45,7 +45,7 @@ web-sys = { version = "0.3", features = [
 # because the desktop HTTP client is native `reqwest`. Both are already in this lockfile.
 # `SigningKey` zeroizes on drop.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"], optional = true }
-getrandom = { version = "0.3", optional = true }
+getrandom = { version = "0.4", optional = true }
 # The exported scalar is carried as base64url text in the credential-store document.
 base64 = { version = "0.23", optional = true }
 # The exported scalar never travels as a plain `String` (rule 9).

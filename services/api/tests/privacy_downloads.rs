@@ -613,6 +613,46 @@ async fn ending_the_sessions_voids_outstanding_tickets() {
     assert_eq!(setup.redeem(&ticket).await.0, StatusCode::NOT_FOUND);
 }
 
+/// Pins tickets voided only after the revoke had committed: a request dropped in between, or a
+/// retry that found nothing left to end, left the ticket alive. They now die with the commit, and
+/// not with a revoke that rolled back.
+#[tokio::test]
+async fn tickets_are_voided_in_the_transaction_that_ends_the_sessions() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("atomic").await;
+    let sessions = setup.app.sessions();
+    let subject = tankovault_api::session_host::SessionSubject(owner.user);
+    let end_all = || async {
+        let mut tx = tankovault_db::begin(&setup.app.db.pool)
+            .await
+            .expect("begin");
+        tankovault_api::session_host::lock_sessions(sessions, &mut tx, owner.user)
+            .await
+            .expect("lock");
+        let ended = sessions
+            .end_all(
+                &mut tx,
+                &subject,
+                tessera_core::EndReason::AdminRevoked,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await
+            .expect("end all");
+        (tx, ended)
+    };
+
+    let kept = setup.ticket(&owner, &job, 1).await;
+    let (rolled_back, _) = end_all().await;
+    rolled_back.rollback().await.expect("rollback");
+    assert_eq!(setup.redeem(&kept).await.0, StatusCode::OK);
+
+    let voided = setup.ticket(&owner, &job, 1).await;
+    // `finish` deliberately never called: the request that revoked could have been dropped here.
+    let (tx, _unfinished) = end_all().await;
+    tankovault_db::commit(tx).await.expect("commit");
+    assert_eq!(setup.redeem(&voided).await.0, StatusCode::NOT_FOUND);
+}
+
 /// Pins two things about signing out: it voids the tickets its session may have minted, and replaying
 /// the dead refresh cookie afterwards does not let its holder void the account's later ones.
 #[tokio::test]

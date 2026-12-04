@@ -35,6 +35,12 @@ impl Nonces {
         }
     }
 
+    /// The longest a nonce is accepted after it is issued: two buckets.
+    #[must_use]
+    pub fn lifetime(&self) -> Duration {
+        Duration::seconds(self.bucket.whole_seconds().max(1)) * 2
+    }
+
     /// The bucket `now` falls in.
     #[expect(
         clippy::cast_sign_loss,
@@ -150,6 +156,11 @@ mod tests {
         bytes.resize(bytes.len() + TAG_BYTES, 0);
         let forged = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         assert!(!nonces(key(), None).accepts("jkt", &forged, at(0)));
+    }
+
+    #[test]
+    fn the_lifetime_is_two_buckets() {
+        assert_eq!(nonces(key(), None).lifetime(), Duration::seconds(240));
     }
 
     #[test]

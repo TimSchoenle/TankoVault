@@ -424,7 +424,7 @@ pub(crate) mod tests {
     pub(crate) fn profile() -> TokenProfile {
         TokenProfile {
             issuer: "https://reader.example".to_owned(),
-            audience: "tankovault-api".to_owned(),
+            audience: "tessera-test".to_owned(),
         }
     }
 
@@ -522,7 +522,7 @@ pub(crate) mod tests {
         );
         let blank = TokenProfile {
             issuer: " ".to_owned(),
-            audience: "tankovault-api".to_owned(),
+            audience: "tessera-test".to_owned(),
         };
         assert_eq!(
             TokenKeys::verifying(blank, current, Rotation::default()).err(),

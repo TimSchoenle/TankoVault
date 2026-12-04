@@ -9,7 +9,7 @@ use secrecy::{ExposeSecret as _, SecretSlice};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tessera_axum::{AuthLayer, Authenticated, Authenticator, DPOP_NONCE};
-use tessera_core::dpop::{DpopConfig, JtiWheel, Nonces, ProofKey};
+use tessera_core::dpop::{DpopConfig, JtiWheel, Nonces, ProofKey, ReplayGuard};
 use tessera_core::{
     Ed25519Signer, Event, NonceKeys, Policy, RevocationCache, Rotation, TokenKeys, TokenProfile,
     generate_signing_key, mint,
@@ -47,12 +47,43 @@ fn policy() -> Policy {
     }
 }
 
+/// A replay guard in memory, or one whose store is down.
+#[derive(Default)]
+struct Guard {
+    claimed: std::sync::Mutex<std::collections::HashSet<[u8; 32]>>,
+    down: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the guard is down")]
+struct Down;
+
+impl ReplayGuard for Guard {
+    type Error = Down;
+
+    fn claim(
+        &self,
+        key: [u8; 32],
+        _expires_at: OffsetDateTime,
+    ) -> impl std::future::Future<Output = Result<bool, Down>> + Send {
+        std::future::ready(if self.down {
+            Err(Down)
+        } else {
+            Ok(self.claimed.lock().expect("lock").insert(key))
+        })
+    }
+}
+
 struct World {
-    authenticator: Arc<Authenticator>,
+    authenticator: Arc<Authenticator<Guard>>,
 }
 
 impl World {
     fn new() -> Self {
+        Self::with_guard(Guard::default())
+    }
+
+    fn with_guard(replay: Guard) -> Self {
         let cache = RevocationCache::new(policy(), OffsetDateTime::now_utc());
         cache.load(Vec::new(), OffsetDateTime::now_utc());
         Self {
@@ -84,6 +115,7 @@ impl World {
                     ),
                 },
                 wheel: Arc::new(JtiWheel::new(1_000)),
+                replay,
                 leeway: Duration::seconds(30),
                 require_binding: false,
             }),
@@ -92,15 +124,10 @@ impl World {
 
     fn router(&self) -> Router {
         Router::new()
-            .route(
-                "/v1/me",
-                get(
-                    |Authenticated(admitted): Authenticated<Claims>| async move {
-                        admitted.claims.host.name
-                    },
-                ),
-            )
-            .layer(AuthLayer::<Claims>::new(Arc::clone(&self.authenticator)))
+            .route("/v1/me", get(name).post(name))
+            .layer(AuthLayer::<Claims, Guard>::new(Arc::clone(
+                &self.authenticator,
+            )))
     }
 
     async fn token(&self, session: Uuid, jkt: Option<&str>) -> String {
@@ -129,6 +156,10 @@ impl World {
             OffsetDateTime::now_utc(),
         )
     }
+}
+
+async fn name(Authenticated(admitted): Authenticated<Claims>) -> String {
+    admitted.claims.host.name
 }
 
 fn request(authorization: Option<String>, proof: Option<String>) -> Request<Body> {
@@ -275,4 +306,34 @@ async fn the_extractor_fails_closed_without_the_middleware() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+/// A state-changing request whose proof cannot be claimed is unavailable, not admitted and not
+/// mistaken for an anonymous caller.
+#[tokio::test]
+async fn a_write_is_unavailable_while_the_replay_guard_is_down() {
+    let world = World::with_guard(Guard {
+        down: true,
+        ..Guard::default()
+    });
+    let key = proof_key();
+    let token = world
+        .token(Uuid::nil(), Some(&key.thumbprint().expect("thumbprint")))
+        .await;
+    let proof = key
+        .sign(
+            "POST",
+            &format!("{ORIGIN}/v1/me"),
+            Some(&token),
+            Some(&world.nonce(&key)),
+            OffsetDateTime::now_utc(),
+        )
+        .expect("sign");
+    let request = Request::post(format!("{ORIGIN}/v1/me"))
+        .header(header::AUTHORIZATION, format!("DPoP {token}"))
+        .header("dpop", proof)
+        .body(Body::empty())
+        .expect("request");
+    let response = world.router().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }

@@ -17,9 +17,9 @@ pub enum Scheme {
 
 /// An access token as presented, with the proof if there was one.
 ///
-/// The token is a borrowed `&str`, not a `secrecy` type, as `tankovault_auth::verify_access_token`
-/// takes it: it is borrowed from a request header the caller can neither own nor zeroize, so a
-/// wrapper would add an allocation and no protection. `Debug` redacts it instead.
+/// The token is a borrowed `&str`, not a `secrecy` type: it is borrowed from a request header
+/// the caller can neither own nor zeroize, so a wrapper would add an allocation and no
+/// protection. `Debug` redacts it instead.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Credentials<'a> {
     /// The scheme it came under.

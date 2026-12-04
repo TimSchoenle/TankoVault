@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use tessera_core::dpop::ReplayGuard;
 use time::OffsetDateTime;
 use tower::{Layer, Service};
 
@@ -18,15 +19,15 @@ use tower::{Layer, Service};
 ///
 /// It refuses nothing itself: whatever reads the outcome decides, so a public route behind the
 /// same layer still answers an anonymous caller.
-pub struct AuthLayer<C> {
-    authenticator: Arc<Authenticator>,
+pub struct AuthLayer<C, G> {
+    authenticator: Arc<Authenticator<G>>,
     claims: PhantomData<fn() -> C>,
 }
 
-impl<C> AuthLayer<C> {
+impl<C, G> AuthLayer<C, G> {
     /// A layer authenticating with `authenticator`.
     #[must_use]
-    pub fn new(authenticator: Arc<Authenticator>) -> Self {
+    pub fn new(authenticator: Arc<Authenticator<G>>) -> Self {
         Self {
             authenticator,
             claims: PhantomData,
@@ -34,14 +35,14 @@ impl<C> AuthLayer<C> {
     }
 }
 
-impl<C> Clone for AuthLayer<C> {
+impl<C, G> Clone for AuthLayer<C, G> {
     fn clone(&self) -> Self {
         Self::new(Arc::clone(&self.authenticator))
     }
 }
 
-impl<S, C> Layer<S> for AuthLayer<C> {
-    type Service = AuthService<S, C>;
+impl<S, C, G> Layer<S> for AuthLayer<C, G> {
+    type Service = AuthService<S, C, G>;
 
     fn layer(&self, inner: S) -> Self::Service {
         AuthService {
@@ -53,13 +54,13 @@ impl<S, C> Layer<S> for AuthLayer<C> {
 }
 
 /// The service [`AuthLayer`] wraps around another.
-pub struct AuthService<S, C> {
+pub struct AuthService<S, C, G> {
     inner: S,
-    authenticator: Arc<Authenticator>,
+    authenticator: Arc<Authenticator<G>>,
     claims: PhantomData<fn() -> C>,
 }
 
-impl<S: Clone, C> Clone for AuthService<S, C> {
+impl<S: Clone, C, G> Clone for AuthService<S, C, G> {
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
@@ -69,8 +70,9 @@ impl<S: Clone, C> Clone for AuthService<S, C> {
     }
 }
 
-impl<S, C, B, R> Service<Request<B>> for AuthService<S, C>
+impl<S, C, G, B, R> Service<Request<B>> for AuthService<S, C, G>
 where
+    G: ReplayGuard + 'static,
     S: Service<Request<B>, Response = Response<R>> + Clone + Send + 'static,
     S::Future: Send,
     B: Send + 'static,
@@ -86,20 +88,22 @@ where
 
     fn call(&mut self, request: Request<B>) -> Self::Future {
         let (mut parts, body) = request.into_parts();
-        let outcome = self
-            .authenticator
-            .authenticate::<C>(&parts, OffsetDateTime::now_utc());
-        let jkt = match &outcome {
-            Outcome::Admitted(admitted) => admitted.claims.cnf.as_ref().map(|cnf| cnf.jkt.clone()),
-            _ => None,
-        };
-        parts.extensions.insert(outcome);
         // The clone polled ready is the one that is called; the fresh clone waits for the next
         // `poll_ready`.
         let fresh = self.inner.clone();
         let mut inner = std::mem::replace(&mut self.inner, fresh);
         let authenticator = Arc::clone(&self.authenticator);
         Box::pin(async move {
+            let outcome = authenticator
+                .authenticate::<C>(&parts, OffsetDateTime::now_utc())
+                .await;
+            let jkt = match &outcome {
+                Outcome::Admitted(admitted) => {
+                    admitted.claims.cnf.as_ref().map(|cnf| cnf.jkt.clone())
+                }
+                _ => None,
+            };
+            parts.extensions.insert(outcome);
             let mut response = inner.call(Request::from_parts(parts, body)).await?;
             if let Some(jkt) = jkt {
                 // Issued at the response's time, not the request's: a handler that ran into the

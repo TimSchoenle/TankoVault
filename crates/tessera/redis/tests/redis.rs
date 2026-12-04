@@ -1,4 +1,5 @@
-//! The Redis change source against a real Redis (a container), confirming against SQLite.
+//! The Redis change source against a real Redis (a container), confirming against SQLite, and
+//! the Redis replay guard.
 
 #![cfg(feature = "integration")]
 
@@ -7,9 +8,10 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::SqlitePoolOptions;
 use std::sync::Arc;
 use std::time::Duration;
+use tessera_core::dpop::ReplayGuard as _;
 use tessera_core::{Event, Health, RevocationCache, Store as _, Verdict};
 use tessera_feed::{FeedConfig, run_feed};
-use tessera_redis::{RedisChangeSource, RedisHints};
+use tessera_redis::{RedisChangeSource, RedisHints, RedisReplayGuard};
 use tessera_sqlite::{SqliteChangeSource, SqliteStore};
 use tessera_testkit::FeedFixture;
 use testcontainers::runners::AsyncRunner;
@@ -270,4 +272,53 @@ async fn the_feed_recovers_after_redis_comes_back() {
     }
     cancel.cancel();
     assert!(seen, "no hint arrived after recovery");
+}
+
+/// A guard under a prefix of its own, so concurrent tests' claims never collide.
+async fn guard() -> RedisReplayGuard {
+    RedisReplayGuard::connect(
+        &redis_url().await,
+        &format!("tessera_test_{}:", Uuid::new_v4().simple()),
+    )
+    .await
+    .expect("connect to redis")
+}
+
+mod replay {
+    tessera_testkit::replay_suite!(super::guard());
+}
+
+/// A claim lasts until its expiry and no longer, so the keyspace holds only live claims.
+#[tokio::test]
+async fn a_claim_expires_when_it_says() {
+    let guard = guard().await;
+    let expires = OffsetDateTime::now_utc() + time::Duration::seconds(2);
+    assert!(guard.claim([7; 32], expires).await.expect("claim"));
+    assert!(!guard.claim([7; 32], expires).await.expect("claim"));
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    let later = OffsetDateTime::now_utc() + time::Duration::minutes(4);
+    assert!(
+        guard
+            .claim([7; 32], later)
+            .await
+            .expect("claim after expiry")
+    );
+}
+
+/// Guards under different prefixes share nothing, and two clients under one prefix share
+/// everything: the second instance must see the first one's claim.
+#[tokio::test]
+async fn instances_under_one_prefix_share_claims() {
+    let url = redis_url().await;
+    let prefix = format!("tessera_test_{}:", Uuid::new_v4().simple());
+    let first = RedisReplayGuard::connect(&url, &prefix)
+        .await
+        .expect("connect");
+    let second = RedisReplayGuard::connect(&url, &prefix)
+        .await
+        .expect("connect");
+    let expires = OffsetDateTime::now_utc() + time::Duration::minutes(4);
+    assert!(first.claim([9; 32], expires).await.expect("claim"));
+    assert!(!second.claim([9; 32], expires).await.expect("claim"));
+    assert!(guard().await.claim([9; 32], expires).await.expect("claim"));
 }

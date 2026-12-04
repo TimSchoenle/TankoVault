@@ -1,4 +1,5 @@
-//! Authenticating a request: the token, its proof, then the revocation cache.
+//! Authenticating a request: the token, its proof, the revocation cache, then the shared claim
+//! of a state-changing request's proof.
 
 use crate::challenge::{Challenge, DPOP_NONCE, challenge};
 use crate::headers::{Scheme, credentials};
@@ -7,12 +8,12 @@ use http::request::Parts;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
-use tessera_core::dpop::{DpopConfig, DpopError, JtiWheel, proof_key_thumbprint};
-use tessera_core::{Admitted, Gate, Presented, Rejection, RevocationCache, TokenKeys};
+use tessera_core::dpop::{DpopConfig, JtiWheel, ReplayGuard};
+use tessera_core::{AdmitError, Admitted, Gate, Presented, Rejection, RevocationCache, TokenKeys};
 use time::{Duration, OffsetDateTime};
 
 /// Everything authenticating a request needs; shared by the layer.
-pub struct Authenticator {
+pub struct Authenticator<G> {
     /// The token keys.
     pub keys: Arc<TokenKeys>,
     /// This instance's revocation cache.
@@ -21,6 +22,9 @@ pub struct Authenticator {
     pub dpop: DpopConfig,
     /// This instance's proof memory.
     pub wheel: Arc<JtiWheel>,
+    /// The replay guard every instance shares, which a state-changing request's proof is
+    /// claimed in.
+    pub replay: G,
     /// Clock skew tolerated on `exp`.
     pub leeway: Duration,
     /// Whether every token must be bound.
@@ -36,6 +40,9 @@ pub enum Outcome<C> {
     Admitted(Admitted<C>),
     /// Its credentials were refused.
     Refused(Refusal),
+    /// The shared replay guard could not be asked, so a state-changing request cannot be
+    /// admitted: answer `503`, never treat it as anonymous.
+    Unavailable(Arc<dyn std::error::Error + Send + Sync>),
 }
 
 /// A refusal, as the response reports it: `401` with the challenge and, when a new nonce would
@@ -77,9 +84,9 @@ impl Refusal {
     }
 }
 
-impl Authenticator {
+impl<G: ReplayGuard> Authenticator<G> {
     /// Authenticates a request with `parts` at `now`.
-    pub fn authenticate<C: DeserializeOwned>(
+    pub async fn authenticate<C: DeserializeOwned>(
         &self,
         parts: &Parts,
         now: OffsetDateTime,
@@ -109,9 +116,12 @@ impl Authenticator {
             method: parts.method.as_str(),
             path: parts.uri.path(),
         };
-        match gate.admit::<C>(&request, now) {
+        match gate.admit::<C, G>(&request, &self.replay, now).await {
             Ok(admitted) => Outcome::Admitted(admitted),
-            Err(rejection) => Outcome::Refused(self.refusal(rejection, presented.proof, now)),
+            Err(AdmitError::Rejected(rejection)) => {
+                Outcome::Refused(self.refusal(rejection, presented.proof, now))
+            }
+            Err(AdmitError::Unavailable(error)) => Outcome::Unavailable(Arc::new(error)),
         }
     }
 
@@ -125,15 +135,13 @@ impl Authenticator {
                 challenge: Challenge::InvalidToken,
                 nonce: None,
             },
-            Rejection::Proof(DpopError::UseNonce) => Refusal {
-                challenge: Challenge::UseNonce,
-                nonce: proof
-                    .and_then(proof_key_thumbprint)
-                    .map(|jkt| self.dpop.nonces.issue(&jkt, now)),
-            },
-            Rejection::Proof(_) => Refusal {
-                challenge: Challenge::InvalidProof,
-                nonce: None,
+            Rejection::Proof(error) => Refusal {
+                challenge: if error.wants_nonce() {
+                    Challenge::UseNonce
+                } else {
+                    Challenge::InvalidProof
+                },
+                nonce: self.dpop.retry_nonce(error, proof, now),
             },
         }
     }

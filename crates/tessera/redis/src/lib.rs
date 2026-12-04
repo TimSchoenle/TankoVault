@@ -11,6 +11,8 @@
 //! see (an epoch bump, an ended session; `Host::audit` runs after commit and sees every session
 //! the flows end). A publish lost to a crash between commit and publish is caught by the feed's
 //! next full re-read, so it is delayed by at most the feed's poll interval, not lost.
+//!
+//! [`RedisReplayGuard`] is the shared `DPoP` replay guard on the same server.
 
 use fred::clients::Client;
 use fred::interfaces::{ClientLike as _, EventInterface as _, PubsubInterface as _};
@@ -22,6 +24,10 @@ use tessera_core::Event;
 use tessera_feed::{ChangeSource, Message, Subscription, hint};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
+
+mod replay;
+
+pub use replay::{DEFAULT_REPLAY_PREFIX, RedisReplayGuard};
 
 /// The channel hints are published on unless the host names another.
 pub const DEFAULT_CHANNEL: &str = "tessera_auth";

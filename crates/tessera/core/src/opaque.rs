@@ -80,11 +80,10 @@ mod tests {
         );
     }
 
-    /// Moving this module out of `tankovault-auth` must not change a single stored digest, or
-    /// every refresh token, step-up grant and recovery code already in the database stops
-    /// matching. Pinned to the SHA-256 test vector.
+    /// The stored encoding must never change, or every handle already hashed into a database
+    /// (refresh tokens among them) stops matching. Pinned to the SHA-256 test vector.
     #[test]
-    fn the_stored_encoding_is_unchanged_by_the_move() {
+    fn the_stored_encoding_never_changes() {
         assert_eq!(
             hash_handle(&SecretString::from("abc")),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

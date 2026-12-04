@@ -1,9 +1,10 @@
-//! Verifying a proof (RFC 9449 §4.3), in a fixed order where every failure refuses.
+//! Verifying a proof (RFC 9449 §4.3), in a fixed order where every failure refuses, then
+//! remembering it so it cannot be presented again.
 
-use super::error::DpopError;
+use super::error::{ClaimError, DpopError};
 use super::htu::normalise_htu;
-use super::jti::{JtiClaim, JtiWheel};
-use super::key::{access_token_hash, canonical_coordinate, thumbprint};
+use super::jti::{JtiClaim, JtiWheel, ReplayGuard, replay_key};
+use super::key::{access_token_hash, canonical_coordinate, proof_key_thumbprint, thumbprint};
 use super::nonce::Nonces;
 use base64::Engine as _;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
@@ -24,11 +25,39 @@ pub struct DpopConfig {
     pub nonces: Nonces,
 }
 
+impl DpopConfig {
+    /// Until when a proof verified at `now` must stay claimed in a [`ReplayGuard`]: past the
+    /// last moment its nonce is accepted, plus `iat_window` for instances whose clocks disagree
+    /// about which bucket that moment falls in.
+    #[must_use]
+    pub fn claim_expiry(&self, now: OffsetDateTime) -> OffsetDateTime {
+        // `abs`: the skew `check_proof` accepts is the window's magnitude, whatever its sign.
+        now + self.nonces.lifetime() + self.iat_window.abs()
+    }
+
+    /// The nonce to send with a refusal for `error`: one for the refused proof's key, when the
+    /// error asks for a nonce and the proof names a readable key.
+    #[must_use]
+    pub fn retry_nonce(
+        &self,
+        error: DpopError,
+        proof: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Option<String> {
+        if !error.wants_nonce() {
+            return None;
+        }
+        proof
+            .and_then(proof_key_thumbprint)
+            .map(|jkt| self.nonces.issue(&jkt, now))
+    }
+}
+
 /// The request a proof must match.
 ///
-/// The token is a borrowed `&str`, not a `secrecy` type, as `tankovault_auth::verify_access_token`
-/// takes it: it is borrowed from a request header the caller can neither own nor zeroize, so a
-/// wrapper would add an allocation and no protection. `Debug` redacts it instead.
+/// The token is a borrowed `&str`, not a `secrecy` type: it is borrowed from a request header
+/// the caller can neither own nor zeroize, so a wrapper would add an allocation and no
+/// protection. `Debug` redacts it instead.
 #[derive(Clone, Copy)]
 pub struct ProofCheck<'a> {
     /// The request method.
@@ -73,16 +102,86 @@ struct ProofClaims {
     nonce: Option<String>,
 }
 
-/// Verifies `proof` against `check`.
+/// Whether a request with `method` may change state, so that its proof must be claimed in the
+/// [`ReplayGuard`] every instance shares, not only remembered by the instance that saw it.
+#[must_use]
+pub fn changes_state(method: &str) -> bool {
+    !matches!(method, "GET" | "HEAD" | "OPTIONS")
+}
+
+/// Verifies `proof` against `check` and remembers it in this instance's `wheel`.
+///
+/// For a request that presents an access token, which has already been verified: only holders
+/// of a genuine token can add to the wheel. A proof without a token goes through
+/// [`verify_proof_once`] instead.
 ///
 /// # Errors
-/// The first check that fails, in RFC 9449's order: shape, algorithm, key, signature, method,
-/// URI, nonce, issue time, replay, token binding, key binding.
+/// The first check that fails: shape, algorithm, key, signature, method, URI, nonce, issue
+/// time, token binding, key binding, then replay. A full wheel is [`DpopError::UseNonce`].
 pub fn verify_proof(
     proof: &str,
     check: &ProofCheck<'_>,
     config: &DpopConfig,
     wheel: &JtiWheel,
+    now: OffsetDateTime,
+) -> Result<VerifiedProof, DpopError> {
+    let verified = check_proof(proof, check, config, now)?;
+    match wheel.claim(&verified.jkt, &verified.jti, config.nonces.bucket_of(now)) {
+        JtiClaim::Fresh => Ok(verified),
+        JtiClaim::Replayed => Err(DpopError::Replayed),
+        JtiClaim::Full => Err(DpopError::UseNonce),
+    }
+}
+
+/// Verifies `proof` against `check` and claims it in the shared `guard`, without touching any
+/// instance's wheel.
+///
+/// For sign-in and refresh, where no token vouches for the caller: anyone may send these, so
+/// remembering them in a capped wheel would let an anonymous client fill it and have every
+/// instance-local check refused until it drains.
+///
+/// # Errors
+/// [`ClaimError::Proof`] as [`verify_proof`] reports it (a proof claimed before is
+/// [`DpopError::Replayed`]); [`ClaimError::Unavailable`] when the guard fails.
+pub async fn verify_proof_once<G: ReplayGuard>(
+    proof: &str,
+    check: &ProofCheck<'_>,
+    config: &DpopConfig,
+    guard: &G,
+    now: OffsetDateTime,
+) -> Result<VerifiedProof, ClaimError<G::Error>> {
+    let verified = check_proof(proof, check, config, now)?;
+    claim_shared(&verified, config, guard, now).await?;
+    Ok(verified)
+}
+
+/// Claims a verified proof in the shared `guard` until [`DpopConfig::claim_expiry`].
+///
+/// # Errors
+/// [`DpopError::Replayed`] if it was claimed before; [`ClaimError::Unavailable`] when the guard
+/// fails.
+pub async fn claim_shared<G: ReplayGuard>(
+    proof: &VerifiedProof,
+    config: &DpopConfig,
+    guard: &G,
+    now: OffsetDateTime,
+) -> Result<(), ClaimError<G::Error>> {
+    match guard
+        .claim(replay_key(&proof.jkt, &proof.jti), config.claim_expiry(now))
+        .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(DpopError::Replayed.into()),
+        Err(error) => Err(ClaimError::Unavailable(error)),
+    }
+}
+
+/// Every check but replay, in RFC 9449's order. Replay comes last in every caller so a proof
+/// that fails a binding check is never remembered.
+pub(crate) fn check_proof(
+    proof: &str,
+    check: &ProofCheck<'_>,
+    config: &DpopConfig,
     now: OffsetDateTime,
 ) -> Result<VerifiedProof, DpopError> {
     check_raw_header(proof)?;
@@ -117,11 +216,6 @@ pub fn verify_proof(
     let window = config.iat_window.whole_seconds().unsigned_abs();
     if now.unix_timestamp().abs_diff(claims.iat) > window {
         return Err(DpopError::Clock);
-    }
-    match wheel.claim(&jkt, &claims.jti, config.nonces.bucket_of(now)) {
-        JtiClaim::Fresh => {}
-        JtiClaim::Replayed => return Err(DpopError::Replayed),
-        JtiClaim::Full => return Err(DpopError::UseNonce),
     }
     let ath_ok = match (check.access_token, claims.ath.as_deref()) {
         (Some(token), Some(ath)) => access_token_hash(token) == ath,
@@ -184,7 +278,7 @@ fn check_raw_header(proof: &str) -> Result<(), DpopError> {
 mod tests {
     use super::*;
     use crate::dpop::key::ProofKey;
-    use crate::dpop::test_keys::{key_a, key_b};
+    use crate::dpop::test_keys::{Down, TestGuard, key_a, key_b};
     use secrecy::SecretSlice;
 
     const ORIGIN: &str = "https://reader.example";
@@ -351,6 +445,95 @@ mod tests {
             ),
             Err(DpopError::KeyBinding)
         );
+    }
+
+    /// A proof refused for its binding used to be remembered first, so the client's own
+    /// correctly bound retry of it was refused as a replay.
+    #[test]
+    fn a_proof_refused_for_its_binding_is_not_remembered() {
+        let key = key_a();
+        let p = proof(&key, "GET", "https://reader.example/v1/me", Some("tok"));
+        let wheel = JtiWheel::new(100);
+        let go = |bound| {
+            verify_proof(
+                &p,
+                &check(Some("tok"), Some(bound)),
+                &config(),
+                &wheel,
+                now(),
+            )
+        };
+        let other = key_b().thumbprint().expect("thumbprint");
+        assert_eq!(go(&other), Err(DpopError::KeyBinding));
+        assert!(go(&key.thumbprint().expect("thumbprint")).is_ok());
+    }
+
+    /// Sign-in and refresh proofs are claimed only in the shared guard: once there, and refused
+    /// when it cannot be asked.
+    #[test]
+    fn a_proof_without_a_token_is_claimed_once_in_the_shared_guard() {
+        let key = key_a();
+        let p = proof(&key, "POST", "https://reader.example/v1/me", None);
+        let post = ProofCheck {
+            method: "POST",
+            ..check(None, None)
+        };
+        let once = |guard: &TestGuard| {
+            crate::test_executor::block_on(verify_proof_once(&p, &post, &config(), guard, now()))
+        };
+        let guard = TestGuard::default();
+        assert!(once(&guard).is_ok());
+        assert!(matches!(
+            once(&guard),
+            Err(ClaimError::Proof(DpopError::Replayed))
+        ));
+        let down = TestGuard {
+            down: true,
+            ..TestGuard::default()
+        };
+        assert!(matches!(once(&down), Err(ClaimError::Unavailable(Down))));
+    }
+
+    #[test]
+    fn a_claim_outlives_every_nonce_the_proof_could_carry() {
+        let config = config();
+        assert_eq!(
+            config.claim_expiry(now()),
+            now() + config.nonces.lifetime() + config.iat_window
+        );
+    }
+
+    /// A negative window accepts the same skew as its magnitude, so it must not shorten the
+    /// claim: the proof could otherwise be presented again while still inside the window.
+    #[test]
+    fn a_negative_iat_window_does_not_shorten_a_claim() {
+        let mut negative = config();
+        negative.iat_window = -negative.iat_window;
+        assert_eq!(negative.claim_expiry(now()), config().claim_expiry(now()));
+    }
+
+    #[test]
+    fn only_a_nonce_refusal_with_a_readable_key_carries_a_nonce() {
+        let key = key_a();
+        let p = proof(&key, "GET", "https://reader.example/v1/me", None);
+        let config = config();
+        let nonce = config
+            .retry_nonce(DpopError::UseNonce, Some(&p), now())
+            .expect("a nonce");
+        assert!(
+            config
+                .nonces
+                .accepts(&key.thumbprint().expect("thumbprint"), &nonce, now())
+        );
+        assert_eq!(
+            config.retry_nonce(DpopError::Signature, Some(&p), now()),
+            None
+        );
+        assert_eq!(
+            config.retry_nonce(DpopError::UseNonce, Some("garbage"), now()),
+            None
+        );
+        assert_eq!(config.retry_nonce(DpopError::UseNonce, None, now()), None);
     }
 
     type Edit<'a> = &'a dyn Fn(&mut serde_json::Value);

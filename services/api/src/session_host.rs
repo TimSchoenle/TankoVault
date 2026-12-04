@@ -12,13 +12,12 @@ use tankovault_domain::{AccountStatus, UserId};
 use tankovault_service::{AuditEvent as AuditRecord, AuditOutcome, AuditSink};
 use tessera_axum::Scheme;
 use tessera_core::dpop::{
-    DpopConfig, DpopError, JtiWheel, Nonces, ProofCheck, ReplayGuard as _, VerifiedProof,
-    proof_key_thumbprint, replay_key, verify_proof,
+    ClaimError, DpopConfig, DpopError, JtiWheel, Nonces, ProofCheck, verify_proof_once,
 };
 use tessera_core::{
-    Admission, AuditEvent, Ed25519Signer, Gate, Host, NonceKeys, Policy, Presented, PublicKey,
-    Rejection, RevocationCache, Rotation, Sessions, StagedKeys, Store, Subject, TokenKeyError,
-    TokenKeys, TokenProfile, TokenSigner, Verified,
+    Admission, AdmitError, AuditEvent, Ed25519Signer, Gate, Host, NonceKeys, Policy, Presented,
+    PublicKey, Rejection, RevocationCache, Rotation, Sessions, StagedKeys, Store, Subject,
+    TokenKeyError, TokenKeys, TokenProfile, TokenSigner, Verified,
 };
 use tessera_pg::{PgReplayGuard, PgStore, PgStoreError};
 use time::{Duration, OffsetDateTime};
@@ -484,7 +483,6 @@ pub struct AccessGate {
     dpop: DpopConfig,
     wheel: JtiWheel,
     replay: PgReplayGuard,
-    nonce_bucket: Duration,
 }
 
 impl AccessGate {
@@ -507,7 +505,6 @@ impl AccessGate {
             },
             wheel: JtiWheel::new(JTI_CAP),
             replay: PgReplayGuard::new(pool),
-            nonce_bucket,
         }
     }
 
@@ -572,16 +569,14 @@ impl AccessGate {
             method,
             path,
         };
-        match gate.admit::<TankoClaims>(&presented, now) {
+        match gate
+            .admit::<TankoClaims, _>(&presented, &self.replay, now)
+            .await
+        {
             Ok(admitted) => {
                 let user = SessionSubject::from_ref(&admitted.claims.sub)
                     .ok_or(Refusal::Unauthorized)?
                     .0;
-                if let Some(proof) = &admitted.proof
-                    && changes_state(method)
-                {
-                    self.claim_once(proof, now).await?;
-                }
                 let (session, epoch) = (admitted.claims.sid, admitted.claims.uep);
                 Ok(Some(if admitted.needs_database {
                     Credential::Unvouched {
@@ -598,9 +593,14 @@ impl AccessGate {
                     }
                 }))
             }
-            Err(Rejection::Invalid | Rejection::SessionEnded) => Err(Refusal::Unauthorized),
-            Err(Rejection::Stale) => Err(Refusal::TokenStale),
-            Err(Rejection::Proof(error)) => Err(self.proof_refusal(error, credentials.proof, now)),
+            Err(AdmitError::Rejected(Rejection::Invalid | Rejection::SessionEnded)) => {
+                Err(Refusal::Unauthorized)
+            }
+            Err(AdmitError::Rejected(Rejection::Stale)) => Err(Refusal::TokenStale),
+            Err(AdmitError::Rejected(Rejection::Proof(error))) => {
+                Err(self.proof_refusal(error, credentials.proof, now))
+            }
+            Err(AdmitError::Unavailable(error)) => Err(replay_unavailable(&error)),
         }
     }
 
@@ -627,45 +627,27 @@ impl AccessGate {
             access_token: None,
             bound_jkt: None,
         };
-        let verified = verify_proof(proof, &check, &self.dpop, &self.wheel, now)
-            .map_err(|error| self.proof_refusal(error, Some(proof), now))?;
-        self.claim_once(&verified, now).await?;
-        Ok(verified.jkt)
-    }
-
-    /// Claims `proof` in the shared replay store until no nonce it could carry is accepted.
-    async fn claim_once(&self, proof: &VerifiedProof, now: OffsetDateTime) -> Result<(), Refusal> {
-        let expires_at = now + self.nonce_bucket * 2 + IAT_WINDOW;
-        match self
-            .replay
-            .claim(replay_key(&proof.jkt, &proof.jti), expires_at)
-            .await
-        {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(Refusal::InvalidDpopProof),
-            Err(error) => {
-                tracing::error!(%error, "the DPoP replay store could not be asked");
-                Err(Refusal::Unavailable)
-            }
+        // Not through this instance's wheel: anyone can send a sign-in, and a capped wheel they
+        // could fill would refuse every bound request on the instance until it drained.
+        match verify_proof_once(proof, &check, &self.dpop, &self.replay, now).await {
+            Ok(verified) => Ok(verified.jkt),
+            Err(ClaimError::Proof(error)) => Err(self.proof_refusal(error, Some(proof), now)),
+            Err(ClaimError::Unavailable(error)) => Err(replay_unavailable(&error)),
         }
     }
 
     fn proof_refusal(&self, error: DpopError, proof: Option<&str>, now: OffsetDateTime) -> Refusal {
         if error.wants_nonce() {
-            Refusal::UseDpopNonce(
-                proof
-                    .and_then(proof_key_thumbprint)
-                    .map(|jkt| self.dpop.nonces.issue(&jkt, now)),
-            )
+            Refusal::UseDpopNonce(self.dpop.retry_nonce(error, proof, now))
         } else {
             Refusal::InvalidDpopProof
         }
     }
 }
 
-/// Whether a request with `method` may change state, and so must not be replayable anywhere.
-fn changes_state(method: &str) -> bool {
-    !matches!(method, "GET" | "HEAD" | "OPTIONS")
+fn replay_unavailable(error: &dyn std::error::Error) -> Refusal {
+    tracing::error!(%error, "the DPoP replay store could not be asked");
+    Refusal::Unavailable
 }
 
 /// Follows the change feed into `cache` until `cancel` fires, and marks the cache degraded if

@@ -657,11 +657,9 @@ pub async fn replaced_keys_sign_the_next_token<S: Store, I: Inspect<S>>(store: S
     ));
 }
 
-/// Ending sessions in a host transaction owes one hook and one audit per session to `finish`.
-///
 /// Sessions a host ended in its own transaction used to skip the host's hooks and audit unless
 /// each call site repeated them by hand, and the copies drifted: some voided download tickets
-/// but left step-up grants alive.
+/// but left step-up grants alive. `finish` runs them, once per end.
 ///
 /// # Panics
 /// When the backend breaks the contract.
@@ -754,6 +752,6 @@ pub async fn an_idle_session_is_not_listed<S: Store, I: Inspect<S>>(store: S, _i
     assert_eq!(listed[0].renewable_until, t0() + idle);
     assert_eq!(
         sessions.list(&reader(), t0() + idle).await.expect("list"),
-        []
+        [] as [tessera_core::SessionInfo; 0]
     );
 }

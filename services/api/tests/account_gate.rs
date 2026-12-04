@@ -225,3 +225,58 @@ async fn an_ended_session_does_not_pass_the_wall_while_the_cache_is_degraded() {
         assert_eq!(body["title"], "account_required");
     }
 }
+
+/// The live streams authenticate by a `?ticket=` query parameter, never a bearer token, because
+/// `EventSource` cannot set an `Authorization` header.
+///
+/// The bug this pins: the wall only read the bearer token, so with `accounts.required` on every
+/// signed-in client's `/v1/me/stream` answered `401 account_required` and the client's reconnect
+/// loop minted and burned a ticket per attempt, forever. The mint itself stays walled.
+#[tokio::test]
+async fn a_stream_ticket_gets_through_the_wall() {
+    let app = walled().await;
+    let user = app.seed_user("streamer", &[], AccountStatus::Active).await;
+
+    // The harness wires no bus, so a request that reached the handler answers 503, not 401.
+    let ticket = app.stream_ticket(user).await;
+    let (status, body) = app
+        .call("GET", &format!("/v1/me/stream?ticket={ticket}"), None, None)
+        .await;
+    assert_ne!(
+        body["title"], "account_required",
+        "the wall refused a valid stream ticket"
+    );
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    // No second factor, so the console stream's handler refuses with 403 instead of opening.
+    let ticket = app.stream_ticket(user).await;
+    let (status, body) = app
+        .call(
+            "GET",
+            &format!("/v1/admin/stream?ticket={ticket}"),
+            None,
+            None,
+        )
+        .await;
+    assert_ne!(body["title"], "account_required");
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A forged ticket reaches the handler and is refused there.
+    for path in ["/v1/me/stream", "/v1/admin/stream"] {
+        let (status, body) = app
+            .call("GET", &format!("{path}?ticket=forged"), None, None)
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "`{path}` opened on a forged ticket"
+        );
+        assert_eq!(body["title"], "unauthorized");
+    }
+
+    let (_, body) = app.call("POST", "/v1/me/stream-ticket", None, None).await;
+    assert_eq!(
+        body["title"], "account_required",
+        "the mint is how a ticket is obtained; it must stay behind the wall"
+    );
+}

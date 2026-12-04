@@ -110,6 +110,11 @@ pub(crate) async fn enforce(State(state): State<AppState>, req: Request, next: N
 ///   fall back to having no ceiling at all.
 /// - `/v1/privacy/downloads/{ticket}`: the ticket is an account's credential, and a browser
 ///   download cannot carry the bearer token beside it.
+/// - `/v1/me/stream` and `/v1/admin/stream`: authenticated by a single-use `?ticket=` that only
+///   a walled `POST /v1/me/stream-ticket` mints, because `EventSource` cannot set an
+///   `Authorization` header. Walled here, every signed-in client's stream was refused and its
+///   reconnect loop minted and burned a ticket per attempt. Each handler redeems the ticket and
+///   re-checks the account itself, so an anonymous caller still gets `401`.
 ///
 /// `/v1/features` is deliberately **not** here. It is the probe the web app gates its UI
 /// on, and its refusal is how a signed-out client learns this deployment is private at all: a
@@ -122,6 +127,8 @@ fn is_sign_in_surface(path: &str) -> bool {
         || path == "/v1/branding"
         || path == "/v1/client"
         || path == "/v1/privacy/downloads/{ticket}"
+        || path == "/v1/me/stream"
+        || path == "/v1/admin/stream"
 }
 
 #[cfg(test)]
@@ -143,6 +150,8 @@ mod tests {
             "/v1/branding",
             "/v1/client",
             "/v1/privacy/downloads/{ticket}",
+            "/v1/me/stream",
+            "/v1/admin/stream",
         ] {
             assert!(
                 is_sign_in_surface(path),
@@ -169,7 +178,9 @@ mod tests {
             "/v1/tags",
             "/v1/providers",
             "/v1/me/watchlist",
+            "/v1/me/stream-ticket",
             "/v1/admin/users",
+            "/v1/admin/scans/stream",
             "/scalar",
         ] {
             assert!(!is_sign_in_surface(path), "`{path}` must not be exempt");

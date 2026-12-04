@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
-description = "A tessera change source whose hints travel by Redis pub/sub, confirmed against the session store they describe."
+description = "A tessera change source whose hints travel by Redis pub/sub, confirmed against the session store they describe, and a shared DPoP replay guard."
 # Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
 publish = false
 

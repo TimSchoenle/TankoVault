@@ -16,7 +16,7 @@ reaches a host crate, directly or through anything else.
 | `tessera-feed` | the `ChangeSource` contract and the loop that keeps a `RevocationCache` within its revocation lag: subscribe before loading, confirm every hint, re-read the whole marker window on each poll, degrade on any doubt | none (Tokio) |
 | `tessera-pg` | the `tessera` schema and its migrations, `PgStore`, `PgChangeSource` over `LISTEN`/`NOTIFY`, the shared `DPoP` replay guard | Postgres |
 | `tessera-sqlite` | `tessera_`-prefixed tables and their migrations, `SqliteStore` (write transactions begin `IMMEDIATE`), a polling `SqliteChangeSource`, the `DPoP` replay guard | SQLite |
-| `tessera-redis` | `RedisChangeSource`: hints and heartbeats by Redis pub/sub, everything else (and every confirmation) from a wrapped store's source; `RedisHints::publish` for the host | Redis |
+| `tessera-redis` | `RedisChangeSource`: hints and heartbeats by Redis pub/sub, everything else (and every confirmation) from a wrapped store's source; `RedisHints::publish` for the host; `RedisReplayGuard`, the shared `DPoP` replay guard | Redis |
 | `tessera-memory` | `MemoryStore`, `MemoryReplayGuard` and `MemoryChangeSource` for an application that runs as one process; nothing survives a restart | none |
 | `tessera-testkit` | the behaviour every backend must show (session flows, replay guard, change source), as cases each backend's tests run against itself | none |
 
@@ -55,10 +55,15 @@ reaches a host crate, directly or through anything else.
   Redis pub/sub instead of `LISTEN` or polling. A publish is not transactional: the host calls
   `RedisHints::publish` after committing, and a lost publish waits for the feed's next re-read,
   so for an unpublished change the effective lag is `FeedConfig::poll`, not the revocation lag.
-  Set `poll` no longer than you can afford that.
+  Set `poll` no longer than you can afford that. `RedisReplayGuard` claims proofs on the same
+  server; it needs `maxmemory-policy noeviction` (and persistence, if a restart must not forget
+  claims), because an evicted or lost claim admits that proof's replay.
 - **In memory** (`tessera-memory`): one process, no persistence. Bump an epoch with
   `MemoryStore::bump_epoch` inside the transaction that changes the subject; transactions run
   one at a time, so never open a second one on the same task while holding one.
+- **Replay guards**: every instance must claim in one guard. `MemoryReplayGuard` is shared by one
+  process only, `SqliteReplayGuard` by the processes on one database file; behind several
+  instances, use `PgReplayGuard` or `RedisReplayGuard`.
 
 A new backend implements `Store`, `ReplayGuard` and `ChangeSource`, and runs
 `tessera_testkit::{session_suite, replay_suite, feed_suite}` against itself.

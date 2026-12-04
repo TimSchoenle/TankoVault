@@ -153,7 +153,7 @@ name: auto-fix
 # `deny.toml` is fixed in one direction only. A `[bans] skip` entry cargo-deny calls unnecessary
 # has one correct fix, deleting it, and that can only make the check stricter; a new duplicate
 # needs a decision about the graph and is never written here. `commit` enforces the direction:
-# if a patch adds a line to `deny.toml`, or removes anything but a bare skip entry, a comment or a
+# if a patch adds a line to `deny.toml`, or removes anything but a single skip entry, a comment or a
 # blank line inside the skip array, its `deny.toml` change is reverted and the rest is committed.
 
 # **Unfiltered on purpose, and it must stay that way while this workflow reports a required
@@ -474,7 +474,7 @@ jobs:
       # the graph from disk. The action runs the `cargo-deny` binary, not `cargo deny`, so the
       # branch's `.cargo/config.toml` aliases cannot redirect it.
       - name: prune resolved cargo-deny skip entries
-        uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@0103074813f9108bc51142caa830d66809db4c06 # tag=actions-rust-cargo-deny-prune-v1.1.0
+        uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@7b64475e8451f0845ed0687fe2b5af9f6c7e6dc8 # tag=actions-rust-cargo-deny-prune-v1.2.0
 
       # Only clippy's *machine-applicable* suggestions are applied; that is rustfix's contract,
       # not a flag. A lint with no concrete replacement (`too_many_lines`, which wants a judgement

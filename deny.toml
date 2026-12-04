@@ -122,7 +122,7 @@ deny = [
 # `-D unnecessary-skip` fails any entry whose duplicate has resolved, and `auto-fix.yaml` deletes
 # it on the pull request that collapsed it. Comment lines directly above entries go with them; a
 # heading set off by a blank line stays, and so do the notes below, which are pruned by hand.
-# Keep entries in the bare `{ crate = "..." }` form: the auto-fix commit refuses to delete any other.
+# Keep one entry per line and no multi-line strings: the auto-fix refuses to prune any other array.
 #
 #   * `rand` at three majors is not collapsible by bumping our own pin: ours are 2 of 8
 #     dependents of 0.8. Revisit when `jsonwebtoken`/`fred` move, not before.

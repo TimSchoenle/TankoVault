@@ -238,78 +238,31 @@ jobs:
       # calls unnecessary. A deletion of that shape can only make the bans check stricter, while any
       # other edit could loosen policy (drop a `deny` entry, add an advisory ignore) on a Renovate
       # pull request that merges without a human. So the applied file must be the committed one with
-      # lines removed, and every removed line must lie inside the `skip` array and be a bare
-      # `{ crate = "..." }` entry, a comment or a blank line. A skip entry written any other way is
-      # refused too, and a human deletes it.
+      # lines removed, and every removed line must lie inside the `skip` array and be a single entry,
+      # a comment or a blank line. The action compares bytes, so a NUL byte that would make git call
+      # the change binary is refused rather than read as no change.
       #
-      # A refusal reverts `deny.toml` to the committed copy and warns, instead of failing the job: the
-      # rest of the patch (lockfiles, generated artefacts) is still committed, and the skip entry left
-      # behind keeps `cargo-deny` red until someone looks.
-      #
-      # The two files are compared as bytes, not through `git diff`: a NUL byte makes git call the
-      # change binary and print no lines at all, which a line-based check would read as no change.
+      # `base_ref` is `HEAD`, the tree re-created above: the patch is applied uncommitted, so `HEAD`
+      # cannot hold the change it is checked against. Not `steps.tree.outputs.head`: after the merge
+      # above, only `HEAD`'s tree is the one the patch was diffed from.
       - name: check the deny.toml change only deletes skip entries
+        id: deny
         if: steps.tree.outputs.current == 'true'
-        shell: python
+        continue-on-error: true
+        uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@7b64475e8451f0845ed0687fe2b5af9f6c7e6dc8 # tag=actions-rust-cargo-deny-prune-v1.2.0
+        with:
+          mode: verify
+          base_ref: HEAD
+
+      # A refusal reverts `deny.toml` instead of failing the job: the rest of the patch (lockfiles,
+      # generated artefacts) is still committed, and the skip entry left behind keeps `cargo-deny`
+      # red until someone looks.
+      - name: revert a refused deny.toml change
+        if: steps.tree.outputs.current == 'true' && steps.deny.outcome == 'failure'
         run: |
-          import re
-          import subprocess
-          import sys
-
-          old = subprocess.run(["git", "cat-file", "blob", "HEAD:deny.toml"], check=True, capture_output=True).stdout
-
-          def refuse(reason):
-              with open("deny.toml", "wb") as handle:
-                  handle.write(old)
-              print(f"::warning::deny.toml: {reason}; reverted it, the rest of the patch is still committed")
-              sys.exit(0)
-
-          def lines_of(data):
-              if b"\0" in data:
-                  refuse("the patched file contains a NUL byte")
-              try:
-                  data.decode("utf-8")
-              except UnicodeDecodeError:
-                  refuse("the patched file is not UTF-8")
-              return data.split(b"\n")
-
-          def bare(line):
-              return line.split(b"#", 1)[0].strip()
-
-          def skip_range(lines):
-              bans = next((i for i, line in enumerate(lines) if bare(line) == b"[bans]"), None)
-              if bans is None:
-                  refuse("the committed file has no [bans] table")
-              for i in range(bans + 1, len(lines)):
-                  if bare(lines[i]).startswith(b"["):
-                      break
-                  if re.fullmatch(rb"skip\s*=\s*\[", bare(lines[i])):
-                      close = next((j for j in range(i + 1, len(lines)) if bare(lines[j]) == b"]"), None)
-                      if close is not None:
-                          return i, close
-              refuse("the committed file has no multi-line [bans] skip array")
-
-          with open("deny.toml", "rb") as handle:
-              new = handle.read()
-          if new == old:
-              sys.exit(0)
-
-          old_lines, new_lines = lines_of(old), lines_of(new)
-          open_line, close_line = skip_range(old_lines)
-          removable = re.compile(rb'\s*(\{\s*crate\s*=\s*"[A-Za-z0-9_.@+-]+"\s*\},?\s*)?(#[^\r]*)?\r?')
-
-          # The earliest alignment of the new lines inside the old ones. If it passes, the new file
-          # is the old one minus permitted lines, whichever lines a hostile patch meant to remove.
-          kept = 0
-          for index, line in enumerate(old_lines):
-              if kept < len(new_lines) and line == new_lines[kept]:
-                  kept += 1
-              elif not open_line < index < close_line:
-                  refuse(f"line {index + 1} changed outside the skip array")
-              elif not removable.fullmatch(line):
-                  refuse(f"line {index + 1} is not a bare skip entry, a comment or a blank line")
-          if kept != len(new_lines):
-              refuse("the patched file adds or changes lines")
+          set -euo pipefail
+          git restore --source=HEAD --worktree -- deny.toml
+          echo "::warning::deny.toml: the skip-deletion check failed (see the step above); reverted it, the rest of the patch is still committed"
 
       # commit-changes guards the branch head it reads itself, not the one the fixes were checked
       # against. Checked again here, before the token is minted, so a push that landed while the

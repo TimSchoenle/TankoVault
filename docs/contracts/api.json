@@ -7,7 +7,7 @@
   },
   "app": {
     "name": "tankovault-api",
-    "version": "v13.0.0",
+    "version": "v14.0.0",
     "source": "https://github.com/TimSchoenle/TankoVault"
   },
   "schema": {

@@ -657,9 +657,11 @@ pub async fn replaced_keys_sign_the_next_token<S: Store, I: Inspect<S>>(store: S
     ));
 }
 
+/// Ending sessions in a host transaction owes one hook and one audit per session to `finish`.
+///
 /// Sessions a host ended in its own transaction used to skip the host's hooks and audit unless
 /// each call site repeated them by hand, and the copies drifted: some voided download tickets
-/// but left step-up grants alive. `finish` runs them, once per end.
+/// but left step-up grants alive.
 ///
 /// # Panics
 /// When the backend breaks the contract.

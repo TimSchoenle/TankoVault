@@ -120,6 +120,10 @@ pub enum FeedError<E> {
 /// Follows `source` into `cache` until `cancel` fires, resubscribing and reloading after every
 /// failure.
 ///
+/// The cache is marked degraded whenever this stops for any reason but `cancel`: an error, a
+/// panic, or the task running it being aborted. A feed that stopped while the cache stayed
+/// healthy would leave it vouching for sessions that have since ended.
+///
 /// # Errors
 /// [`FeedError::ZeroInterval`] when a [`FeedConfig`] duration is zero; any other failure is
 /// retried, with the cache degraded meanwhile.
@@ -130,6 +134,10 @@ pub async fn run_feed<S: ChangeSource>(
     config: FeedConfig,
     cancel: CancellationToken,
 ) -> Result<(), FeedError<S::Error>> {
+    let mut guard = DegradeOnExit {
+        cache: &cache,
+        armed: true,
+    };
     // Checked up front: `tokio::time::interval` panics on a zero period.
     for (name, period) in [("heartbeat", config.heartbeat), ("poll", config.poll)] {
         if period.is_zero() {
@@ -144,7 +152,10 @@ pub async fn run_feed<S: ChangeSource>(
     }
     loop {
         match follow(&source, &cache, &policy, &config, &cancel).await {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                guard.armed = false;
+                return Ok(());
+            }
             Err(error) => {
                 tracing::warn!(
                     %error,
@@ -154,8 +165,26 @@ pub async fn run_feed<S: ChangeSource>(
             }
         }
         tokio::select! {
-            () = cancel.cancelled() => return Ok(()),
+            () = cancel.cancelled() => {
+                guard.armed = false;
+                return Ok(());
+            }
             () = tokio::time::sleep(config.reconnect_delay) => {}
+        }
+    }
+}
+
+/// Degrades the cache when dropped while armed: the drop runs on every exit, unwinding and
+/// task abortion included, which a check after the `await` would miss.
+struct DegradeOnExit<'a> {
+    cache: &'a RevocationCache,
+    armed: bool,
+}
+
+impl Drop for DegradeOnExit<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cache.mark_degraded(OffsetDateTime::now_utc());
         }
     }
 }

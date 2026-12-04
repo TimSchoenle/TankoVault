@@ -35,6 +35,8 @@ struct Script {
     subscriptions: u32,
     /// Whether `heartbeat` answers on the subscription.
     echo_heartbeats: bool,
+    /// Whether `changes_since` panics, as a backend bug would.
+    panic_on_read: bool,
 }
 
 #[derive(Clone, Default)]
@@ -97,6 +99,7 @@ impl ChangeSource for Fake {
         since: OffsetDateTime,
     ) -> impl Future<Output = Result<Vec<Event>, Failure>> + Send {
         self.with(|s| s.reads.push(since));
+        assert!(!self.read(|s| s.panic_on_read), "scripted panic");
         std::future::ready(Ok(self.read(|s| s.recorded.clone())))
     }
 
@@ -317,5 +320,59 @@ async fn every_poll_rereads_the_whole_marker_window() {
             "a read started at {since}, not at the window's start"
         );
     }
+    assert_eq!(cache.health(), Health::Healthy);
+}
+
+/// A feed that panicked used to leave the cache healthy and frozen, vouching for sessions that
+/// had since ended until their tokens expired; each host had to guard the task itself.
+#[tokio::test]
+async fn a_panicking_feed_degrades_the_cache() {
+    let fake = Fake::default();
+    fake.with(|s| s.echo_heartbeats = true);
+    let (cache, cancel) = start(&fake, config());
+    eventually("the load", || cache.health() == Health::Healthy).await;
+    fake.with(|s| s.panic_on_read = true);
+    eventually("the degrade", || {
+        matches!(cache.health(), Health::Degraded { .. })
+    })
+    .await;
+    cancel.cancel();
+}
+
+/// Aborting the task running the feed is a stop like any other, not a cancellation.
+#[tokio::test]
+async fn an_aborted_feed_degrades_the_cache() {
+    let fake = Fake::default();
+    fake.with(|s| s.echo_heartbeats = true);
+    let cache = Arc::new(RevocationCache::new(policy(), OffsetDateTime::now_utc()));
+    let task = tokio::spawn(run_feed(
+        fake.clone(),
+        Arc::clone(&cache),
+        policy(),
+        config(),
+        CancellationToken::new(),
+    ));
+    eventually("the load", || cache.health() == Health::Healthy).await;
+    task.abort();
+    assert!(task.await.is_err_and(|error| error.is_cancelled()));
+    assert!(matches!(cache.health(), Health::Degraded { .. }));
+}
+
+#[tokio::test]
+async fn a_cancelled_feed_leaves_the_cache_as_it_was() {
+    let fake = Fake::default();
+    fake.with(|s| s.echo_heartbeats = true);
+    let cache = Arc::new(RevocationCache::new(policy(), OffsetDateTime::now_utc()));
+    let cancel = CancellationToken::new();
+    let task = tokio::spawn(run_feed(
+        fake.clone(),
+        Arc::clone(&cache),
+        policy(),
+        config(),
+        cancel.clone(),
+    ));
+    eventually("the load", || cache.health() == Health::Healthy).await;
+    cancel.cancel();
+    assert!(task.await.expect("the feed ends").is_ok());
     assert_eq!(cache.health(), Health::Healthy);
 }

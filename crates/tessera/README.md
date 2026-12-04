@@ -2,17 +2,16 @@
 
 The session system: access tokens that carry their own authorization claims, a per-subject epoch
 that flags them stale without a database read per request, rotating refresh tokens with reuse
-detection, and (later) DPoP sender-constraining. The design is the session-redesign plan
-(`docs/SESSION_REDESIGN.md`, proposed in TimSchoenle/TankoVault#769).
+detection, and `DPoP` sender-constraining (RFC 9449).
 
-The family is built to leave this repository unchanged. The `tessera-boundary` rule in
-`cargo run -p xtask -- repo-lint` fails if any crate under `crates/tessera` reaches a host crate,
-directly or through anything else.
+The family depends on nothing in the repository that hosts it, so it can move to its own. Here,
+the `tessera-boundary` rule in `cargo run -p xtask -- repo-lint` fails if any `tessera` crate
+reaches a host crate, directly or through anything else.
 
 | Crate | Owns | I/O |
 |---|---|---|
 | `tessera-core` | Ed25519 token keys with issuer and audience, `at+jwt` token mint and verify, the request gate, the revocation cache, refresh decisions and the session flows over a `Store`, `DPoP` proofs and nonces, device labels, opaque handles | none |
-| `tessera-tower` | `AuthLayer`, a tower layer over `http::Request` that authenticates once and leaves the `Outcome` in the extensions (adding `DPoP-Nonce` for bound tokens); credential headers; `WWW-Authenticate` challenges | HTTP types only |
+| `tessera-tower` | `AuthLayer`, a tower layer over `http::Request` that authenticates once, claims a state-changing request's proof in the shared `ReplayGuard`, and leaves the `Outcome` in the extensions (adding `DPoP-Nonce` for bound tokens); credential headers; `WWW-Authenticate` challenges | HTTP types only |
 | `tessera-axum` | the `Authenticated` extractor, the configurable refresh cookie (`__Host-` rules enforced at construction), refresh transports for browsers (cookie) and native clients (a header, accepted only with a `DPoP` proof and delivered only to bound sessions), user-agent classification; re-exports `tessera-tower` | HTTP types only |
 | `tessera-feed` | the `ChangeSource` contract and the loop that keeps a `RevocationCache` within its revocation lag: subscribe before loading, confirm every hint, re-read the whole marker window on each poll, degrade on any doubt | none (Tokio) |
 | `tessera-pg` | the `tessera` schema and its migrations, `PgStore`, `PgChangeSource` over `LISTEN`/`NOTIFY`, the shared `DPoP` replay guard | Postgres |
@@ -35,6 +34,10 @@ directly or through anything else.
 - Spawn `tessera_pg::run_feed` (or `tessera_feed::run_feed` over another backend's
   `ChangeSource`) per instance before serving requests; while the cache reports `Degraded`, check
   tokens against the database.
+- Admit access tokens with `Gate::admit` (or `AuthLayer`), which claims the proof of every
+  state-changing request in the `ReplayGuard` all instances share, and verify sign-in and refresh
+  proofs with `dpop::verify_proof_once`, which claims them there only. Prune the guard's expired
+  claims periodically.
 
 ## Choosing a backend
 
@@ -61,5 +64,5 @@ A new backend implements `Store`, `ReplayGuard` and `ChangeSource`, and runs
 `tessera_testkit::{session_suite, replay_suite, feed_suite}` against itself.
 
 `tessera-pg` and `tessera-sqlite` keep their own offline query caches in their `.sqlx/`;
-`cargo run -p xtask -- sqlx-prepare` migrates their schemas (a scratch SQLite file for the latter)
-and regenerates them.
+regenerate them with `cargo sqlx prepare` against a database their own migrations have built (a
+scratch file for SQLite). Here, `cargo run -p xtask -- sqlx-prepare` does both.

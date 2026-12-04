@@ -6,7 +6,7 @@ use secrecy::{ExposeSecret as _, SecretSlice};
 use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
 use std::sync::Arc;
-use tessera_core::dpop::{DpopConfig, JtiWheel, Nonces, ProofKey};
+use tessera_core::dpop::{DpopConfig, JtiWheel, Nonces, ProofKey, ReplayGuard};
 use tessera_core::{
     Ed25519Signer, NonceKeys, Policy, RevocationCache, Rotation, TokenKeys, TokenProfile,
     generate_signing_key, mint,
@@ -26,8 +26,24 @@ struct Claims {
     name: String,
 }
 
-fn authenticator() -> Arc<Authenticator> {
-    let policy = Policy {
+/// A replay guard in memory that clones share, as instances share one store.
+#[derive(Clone, Default)]
+struct Guard(Arc<std::sync::Mutex<std::collections::HashSet<[u8; 32]>>>);
+
+impl ReplayGuard for Guard {
+    type Error = Infallible;
+
+    fn claim(
+        &self,
+        key: [u8; 32],
+        _expires_at: OffsetDateTime,
+    ) -> impl std::future::Future<Output = Result<bool, Infallible>> + Send {
+        std::future::ready(Ok(self.0.lock().expect("lock").insert(key)))
+    }
+}
+
+fn policy() -> Policy {
+    Policy {
         access_ttl: Duration::minutes(30),
         leeway: Duration::seconds(30),
         idle: Duration::days(30),
@@ -35,8 +51,11 @@ fn authenticator() -> Arc<Authenticator> {
         rotation_grace: Duration::seconds(60),
         revocation_lag: Duration::seconds(5),
         cache_cap: 100,
-    };
-    let cache = RevocationCache::new(policy, OffsetDateTime::now_utc());
+    }
+}
+
+fn authenticator() -> Arc<Authenticator<Guard>> {
+    let cache = RevocationCache::new(policy(), OffsetDateTime::now_utc());
     cache.load(Vec::new(), OffsetDateTime::now_utc());
     Arc::new(Authenticator {
         keys: Arc::new(
@@ -64,6 +83,7 @@ fn authenticator() -> Arc<Authenticator> {
             ),
         },
         wheel: Arc::new(JtiWheel::new(1_000)),
+        replay: Guard::default(),
         leeway: Duration::seconds(30),
         require_binding: false,
     })
@@ -75,6 +95,7 @@ async fn echo(request: Request<()>) -> Result<Response<String>, Infallible> {
         Some(Outcome::Admitted(admitted)) => admitted.claims.host.name.clone(),
         Some(Outcome::Anonymous) => "anonymous".to_owned(),
         Some(Outcome::Refused(_)) => "refused".to_owned(),
+        Some(Outcome::Unavailable(_)) => "unavailable".to_owned(),
         None => "missing".to_owned(),
     };
     Ok(Response::new(seen))
@@ -85,7 +106,8 @@ async fn echo(request: Request<()>) -> Result<Response<String>, Infallible> {
 #[tokio::test]
 async fn the_layer_records_the_outcome_and_hands_a_bound_client_a_nonce() {
     let authenticator = authenticator();
-    let service = AuthLayer::<Claims>::new(Arc::clone(&authenticator)).layer(service_fn(echo));
+    let service =
+        AuthLayer::<Claims, Guard>::new(Arc::clone(&authenticator)).layer(service_fn(echo));
 
     let anonymous = service
         .clone()
@@ -99,10 +121,7 @@ async fn the_layer_records_the_outcome_and_hands_a_bound_client_a_nonce() {
     assert_eq!(anonymous.body(), "anonymous");
     assert!(!anonymous.headers().contains_key(DPOP_NONCE));
 
-    let der = base64::engine::general_purpose::STANDARD
-        .decode(KEY)
-        .expect("key decodes");
-    let key = ProofKey::from_pkcs8_der(&der).expect("key loads");
+    let key = proof_key();
     let jkt = key.thumbprint().expect("thumbprint");
     let token = mint(
         &authenticator.keys,
@@ -145,4 +164,76 @@ async fn the_layer_records_the_outcome_and_hands_a_bound_client_a_nonce() {
         .expect("response");
     assert_eq!(bound.body(), "reader");
     assert!(bound.headers().contains_key(DPOP_NONCE));
+}
+
+fn proof_key() -> ProofKey {
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(KEY)
+        .expect("key decodes");
+    ProofKey::from_pkcs8_der(&der).expect("key loads")
+}
+
+/// A second instance: the same keys and the same shared guard, its own cache and wheel.
+fn second_instance(first: &Authenticator<Guard>) -> Arc<Authenticator<Guard>> {
+    let cache = RevocationCache::new(policy(), OffsetDateTime::now_utc());
+    cache.load(Vec::new(), OffsetDateTime::now_utc());
+    Arc::new(Authenticator {
+        keys: Arc::clone(&first.keys),
+        cache: Arc::new(cache),
+        dpop: first.dpop.clone(),
+        wheel: Arc::new(JtiWheel::new(1_000)),
+        replay: first.replay.clone(),
+        leeway: first.leeway,
+        require_binding: first.require_binding,
+    })
+}
+
+/// The layer used to admit through the instance's own wheel only: a POST proof captured on
+/// its way to one instance was admitted again by every other.
+#[tokio::test]
+async fn a_state_changing_proof_is_admitted_by_one_instance_only() {
+    let first = authenticator();
+    let second = second_instance(&first);
+    let key = proof_key();
+    let jkt = key.thumbprint().expect("thumbprint");
+    let token = mint(
+        &first.keys,
+        "u-1",
+        Uuid::nil(),
+        1,
+        Some(&jkt),
+        &Claims {
+            name: "reader".to_owned(),
+        },
+        Duration::minutes(30),
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .expect("mint")
+    .expose_secret()
+    .to_owned();
+    let nonce = first.dpop.nonces.issue(&jkt, OffsetDateTime::now_utc());
+    let proof = key
+        .sign(
+            "POST",
+            &format!("{ORIGIN}/v1/me"),
+            Some(&token),
+            Some(&nonce),
+            OffsetDateTime::now_utc(),
+        )
+        .expect("sign");
+    let post = || {
+        Request::post(format!("{ORIGIN}/v1/me"))
+            .header("authorization", format!("DPoP {token}"))
+            .header("dpop", proof.clone())
+            .body(())
+            .expect("request")
+    };
+    let seen = |authenticator: &Arc<Authenticator<Guard>>| {
+        AuthLayer::<Claims, Guard>::new(Arc::clone(authenticator)).layer(service_fn(echo))
+    };
+    let once = seen(&first).oneshot(post()).await.expect("response");
+    assert_eq!(once.body(), "reader");
+    let replayed = seen(&second).oneshot(post()).await.expect("response");
+    assert_eq!(replayed.body(), "refused");
 }

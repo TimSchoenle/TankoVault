@@ -46,3 +46,15 @@ impl DpopError {
         self == Self::UseNonce
     }
 }
+
+/// A proof refused, or the shared [`super::ReplayGuard`] unable to say whether it was seen.
+#[derive(Debug, thiserror::Error)]
+pub enum ClaimError<E> {
+    /// The proof was refused; [`DpopError::Replayed`] when another request claimed it first.
+    #[error(transparent)]
+    Proof(#[from] DpopError),
+    /// The guard failed. The caller refuses the request: admitting it unchecked would let the
+    /// proof be replayed.
+    #[error("the shared DPoP replay guard could not be asked")]
+    Unavailable(#[source] E),
+}

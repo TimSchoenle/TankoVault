@@ -64,12 +64,12 @@ sha2 = { version = "0.11", optional = true }
 windows = { version = "0.62", optional = true, features = ["Win32_Security_Cryptography"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-wasm-bindgen-test = "0.3"
+wasm-bindgen-test = "=0.3.80"
 # The test verifies a proof with the browser's own ECDSA, which needs the import and verify APIs.
-web-sys = { version = "0.3", features = ["EcKeyImportParams", "IdbFactory", "IdbOpenDbRequest"] }
-base64 = "0.23"
+web-sys = { version = "=0.3.107", features = ["EcKeyImportParams", "IdbFactory", "IdbOpenDbRequest"] }
+base64 = "=0.23.1"
 # Overlapping stores, and a future dropped mid-await, in the browser tests.
-futures-util = "0.3"
+futures-util = "=0.3.34"
 
 # Not `workspace = true`: Cargo refuses a manifest that inherits the workspace table and sets a
 # lint of its own, and this crate must set `unsafe_code` (see `src/windows.rs`). A copy of the

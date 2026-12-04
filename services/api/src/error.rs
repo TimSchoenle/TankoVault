@@ -385,8 +385,8 @@ impl From<tessera_pg::PgStoreError> for ApiError {
         match e {
             // Through the database mapping, so a cancelled statement is a timeout here too.
             tessera_pg::PgStoreError::Sqlx(error) => DbError::Sqlx(error).into(),
-            other => {
-                tracing::error!(error = %other, "session storage error");
+            corrupt @ tessera_pg::PgStoreError::Corrupt(_) => {
+                tracing::error!(error = %corrupt, "session storage error");
                 Self::Internal
             }
         }

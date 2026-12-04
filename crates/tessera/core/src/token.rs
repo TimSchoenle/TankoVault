@@ -176,27 +176,36 @@ pub enum Verified<C> {
     Outdated(Outdated),
 }
 
-/// Mints a token for `subject_ref` in `session` at `epoch`, valid for `ttl` from `now`, bound to
-/// the proof key with thumbprint `jkt` when one is given.
+/// What one access token is minted for. Named fields, so a session id and an epoch, or two
+/// optional strings, cannot be passed in each other's place.
+#[derive(Debug, Clone, Copy)]
+pub struct MintRequest<'a, C> {
+    /// The subject's ref ([`crate::Subject::to_ref`]).
+    pub subject: &'a str,
+    /// The session the token is minted under.
+    pub session: Uuid,
+    /// The subject's epoch at mint time.
+    pub epoch: i64,
+    /// The thumbprint of the proof key the token is bound to; `None` for a bearer token.
+    pub jkt: Option<&'a str>,
+    /// The host's claims.
+    pub claims: &'a C,
+    /// How long the token lives from `now`.
+    pub ttl: Duration,
+}
+
+/// Mints the token `request` describes, at `now`.
 ///
 /// # Errors
-/// [`TokenError::ReservedClaim`] if `host` uses a reserved claim name,
+/// [`TokenError::ReservedClaim`] if the host claims use a reserved claim name,
 /// [`TokenError::NoSigningKey`] for verify-only keys, [`TokenError::Encode`] if encoding fails,
 /// [`TokenError::Sign`] if the signer does.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each is a distinct claim input; a builder would only rename them"
-)]
 pub async fn mint<C: Serialize + VersionedClaims>(
     keys: &TokenKeys,
-    subject_ref: &str,
-    session: Uuid,
-    epoch: i64,
-    jkt: Option<&str>,
-    host: &C,
-    ttl: Duration,
+    request: &MintRequest<'_, C>,
     now: OffsetDateTime,
 ) -> Result<SecretString, TokenError> {
+    let host = request.claims;
     if let Some(name) = reserved_claim_collision(host) {
         return Err(TokenError::ReservedClaim(name));
     }
@@ -207,14 +216,14 @@ pub async fn mint<C: Serialize + VersionedClaims>(
         hv: C::VERSION,
         iss: issuer.clone(),
         aud: audience.clone(),
-        sub: subject_ref.to_owned(),
-        sid: session,
-        uep: epoch,
-        cnf: jkt.map(|jkt| Confirmation {
+        sub: request.subject.to_owned(),
+        sid: request.session,
+        uep: request.epoch,
+        cnf: request.jkt.map(|jkt| Confirmation {
             jkt: jkt.to_owned(),
         }),
         iat: now.unix_timestamp(),
-        exp: (now + ttl).unix_timestamp(),
+        exp: (now + request.ttl).unix_timestamp(),
         jti: Uuid::now_v7().to_string(),
         host,
     };
@@ -409,12 +418,14 @@ mod tests {
     fn minted(keys: &TokenKeys, ttl: Duration) -> SecretString {
         block_on(mint(
             keys,
-            "subject-1",
-            Uuid::nil(),
-            7,
-            Some("thumbprint"),
-            &claims(),
-            ttl,
+            &crate::MintRequest {
+                subject: "subject-1",
+                session: Uuid::nil(),
+                epoch: 7,
+                jkt: Some("thumbprint"),
+                claims: &claims(),
+                ttl,
+            },
             now(),
         ))
         .expect("mint")
@@ -426,12 +437,14 @@ mod tests {
     ) -> Result<SecretString, TokenError> {
         block_on(mint(
             keys,
-            "s",
-            Uuid::nil(),
-            1,
-            None,
-            host,
-            Duration::minutes(5),
+            &crate::MintRequest {
+                subject: "s",
+                session: Uuid::nil(),
+                epoch: 1,
+                jkt: None,
+                claims: host,
+                ttl: Duration::minutes(5),
+            },
             now(),
         ))
     }

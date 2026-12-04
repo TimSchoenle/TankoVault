@@ -635,12 +635,14 @@ impl TestApp {
         // Unwrapped here because it is going into a header a test will send.
         tessera_core::mint(
             &self.sessions.keys(),
-            &user.as_uuid().to_string(),
-            session,
-            epoch,
-            token_jkt,
-            &claims,
-            Duration::minutes(15),
+            &tessera_core::MintRequest {
+                subject: &user.as_uuid().to_string(),
+                session,
+                epoch,
+                jkt: token_jkt,
+                claims: &claims,
+                ttl: Duration::minutes(15),
+            },
             time::OffsetDateTime::now_utc(),
         )
         .await

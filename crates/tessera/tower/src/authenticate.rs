@@ -12,9 +12,14 @@ use tessera_core::dpop::{
     ClaimError, DpopConfig, DpopError, JtiWheel, ProofCheck, ReplayGuard, verify_proof_once,
 };
 use tessera_core::{
-    AdmitError, Admitted, Gate, Presented, Rejection, RevocationCache, SharedKeys, VersionedClaims,
+    AdmitError, Admitted, Gate, Host, Presented, Rejection, RevocationCache, Sessions, SharedKeys,
+    Store, VersionedClaims,
 };
 use time::{Duration, OffsetDateTime};
+
+/// How many proofs [`Authenticator::new`]'s wheel remembers; past it, proofs are refused with a
+/// new nonce until the oldest bucket drains.
+pub const DEFAULT_PROOF_MEMORY: usize = 1_000_000;
 
 /// Everything authenticating a request needs; shared by the layer.
 pub struct Authenticator<G> {
@@ -99,6 +104,27 @@ pub enum ProofRefused {
 }
 
 impl<G: ReplayGuard> Authenticator<G> {
+    /// An authenticator for the tokens `sessions` mints: its keys (following every renewal) and
+    /// its policy's leeway, `cache` kept by the change feed, `dpop` and the shared `replay`
+    /// guard. Every token must be bound; the wheel remembers [`DEFAULT_PROOF_MEMORY`] proofs.
+    #[must_use]
+    pub fn new<H: Host<S>, S: Store>(
+        sessions: &Sessions<H, S>,
+        cache: Arc<RevocationCache>,
+        dpop: DpopConfig,
+        replay: G,
+    ) -> Self {
+        Self {
+            keys: sessions.shared_keys(),
+            cache,
+            dpop,
+            wheel: Arc::new(JtiWheel::new(DEFAULT_PROOF_MEMORY)),
+            replay,
+            leeway: sessions.policy().leeway,
+            require_binding: true,
+        }
+    }
+
     /// Authenticates a request with `parts` at `now`, against the path in its URI.
     pub async fn authenticate<C: DeserializeOwned + VersionedClaims>(
         &self,

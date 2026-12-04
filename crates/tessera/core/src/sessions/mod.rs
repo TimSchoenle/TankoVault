@@ -656,12 +656,14 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         let keys = self.keys.load();
         let access = mint(
             &keys,
-            subject_ref,
-            session,
-            epoch,
-            jkt,
-            claims,
-            self.policy.access_ttl,
+            &crate::MintRequest {
+                subject: subject_ref,
+                session,
+                epoch,
+                jkt,
+                claims,
+                ttl: self.policy.access_ttl,
+            },
             now,
         )
         .await

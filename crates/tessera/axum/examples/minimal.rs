@@ -1,0 +1,286 @@
+//! The smallest complete tessera application: sign in with a `DPoP` proof, call a protected
+//! route, refresh, sign out. Everything lives in memory, so it runs with no database:
+//!
+//! ```text
+//! cargo run -p tessera-axum --example minimal
+//! ```
+//!
+//! A real deployment swaps `tessera-memory` for `tessera-pg` (`tessera_pg::start`) and loads the
+//! signing key and the nonce key from its secret store instead of generating them.
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use axum_extra::extract::CookieJar;
+use secrecy::{ExposeSecret as _, SecretSlice};
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::sync::Arc;
+use tessera_axum::{AuthLayer, Authenticated, Authenticator, RefreshCookie};
+use tessera_core::dpop::{DpopConfig, Nonces};
+use tessera_core::{
+    Admission, AuditEvent, Ed25519Signer, Host, NonceKeys, Policy, RevocationCache, Rotation,
+    Sessions, Standing, Store as _, Subject, TokenKeys, TokenProfile, VersionedClaims,
+    generate_signing_key,
+};
+use tessera_memory::{MemoryChangeSource, MemoryReplayGuard, MemoryStore, MemoryStoreError};
+use time::{Duration, OffsetDateTime};
+
+/// The origin `DPoP` proofs name: where the client sends its requests.
+const ORIGIN: &str = "http://127.0.0.1:3000";
+
+/// Who a session belongs to: here, a user name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct User(String);
+
+impl Subject for User {
+    fn to_ref(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.0)
+    }
+
+    fn from_ref(subject_ref: &str) -> Option<Self> {
+        Some(Self(subject_ref.to_owned()))
+    }
+}
+
+/// What every access token carries besides tessera's own claims.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Claims {
+    name: String,
+}
+
+impl VersionedClaims for Claims {
+    const VERSION: u16 = 1;
+}
+
+/// The application's side of the session system: who may sign in, and where audit goes.
+struct App;
+
+impl Host<MemoryStore> for App {
+    type Subject = User;
+    type Claims = Claims;
+    type Refusal = &'static str;
+
+    fn load_claims(
+        &self,
+        _tx: &mut tessera_memory::MemoryTx,
+        user: &User,
+    ) -> impl Future<Output = Result<Admission<Claims, &'static str>, MemoryStoreError>> + Send
+    {
+        // A real host reads its account row here, in the session system's transaction.
+        std::future::ready(Ok(Admission::Admit(Claims {
+            name: user.0.clone(),
+        })))
+    }
+
+    fn audit(&self, event: AuditEvent) -> impl Future<Output = ()> + Send {
+        println!("audit: {event:?}");
+        std::future::ready(())
+    }
+}
+
+type AppSessions = Sessions<App, MemoryStore>;
+
+#[derive(Clone)]
+struct AppState {
+    sessions: Arc<AppSessions>,
+    authenticator: Arc<Authenticator<MemoryReplayGuard>>,
+    cookie: Arc<RefreshCookie>,
+}
+
+#[derive(Deserialize)]
+struct SignIn {
+    name: String,
+}
+
+#[derive(Serialize)]
+struct Issued {
+    access_token: String,
+    expires_in: i64,
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = Policy {
+        access_ttl: Duration::minutes(15),
+        leeway: Duration::seconds(30),
+        idle: Duration::days(30),
+        absolute: Duration::days(90),
+        rotation_grace: Duration::seconds(60),
+        revocation_lag: Duration::seconds(5),
+        cache_cap: 100_000,
+    };
+    let keys = TokenKeys::signing(
+        TokenProfile {
+            issuer: ORIGIN.to_owned(),
+            audience: "minimal".to_owned(),
+        },
+        Arc::new(Ed25519Signer::from_pkcs8_der(&generate_signing_key())?),
+        Rotation::default(),
+    )?;
+    let store = MemoryStore::new();
+    let sessions = Arc::new(Sessions::new(App, store.clone(), keys, policy));
+
+    // The change feed keeps this instance's revocation cache current; until it has loaded, every
+    // token is confirmed in storage.
+    let cache = Arc::new(RevocationCache::new(policy, OffsetDateTime::now_utc()));
+    tokio::spawn(tessera_feed::run_feed(
+        MemoryChangeSource::new(store.clone()),
+        Arc::clone(&cache),
+        policy,
+        tessera_feed::FeedConfig::default(),
+        tokio_util::sync::CancellationToken::new(),
+    ));
+
+    let dpop = DpopConfig {
+        origin: url::Url::parse(ORIGIN)?,
+        iat_window: Duration::seconds(300),
+        nonces: Nonces::new(
+            Duration::seconds(120),
+            NonceKeys::new(SecretSlice::from(rand_bytes().to_vec()), None)?,
+        ),
+    };
+    let authenticator = Arc::new(Authenticator::new(
+        &sessions,
+        cache,
+        dpop,
+        MemoryReplayGuard::new(store),
+    ));
+    let state = AppState {
+        sessions,
+        authenticator: Arc::clone(&authenticator),
+        cookie: Arc::new(RefreshCookie::default()),
+    };
+
+    let app = Router::new()
+        .route("/sign-in", post(sign_in))
+        .route("/refresh", post(refresh))
+        .route("/sign-out", post(sign_out))
+        .route("/me", get(me))
+        .layer(AuthLayer::<Claims, _>::new(authenticator))
+        .with_state(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
+    println!("listening on {ORIGIN}");
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+/// Starts a session bound to the key the `DPoP` proof proves.
+async fn sign_in(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Json(body): Json<SignIn>,
+) -> Response {
+    // A real host checks a password or passkey here.
+    let now = OffsetDateTime::now_utc();
+    let jkt = match state
+        .authenticator
+        .prove_key(&headers, "POST", "/sign-in", now)
+        .await
+    {
+        Ok(jkt) => jkt,
+        Err(tessera_axum::ProofRefused::Refused(refusal)) => {
+            return refusal.into_response(axum::body::Body::empty());
+        }
+        Err(tessera_axum::ProofRefused::Unavailable(_)) => {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    };
+    match state
+        .sessions
+        .start(&User(body.name), Some(&jkt), None, now)
+        .await
+    {
+        Ok(minted) => issued(&state, jar, &minted),
+        Err(_) => StatusCode::FORBIDDEN.into_response(),
+    }
+}
+
+/// Rotates the refresh cookie and mints a new access token.
+async fn refresh(State(state): State<AppState>, headers: HeaderMap, jar: CookieJar) -> Response {
+    let now = OffsetDateTime::now_utc();
+    let Some(presented) = state.cookie.read(&jar) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Ok(jkt) = state
+        .authenticator
+        .prove_key(&headers, "POST", "/refresh", now)
+        .await
+    else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    match state.sessions.refresh(&presented, Some(&jkt), now).await {
+        Ok(minted) => issued(&state, jar, &minted),
+        Err(_) => (jar.add(state.cookie.removal()), StatusCode::UNAUTHORIZED).into_response(),
+    }
+}
+
+/// Ends the session the refresh cookie belongs to.
+async fn sign_out(State(state): State<AppState>, jar: CookieJar) -> Response {
+    if let Some(presented) = state.cookie.read(&jar)
+        && state
+            .sessions
+            .logout(&presented, OffsetDateTime::now_utc())
+            .await
+            .is_err()
+    {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    (jar.add(state.cookie.removal()), StatusCode::NO_CONTENT).into_response()
+}
+
+/// A protected route: the layer admitted the token; while the cache cannot vouch for it, the
+/// route settles it in storage first.
+async fn me(
+    State(state): State<AppState>,
+    Authenticated(admitted): Authenticated<Claims>,
+) -> Response {
+    if admitted.needs_database {
+        let store = state.sessions.store();
+        let Ok(mut tx) = store.begin().await else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        let standing = state
+            .sessions
+            .confirm(
+                &mut tx,
+                &User(admitted.claims.sub.clone()),
+                admitted.claims.sid,
+                admitted.claims.uep,
+                OffsetDateTime::now_utc(),
+            )
+            .await;
+        if store.commit(tx).await.is_err() {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        match standing {
+            Ok(Standing::Current) => {}
+            Ok(Standing::Stale | Standing::SessionEnded) => {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
+    }
+    Json(serde_json::json!({ "name": admitted.claims.host.name })).into_response()
+}
+
+fn issued(state: &AppState, jar: CookieJar, minted: &tessera_core::Minted) -> Response {
+    let jar = jar.add(state.cookie.build(&minted.refresh, minted.refresh_max_age));
+    let body = Issued {
+        access_token: minted.access.expose_secret().to_owned(),
+        expires_in: minted.expires_in.whole_seconds(),
+    };
+    (jar, Json(body)).into_response()
+}
+
+/// 32 random bytes for the nonce key; a real deployment loads a persistent one, shared by
+/// every instance.
+fn rand_bytes() -> [u8; 32] {
+    use rand::Rng as _;
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    bytes
+}

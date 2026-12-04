@@ -129,14 +129,16 @@ async fn the_layer_records_the_outcome_and_hands_a_bound_client_a_nonce() {
     let jkt = key.thumbprint().expect("thumbprint");
     let token = mint(
         &authenticator.keys.load(),
-        "u-1",
-        Uuid::nil(),
-        1,
-        Some(&jkt),
-        &Claims {
-            name: "reader".to_owned(),
+        &tessera_core::MintRequest {
+            subject: "u-1",
+            session: Uuid::nil(),
+            epoch: 1,
+            jkt: Some(&jkt),
+            claims: &Claims {
+                name: "reader".to_owned(),
+            },
+            ttl: Duration::minutes(30),
         },
-        Duration::minutes(30),
         OffsetDateTime::now_utc(),
     )
     .await
@@ -202,14 +204,16 @@ async fn a_state_changing_proof_is_admitted_by_one_instance_only() {
     let jkt = key.thumbprint().expect("thumbprint");
     let token = mint(
         &first.keys.load(),
-        "u-1",
-        Uuid::nil(),
-        1,
-        Some(&jkt),
-        &Claims {
-            name: "reader".to_owned(),
+        &tessera_core::MintRequest {
+            subject: "u-1",
+            session: Uuid::nil(),
+            epoch: 1,
+            jkt: Some(&jkt),
+            claims: &Claims {
+                name: "reader".to_owned(),
+            },
+            ttl: Duration::minutes(30),
         },
-        Duration::minutes(30),
         OffsetDateTime::now_utc(),
     )
     .await
@@ -259,14 +263,16 @@ async fn a_token_in_an_older_host_format_is_refused_with_the_refresh_challenge()
     let authenticator = authenticator();
     let token = mint(
         &authenticator.keys.load(),
-        "u-1",
-        Uuid::nil(),
-        1,
-        None,
-        &Claims {
-            name: "reader".to_owned(),
+        &tessera_core::MintRequest {
+            subject: "u-1",
+            session: Uuid::nil(),
+            epoch: 1,
+            jkt: None,
+            claims: &Claims {
+                name: "reader".to_owned(),
+            },
+            ttl: Duration::minutes(30),
         },
-        Duration::minutes(30),
         OffsetDateTime::now_utc(),
     )
     .await
@@ -302,14 +308,16 @@ fn fresh_keys() -> TokenKeys {
 async fn bearer_token(keys: &TokenKeys) -> String {
     mint(
         keys,
-        "u-1",
-        Uuid::nil(),
-        1,
-        None,
-        &Claims {
-            name: "reader".to_owned(),
+        &tessera_core::MintRequest {
+            subject: "u-1",
+            session: Uuid::nil(),
+            epoch: 1,
+            jkt: None,
+            claims: &Claims {
+                name: "reader".to_owned(),
+            },
+            ttl: Duration::minutes(30),
         },
-        Duration::minutes(30),
         OffsetDateTime::now_utc(),
     )
     .await

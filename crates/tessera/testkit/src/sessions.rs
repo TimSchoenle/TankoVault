@@ -754,7 +754,7 @@ pub async fn an_idle_session_is_not_listed<S: Store, I: Inspect<S>>(store: S, _i
     assert_eq!(listed[0].renewable_until, t0() + idle);
     assert_eq!(
         sessions.list(&reader(), t0() + idle).await.expect("list"),
-        []
+        [] as [tessera_core::SessionInfo; 0]
     );
 }
 

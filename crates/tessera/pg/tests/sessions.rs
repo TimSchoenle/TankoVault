@@ -233,7 +233,8 @@ async fn ending_every_session_bumps_the_epoch_for_the_next_token() {
         .await
         .expect("end all");
     store.commit(tx).await.expect("commit");
-    assert_eq!(ended, 2);
+    assert_eq!(ended.count(), 2);
+    sessions.finish(ended).await;
     assert_eq!(epoch(&pool, &subject.0).await, 2);
     assert_eq!(
         sessions.list(&subject, now()).await.expect("list"),

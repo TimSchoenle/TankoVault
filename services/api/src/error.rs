@@ -380,6 +380,19 @@ impl From<DbError> for ApiError {
     }
 }
 
+impl From<tessera_pg::PgStoreError> for ApiError {
+    fn from(e: tessera_pg::PgStoreError) -> Self {
+        match e {
+            // Through the database mapping, so a cancelled statement is a timeout here too.
+            tessera_pg::PgStoreError::Sqlx(error) => DbError::Sqlx(error).into(),
+            other => {
+                tracing::error!(error = %other, "session storage error");
+                Self::Internal
+            }
+        }
+    }
+}
+
 impl From<AuthError> for ApiError {
     fn from(e: AuthError) -> Self {
         match e {

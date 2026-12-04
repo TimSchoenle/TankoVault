@@ -496,6 +496,36 @@ impl TestApp {
         self.access_gate.cache().health() == tessera_core::Health::Healthy
     }
 
+    /// The session system the router runs, so a suite ends and lists sessions as the API does.
+    #[must_use]
+    pub fn sessions(&self) -> &tankovault_api::session_host::TankoSessions {
+        &self.sessions
+    }
+
+    /// Ends `session` as its owner `user` would, through the router's own session system,
+    /// returning how many sessions ended.
+    pub async fn end_session(&self, user: UserId, session: uuid::Uuid) -> usize {
+        let mut tx = tankovault_db::begin(&self.db.pool).await.expect("begin");
+        tankovault_api::session_host::lock_sessions(&self.sessions, &mut tx, user)
+            .await
+            .expect("lock");
+        let ended = self
+            .sessions
+            .end_session(
+                &mut tx,
+                &tankovault_api::session_host::SessionSubject(user),
+                session,
+                tessera_core::EndReason::UserRevoked,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await
+            .expect("end session");
+        tankovault_db::commit(tx).await.expect("commit");
+        let count = ended.count();
+        self.sessions.finish(ended).await;
+        count
+    }
+
     async fn start_session(&self, user: UserId, jkt: Option<&str>) -> SignedIn {
         let minted = self
             .sessions

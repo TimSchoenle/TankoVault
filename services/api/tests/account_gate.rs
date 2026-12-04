@@ -212,9 +212,7 @@ async fn an_ended_session_does_not_pass_the_wall_while_the_cache_is_degraded() {
         .await;
     assert_eq!(status, StatusCode::OK, "a live session passes");
 
-    tankovault_db::repo::users::revoke_session(&app.db.pool, user, session.session)
-        .await
-        .expect("revoke");
+    assert_eq!(app.end_session(user, session.session).await, 1);
     for path in ["/v1/tags", "/v1/providers"] {
         let (status, body) = app.call("GET", path, Some(&session.bearer), None).await;
         assert_eq!(

@@ -141,7 +141,7 @@ async fn store_reset_token(
     expires_at: OffsetDateTime,
 ) -> ApiResult<bool> {
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, user.id).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, user.id).await?;
     let current = tankovault_db::repo::users::find_by_email(&mut *tx, &user.email).await?;
     if current.is_none_or(|current| current.id != user.id) {
         return Ok(false);
@@ -188,7 +188,7 @@ pub async fn reset_password(
     // One transaction: a failure after the token is spent must not leave the password changed
     // with the old sessions or step-up grants still live, and no link left to retry with.
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, record.user_id).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, record.user_id).await?;
     // Atomic `used_at` flip closes the race between concurrent resets; the loser sees 0 rows.
     let consumed = tankovault_db::repo::users::consume_password_reset(&mut *tx, record.id).await?;
     if consumed == 0 {
@@ -198,15 +198,19 @@ pub async fn reset_password(
     }
     tankovault_db::repo::users::update_password(&mut *tx, record.user_id, &hash).await?;
     tankovault_db::repo::users::void_password_resets(&mut *tx, record.user_id).await?;
-    tankovault_db::repo::users::revoke_all_sessions(
-        &mut *tx,
-        record.user_id,
-        tankovault_db::repo::users::reason::PASSWORD_RESET,
-    )
-    .await?;
-    // As `change_password` does: an elevation earned under the old credential must not outlive it.
+    let ended = state
+        .sessions
+        .end_all(
+            &mut tx,
+            &crate::session_host::SessionSubject(record.user_id),
+            tessera_core::EndReason::PasswordReset,
+            OffsetDateTime::now_utc(),
+        )
+        .await?;
+    // In the transaction as well as in `finish`: an elevation earned under the old credential
+    // must not outlive it even if the process stops before `finish` runs.
     tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, record.user_id).await?;
     tankovault_db::commit(tx).await?;
-    state.export_jobs.void_tickets(record.user_id).await;
+    state.sessions.finish(ended).await;
     Ok(StatusCode::OK)
 }

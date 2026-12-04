@@ -280,9 +280,17 @@ impl Store for PgStore {
         subject: &str,
         reason: EndReason,
         _now: OffsetDateTime,
-    ) -> Result<u64, PgStoreError> {
-        // The SQL function a host also calls from its own transactions, so both paths end
-        // sessions, revoke tokens and bump the epoch identically, at the database's clock.
+    ) -> Result<Vec<Uuid>, PgStoreError> {
+        // Read under the subject lock the caller holds, so no session can start or end between
+        // this read and the function below.
+        let live = sqlx::query_scalar!(
+            "SELECT id FROM tessera.sessions WHERE subject = $1 AND revoked_at IS NULL",
+            subject,
+        )
+        .fetch_all(&mut **tx)
+        .await?;
+        // The SQL function a host's triggers may also call, so both paths end sessions, revoke
+        // tokens and bump the epoch identically, at the database's clock.
         let ended = sqlx::query_scalar!(
             "SELECT tessera.end_subject_sessions($1, $2) AS \"ended!\"",
             subject,
@@ -290,7 +298,12 @@ impl Store for PgStore {
         )
         .fetch_one(&mut **tx)
         .await?;
-        u64::try_from(ended).map_err(|_| PgStoreError::Corrupt("a negative session count"))
+        if usize::try_from(ended).ok() != Some(live.len()) {
+            return Err(PgStoreError::Corrupt(
+                "the sessions ended differ from the sessions read under the subject lock",
+            ));
+        }
+        Ok(live)
     }
 
     async fn list(
@@ -300,11 +313,15 @@ impl Store for PgStore {
         now: OffsetDateTime,
     ) -> Result<Vec<SessionInfo>, PgStoreError> {
         let rows = sqlx::query!(
-            "SELECT id, created_at, last_refreshed_at, absolute_expires_at, \
-                    device_browser, device_os \
-             FROM tessera.sessions \
-             WHERE subject = $1 AND revoked_at IS NULL AND absolute_expires_at > $2 \
-             ORDER BY created_at DESC",
+            "SELECT s.id, s.created_at, s.last_refreshed_at, s.absolute_expires_at, \
+                    least(s.absolute_expires_at, max(t.expires_at)) AS \"renewable_until!\", \
+                    s.device_browser, s.device_os \
+             FROM tessera.sessions s \
+             JOIN tessera.refresh_tokens t \
+               ON t.session_id = s.id AND t.revoked_at IS NULL AND t.expires_at > $2 \
+             WHERE s.subject = $1 AND s.revoked_at IS NULL AND s.absolute_expires_at > $2 \
+             GROUP BY s.id \
+             ORDER BY s.created_at DESC",
             subject,
             now,
         )
@@ -317,6 +334,7 @@ impl Store for PgStore {
                 created_at: r.created_at,
                 last_refreshed_at: r.last_refreshed_at,
                 absolute_expires_at: r.absolute_expires_at,
+                renewable_until: r.renewable_until,
                 device: device(r.device_browser, r.device_os),
             })
             .collect())

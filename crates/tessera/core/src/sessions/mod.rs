@@ -90,6 +90,32 @@ impl<E, R> From<Refusal> for SessionError<E, R> {
     }
 }
 
+/// Sessions ended in a host's transaction, whose host hooks and audit records are still owed.
+///
+/// Pass it to [`Sessions::finish`] once that transaction has committed: before, the hooks could
+/// act on an end that is then rolled back.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use = "pass it to Sessions::finish after the commit, or the host's hooks and audit never run"]
+pub struct Ended {
+    subject: String,
+    sessions: Vec<Uuid>,
+    reason: EndReason,
+}
+
+impl Ended {
+    /// How many sessions ended.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// The sessions that ended.
+    #[must_use]
+    pub fn sessions(&self) -> &[Uuid] {
+        &self.sessions
+    }
+}
+
 type Result<T, S, H> =
     std::result::Result<T, SessionError<<S as Store>::Error, <H as Host<S>>::Refusal>>;
 
@@ -134,6 +160,26 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
     /// The store.
     pub fn store(&self) -> &S {
         &self.store
+    }
+
+    /// The lifetimes sessions run under.
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// Takes `subject`'s session lock in the host's transaction, returning its current epoch.
+    ///
+    /// Lock the host's own rows first, then this: the session system takes the subject lock
+    /// second everywhere, and the opposite order deadlocks against a refresh.
+    ///
+    /// # Errors
+    /// The store's error.
+    pub async fn lock(
+        &self,
+        tx: &mut S::Tx,
+        subject: &H::Subject,
+    ) -> std::result::Result<i64, S::Error> {
+        self.store.lock_subject(tx, &subject.to_ref()).await
     }
 
     /// Starts a session for `subject`, bound to the proof key `jkt` when there is one.
@@ -423,8 +469,9 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             .await
     }
 
-    /// Ends one of `subject`'s sessions in the host's transaction. Call
-    /// [`Host::sessions_ended`] and record the audit event after committing.
+    /// Ends one of `subject`'s sessions in the host's transaction; a session that is not
+    /// `subject`'s, or has already ended, ends nothing. Pass the result to [`Sessions::finish`]
+    /// after committing.
     ///
     /// # Errors
     /// The store's error.
@@ -435,20 +482,25 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         session: Uuid,
         reason: EndReason,
         now: OffsetDateTime,
-    ) -> std::result::Result<bool, S::Error> {
+    ) -> std::result::Result<Ended, S::Error> {
         let subject_ref = subject.to_ref();
         self.store.lock_subject(tx, &subject_ref).await?;
-        match self.store.session(tx, session).await? {
+        let ended = match self.store.session(tx, session).await? {
             Some(row) if row.subject == subject_ref => {
-                self.store.end_session(tx, session, reason, now).await
+                self.store.end_session(tx, session, reason, now).await?
             }
-            _ => Ok(false),
-        }
+            _ => false,
+        };
+        Ok(Ended {
+            subject: subject_ref.into_owned(),
+            sessions: if ended { vec![session] } else { Vec::new() },
+            reason,
+        })
     }
 
     /// Ends every session of `subject` and makes its outstanding access tokens stale, in the
     /// host's transaction: for a password change or reset, an email change, an operator's
-    /// sign-out, an erasure.
+    /// sign-out, an erasure. Pass the result to [`Sessions::finish`] after committing.
     ///
     /// # Errors
     /// The store's error.
@@ -458,13 +510,43 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         subject: &H::Subject,
         reason: EndReason,
         now: OffsetDateTime,
-    ) -> std::result::Result<u64, S::Error> {
+    ) -> std::result::Result<Ended, S::Error> {
         let subject_ref = subject.to_ref();
         self.store.lock_subject(tx, &subject_ref).await?;
-        self.store.end_all(tx, &subject_ref, reason, now).await
+        let sessions = self.store.end_all(tx, &subject_ref, reason, now).await?;
+        Ok(Ended {
+            subject: subject_ref.into_owned(),
+            sessions,
+            reason,
+        })
     }
 
-    /// `subject`'s live sessions, newest first.
+    /// Runs what ending sessions in a host's transaction owes, once it has committed: an audit
+    /// record per ended session, then [`Host::sessions_ended`] once if any ended.
+    pub async fn finish(&self, ended: Ended) {
+        let Ended {
+            subject,
+            sessions,
+            reason,
+        } = ended;
+        for session in &sessions {
+            self.host
+                .audit(AuditEvent::SessionEnded {
+                    subject: subject.clone(),
+                    session: *session,
+                    reason,
+                })
+                .await;
+        }
+        if sessions.is_empty() {
+            return;
+        }
+        if let Some(subject) = H::Subject::from_ref(&subject) {
+            self.host.sessions_ended(&subject).await;
+        }
+    }
+
+    /// `subject`'s sessions that can still be renewed, newest first.
     ///
     /// # Errors
     /// The store's error.

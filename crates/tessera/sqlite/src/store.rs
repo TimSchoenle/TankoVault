@@ -323,7 +323,7 @@ impl Store for SqliteStore {
         subject: &str,
         reason: EndReason,
         now: OffsetDateTime,
-    ) -> Result<u64, SqliteStoreError> {
+    ) -> Result<Vec<Uuid>, SqliteStoreError> {
         let live = sqlx::query_scalar!(
             "SELECT id AS \"id: Uuid\" FROM tessera_sessions \
              WHERE subject = $1 AND revoked_at IS NULL",
@@ -337,7 +337,7 @@ impl Store for SqliteStore {
         // Every outstanding access token of the subject becomes stale, not only the sessions'
         // refresh tokens.
         self.bump_epoch(tx, subject).await?;
-        Ok(live.len() as u64)
+        Ok(live)
     }
 
     async fn list(
@@ -348,11 +348,17 @@ impl Store for SqliteStore {
     ) -> Result<Vec<SessionInfo>, SqliteStoreError> {
         let now = micros(now);
         let rows = sqlx::query!(
-            "SELECT id AS \"id: Uuid\", created_at, last_refreshed_at, absolute_expires_at, \
-                    device_browser, device_os \
-             FROM tessera_sessions \
-             WHERE subject = $1 AND revoked_at IS NULL AND absolute_expires_at > $2 \
-             ORDER BY created_at DESC",
+            "SELECT s.id AS \"id!: Uuid\", s.created_at AS \"created_at!\", \
+                    s.last_refreshed_at AS \"last_refreshed_at!\", \
+                    s.absolute_expires_at AS \"absolute_expires_at!\", \
+                    min(s.absolute_expires_at, max(t.expires_at)) AS \"renewable_until!: i64\", \
+                    s.device_browser, s.device_os \
+             FROM tessera_sessions s \
+             JOIN tessera_refresh_tokens t \
+               ON t.session_id = s.id AND t.revoked_at IS NULL AND t.expires_at > $2 \
+             WHERE s.subject = $1 AND s.revoked_at IS NULL AND s.absolute_expires_at > $2 \
+             GROUP BY s.id \
+             ORDER BY s.created_at DESC",
             subject,
             now,
         )
@@ -365,6 +371,7 @@ impl Store for SqliteStore {
                     created_at: time(r.created_at)?,
                     last_refreshed_at: time(r.last_refreshed_at)?,
                     absolute_expires_at: time(r.absolute_expires_at)?,
+                    renewable_until: time(r.renewable_until)?,
                     device: device(r.device_browser, r.device_os),
                 })
             })

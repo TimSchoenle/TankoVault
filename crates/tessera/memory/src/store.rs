@@ -260,7 +260,7 @@ impl Store for MemoryStore {
         subject: &str,
         reason: EndReason,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<u64, MemoryStoreError>> + Send {
+    ) -> impl Future<Output = Result<Vec<Uuid>, MemoryStoreError>> + Send {
         let live: Vec<Uuid> = tx
             .work
             .sessions
@@ -274,7 +274,7 @@ impl Store for MemoryStore {
         // Every outstanding access token of the subject becomes stale, not only the sessions'
         // refresh tokens.
         self.bump_epoch(tx, subject);
-        ready(Ok(live.len() as u64))
+        ready(Ok(live))
     }
 
     fn list(

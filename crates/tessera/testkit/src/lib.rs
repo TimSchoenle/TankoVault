@@ -29,6 +29,8 @@ macro_rules! session_suite {
             an_unknown_token_and_an_invalid_subject_are_refused,
             an_uncommitted_transaction_leaves_nothing_behind,
             replaced_keys_sign_the_next_token,
+            ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_per_session,
+            an_idle_session_is_not_listed,
         );
     };
     (@cases $make:expr, $inspect:expr; $($case:ident),+ $(,)?) => {

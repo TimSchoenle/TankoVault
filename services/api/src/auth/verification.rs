@@ -67,7 +67,7 @@ pub async fn verify_email(
     // Locked against an address change, which voids the links sent before it: between consuming
     // one and marking the account, the address it was sent to must not be replaced.
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, record.user_id).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, record.user_id).await?;
     // Single-use guard: atomic `used_at` flip closes the race; the loser sees 0 rows.
     let consumed =
         tankovault_db::repo::users::consume_email_verification(&mut *tx, record.id).await?;
@@ -181,7 +181,7 @@ pub(crate) fn mail_verification_link(state: &AppState, user: &User, link: &Secre
 /// confirm an address it was not sent to.
 async fn issue_resend_link(state: &AppState, user: &User) -> ApiResult<Option<SecretString>> {
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, user.id).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, user.id).await?;
     let current =
         tankovault_db::repo::users::find_by_email_with_verification(&mut *tx, &user.email).await?;
     if !current.is_some_and(|(current, verified)| current.id == user.id && !verified) {

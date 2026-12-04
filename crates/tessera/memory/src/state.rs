@@ -259,12 +259,22 @@ impl State {
             .filter(|(_, s)| {
                 s.subject == subject && s.revoked_at.is_none() && s.absolute_expires_at > now
             })
-            .map(|(id, s)| SessionInfo {
-                id: *id,
-                created_at: s.created_at,
-                last_refreshed_at: s.last_refreshed_at,
-                absolute_expires_at: s.absolute_expires_at,
-                device: s.device,
+            .filter_map(|(id, s)| {
+                let latest = s
+                    .tokens
+                    .iter()
+                    .filter_map(|t| self.tokens.get(t))
+                    .filter(|t| t.revoked_at.is_none() && t.expires_at > now)
+                    .map(|t| t.expires_at)
+                    .max()?;
+                Some(SessionInfo {
+                    id: *id,
+                    created_at: s.created_at,
+                    last_refreshed_at: s.last_refreshed_at,
+                    absolute_expires_at: s.absolute_expires_at,
+                    renewable_until: latest.min(s.absolute_expires_at),
+                    device: s.device,
+                })
             })
             .collect();
         live.sort_by_key(|s| std::cmp::Reverse(s.created_at));

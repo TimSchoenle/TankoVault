@@ -526,7 +526,12 @@ async fn an_address_change_whose_link_cannot_be_stored_does_not_happen() {
         .await
         .expect("account");
     assert_ne!(account.email, "elsewhere@example.test");
-    let live = tankovault_db::repo::users::list_sessions(&app.db.pool, user)
+    let live = app
+        .sessions()
+        .list(
+            &tankovault_api::session_host::SessionSubject(user),
+            time::OffsetDateTime::now_utc(),
+        )
         .await
         .expect("sessions");
     assert_eq!(live.len(), 1, "nothing changed, so the session stays");
@@ -1164,7 +1169,9 @@ async fn a_link_redeemed_or_resent_during_an_address_change_is_worthless() {
     .expect("link");
 
     let mut change = app.db.pool.begin().await.expect("begin");
-    users::lock_sessions(&mut change, user).await.expect("lock");
+    tankovault_api::session_host::lock_sessions(app.sessions(), &mut change, user)
+        .await
+        .expect("lock");
     let links: i64 = sqlx::query_scalar("SELECT count(*) FROM email_verification_tokens")
         .fetch_one(&app.db.pool)
         .await
@@ -1307,7 +1314,9 @@ async fn a_session_or_elevation_ended_during_the_wait_can_no_longer_act() {
                 body.clone()
             };
             let mut owner = app.db.pool.begin().await.expect("begin");
-            users::lock_sessions(&mut owner, user).await.expect("lock");
+            tankovault_api::session_host::lock_sessions(app.sessions(), &mut owner, user)
+                .await
+                .expect("lock");
             let request = {
                 let (app, path) = (Arc::clone(&app), path.to_owned());
                 tokio::spawn(async move {
@@ -1317,16 +1326,28 @@ async fn a_session_or_elevation_ended_during_the_wait_can_no_longer_act() {
                 })
             };
             waiting_for_the_lock(&app, 1).await;
-            if ended == "session" {
-                users::revoke_all_sessions(&mut *owner, user, users::reason::PASSWORD_RESET)
-                    .await
-                    .expect("revoke");
+            let ended_sessions = if ended == "session" {
+                Some(
+                    app.sessions()
+                        .end_all(
+                            &mut owner,
+                            &tankovault_api::session_host::SessionSubject(user),
+                            tessera_core::EndReason::PasswordReset,
+                            time::OffsetDateTime::now_utc(),
+                        )
+                        .await
+                        .expect("revoke"),
+                )
             } else {
                 users::mfa::revoke_step_ups(&mut *owner, user)
                     .await
                     .expect("revoke");
-            }
+                None
+            };
             owner.commit().await.expect("commit");
+            if let Some(ended_sessions) = ended_sessions {
+                app.sessions().finish(ended_sessions).await;
+            }
 
             assert_eq!(
                 request.await.expect("join"),
@@ -1397,7 +1418,9 @@ async fn a_reset_link_requested_during_an_address_change_is_not_issued() {
     let (app, mailer) = app_with_mail().await;
     let (user, _, _) = elevated_session(&app, &mailer, "shifter").await;
     let mut change = app.db.pool.begin().await.expect("begin");
-    users::lock_sessions(&mut change, user).await.expect("lock");
+    tankovault_api::session_host::lock_sessions(app.sessions(), &mut change, user)
+        .await
+        .expect("lock");
     let forgot = Some(json!({ "email": "shifter@example.test" }));
     app.request(post("/v1/auth/password/forgot", None, forgot))
         .await;

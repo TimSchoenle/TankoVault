@@ -6,8 +6,8 @@
 //! - **Which column an identifier is routed to.** The lookup uses two branches chosen on `@`,
 //!   not `WHERE email = $1 OR username = $1`. Losing a branch, or restoring the `OR`, compiles,
 //!   and one account's password is checked against another account's row.
-//! - **Whether a revocation is scoped to its owner.** `revoke_session` matches the session id
-//!   *and* its subject; dropping the subject would let any signed-in account terminate any other
+//! - **Whether a revocation is scoped to its owner.** `Sessions::end_session` matches the session
+//!   id *and* its subject; dropping the subject would let any signed-in account terminate any other
 //!   account's session, and every caller would keep working.
 //! - **Whether "single-use" is actually single-use.** `consume_*` is single-use only because of
 //!   `AND used_at IS NULL`. Without it the update still reports a row, the handler still
@@ -27,6 +27,9 @@ use tankovault_db::DbError;
 use tankovault_db::repo::{user_admin, users};
 use tankovault_domain::{AccountStatus, NotificationPrefs, StatusPrefs, UserId};
 use tankovault_test_support::{TestDb, seed};
+use tessera_core::{EndReason, SessionInfo, Sessions, Store as _};
+use tessera_pg::PgStore;
+use tessera_testkit::sessions::{Reader, TestHost};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -64,6 +67,56 @@ async fn a_session(db: &TestDb, user: UserId, token_hash: &str) -> Uuid {
 }
 
 /// When the session ended, if it has.
+/// The session system over this database, as the API drives it: a subject is the user's id.
+fn sessions(db: &TestDb) -> Sessions<TestHost, PgStore> {
+    tessera_testkit::sessions::sessions(PgStore::new(db.pool.clone()))
+}
+
+fn subject(user: UserId) -> Reader {
+    Reader(user.as_uuid().to_string())
+}
+
+/// Ends `session` as `user` would, committed, returning how many sessions ended.
+async fn end_session(db: &TestDb, user: UserId, session: Uuid) -> usize {
+    let sessions = sessions(db);
+    let mut tx = sessions.store().begin().await.expect("begin");
+    let ended = sessions
+        .end_session(
+            &mut tx,
+            &subject(user),
+            session,
+            EndReason::UserRevoked,
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .expect("end session");
+    sessions.store().commit(tx).await.expect("commit");
+    let count = ended.count();
+    sessions.finish(ended).await;
+    count
+}
+
+/// Ends every session of `user`, committed, returning how many ended.
+async fn end_all(db: &TestDb, user: UserId, reason: EndReason) -> usize {
+    let sessions = sessions(db);
+    let mut tx = sessions.store().begin().await.expect("begin");
+    let ended = sessions
+        .end_all(&mut tx, &subject(user), reason, OffsetDateTime::now_utc())
+        .await
+        .expect("end all");
+    sessions.store().commit(tx).await.expect("commit");
+    let count = ended.count();
+    sessions.finish(ended).await;
+    count
+}
+
+async fn listed(db: &TestDb, user: UserId) -> Vec<SessionInfo> {
+    sessions(db)
+        .list(&subject(user), OffsetDateTime::now_utc())
+        .await
+        .expect("sessions")
+}
+
 async fn ended_at(db: &TestDb, session: Uuid) -> Option<OffsetDateTime> {
     sqlx::query_scalar("SELECT revoked_at FROM tessera.sessions WHERE id = $1")
         .bind(session)
@@ -404,7 +457,7 @@ async fn an_expired_reset_token_is_reported_expired_and_cannot_be_consumed() {
 
 /// A password reset replaces the hash and invalidates every live session for that user only.
 ///
-/// `revoke_all_sessions` is the second half of a reset: the point is that a session stolen
+/// Ending every session is the second half of a reset: the point is that a session stolen
 /// before the reset dies with the credential it was minted from. Scoping is the risk: the
 /// statement's only predicate on identity is the subject.
 #[tokio::test]
@@ -424,9 +477,7 @@ async fn a_password_reset_invalidates_only_the_resetting_users_sessions() {
     users::update_password(&db.pool, subject, "$argon2id$rotated")
         .await
         .expect("update password");
-    users::revoke_all_sessions(&db.pool, subject, users::reason::PASSWORD_RESET)
-        .await
-        .expect("revoke all");
+    end_all(&db, subject, EndReason::PasswordReset).await;
 
     assert_eq!(
         users::find_credentials(&db.pool, "subject")
@@ -797,8 +848,8 @@ async fn a_profile_update_onto_a_taken_identifier_is_a_conflict() {
 
 /// One user must not be able to revoke another user's session.
 ///
-/// The ownership check is the `subject = $1` beside `id = $2`, easy to lose while "simplifying"
-/// the statement to the session id alone. That version compiles, passes every single-user test,
+/// The ownership check is `Sessions::end_session` comparing the session's subject with the
+/// caller's, easy to lose while "simplifying" the call to the session id alone. That version compiles, passes every single-user test,
 /// and turns `DELETE /v1/me/sessions/{id}` into a way for any signed-in account to sign out any
 /// other.
 #[tokio::test]
@@ -815,9 +866,7 @@ async fn a_session_belonging_to_another_user_cannot_be_revoked() {
     let owner_session = a_session(&db, owner, "owner-token").await;
 
     assert_eq!(
-        users::revoke_session(&db.pool, stranger, owner_session)
-            .await
-            .expect("revoke"),
+        end_session(&db, stranger, owner_session).await,
         0,
         "revoking a session that is not the caller's must affect no rows"
     );
@@ -826,9 +875,7 @@ async fn a_session_belonging_to_another_user_cannot_be_revoked() {
         "the victim's session must still be live"
     );
     assert_eq!(
-        users::revoke_session(&db.pool, owner, owner_session)
-            .await
-            .expect("revoke"),
+        end_session(&db, owner, owner_session).await,
         1,
         "the owner must still be able to revoke it"
     );
@@ -858,19 +905,11 @@ async fn revoking_a_session_revokes_its_tokens_and_it_drops_out_of_the_listing()
     .expect("second laptop token");
 
     assert_eq!(
-        users::list_sessions(&db.pool, user)
-            .await
-            .expect("sessions")
-            .len(),
+        listed(&db, user).await.len(),
         2,
         "a session with two live tokens is listed once"
     );
-    assert_eq!(
-        users::revoke_session(&db.pool, user, laptop)
-            .await
-            .expect("revoke"),
-        1
-    );
+    assert_eq!(end_session(&db, user, laptop).await, 1);
     let live_tokens: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM tessera.refresh_tokens WHERE session_id = $1 AND revoked_at IS NULL",
     )
@@ -883,9 +922,7 @@ async fn revoking_a_session_revokes_its_tokens_and_it_drops_out_of_the_listing()
         "every token of the ended session is revoked"
     );
 
-    let remaining = users::list_sessions(&db.pool, user)
-        .await
-        .expect("sessions");
+    let remaining = listed(&db, user).await;
     assert_eq!(
         remaining.iter().map(|s| s.id).collect::<Vec<_>>(),
         vec![phone],
@@ -936,13 +973,9 @@ async fn the_session_listing_is_scoped_ordered_and_live_only() {
          WHERE id = (SELECT session_id FROM tessera.refresh_tokens WHERE token_hash = 'capped')",
     )
     .await;
-    users::revoke_session(&db.pool, user, revoked)
-        .await
-        .expect("revoke");
+    end_session(&db, user, revoked).await;
 
-    let listed = users::list_sessions(&db.pool, user)
-        .await
-        .expect("sessions");
+    let listed = listed(&db, user).await;
     assert_eq!(
         listed.iter().map(|s| s.id).collect::<Vec<_>>(),
         vec![newest, middle],
@@ -950,12 +983,9 @@ async fn the_session_listing_is_scoped_ordered_and_live_only() {
          listed newest first"
     );
     assert!(listed.iter().all(|s| s.id != idle && s.id != capped));
-    assert!(listed[0].expires_at > OffsetDateTime::now_utc());
+    assert!(listed[0].renewable_until > OffsetDateTime::now_utc());
     assert!(
-        !users::list_sessions(&db.pool, other)
-            .await
-            .expect("sessions")
-            .is_empty(),
+        !self::listed(&db, other).await.is_empty(),
         "the other user's session must be unaffected"
     );
 }
@@ -981,11 +1011,9 @@ async fn a_listed_expiry_is_never_past_the_absolute_limit() {
     .await
     .expect("cap");
 
-    let listed = users::list_sessions(&db.pool, user)
-        .await
-        .expect("sessions");
+    let listed = listed(&db, user).await;
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].expires_at, cap);
+    assert_eq!(listed[0].renewable_until, cap);
 }
 
 /// Rolling back the session system's adoption of legacy sessions does not revive the ones it
@@ -1023,9 +1051,11 @@ async fn rolling_back_the_adoption_does_not_revive_an_ended_session() {
     .execute(&db.pool)
     .await
     .expect("adopt");
-    users::revoke_session(&db.pool, user, ended)
-        .await
-        .expect("end one adopted session");
+    assert_eq!(
+        end_session(&db, user, ended).await,
+        1,
+        "end one adopted session"
+    );
     sqlx::raw_sql(include_str!(
         "../../../migrations/0076_tessera_adopt_sessions.down.sql"
     ))
@@ -1078,14 +1108,9 @@ async fn the_admin_session_count_agrees_with_the_session_list() {
          WHERE id = (SELECT session_id FROM tessera.refresh_tokens WHERE token_hash = 'session-capped')",
     )
     .await;
-    users::revoke_session(&db.pool, user, revoked)
-        .await
-        .expect("revoke");
+    end_session(&db, user, revoked).await;
 
-    let listed = users::list_sessions(&db.pool, user)
-        .await
-        .expect("sessions")
-        .len();
+    let listed = listed(&db, user).await.len();
     let counted = user_admin::detail(&db.pool, user)
         .await
         .expect("detail")
@@ -1113,16 +1138,9 @@ async fn revoking_all_sessions_reports_the_count_and_is_scoped_to_one_user() {
     a_session(&db, user, "sweep-2").await;
     let other = a_session(&db, bystander, "sweep-other-1").await;
 
+    assert_eq!(end_all(&db, user, EndReason::AdminRevoked).await, 2);
     assert_eq!(
-        users::revoke_all_sessions(&db.pool, user, users::reason::ADMIN_REVOKED)
-            .await
-            .expect("revoke all"),
-        2
-    );
-    assert_eq!(
-        users::revoke_all_sessions(&db.pool, user, users::reason::ADMIN_REVOKED)
-            .await
-            .expect("revoke all again"),
+        end_all(&db, user, EndReason::AdminRevoked).await,
         0,
         "a second forced sign-out has nothing left to revoke"
     );
@@ -1155,9 +1173,7 @@ async fn revoking_all_sessions_bumps_the_subjects_epoch() {
         .unwrap_or(0)
     };
     let before = epoch().await;
-    users::revoke_all_sessions(&db.pool, user, users::reason::PASSWORD_CHANGED)
-        .await
-        .expect("revoke all");
+    end_all(&db, user, EndReason::PasswordChanged).await;
     assert!(epoch().await > before);
 }
 

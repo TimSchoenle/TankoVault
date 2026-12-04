@@ -27,6 +27,22 @@ use uuid::Uuid;
 /// The session system as the API runs it.
 pub type TankoSessions = Sessions<TankoHost, PgStore>;
 
+/// Takes `user`'s session lock in `tx`: the account row, then the session system's subject lock,
+/// in that order. Take it before anything else the transaction reads or writes.
+///
+/// # Errors
+/// [`ApiError::Internal`] (or a timeout) when the database fails.
+pub async fn lock_sessions(
+    sessions: &TankoSessions,
+    tx: &mut tankovault_db::PgTransaction<'static>,
+    user: UserId,
+) -> Result<(), ApiError> {
+    if tankovault_db::repo::users::lock_account(tx, user).await? {
+        sessions.lock(tx, &SessionSubject(user)).await?;
+    }
+    Ok(())
+}
+
 /// Clock skew tolerated on an access token's `exp`: replicas share the key, not a clock. Epochs
 /// are counters, so this bounds only expiry.
 const LEEWAY: Duration = Duration::seconds(30);

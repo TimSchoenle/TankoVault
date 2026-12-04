@@ -308,16 +308,11 @@ impl AuthUser {
     pub(crate) async fn reauthorize(
         &self,
         state: &AppState,
-        tx: &mut tankovault_db::PgTransaction<'_>,
+        tx: &mut tankovault_db::PgTransaction<'static>,
     ) -> Result<(), ApiError> {
-        let principal = resolve_principal(&mut **tx, self.user_id, self.session).await?;
         // The lock this transaction holds is the one an epoch bump waits for, so a change to
         // the account committed while this request waited is visible here.
-        if let Some(epoch) = self.epoch
-            && tankovault_db::repo::users::subject_epoch(&mut **tx, self.user_id).await? > epoch
-        {
-            return Err(ApiError::TokenStale);
-        }
+        let principal = confirm_in(state, tx, self.user_id, self.session, self.epoch).await?;
         let grant = self.step_up_grant.as_deref();
         let enrolled = principal.mfa_enrolled;
         if crate::step_up::resolve(&mut **tx, state, self.user_id, enrolled, grant).await? {
@@ -371,30 +366,51 @@ pub(crate) async fn confirm_unvouched(
     session: Option<uuid::Uuid>,
     epoch: Option<i64>,
 ) -> Result<tankovault_db::repo::permissions::Principal, ApiError> {
-    let principal = resolve_principal(&state.pool, user, session).await?;
-    if let Some(epoch) = epoch
-        && tankovault_db::repo::users::subject_epoch(&state.pool, user).await? > epoch
-    {
-        return Err(ApiError::TokenStale);
-    }
+    let mut tx = tankovault_db::begin(&state.pool).await?;
+    let principal = confirm_in(state, &mut tx, user, session, epoch).await?;
+    tankovault_db::commit(tx).await?;
     Ok(principal)
 }
 
-/// The principal as it stands now, refused when its account, session or standing is gone.
-async fn resolve_principal(
-    exec: impl tankovault_db::PgExecutor<'_>,
-    user_id: UserId,
+/// The principal as it stands now in `tx`, with its token settled by the session system.
+///
+/// Refuses in the order a caller tells apart: a missing account or ended session is signed out,
+/// then a refused account status, then a stale token. A token with no session is checked for
+/// its account alone; one with no epoch, for its session alone.
+async fn confirm_in(
+    state: &AppState,
+    tx: &mut tankovault_db::PgTransaction<'static>,
+    user: UserId,
     session: Option<uuid::Uuid>,
+    epoch: Option<i64>,
 ) -> Result<tankovault_db::repo::permissions::Principal, ApiError> {
-    let principal = match session {
+    let principal = tankovault_db::repo::permissions::resolve(&mut **tx, user)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    let standing = match session {
         Some(session) => {
-            tankovault_db::repo::permissions::resolve_for_session(exec, user_id, session).await?
+            state
+                .sessions
+                .confirm(
+                    tx,
+                    &crate::session_host::SessionSubject(user),
+                    session,
+                    // No epoch: no token can predate `i64::MAX`, so only the session is checked.
+                    epoch.unwrap_or(i64::MAX),
+                    time::OffsetDateTime::now_utc(),
+                )
+                .await?
         }
-        None => tankovault_db::repo::permissions::resolve(exec, user_id).await?,
+        None => tessera_core::Standing::Current,
+    };
+    if standing == tessera_core::Standing::SessionEnded {
+        return Err(ApiError::Unauthorized);
     }
-    .ok_or(ApiError::Unauthorized)?;
     if !principal.status.may_authenticate() {
         return Err(ApiError::refused_status(principal.status));
+    }
+    if standing == tessera_core::Standing::Stale {
+        return Err(ApiError::TokenStale);
     }
     Ok(principal)
 }

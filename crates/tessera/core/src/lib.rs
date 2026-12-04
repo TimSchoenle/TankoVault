@@ -30,7 +30,7 @@ pub use policy::Policy;
 pub use refresh::{Decision, Refusal, SessionState, TokenState, decide};
 pub use sessions::{
     Admission, AuditEvent, EndReason, Ended, Host, Minted, NewSession, NewToken, SessionError,
-    SessionInfo, SessionRow, Sessions, Store, TokenRow,
+    SessionInfo, SessionRow, Sessions, Standing, Store, TokenRow,
 };
 pub use staged::StagedKeys;
 pub use subject::{Subject, valid_ref};

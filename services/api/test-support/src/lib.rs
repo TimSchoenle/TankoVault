@@ -614,9 +614,17 @@ impl TestApp {
         .execute(&self.db.pool)
         .await
         .expect("the harness writes a session");
-        let epoch = tankovault_db::repo::users::subject_epoch(&self.db.pool, user)
-            .await
-            .expect("the harness reads the epoch");
+        let epoch = {
+            use tessera_core::Store as _;
+            let store = self.sessions.store();
+            let mut tx = store.begin().await.expect("begin");
+            let epoch = store
+                .epoch(&mut tx, &user.as_uuid().to_string())
+                .await
+                .expect("the harness reads the epoch");
+            store.commit(tx).await.expect("commit");
+            epoch
+        };
         let claims = tankovault_api::session_host::TankoClaims {
             name: "harness".to_owned(),
             perms: Vec::new(),

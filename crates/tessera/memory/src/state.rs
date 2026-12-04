@@ -55,6 +55,11 @@ impl State {
             .value
     }
 
+    /// `subject`'s epoch, `1` when nothing has bumped it, recording nothing.
+    pub(crate) fn current_epoch(&self, subject: &str) -> i64 {
+        self.epochs.get(subject).map_or(1, |epoch| epoch.value)
+    }
+
     /// Moves `subject` to its next epoch, as `tessera.bump_epoch` does.
     pub(crate) fn bump(&mut self, subject: &str, now: OffsetDateTime) -> Event {
         let epoch = self

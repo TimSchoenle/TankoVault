@@ -110,6 +110,16 @@ impl Store for PgStore {
         Ok(epoch)
     }
 
+    async fn epoch(&self, tx: &mut Self::Tx, subject: &str) -> Result<i64, PgStoreError> {
+        Ok(sqlx::query_scalar!(
+            "SELECT coalesce((SELECT epoch FROM tessera.subject_epochs WHERE subject = $1), 1) \
+             AS \"epoch!\"",
+            subject,
+        )
+        .fetch_one(&mut **tx)
+        .await?)
+    }
+
     async fn find_token(
         &self,
         tx: &mut Self::Tx,

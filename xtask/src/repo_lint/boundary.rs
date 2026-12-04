@@ -1,5 +1,5 @@
-//! Owns the rule that keeps the extractable crate families (`crates/dsr/*`, `crates/tessera/*`)
-//! free of host crates.
+//! Owns the rules that keep the extractable crate families (`crates/dsr/*`, `crates/tessera/*`)
+//! free of host crates, and host SQL out of the session system's tables.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -181,6 +181,81 @@ fn offenders(
     })
 }
 
+/// Host files allowed to name the session system's tables in SQL, each with why it cannot go
+/// through `tessera_core::Sessions` (yet).
+const TESSERA_SQL_ALLOWED: [(&str, &str); 5] = [
+    (
+        "crates/db/src/repo/permissions.rs",
+        "an always-NULL session clause left in the principal query until its cache is regenerated",
+    ),
+    (
+        "crates/db/src/repo/users/email_verification.rs",
+        "an unconfirmed account's sweep asks whether it ever had a session, inside one statement",
+    ),
+    (
+        "crates/db/src/repo/user_admin.rs",
+        "the operator console counts live sessions in the same row as the account",
+    ),
+    (
+        "crates/db/src/repo/privacy/sections/queries.rs",
+        "the export reads the subject's sessions with the rest of its data, in one snapshot",
+    ),
+    (
+        "crates/db/src/repo/privacy/erasure.rs",
+        "the freeze ends sessions with no session host: the privacy service runs it",
+    ),
+];
+
+/// **Host code reaches the session system's tables only through `tessera_core::Sessions`, apart
+/// from the files [`TESSERA_SQL_ALLOWED`] lists.**
+///
+/// A statement of the host's own over `tessera.*` skips what `Sessions` does around it: an end
+/// that runs no hook leaves a step-up alive and audits nothing, a read that drifts from
+/// `Store::list` shows the operator a session the reader cannot see. Both happened. Tests and
+/// their harnesses may seed and inspect the tables directly; migrations call
+/// `tessera.bump_epoch`, the documented trigger contract, and are not Rust.
+pub(super) fn host_sql_stays_out_of_tessera(root: &Path) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for dir in ["crates", "services"] {
+        for path in super::text::walk(&root.join(dir), &["rs"], &["target", "tests", "tessera"]) {
+            let relative = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            let shown = relative.to_string_lossy().replace('\\', "/");
+            if shown.contains("test-support")
+                || TESSERA_SQL_ALLOWED.iter().any(|(file, _)| *file == shown)
+            {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for (number, line) in text.lines().enumerate() {
+                if !super::text::is_comment(line) && names_a_tessera_object(line) {
+                    findings.push(Finding {
+                        rule: "tessera-sql",
+                        file: relative.clone(),
+                        line: number + 1,
+                        detail: "SQL over the session system's tables; go through \
+                                 `tessera_core::Sessions`, or list the file with its reason"
+                            .to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    findings
+}
+
+/// Whether `line` names an object in the `tessera` schema (`tessera.sessions`), not a crate path
+/// (`tessera_core::`).
+fn names_a_tessera_object(line: &str) -> bool {
+    line.match_indices("tessera.").any(|(at, _)| {
+        let before = line[..at].chars().next_back();
+        let after = line[at + "tessera.".len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            && after.is_some_and(|c| c.is_ascii_lowercase())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -225,6 +300,17 @@ mod tests {
             package("serde", "serde", "/reg/serde/Cargo.toml", false),
             package("db", "tankovault-db", "/ws/crates/db/Cargo.toml", true),
         ]
+    }
+
+    #[test]
+    fn a_schema_object_is_named_and_a_crate_path_is_not() {
+        assert!(names_a_tessera_object("SELECT 1 FROM tessera.sessions s"));
+        assert!(names_a_tessera_object(
+            "\"SELECT tessera.lock_subject($1)\""
+        ));
+        assert!(!names_a_tessera_object("use tessera_core::Sessions;"));
+        assert!(!names_a_tessera_object("crate_tessera.sessions"));
+        assert!(!names_a_tessera_object("see tessera.README"));
     }
 
     #[test]

@@ -12,6 +12,32 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [14.0.0](https://github.com/TimSchoenle/TankoVault/compare/v13.0.0...v14.0.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** bearer tokens and proofless sign-ins are refused, and `auth.jwt_secret` and `auth.dpop` (TANKOVAULT_AUTH__JWT_SECRET, TANKOVAULT_AUTH__DPOP) are removed. Deploy only after the optional DPoP rollout has lasted one idle window (30 days).
+
+### Features
+
+* **api:** require DPoP for every access token and drop the legacy path ([#782](https://github.com/TimSchoenle/TankoVault/issues/782)) ([9ff0d95](https://github.com/TimSchoenle/TankoVault/commit/9ff0d950d6eb0e8d44285615489579124d1e24dc))
+
+
+### Bug Fixes
+
+* **api:** let ticket-authenticated streams through the account wall ([#797](https://github.com/TimSchoenle/TankoVault/issues/797)) ([66d71f9](https://github.com/TimSchoenle/TankoVault/commit/66d71f984ae1fbe2c5b63b975cb3ef776ed43f36))
+* **auth:** claim dpop proofs in tessera's shared replay guard and add a redis guard ([#798](https://github.com/TimSchoenle/TankoVault/issues/798)) ([7929b6d](https://github.com/TimSchoenle/TankoVault/commit/7929b6d35285b140530cffd3c7cc1baeb6baa8d9))
+
+
+### Dependencies
+
+* **deps:** pin dependencies ([#787](https://github.com/TimSchoenle/TankoVault/issues/787)) ([990b711](https://github.com/TimSchoenle/TankoVault/commit/990b7112a10c2fca5854d5aa07bccac402ae8f16))
+* **deps:** update rust crate getrandom to 0.4 ([#790](https://github.com/TimSchoenle/TankoVault/issues/790)) ([85d72ae](https://github.com/TimSchoenle/TankoVault/commit/85d72aebf9f3382a146942ca315d99e1f7a08351))
+* **deps:** update rust crate sha2 to v0.11.3 ([#789](https://github.com/TimSchoenle/TankoVault/issues/789)) ([d73cb2f](https://github.com/TimSchoenle/TankoVault/commit/d73cb2f7cb9ac042fd3f84d091883e63aa1be913))
+* **deps:** update rust crate windows to 0.101 ([#794](https://github.com/TimSchoenle/TankoVault/issues/794)) ([9b6b6a6](https://github.com/TimSchoenle/TankoVault/commit/9b6b6a6fa4e4a2f1db21555cf140cdcfe92cdf3f))
+* **deps:** update rust crate windows-registry to 0.101 ([#795](https://github.com/TimSchoenle/TankoVault/issues/795)) ([b368982](https://github.com/TimSchoenle/TankoVault/commit/b368982fe27fcbafeff2121cb7eb073e72732383))
+
 ## [13.0.0](https://github.com/TimSchoenle/TankoVault/compare/v12.1.1...v13.0.0) (2026-12-03)
 
 

@@ -160,7 +160,7 @@ pub async fn freeze(
     )
     .execute(&mut **tx)
     .await?;
-    end_sessions(&mut **tx, freeze.subject).await?;
+    end_sessions(tx, freeze.subject).await?;
     users::mfa::revoke_step_ups(&mut **tx, freeze.subject).await?;
 
     let options = EraseOptions {

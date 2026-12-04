@@ -758,9 +758,11 @@ pub async fn an_idle_session_is_not_listed<S: Store, I: Inspect<S>>(store: S, _i
     );
 }
 
-/// `confirm` settles a token as the cache would: current while its session lives and its epoch
-/// holds, stale once the subject moves on, ended once its session does, and ended for a session
-/// that is someone else's, unknown, or past its absolute limit.
+/// `confirm` settles a token as the cache would.
+///
+/// Current while its session lives and its epoch holds, stale once the subject moves on, ended
+/// once its session does, and ended for a session that is someone else's, unknown, or past its
+/// absolute limit.
 ///
 /// # Panics
 /// When the backend breaks the contract.

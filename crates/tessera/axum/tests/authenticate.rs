@@ -28,6 +28,10 @@ struct Claims {
     name: String,
 }
 
+impl tessera_core::VersionedClaims for Claims {
+    const VERSION: u16 = 1;
+}
+
 fn proof_key() -> ProofKey {
     let der = base64::engine::general_purpose::STANDARD
         .decode(KEY)

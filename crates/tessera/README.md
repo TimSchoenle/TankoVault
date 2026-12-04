@@ -39,6 +39,31 @@ reaches a host crate, directly or through anything else.
   proofs with `dpop::verify_proof_once`, which claims them there only. Prune the guard's expired
   claims periodically.
 
+## Changing the host claims
+
+Every token carries its host claims version as `hv`, `VersionedClaims::VERSION` of the host's
+claims type at mint time (a token without `hv` is read as version 1). A genuine token at another
+version goes to `VersionedClaims::policy`: `Accept` parses it with the current type, `Refresh`
+reports it `Verified::Outdated` and the client is told to refresh (`invalid_token`, like an
+expired token), `Reject` refuses it as invalid. The default refreshes older versions and rejects
+newer ones. Every version decision is made after the signature check.
+
+- An additive field with `#[serde(default)]`: no bump.
+- A field removed, renamed, made required or given a new meaning: bump, in steps.
+  1. Expand: the type parses both shapes but still serialises the old one, and `policy(n + 1)`
+     returns `Accept`; `VERSION` stays `n`. Minting the new shape here would label it `n`, and
+     instances still on the previous release would refuse it.
+  2. Switch, once every instance runs the expand release: serialise the new shape and set
+     `VERSION = n + 1` in the same release; `policy(n)` returns `Accept` while the old shape still
+     parses, else `Refresh`.
+  3. Contract: drop the old shape.
+
+  Skipping the expand release means that during the rollout, instances still on the old release
+  refuse the new tokens as invalid, which a client answers by signing out.
+
+`ver`, `hv` and `exp` must never change name or type: `verify` reads them before it knows which
+format the rest is in.
+
 ## Choosing a backend
 
 - **Postgres** (`tessera-pg`): several instances on one database; hints arrive by

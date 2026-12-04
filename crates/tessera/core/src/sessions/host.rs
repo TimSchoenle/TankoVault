@@ -2,6 +2,7 @@
 
 use super::store::{EndReason, Store};
 use crate::subject::Subject;
+use crate::token::VersionedClaims;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fmt::Debug;
@@ -62,7 +63,7 @@ pub trait Host<S: Store>: Send + Sync {
     /// The host's subject.
     type Subject: Subject;
     /// The claims the host puts in every token.
-    type Claims: Serialize + DeserializeOwned + Clone + Send + Sync;
+    type Claims: Serialize + DeserializeOwned + VersionedClaims + Clone + Send + Sync;
     /// Why the host refuses a subject.
     type Refusal: Debug + Send + Sync;
 

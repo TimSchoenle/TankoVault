@@ -36,10 +36,10 @@ Ships as: the nine service binaries (api, bootstrap, worker, control-plane, noti
 
 Licences in this section, by number of crates:
 
-  Apache License 2.0 (Apache-2.0) — 421 crates, 40 distinct notices
-  MIT License (MIT) — 136 crates, 89 distinct notices
+  Apache License 2.0 (Apache-2.0) — 403 crates, 40 distinct notices
+  MIT License (MIT) — 135 crates, 89 distinct notices
   Unicode License v3 (Unicode-3.0) — 21 crates, 3 distinct notices
-  BSD 3-Clause "New" or "Revised" License (BSD-3-Clause) — 18 crates, 9 distinct notices
+  BSD 3-Clause "New" or "Revised" License (BSD-3-Clause) — 20 crates, 10 distinct notices
   Mozilla Public License 2.0 (MPL-2.0) — 12 crates, 2 distinct notices
   ISC License (ISC) — 10 crates, 28 distinct notices
   Community Data License Agreement Permissive 2.0 (CDLA-Permissive-2.0) — 2 crates
@@ -258,7 +258,6 @@ by the block naming that crate.
   - allocator-api2 0.2.21
   - anyhow 1.0.105
   - arc-swap 1.9.5
-  - argon2 0.5.3
   - argon2 0.6.0
   - asn1-rs 0.7.2
   - asn1-rs-derive 0.6.0
@@ -271,7 +270,6 @@ by the block naming that crate.
   - autocfg 1.5.1
   - aws-lc-sys 0.47.0
   - backtrace 0.3.77
-  - base16ct 0.2.0
   - base16ct 1.0.0
   - base64 0.21.7
   - base64 0.22.1
@@ -280,7 +278,6 @@ by the block naming that crate.
   - bit-set 0.8.0
   - bit-vec 0.8.0
   - bitflags 2.13.2
-  - blake2 0.10.6
   - blake2 0.11.0
   - block-buffer 0.10.4
   - block-buffer 0.12.1
@@ -315,7 +312,6 @@ by the block naming that crate.
   - crossbeam-epoch 0.9.21
   - crossbeam-queue 0.3.14
   - crossbeam-utils 0.8.23
-  - crypto-bigint 0.5.5
   - crypto-bigint 0.7.11
   - crypto-common 0.1.6
   - crypto-common 0.2.2
@@ -338,7 +334,6 @@ by the block naming that crate.
   - dunce 1.0.5
   - dyn-clone 1.0.20
   - either 1.19.0
-  - elliptic-curve 0.13.8
   - elliptic-curve 0.14.3
   - email-encoding 0.4.3
   - email_address 0.2.10
@@ -349,7 +344,6 @@ by the block naming that crate.
   - evmap 11.0.0
   - fastrand 2.5.0
   - ferroid 2.0.0
-  - ff 0.13.1
   - ff 0.14.0
   - figment 0.10.19
   - find-msvc-tools 0.1.15
@@ -365,7 +359,6 @@ by the block naming that crate.
   - ghash 0.6.0
   - gimli 0.34.0
   - glob 0.3.4
-  - group 0.13.0
   - group 0.14.0
   - half 2.7.1
   - hashbrown 0.14.5
@@ -373,9 +366,7 @@ by the block naming that crate.
   - hashbrown 0.17.1
   - hashlink 0.11.1
   - heck 0.5.0
-  - hkdf 0.12.4
   - hkdf 0.13.0
-  - hmac 0.12.1
   - hmac 0.13.0
   - html5ever 0.40.1
   - httparse 1.10.1
@@ -412,7 +403,6 @@ by the block naming that crate.
   - nkeys 0.4.5
   - num 0.4.3
   - num-bigint 0.4.8
-  - num-bigint-dig 0.8.6
   - num-cmp 0.1.0
   - num-complex 0.4.6
   - num-conv 0.2.2
@@ -426,9 +416,7 @@ by the block naming that crate.
   - once_cell 1.21.4
   - openapiv3 2.2.0
   - openssl-probe 0.2.2
-  - p256 0.13.2
   - p256 0.14.0
-  - p384 0.13.1
   - p384 0.14.0
   - p521 0.14.0
   - parking 2.2.1
@@ -436,7 +424,6 @@ by the block naming that crate.
   - parking_lot_core 0.9.12
   - parse-display 0.9.1
   - parse-display-derive 0.9.1
-  - password-hash 0.5.0
   - password-hash 0.6.1
   - pastey 0.2.3
   - pbkdf2 0.13.0
@@ -449,7 +436,6 @@ by the block naming that crate.
   - pin-project 1.1.13
   - pin-project-internal 1.1.13
   - pin-project-lite 0.2.17
-  - pkcs1 0.7.5
   - pkcs1 0.8.0
   - pkcs5 0.8.1
   - pkcs8 0.10.2
@@ -458,7 +444,6 @@ by the block naming that crate.
   - polyval 0.7.3
   - portable-atomic 1.15.0
   - primefield 0.14.0
-  - primeorder 0.13.6
   - primeorder 0.14.0
   - proc-macro2 1.0.107
   - proc-macro2-diagnostics 0.10.1
@@ -480,8 +465,7 @@ by the block naming that crate.
   - regex-automata 0.4.19
   - regex-syntax 0.8.12
   - ring 0.17.14
-  - rsa 0.10.0-rc.19
-  - rsa 0.9.10
+  - rsa 0.10.0
   - rustc-demangle 0.1.28
   - rustc-hash 2.1.3
   - rustc_version 0.4.1
@@ -495,7 +479,6 @@ by the block naming that crate.
   - salsa20 0.11.0
   - scopeguard 1.2.0
   - scrypt 0.12.0
-  - sec1 0.7.3
   - sec1 0.8.1
   - secrecy 0.10.3
   - semver 1.0.28
@@ -1533,10 +1516,9 @@ limitations under the License.
 
 … continued, for:
 
-  - ecdsa 0.16.9
   - ecdsa 0.17.0
   - ed25519 2.2.3
-  - rfc6979 0.4.0
+  - ed25519 3.0.0
   - rfc6979 0.6.0
 
 Copyright 2018-2022 RustCrypto Developers
@@ -2674,7 +2656,6 @@ Applies to:
   - jsonschema-macros-core 0.61.2
   - jsonschema-regex 0.61.2
   - jsonschema-value 0.61.2
-  - libm 0.2.16
   - uuid-simd 0.8.0
   - vsimd 0.8.0
 
@@ -4329,7 +4310,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Applies to:
 
-  - jsonwebtoken 11.1.0
+  - jsonwebtoken 12.0.0
 
 The MIT License (MIT)
 
@@ -5333,6 +5314,40 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 Applies to:
 
+  - ed25519-dalek 2.2.0
+  - ed25519-dalek 3.0.0
+
+Copyright (c) 2017-2019 isis agora lovecruft. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Applies to:
+
   - bindgen 0.72.1
 
 BSD 3-Clause License
@@ -5367,9 +5382,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Applies to:
 
-  - ed25519-dalek 2.2.0
+  - curve25519-dalek 5.1.0
 
-Copyright (c) 2017-2019 isis agora lovecruft. All rights reserved.
+Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
+Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -5586,7 +5603,7 @@ Mozilla Public License Version 2.0
 
 … continued, for:
 
-  - crypto-glue 0.2.2
+  - crypto-glue 0.2.3
   - progenitor-client 0.17.0
   - progenitor-impl 0.17.0
   - selectors 0.41.0

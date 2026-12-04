@@ -149,6 +149,12 @@ name: auto-fix
 #
 # `too_many_lines` and the other suggestion-less clippy lints are excluded for the weaker version
 # of the same reason: no machine-applicable suggestion means no determined output.
+#
+# `deny.toml` is fixed in one direction only. A `[bans] skip` entry cargo-deny calls unnecessary
+# has one correct fix, deleting it, and that can only make the check stricter; a new duplicate
+# needs a decision about the graph and is never written here. `commit` enforces the direction:
+# if a patch adds a line to `deny.toml`, or removes anything but a single skip entry, a comment or a
+# blank line inside the skip array, its `deny.toml` change is reverted and the rest is committed.
 
 # **Unfiltered on purpose, and it must stay that way while this workflow reports a required
 # check.** A trigger GitHub declines to fire creates no run and therefore no check run, so a
@@ -233,6 +239,7 @@ jobs:
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - 'rustfmt.toml'
+              - 'deny.toml'
               - 'openapi.json'
               - 'about.toml'
               - 'THIRD-PARTY-NOTICES'
@@ -289,7 +296,7 @@ jobs:
     # toolchain bump is left out of the patch, and `fmt + clippy` stays red for a human to look
     # at. A human's branch keeps the full list.
     env:
-      FIX_PATHS: "${{ startsWith(github.head_ref, 'renovate/') && 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json openapi.json crates/api-client/src/lib.rs THIRD-PARTY-NOTICES docs/contracts web/frontend/assets/main.css' || 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json crates services xtask fuzz openapi.json THIRD-PARTY-NOTICES docs/contracts web/frontend/src web/frontend/assets/main.css' }}"
+      FIX_PATHS: "${{ startsWith(github.head_ref, 'renovate/') && 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json openapi.json crates/api-client/src/lib.rs THIRD-PARTY-NOTICES docs/contracts web/frontend/assets/main.css deny.toml' || 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json crates services xtask fuzz openapi.json THIRD-PARTY-NOTICES docs/contracts web/frontend/src web/frontend/assets/main.css deny.toml' }}"
     steps:
       # `audit`, not `block`. This job's egress is rustup, the crates.io index and its CDN, the
       # Actions cache, the runner's apt mirrors, `install-action`'s release downloads, the npm
@@ -455,6 +462,19 @@ jobs:
           set -euo pipefail
           cargo fetch --locked
           cargo fetch --locked --manifest-path web/frontend/Cargo.toml
+
+      # The version `ci.yml`'s `deny` job runs (cargo-deny-action's image): a different release can
+      # disagree about which skip entries are unnecessary.
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-deny@0.22.2
+
+      # Deletes the skip entries whose duplicate this pull request resolved, which `ci.yml`'s
+      # `-D unnecessary-skip` would otherwise fail on. After the fetch, so `cargo metadata` reads
+      # the graph from disk. The action runs the `cargo-deny` binary, not `cargo deny`, so the
+      # branch's `.cargo/config.toml` aliases cannot redirect it.
+      - name: prune resolved cargo-deny skip entries
+        uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@7b64475e8451f0845ed0687fe2b5af9f6c7e6dc8 # tag=actions-rust-cargo-deny-prune-v1.2.0
 
       # Only clippy's *machine-applicable* suggestions are applied; that is rustfix's contract,
       # not a flag. A lint with no concrete replacement (`too_many_lines`, which wants a judgement

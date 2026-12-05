@@ -39,8 +39,11 @@ Postgres, the wiring is three steps:
    cache could not vouch for the token: settle it with `Sessions::confirm` before acting.
 
 Sign-in handlers call `Authenticator::prove_key` for the proof's key, then `Sessions::start`;
-refresh calls `Sessions::refresh`, and sign-out `Sessions::logout`. The rest of this document is
-what a host must keep true once it is running.
+refresh calls `Sessions::refresh`, and sign-out `Sessions::logout`. A token response carries
+`Minted::token_type()` as its `token_type`, never a literal: it says `Bearer` for an unbound
+session, which is how a client detects the downgrade (RFC 9449 §5). The example also serves a
+browser client at `http://127.0.0.1:3000` that shows each token and the last `DPoP` proof it sent.
+The rest of this document is what a host must keep true once it is running.
 
 ## Adopting it
 

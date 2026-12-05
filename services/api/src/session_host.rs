@@ -656,11 +656,8 @@ fn replay_unavailable(error: &dyn std::error::Error) -> Refusal {
     Refusal::Unavailable
 }
 
-/// Follows the change feed into `cache` until `cancel` fires, and marks the cache degraded if
-/// the feed ever stops for another reason.
-///
-/// A feed that panicked would otherwise leave the cache healthy and frozen, vouching for tokens
-/// whose sessions have since ended until they expire.
+/// Follows the change feed into `cache` until `cancel` fires, and logs why if it ever stops for
+/// another reason; `run_feed` itself degrades the cache on any such stop.
 pub fn spawn_feed(
     pool: tankovault_db::PgPool,
     cache: Arc<RevocationCache>,
@@ -669,7 +666,7 @@ pub fn spawn_feed(
 ) {
     let feed = tokio::spawn(tessera_pg::run_feed(
         pool,
-        Arc::clone(&cache),
+        cache,
         policy,
         tessera_pg::FeedConfig::default(),
         cancel.clone(),
@@ -679,7 +676,6 @@ pub fn spawn_feed(
         if cancel.is_cancelled() {
             return;
         }
-        cache.mark_degraded(OffsetDateTime::now_utc());
         match outcome {
             Ok(Ok(())) => tracing::error!("the session change feed stopped"),
             Ok(Err(error)) => tracing::error!(%error, "the session change feed stopped"),

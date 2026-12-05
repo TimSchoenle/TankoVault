@@ -33,7 +33,8 @@ reaches a host crate, directly or through anything else.
   subject lock second, and `Host::load_claims` must only read.
 - Spawn `tessera_pg::run_feed` (or `tessera_feed::run_feed` over another backend's
   `ChangeSource`) per instance before serving requests; while the cache reports `Degraded`, check
-  tokens against the database.
+  tokens against the database. The feed degrades the cache itself whenever it stops for any
+  reason but its cancellation token, a panic or an aborted task included.
 - Admit access tokens with `Gate::admit` (or `AuthLayer`), which claims the proof of every
   state-changing request in the `ReplayGuard` all instances share, and verify sign-in and refresh
   proofs with `dpop::verify_proof_once`, which claims them there only. Prune the guard's expired

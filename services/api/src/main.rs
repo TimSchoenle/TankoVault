@@ -193,7 +193,7 @@ fn start_sessions(
         policy,
         shutdown,
     )?;
-    let access_gate = start_access_gate(cfg, pool, policy, shutdown)?;
+    let access_gate = start_access_gate(cfg, pool, policy, sessions.shared_keys(), shutdown)?;
     Ok((sessions, access_gate))
 }
 
@@ -205,6 +205,7 @@ fn start_access_gate(
     cfg: &Config,
     pool: &tankovault_db::PgPool,
     policy: tessera_core::Policy,
+    keys: tessera_core::SharedKeys,
     shutdown: &CancellationToken,
 ) -> anyhow::Result<Arc<tankovault_api::session_host::AccessGate>> {
     let gate = Arc::new(build_access_gate(
@@ -212,6 +213,7 @@ fn start_access_gate(
         &cfg.auth,
         &cfg.email.base_url,
         policy,
+        keys,
         tankovault_config::is_production(),
     )?);
     tankovault_api::session_host::spawn_feed(pool.clone(), gate.cache(), policy, shutdown.clone());
@@ -281,6 +283,7 @@ fn build_access_gate(
     auth: &AuthConfig,
     email_base_url: &str,
     policy: tessera_core::Policy,
+    keys: tessera_core::SharedKeys,
     production: bool,
 ) -> anyhow::Result<tankovault_api::session_host::AccessGate> {
     let origin = [auth.dpop_origin.as_deref(), auth.webauthn_origin.as_deref()]
@@ -306,6 +309,7 @@ fn build_access_gate(
         time::Duration::seconds(auth.dpop_nonce_secs),
         build_nonce_keys(auth, production)?,
         pool.clone(),
+        keys,
     ))
 }
 

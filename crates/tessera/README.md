@@ -41,9 +41,11 @@ reaches a host crate, directly or through anything else.
   `ChangeSource`) per instance before serving requests; while the cache reports `Degraded`, settle
   each token with `Sessions::confirm`, which answers as the cache would from storage. The feed degrades the cache itself whenever it stops for any
   reason but its cancellation token, a panic or an aborted task included.
-- Admit access tokens with `Gate::admit` (or `AuthLayer`), which claims the proof of every
+- Admit access tokens with `tessera_tower::Authenticator` (through `AuthLayer`, or
+  `Authenticator::authenticate_at` from a host's own extractor), which claims the proof of every
   state-changing request in the `ReplayGuard` all instances share, and verify sign-in and refresh
-  proofs with `dpop::verify_proof_once`, which claims them there only. Prune the guard's expired
+  proofs with `Authenticator::prove_key`, which claims them there only. Build it with
+  `Sessions::shared_keys`, so a key renewal reaches the gate without a restart. Prune the guard's expired
   claims periodically.
 
 ## Changing the host claims

@@ -2,22 +2,25 @@
 //! of a state-changing request's proof.
 
 use crate::challenge::{Challenge, DPOP_NONCE, challenge};
-use crate::headers::{Scheme, credentials};
+use crate::headers::{HeaderError, Scheme, credentials, dpop_proof};
 use http::header::WWW_AUTHENTICATE;
 use http::request::Parts;
 use http::{HeaderMap, HeaderValue, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
-use tessera_core::dpop::{DpopConfig, JtiWheel, ReplayGuard};
+use tessera_core::dpop::{
+    ClaimError, DpopConfig, DpopError, JtiWheel, ProofCheck, ReplayGuard, verify_proof_once,
+};
 use tessera_core::{
-    AdmitError, Admitted, Gate, Presented, Rejection, RevocationCache, TokenKeys, VersionedClaims,
+    AdmitError, Admitted, Gate, Presented, Rejection, RevocationCache, SharedKeys, VersionedClaims,
 };
 use time::{Duration, OffsetDateTime};
 
 /// Everything authenticating a request needs; shared by the layer.
 pub struct Authenticator<G> {
-    /// The token keys.
-    pub keys: Arc<TokenKeys>,
+    /// The token keys, shared with the session system that mints
+    /// (`tessera_core::Sessions::shared_keys`), so a key renewal reaches the gate at once.
+    pub keys: SharedKeys,
     /// This instance's revocation cache.
     pub cache: Arc<RevocationCache>,
     /// `DPoP` verification.
@@ -86,25 +89,46 @@ impl Refusal {
     }
 }
 
+/// Why [`Authenticator::prove_key`] refused a sign-in or refresh proof.
+#[derive(Debug, Clone)]
+pub enum ProofRefused {
+    /// The proof is missing or was refused: `401` with the refusal's challenge.
+    Refused(Refusal),
+    /// The shared replay guard could not be asked: `503`, never admitted unchecked.
+    Unavailable(Arc<dyn std::error::Error + Send + Sync>),
+}
+
 impl<G: ReplayGuard> Authenticator<G> {
-    /// Authenticates a request with `parts` at `now`.
+    /// Authenticates a request with `parts` at `now`, against the path in its URI.
     pub async fn authenticate<C: DeserializeOwned + VersionedClaims>(
         &self,
         parts: &Parts,
         now: OffsetDateTime,
     ) -> Outcome<C> {
-        let presented = match credentials(&parts.headers) {
+        self.authenticate_at(&parts.headers, parts.method.as_str(), parts.uri.path(), now)
+            .await
+    }
+
+    /// Authenticates a request to `method` `path` carrying `headers`, at `now`.
+    ///
+    /// For a host that authenticates inside a nested router, whose URI no longer holds the path
+    /// the client signed: pass the original one.
+    pub async fn authenticate_at<C: DeserializeOwned + VersionedClaims>(
+        &self,
+        headers: &HeaderMap,
+        method: &str,
+        path: &str,
+        now: OffsetDateTime,
+    ) -> Outcome<C> {
+        let presented = match credentials(headers) {
             Ok(None) => return Outcome::Anonymous,
             Ok(Some(presented)) => presented,
-            Err(_) => {
-                return Outcome::Refused(Refusal {
-                    challenge: Challenge::Unauthorized,
-                    nonce: None,
-                });
-            }
+            Err(error) => return Outcome::Refused(header_refusal(error)),
         };
+        // One snapshot for the whole check: a key swap mid-request must not split it.
+        let keys = self.keys.load();
         let gate = Gate {
-            keys: &self.keys,
+            keys: &keys,
             cache: &self.cache,
             dpop: &self.dpop,
             wheel: &self.wheel,
@@ -115,8 +139,8 @@ impl<G: ReplayGuard> Authenticator<G> {
             token: presented.token,
             dpop: presented.scheme == Scheme::Dpop,
             proof: presented.proof,
-            method: parts.method.as_str(),
-            path: parts.uri.path(),
+            method,
+            path,
         };
         match gate.admit::<C, G>(&request, &self.replay, now).await {
             Ok(admitted) => Outcome::Admitted(admitted),
@@ -124,6 +148,65 @@ impl<G: ReplayGuard> Authenticator<G> {
                 Outcome::Refused(self.refusal(rejection, presented.proof, now))
             }
             Err(AdmitError::Unavailable(error)) => Outcome::Unavailable(Arc::new(error)),
+        }
+    }
+
+    /// The thumbprint of the key a sign-in or refresh to `method` `path` proves with the `DPoP`
+    /// header in `headers`, claiming the proof in the shared replay guard.
+    ///
+    /// Not through this instance's [`JtiWheel`]: anyone can send a sign-in, and a capped wheel
+    /// they could fill would refuse every bound request on the instance until it drained.
+    ///
+    /// # Errors
+    /// [`ProofRefused::Refused`] for a missing, repeated or refused proof (with a nonce when one
+    /// would help); [`ProofRefused::Unavailable`] when the replay guard fails.
+    pub async fn prove_key(
+        &self,
+        headers: &HeaderMap,
+        method: &str,
+        path: &str,
+        now: OffsetDateTime,
+    ) -> Result<String, ProofRefused> {
+        let refused = || {
+            ProofRefused::Refused(Refusal {
+                challenge: Challenge::InvalidProof,
+                nonce: None,
+            })
+        };
+        let proof = dpop_proof(headers)
+            .map_err(|_| refused())?
+            .ok_or_else(refused)?;
+        let check = ProofCheck {
+            method,
+            path,
+            access_token: None,
+            bound_jkt: None,
+        };
+        match verify_proof_once(proof, &check, &self.dpop, &self.replay, now).await {
+            Ok(verified) => Ok(verified.jkt),
+            Err(ClaimError::Proof(error)) => Err(ProofRefused::Refused(self.proof_refusal(
+                error,
+                Some(proof),
+                now,
+            ))),
+            Err(ClaimError::Unavailable(error)) => Err(ProofRefused::Unavailable(Arc::new(error))),
+        }
+    }
+
+    /// A fresh nonce for proofs by the key `jkt`.
+    #[must_use]
+    pub fn nonce(&self, jkt: &str, now: OffsetDateTime) -> String {
+        self.dpop.nonces.issue(jkt, now)
+    }
+
+    fn proof_refusal(&self, error: DpopError, proof: Option<&str>, now: OffsetDateTime) -> Refusal {
+        Refusal {
+            challenge: if error.wants_nonce() {
+                Challenge::UseNonce
+            } else {
+                Challenge::InvalidProof
+            },
+            nonce: self.dpop.retry_nonce(error, proof, now),
         }
     }
 
@@ -137,14 +220,21 @@ impl<G: ReplayGuard> Authenticator<G> {
                 challenge: Challenge::InvalidToken,
                 nonce: None,
             },
-            Rejection::Proof(error) => Refusal {
-                challenge: if error.wants_nonce() {
-                    Challenge::UseNonce
-                } else {
-                    Challenge::InvalidProof
-                },
-                nonce: self.dpop.retry_nonce(error, proof, now),
-            },
+            Rejection::Proof(error) => self.proof_refusal(error, proof, now),
         }
+    }
+}
+
+/// The refusal for credential headers that cannot be read.
+///
+/// `Authorization: DPoP` without its proof is `invalid_dpop_proof` (RFC 9449 §7.1), so the
+/// client knows to send one rather than to sign in again.
+fn header_refusal(error: HeaderError) -> Refusal {
+    Refusal {
+        challenge: match error {
+            HeaderError::MissingProof => Challenge::InvalidProof,
+            HeaderError::Repeated | HeaderError::Malformed => Challenge::Unauthorized,
+        },
+        nonce: None,
     }
 }

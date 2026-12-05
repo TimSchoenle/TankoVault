@@ -13,8 +13,7 @@ use crate::policy::Policy;
 use crate::refresh::{Decision, Refusal, decide};
 use crate::subject::{Subject, valid_ref};
 use crate::token::{TokenError, mint};
-use crate::token_keys::TokenKeys;
-use arc_swap::ArcSwap;
+use crate::token_keys::{SharedKeys, TokenKeys};
 use secrecy::SecretString;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -136,7 +135,7 @@ pub struct Sessions<H, S> {
     store: S,
     /// Swappable, so a renewed signing key (see [`crate::StagedKeys`]) takes effect without a
     /// restart; each mint reads one snapshot.
-    keys: ArcSwap<TokenKeys>,
+    keys: SharedKeys,
     policy: Policy,
     _marker: PhantomData<fn() -> S>,
 }
@@ -147,7 +146,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         Self {
             host,
             store,
-            keys: ArcSwap::from_pointee(keys),
+            keys: SharedKeys::new(keys),
             policy,
             _marker: PhantomData,
         }
@@ -155,12 +154,19 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
 
     /// The keys tokens are minted with now, for a gate that must verify against the same set.
     pub fn keys(&self) -> Arc<TokenKeys> {
-        self.keys.load_full()
+        self.keys.load()
     }
 
-    /// Replaces the keys: tokens minted from now on use `keys`.
+    /// The keys as a handle that follows every replacement, for a gate verifying what this
+    /// session system mints (`tessera_tower::Authenticator::keys`).
+    pub fn shared_keys(&self) -> SharedKeys {
+        self.keys.clone()
+    }
+
+    /// Replaces the keys: tokens minted from now on use `keys`, and every holder of
+    /// [`Self::shared_keys`] verifies with them.
     pub fn replace_keys(&self, keys: TokenKeys) {
-        self.keys.store(Arc::new(keys));
+        self.keys.replace(keys);
     }
 
     /// The host.
@@ -655,7 +661,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         absolute_expires_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<Minted, S, H> {
-        let keys = self.keys.load_full();
+        let keys = self.keys.load();
         let access = mint(
             &keys,
             subject_ref,

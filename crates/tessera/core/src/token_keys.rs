@@ -21,6 +21,36 @@ const PKCS8_ED25519_PREFIX: [u8; 16] = [
     0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
 ];
 
+/// Token keys shared by the session system that mints and every gate that verifies, so a key
+/// renewal replaces them in one place. Clones share the same keys.
+#[derive(Clone)]
+pub struct SharedKeys(Arc<arc_swap::ArcSwap<TokenKeys>>);
+
+impl SharedKeys {
+    /// Shared keys starting as `keys`.
+    #[must_use]
+    pub fn new(keys: TokenKeys) -> Self {
+        Self(Arc::new(arc_swap::ArcSwap::from_pointee(keys)))
+    }
+
+    /// The keys now: one snapshot, so a renewal mid-check cannot split it.
+    #[must_use]
+    pub fn load(&self) -> Arc<TokenKeys> {
+        self.0.load_full()
+    }
+
+    /// Replaces the keys for every holder.
+    pub fn replace(&self, keys: TokenKeys) {
+        self.0.store(Arc::new(keys));
+    }
+}
+
+impl std::fmt::Debug for SharedKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SharedKeys(..)")
+    }
+}
+
 /// Why a token key could not be loaded.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum TokenKeyError {

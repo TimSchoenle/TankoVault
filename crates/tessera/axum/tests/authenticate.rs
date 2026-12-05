@@ -92,7 +92,7 @@ impl World {
         cache.load(Vec::new(), OffsetDateTime::now_utc());
         Self {
             authenticator: Arc::new(Authenticator {
-                keys: Arc::new(
+                keys: tessera_core::SharedKeys::new(
                     TokenKeys::signing(
                         TokenProfile {
                             issuer: ORIGIN.to_owned(),
@@ -139,7 +139,7 @@ impl World {
             name: "reader".to_owned(),
         };
         mint(
-            &self.authenticator.keys,
+            &self.authenticator.keys.load(),
             "u-1",
             session,
             1,

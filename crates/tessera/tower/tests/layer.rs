@@ -8,10 +8,10 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use tessera_core::dpop::{DpopConfig, JtiWheel, Nonces, ProofKey, ReplayGuard};
 use tessera_core::{
-    Ed25519Signer, NonceKeys, Policy, RevocationCache, Rotation, TokenKeys, TokenProfile,
-    generate_signing_key, mint,
+    Ed25519Signer, NonceKeys, Policy, RevocationCache, Rotation, SharedKeys, TokenKeys,
+    TokenProfile, generate_signing_key, mint,
 };
-use tessera_tower::{AuthLayer, Authenticator, DPOP_NONCE, Outcome};
+use tessera_tower::{AuthLayer, Authenticator, Challenge, DPOP_NONCE, Outcome, ProofRefused};
 use time::{Duration, OffsetDateTime};
 use tower::{Layer as _, ServiceExt as _, service_fn};
 use url::Url;
@@ -62,7 +62,7 @@ fn authenticator() -> Arc<Authenticator<Guard>> {
     let cache = RevocationCache::new(policy(), OffsetDateTime::now_utc());
     cache.load(Vec::new(), OffsetDateTime::now_utc());
     Arc::new(Authenticator {
-        keys: Arc::new(
+        keys: SharedKeys::new(
             TokenKeys::signing(
                 TokenProfile {
                     issuer: ORIGIN.to_owned(),
@@ -128,7 +128,7 @@ async fn the_layer_records_the_outcome_and_hands_a_bound_client_a_nonce() {
     let key = proof_key();
     let jkt = key.thumbprint().expect("thumbprint");
     let token = mint(
-        &authenticator.keys,
+        &authenticator.keys.load(),
         "u-1",
         Uuid::nil(),
         1,
@@ -182,7 +182,7 @@ fn second_instance(first: &Authenticator<Guard>) -> Arc<Authenticator<Guard>> {
     let cache = RevocationCache::new(policy(), OffsetDateTime::now_utc());
     cache.load(Vec::new(), OffsetDateTime::now_utc());
     Arc::new(Authenticator {
-        keys: Arc::clone(&first.keys),
+        keys: first.keys.clone(),
         cache: Arc::new(cache),
         dpop: first.dpop.clone(),
         wheel: Arc::new(JtiWheel::new(1_000)),
@@ -201,7 +201,7 @@ async fn a_state_changing_proof_is_admitted_by_one_instance_only() {
     let key = proof_key();
     let jkt = key.thumbprint().expect("thumbprint");
     let token = mint(
-        &first.keys,
+        &first.keys.load(),
         "u-1",
         Uuid::nil(),
         1,
@@ -258,7 +258,7 @@ impl tessera_core::VersionedClaims for NextClaims {
 async fn a_token_in_an_older_host_format_is_refused_with_the_refresh_challenge() {
     let authenticator = authenticator();
     let token = mint(
-        &authenticator.keys,
+        &authenticator.keys.load(),
         "u-1",
         Uuid::nil(),
         1,
@@ -285,4 +285,126 @@ async fn a_token_in_an_older_host_format_is_refused_with_the_refresh_challenge()
         panic!("an outdated token is refused: {outcome:?}");
     };
     assert_eq!(refusal.challenge, tessera_tower::Challenge::InvalidToken);
+}
+
+fn fresh_keys() -> TokenKeys {
+    TokenKeys::signing(
+        TokenProfile {
+            issuer: ORIGIN.to_owned(),
+            audience: "tessera-test".to_owned(),
+        },
+        Arc::new(Ed25519Signer::from_pkcs8_der(&generate_signing_key()).expect("key")),
+        Rotation::default(),
+    )
+    .expect("keys")
+}
+
+async fn bearer_token(keys: &TokenKeys) -> String {
+    mint(
+        keys,
+        "u-1",
+        Uuid::nil(),
+        1,
+        None,
+        &Claims {
+            name: "reader".to_owned(),
+        },
+        Duration::minutes(30),
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .expect("mint")
+    .expose_secret()
+    .to_owned()
+}
+
+/// `Authorization: DPoP` without a proof asks for a proof (RFC 9449 §7.1), not a new sign-in:
+/// the bare challenge would send a client that merely lost its header back to the login page.
+#[tokio::test]
+async fn a_dpop_token_without_its_proof_is_refused_as_an_invalid_proof() {
+    let authenticator = authenticator();
+    let token = bearer_token(&authenticator.keys.load()).await;
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        "authorization",
+        format!("DPoP {token}").parse().expect("header"),
+    );
+    let outcome = authenticator
+        .authenticate_at::<Claims>(&headers, "GET", "/v1/me", OffsetDateTime::now_utc())
+        .await;
+    let Outcome::Refused(refusal) = outcome else {
+        panic!("a token without its proof is refused: {outcome:?}");
+    };
+    assert_eq!(refusal.challenge, Challenge::InvalidProof);
+}
+
+/// The gate verifies with the keys the session system holds now: a renewal through the shared
+/// handle reaches it without a restart, and the replaced keys stop verifying.
+#[tokio::test]
+async fn a_renewed_key_reaches_the_authenticator_at_once() {
+    let mut authenticator = authenticator();
+    Arc::get_mut(&mut authenticator)
+        .expect("sole owner")
+        .require_binding = false;
+    let before = bearer_token(&authenticator.keys.load()).await;
+    let minting = authenticator.keys.clone();
+    minting.replace(fresh_keys());
+    let after = bearer_token(&minting.load()).await;
+    let admit = |token: String| {
+        let authenticator = Arc::clone(&authenticator);
+        async move {
+            let mut headers = http::HeaderMap::new();
+            headers.insert(
+                "authorization",
+                format!("Bearer {token}").parse().expect("header"),
+            );
+            authenticator
+                .authenticate_at::<Claims>(&headers, "GET", "/v1/me", OffsetDateTime::now_utc())
+                .await
+        }
+    };
+    assert!(matches!(admit(after).await, Outcome::Admitted(_)));
+    assert!(matches!(admit(before).await, Outcome::Refused(_)));
+}
+
+/// A sign-in proof proves its key once across every instance sharing the guard, and a sign-in
+/// without one is refused as an invalid proof.
+#[tokio::test]
+async fn a_sign_in_proof_proves_its_key_once() {
+    let first = authenticator();
+    let second = second_instance(&first);
+    let key = proof_key();
+    let jkt = key.thumbprint().expect("thumbprint");
+    let now = OffsetDateTime::now_utc();
+    let proof = key
+        .sign(
+            "POST",
+            &format!("{ORIGIN}/v1/auth/login"),
+            None,
+            Some(&first.nonce(&jkt, now)),
+            now,
+        )
+        .expect("sign");
+    let mut headers = http::HeaderMap::new();
+    headers.insert("dpop", proof.parse().expect("header"));
+    assert_eq!(
+        first
+            .prove_key(&headers, "POST", "/v1/auth/login", now)
+            .await
+            .expect("proven"),
+        jkt
+    );
+    assert!(matches!(
+        second
+            .prove_key(&headers, "POST", "/v1/auth/login", now)
+            .await,
+        Err(ProofRefused::Refused(_))
+    ));
+    let Err(ProofRefused::Refused(refusal)) = first
+        .prove_key(&http::HeaderMap::new(), "POST", "/v1/auth/login", now)
+        .await
+    else {
+        panic!("a sign-in without a proof is refused");
+    };
+    assert_eq!(refusal.challenge, Challenge::InvalidProof);
 }

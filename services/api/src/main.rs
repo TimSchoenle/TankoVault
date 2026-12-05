@@ -62,7 +62,6 @@ fn build_sessions(
     shutdown: &CancellationToken,
 ) -> anyhow::Result<Arc<tankovault_api::session_host::TankoSessions>> {
     let profile = token_profile(auth, email_base_url);
-    let access_ttl = policy.access_ttl;
     let (keys, key_file) = match &auth.signing_key_path {
         Some(path) => {
             if auth.token_signing_key.is_some()
@@ -77,11 +76,11 @@ fn build_sessions(
             if auth.signing_key_stage_secs < 1 {
                 anyhow::bail!("auth.signing_key_stage_secs must be at least 1");
             }
-            let (key_file, keys) = tankovault_api::session_host::KeyFile::open(
+            let (key_file, keys) = tessera_feed::KeyFile::open(
                 std::path::Path::new(path),
                 profile,
                 time::Duration::seconds(auth.signing_key_stage_secs),
-                access_ttl,
+                &policy,
             )?;
             (keys, Some(key_file))
         }
@@ -98,7 +97,7 @@ fn build_sessions(
         policy,
     ));
     if let Some(key_file) = key_file {
-        tankovault_api::session_host::spawn_key_file_watch(
+        tessera_feed::spawn_key_file_watch(
             Arc::clone(&sessions),
             key_file,
             KEY_FILE_POLL,
@@ -193,7 +192,7 @@ fn start_sessions(
         policy,
         shutdown,
     )?;
-    let access_gate = start_access_gate(cfg, pool, policy, sessions.shared_keys(), shutdown)?;
+    let access_gate = start_access_gate(cfg, pool, &sessions, shutdown)?;
     Ok((sessions, access_gate))
 }
 
@@ -204,73 +203,24 @@ fn start_sessions(
 fn start_access_gate(
     cfg: &Config,
     pool: &tankovault_db::PgPool,
-    policy: tessera_core::Policy,
-    keys: tessera_core::SharedKeys,
+    sessions: &tankovault_api::session_host::TankoSessions,
     shutdown: &CancellationToken,
 ) -> anyhow::Result<Arc<tankovault_api::session_host::AccessGate>> {
+    let policy = *sessions.policy();
     let gate = Arc::new(build_access_gate(
         pool,
         &cfg.auth,
         &cfg.email.base_url,
-        policy,
-        keys,
+        sessions,
         tankovault_config::is_production(),
     )?);
     tankovault_api::session_host::spawn_feed(pool.clone(), gate.cache(), policy, shutdown.clone());
-    spawn_session_prune(pool.clone(), shutdown.clone());
-    spawn_replay_sweep(Arc::clone(&gate), shutdown.clone());
+    tessera_pg::spawn_maintenance(pool.clone(), &policy, SESSION_HISTORY, shutdown.clone());
     Ok(gate)
 }
 
 /// How long an ended session stays in the reader's sign-in history before it is deleted.
 const SESSION_HISTORY: time::Duration = time::Duration::days(30);
-
-/// Deletes sessions that ended, and refresh tokens that died, more than [`SESSION_HISTORY`] ago,
-/// once an hour.
-fn spawn_session_prune(pool: tankovault_db::PgPool, shutdown: CancellationToken) {
-    tokio::spawn(async move {
-        let store = tessera_pg::PgStore::new(pool);
-        let mut tick = tokio::time::interval(Duration::from_secs(3600));
-        loop {
-            tokio::select! {
-                () = shutdown.cancelled() => return,
-                _ = tick.tick() => {}
-            }
-            match store
-                .prune(time::OffsetDateTime::now_utc() - SESSION_HISTORY)
-                .await
-            {
-                Ok((sessions, tokens)) => {
-                    tracing::debug!(sessions, tokens, "pruned ended sessions and dead tokens");
-                }
-                Err(error) => tracing::warn!(%error, "pruning ended sessions failed"),
-            }
-        }
-    });
-}
-
-/// Prunes spent `DPoP` proofs from the shared replay store every five minutes.
-fn spawn_replay_sweep(
-    gate: Arc<tankovault_api::session_host::AccessGate>,
-    shutdown: CancellationToken,
-) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(300));
-        loop {
-            tokio::select! {
-                () = shutdown.cancelled() => return,
-                _ = tick.tick() => {}
-            }
-            if let Err(error) = gate
-                .replay_guard()
-                .prune(time::OffsetDateTime::now_utc())
-                .await
-            {
-                tracing::warn!(%error, "pruning spent DPoP proofs failed");
-            }
-        }
-    });
-}
 
 /// The access gate for this instance: `DPoP` proofs name `auth.dpop_origin`, falling back to the
 /// passkey origin, then to `email.base_url`.
@@ -282,8 +232,7 @@ fn build_access_gate(
     pool: &tankovault_db::PgPool,
     auth: &AuthConfig,
     email_base_url: &str,
-    policy: tessera_core::Policy,
-    keys: tessera_core::SharedKeys,
+    sessions: &tankovault_api::session_host::TankoSessions,
     production: bool,
 ) -> anyhow::Result<tankovault_api::session_host::AccessGate> {
     let origin = [auth.dpop_origin.as_deref(), auth.webauthn_origin.as_deref()]
@@ -304,12 +253,11 @@ fn build_access_gate(
         anyhow::bail!("auth.dpop_nonce_secs must be at least 1");
     }
     Ok(tankovault_api::session_host::AccessGate::new(
-        policy,
+        sessions,
         origin,
         time::Duration::seconds(auth.dpop_nonce_secs),
         build_nonce_keys(auth, production)?,
         pool.clone(),
-        keys,
     ))
 }
 

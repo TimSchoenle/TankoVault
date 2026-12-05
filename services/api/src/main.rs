@@ -298,20 +298,18 @@ fn build_access_gate(
     sessions: &tankovault_api::session_host::TankoSessions,
     production: bool,
 ) -> anyhow::Result<tankovault_api::session_host::AccessGate> {
-    let settings = match &auth.dpop {
-        Some(settings) => settings.clone(),
-        None => {
-            let origin = auth
-                .webauthn_origin
-                .as_deref()
-                .map(str::trim)
-                .filter(|origin| !origin.is_empty())
-                .unwrap_or(email_base_url);
-            let origin = url::Url::parse(origin).map_err(|error| {
-                anyhow::anyhow!("the DPoP origin {origin:?} is not a URL: {error}")
-            })?;
-            tessera_core::dpop::DpopSettings::new(origin)
-        }
+    let settings = if let Some(settings) = &auth.dpop {
+        settings.clone()
+    } else {
+        let origin = auth
+            .webauthn_origin
+            .as_deref()
+            .map(str::trim)
+            .filter(|origin| !origin.is_empty())
+            .unwrap_or(email_base_url);
+        let origin = url::Url::parse(origin)
+            .map_err(|error| anyhow::anyhow!("the DPoP origin {origin:?} is not a URL: {error}"))?;
+        tessera_core::dpop::DpopSettings::new(origin)
     };
     let origin = &settings.origin;
     if origin.host().is_none() || origin.query().is_some() || origin.fragment().is_some() {

@@ -28,6 +28,9 @@ let nonce = null;
 let accessToken = null;
 let tokenType = null;
 let lastProof = null;
+// Advanced by sign-out and Forget, so a sign-in or refresh still in flight cannot restore a
+// token they cleared.
+let generation = 0;
 
 async function proof(method, path, token) {
   const header = { typ: "dpop+jwt", alg: "ES256", jwk };
@@ -104,11 +107,21 @@ function render() {
   $("proof-claims").textContent = proofClaims ? decodeSegment(proofClaims) : "";
 }
 
+// A failed renewal keeps the current token: it stays valid until it expires.
 async function issue(path, body) {
+  const started = generation;
   const { status, text } = await call("POST", path, { body });
-  const issued = status === 200 ? JSON.parse(text) : null;
-  accessToken = issued?.access_token ?? null;
-  tokenType = issued?.token_type ?? null;
+  if (status !== 200 || started !== generation) return;
+  const issued = JSON.parse(text);
+  accessToken = issued.access_token;
+  tokenType = issued.token_type;
+  render();
+}
+
+function forget() {
+  generation += 1;
+  accessToken = null;
+  tokenType = null;
   render();
 }
 
@@ -118,16 +131,11 @@ $("sign-in").addEventListener("submit", (event) => {
 });
 $("refresh").addEventListener("click", () => issue("/refresh"));
 $("me").addEventListener("click", () => call("GET", "/me", { token: accessToken ?? undefined }));
+// A failed sign-out (503) leaves the session and its cookie in place, so the token stays too.
 $("sign-out").addEventListener("click", async () => {
-  await call("POST", "/sign-out");
-  accessToken = null;
-  tokenType = null;
-  render();
+  const { status } = await call("POST", "/sign-out");
+  if (status === 204) forget();
 });
-$("forget").addEventListener("click", () => {
-  accessToken = null;
-  tokenType = null;
-  render();
-});
+$("forget").addEventListener("click", forget);
 
 render();

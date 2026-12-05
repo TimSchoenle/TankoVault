@@ -79,7 +79,7 @@ pub async fn start<H: Host<PgStore>>(
         pool.clone(),
         Arc::clone(&cache),
         policy,
-        FeedConfig::default(),
+        FeedConfig::for_policy(&policy),
         cancel,
     ));
     Ok(Started {

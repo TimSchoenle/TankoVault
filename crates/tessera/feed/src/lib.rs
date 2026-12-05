@@ -94,6 +94,24 @@ impl Default for FeedConfig {
     }
 }
 
+impl FeedConfig {
+    /// The defaults, with the heartbeat cut to half of `policy`'s revocation lag when that is
+    /// shorter.
+    ///
+    /// A heartbeat at or past the lag lets a healthy, quiet feed fall silent for longer than the
+    /// lag between beats, so it degrades the cache and reconnects over and over.
+    #[must_use]
+    pub fn for_policy(policy: &Policy) -> Self {
+        let defaults = Self::default();
+        Self {
+            heartbeat: defaults
+                .heartbeat
+                .min(policy.revocation_lag.unsigned_abs() / 2),
+            ..defaults
+        }
+    }
+}
+
 /// Why the feed could not run, or stopped trusting itself.
 #[derive(Debug, thiserror::Error)]
 pub enum FeedError<E> {

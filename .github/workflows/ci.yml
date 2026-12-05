@@ -516,8 +516,10 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all --check
 
+      # Also on a release-please pull request, where `rust` is false: it compiles the workspace at
+      # the version release-please wrote.
       - name: clippy
-        if: needs.changes.outputs.rust == 'true'
+        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.release == 'true'
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       # The invariants no compiler sees: a CSP and the HTML it governs, a secret published in the

@@ -433,7 +433,16 @@ impl SessionRefresher {
             super::dpop::signer(self.session, None),
         );
         match client.refresh().send().await {
-            Ok(response) => Answer::Token(response.into_inner().access_token),
+            Ok(response) => {
+                let issued = response.into_inner();
+                // RFC 9449 §5: an unbound token is a downgrade, and adopting it would leave a
+                // bearer credential in memory. Retrying cannot bind it, so the session is over.
+                if tessera_client::is_bound_token_type(&issued.token_type) {
+                    Answer::Token(issued.access_token)
+                } else {
+                    Answer::Unauthorized
+                }
+            }
             // Only a genuine 401 means the session is gone (expired, rotated away or
             // reuse-revoked). Anything else leaves the cookie valid and is retried.
             Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => Answer::Unauthorized,

@@ -14,6 +14,7 @@ use crate::views::DiscoverQuery;
 use crate::webauthn::{self, CeremonyError};
 use crate::wire::types::MfaVerifyRequest;
 use crate::Route;
+use tankovault_api_client::Client;
 
 /// The sign-in screen's handles and form fields. Every field is `Copy`, so the screen's
 /// callbacks and the requests they spawn each take their own copy.
@@ -127,6 +128,11 @@ impl SignIn {
                             password.set(String::new());
                         } else if let Some(token) = body.access_token {
                             // No mailer: the account was activated immediately.
+                            let token_type = body.token_type.as_deref().unwrap_or_default();
+                            if !bound(token_type, &client, session, error, i18n) {
+                                busy.release();
+                                return;
+                            }
                             session.set_token(token);
                             nav.push(Route::Discover {
                                 query: DiscoverQuery::default(),
@@ -157,6 +163,11 @@ impl SignIn {
                         match body.session {
                             // No second factor on this account: signed in, as it always was.
                             Some(session_tokens) => {
+                                if !bound(&session_tokens.token_type, &client, session, error, i18n)
+                                {
+                                    busy.release();
+                                    return;
+                                }
                                 session.set_token(session_tokens.access_token);
                                 nav.push(Route::Discover {
                                     query: DiscoverQuery::default(),
@@ -231,7 +242,12 @@ impl SignIn {
             };
             match api::cookie_sign_in(client.mfa_verify().body(body).send(), Result::is_ok).await {
                 Ok(res) => {
-                    session.set_token(res.into_inner().access_token);
+                    let issued = res.into_inner();
+                    if !bound(&issued.token_type, &client, session, error, i18n) {
+                        busy.release();
+                        return;
+                    }
+                    session.set_token(issued.access_token);
                     pending_mfa.set(None);
                     second_factor.set(String::new());
                     nav.push(Route::Discover {
@@ -305,7 +321,12 @@ impl SignIn {
             .await
             {
                 Ok(res) => {
-                    session.set_token(res.into_inner().access_token);
+                    let issued = res.into_inner();
+                    if !bound(&issued.token_type, &client, session, error, i18n) {
+                        busy.release();
+                        return;
+                    }
+                    session.set_token(issued.access_token);
                     nav.push(Route::Discover {
                         query: DiscoverQuery::default(),
                     });
@@ -381,6 +402,28 @@ fn sign_in_failure(status: Option<u16>) -> Option<(&'static str, bool)> {
 /// them through one function costs more indirection than it saves.
 /// [`CeremonyError::Cancelled`] clears the error line instead of writing to it: a ceremony the
 /// reader chose to stop isn't a broken feature.
+/// Whether `token_type` says the server bound the new token to this client's `DPoP` key.
+///
+/// RFC 9449 §5: `Bearer` here is a downgrade, a token anyone who copies it can use. It is not
+/// adopted; the session it came with is revoked and the reader told the sign-in failed.
+fn bound(
+    token_type: &str,
+    client: &Client,
+    session: Session,
+    mut error: Signal<Option<String>>,
+    i18n: Translator,
+) -> bool {
+    if tessera_client::is_bound_token_type(token_type) {
+        return true;
+    }
+    error.set(Some(i18n.t("error.unexpected")));
+    let client = client.clone();
+    spawn(async move {
+        let _revoked = api::sign_out(client, session).await;
+    });
+    false
+}
+
 fn report(
     outcome: &CeremonyError,
     mut error: Signal<Option<String>>,

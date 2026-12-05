@@ -22,7 +22,9 @@ pub use keeper::{
     needs_refresh, Classified, Freshness, Generation, Keeper, Mode, RefreshOutcome, Refresher,
 };
 pub use pending::Pending;
-pub use proof::{access_token_hash, KeyError, ProofSigner, ProofState, PublicJwk};
+pub use proof::{
+    access_token_hash, is_bound_token_type, KeyError, ProofSigner, ProofState, PublicJwk,
+};
 pub use tabs::{
     Claim, Election, TabMessage, CHANNEL, CLAIM_WINDOW_MS, ELECTION_MS, FOLLOWER_WAIT_MS,
 };

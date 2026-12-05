@@ -19,6 +19,19 @@ const USAGE: &str = "usage: xtask dpop session start --origin <url> --key <key.d
                      \x20      xtask dpop curl <METHOD> <path> [--data <json>|@<file>] [--step-up <grant>]\n\
                      \x20      xtask dpop session end";
 
+/// The access token in a token response, refused unless `token_type` says it is bound to the
+/// proof key: a `Bearer` answer is a downgrade (RFC 9449 §5).
+fn bound_token<'a>(json: &'a serde_json::Value, what: &str) -> anyhow::Result<&'a str> {
+    let token_type = json["token_type"].as_str().unwrap_or_default();
+    anyhow::ensure!(
+        token_type.eq_ignore_ascii_case("DPoP"),
+        "the {what} answer is not bound to the key (token_type {token_type:?}); refusing it"
+    );
+    json["access_token"]
+        .as_str()
+        .with_context(|| format!("the {what} answer carries no access token"))
+}
+
 /// A signed-in session as the file keeps it.
 #[derive(Serialize, Deserialize)]
 struct Session {
@@ -123,9 +136,7 @@ async fn start(args: &[&str]) -> anyhow::Result<()> {
     } else {
         (json["session"].clone(), cookie)
     };
-    let access_token = json["access_token"]
-        .as_str()
-        .context("the sign-in answer carries no access token")?;
+    let access_token = bound_token(&json, "sign-in")?;
     let session = Session {
         origin: origin.to_owned(),
         key: key_path,
@@ -249,11 +260,7 @@ async fn refresh(
             status.is_success(),
             "the session ended ({status}); sign in again with `xtask dpop session start`"
         );
-        session.access_token = SecretString::from(
-            json["access_token"]
-                .as_str()
-                .context("the refresh answer carries no access token")?,
-        );
+        session.access_token = SecretString::from(bound_token(&json, "refresh")?);
         if let Some(cookie) = cookie {
             session.cookie = cookie;
         }
@@ -450,7 +457,16 @@ fn save(session: &Session) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{flag, session_path};
+    use super::{bound_token, flag, session_path};
+
+    /// A `Bearer` token response is refused, not saved as the session's token.
+    #[test]
+    fn an_unbound_token_response_is_refused() {
+        let bound = serde_json::json!({ "access_token": "t", "token_type": "DPoP" });
+        assert_eq!(bound_token(&bound, "refresh").expect("bound"), "t");
+        let unbound = serde_json::json!({ "access_token": "t", "token_type": "Bearer" });
+        assert!(bound_token(&unbound, "refresh").is_err());
+    }
 
     #[test]
     fn a_flag_reads_the_value_after_it() {

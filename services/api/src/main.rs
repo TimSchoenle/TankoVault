@@ -31,24 +31,76 @@ const KNOWN_PLACEHOLDERS: [(&str, &str); 4] = [
     ("change-me", "default email password"),
 ];
 
-/// The session lifetimes `auth` configures.
+/// The session lifetimes `auth.session` configures, checked.
 ///
 /// # Errors
-/// When the access lifetime is outside 5 to 60 minutes or the refresh lifetime is not positive.
+/// When [`tessera_core::Policy::validate`] refuses the policy, or the access lifetime is outside 5
+/// to 60 minutes.
 fn session_policy(auth: &AuthConfig) -> anyhow::Result<tessera_core::Policy> {
-    if !(5..=60).contains(&auth.access_ttl_minutes) {
+    let policy = auth.session;
+    policy
+        .validate()
+        .map_err(|error| anyhow::anyhow!("auth.session is unusable: {error}"))?;
+    if !(time::Duration::minutes(5)..=time::Duration::minutes(60)).contains(&policy.access_ttl) {
         anyhow::bail!(
-            "auth.access_ttl_minutes must be between 5 and 60, not {}",
-            auth.access_ttl_minutes
+            "auth.session.access_ttl must be between 5 and 60 minutes, not {}",
+            policy.access_ttl
         );
     }
-    if auth.refresh_ttl_days < 1 {
-        anyhow::bail!("auth.refresh_ttl_days must be at least 1");
+    Ok(policy)
+}
+
+/// The change feed's intervals `auth.feed` configures, checked against `policy`.
+///
+/// # Errors
+/// When an interval is zero, or the heartbeat is longer than half the revocation lag, which would
+/// let a healthy, quiet feed degrade the cache over and over.
+fn feed_config(
+    auth: &AuthConfig,
+    policy: &tessera_core::Policy,
+) -> anyhow::Result<tessera_feed::FeedConfig> {
+    let feed = auth.feed;
+    for (key, interval) in [
+        ("heartbeat", feed.heartbeat),
+        ("poll", feed.poll),
+        ("reconnect_delay", feed.reconnect_delay),
+    ] {
+        if interval.is_zero() {
+            anyhow::bail!("auth.feed.{key} must be positive");
+        }
     }
-    Ok(tankovault_api::session_host::policy(
-        time::Duration::minutes(auth.access_ttl_minutes),
-        time::Duration::days(auth.refresh_ttl_days),
-    ))
+    if feed.heartbeat > policy.revocation_lag.unsigned_abs() / 2 {
+        anyhow::bail!(
+            "auth.feed.heartbeat must be at most half of auth.session.revocation_lag ({})",
+            policy.revocation_lag
+        );
+    }
+    Ok(feed)
+}
+
+/// How refresh tokens are digested: HMAC under `auth.refresh_token_key` when it is set, still
+/// finding tokens stored under the previous key or, without one, plain SHA-256.
+///
+/// # Errors
+/// When a previous key is set without a current one, or a key is shorter than 32 bytes or
+/// repeated.
+fn handle_hasher(auth: &AuthConfig) -> anyhow::Result<Option<tessera_core::HandleHasher>> {
+    use tessera_core::HandleScheme;
+    let Some(key) = &auth.refresh_token_key else {
+        if auth.refresh_token_previous_key.is_some() {
+            anyhow::bail!("auth.refresh_token_previous_key is set without auth.refresh_token_key");
+        }
+        return Ok(None);
+    };
+    let previous = auth
+        .refresh_token_previous_key
+        .as_ref()
+        .map_or(HandleScheme::Sha256, |previous| {
+            HandleScheme::Hmac(secret_bytes(previous))
+        });
+    tessera_core::HandleHasher::new(HandleScheme::Hmac(secret_bytes(key)), Some(previous))
+        .map(Some)
+        .map_err(|error| anyhow::anyhow!("the refresh-token keys are unusable: {error}"))
 }
 
 /// The session system for this deployment, signing with `auth.token_signing_key`.
@@ -89,13 +141,17 @@ fn build_sessions(
             None,
         ),
     };
-    let sessions = Arc::new(tankovault_api::session_host::sessions(
+    let mut sessions = tankovault_api::session_host::sessions(
         pool.clone(),
         audit.clone(),
         export_jobs.clone(),
         keys,
         policy,
-    ));
+    );
+    if let Some(hasher) = handle_hasher(auth)? {
+        sessions = sessions.with_handle_hasher(hasher);
+    }
+    let sessions = Arc::new(sessions);
     if let Some(key_file) = key_file {
         tessera_feed::spawn_key_file_watch(
             Arc::clone(&sessions),
@@ -214,7 +270,14 @@ fn start_access_gate(
         sessions,
         tankovault_config::is_production(),
     )?);
-    tankovault_api::session_host::spawn_feed(pool.clone(), gate.cache(), policy, shutdown.clone());
+    let feed = feed_config(&cfg.auth, &policy)?;
+    tankovault_api::session_host::spawn_feed(
+        pool.clone(),
+        gate.cache(),
+        policy,
+        feed,
+        shutdown.clone(),
+    );
     tessera_pg::spawn_maintenance(pool.clone(), &policy, SESSION_HISTORY, shutdown.clone());
     Ok(gate)
 }
@@ -222,12 +285,12 @@ fn start_access_gate(
 /// How long an ended session stays in the reader's sign-in history before it is deleted.
 const SESSION_HISTORY: time::Duration = time::Duration::days(30);
 
-/// The access gate for this instance: `DPoP` proofs name `auth.dpop_origin`, falling back to the
-/// passkey origin, then to `email.base_url`.
+/// The access gate for this instance: `DPoP` proofs as `auth.dpop` configures them, or, without
+/// it, naming the passkey origin, then `email.base_url`, with tessera's default windows.
 ///
 /// # Errors
-/// When the origin is not an absolute URL without a query, is not `https` in production, or the
-/// nonce bucket is not positive.
+/// When the origin is not an absolute URL without a query, is not `https` in production, or a
+/// window is not positive.
 fn build_access_gate(
     pool: &tankovault_db::PgPool,
     auth: &AuthConfig,
@@ -235,28 +298,35 @@ fn build_access_gate(
     sessions: &tankovault_api::session_host::TankoSessions,
     production: bool,
 ) -> anyhow::Result<tankovault_api::session_host::AccessGate> {
-    let origin = [auth.dpop_origin.as_deref(), auth.webauthn_origin.as_deref()]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|origin| !origin.is_empty())
-        .unwrap_or(email_base_url);
-    let origin = url::Url::parse(origin)
-        .map_err(|error| anyhow::anyhow!("auth.dpop_origin {origin:?} is not a URL: {error}"))?;
+    let settings = if let Some(settings) = &auth.dpop {
+        settings.clone()
+    } else {
+        let origin = auth
+            .webauthn_origin
+            .as_deref()
+            .map(str::trim)
+            .filter(|origin| !origin.is_empty())
+            .unwrap_or(email_base_url);
+        let origin = url::Url::parse(origin)
+            .map_err(|error| anyhow::anyhow!("the DPoP origin {origin:?} is not a URL: {error}"))?;
+        tessera_core::dpop::DpopSettings::new(origin)
+    };
+    let origin = &settings.origin;
     if origin.host().is_none() || origin.query().is_some() || origin.fragment().is_some() {
-        anyhow::bail!("auth.dpop_origin must be an origin with an optional path, not {origin}");
+        anyhow::bail!("auth.dpop.origin must be an origin with an optional path, not {origin}");
     }
     if production && origin.scheme() != "https" {
-        anyhow::bail!("auth.dpop_origin must be https in production, not {origin}");
+        anyhow::bail!("auth.dpop.origin must be https in production, not {origin}");
     }
-    if auth.dpop_nonce_secs < 1 {
-        anyhow::bail!("auth.dpop_nonce_secs must be at least 1");
+    if !settings.iat_window.is_positive() {
+        anyhow::bail!("auth.dpop.iat_window must be positive");
+    }
+    if !settings.nonce_bucket.is_positive() {
+        anyhow::bail!("auth.dpop.nonce_bucket must be positive");
     }
     Ok(tankovault_api::session_host::AccessGate::new(
         sessions,
-        origin,
-        time::Duration::seconds(auth.dpop_nonce_secs),
-        build_nonce_keys(auth, production)?,
+        settings.into_config(build_nonce_keys(auth, production)?),
         pool.clone(),
     ))
 }
@@ -510,7 +580,7 @@ async fn serve_once(
         // The only place this crosses from text to key material; `Arc` because axum clones
         // state per request.
         password_pepper: Arc::new(secret_bytes(&cfg.auth.password_pepper)),
-        access_ttl: time::Duration::minutes(cfg.auth.access_ttl_minutes),
+        access_ttl: cfg.auth.session.access_ttl,
         control_plane: tankovault_api::Upstream::new(
             internal_http.clone(),
             cfg.control_plane_url.clone(),

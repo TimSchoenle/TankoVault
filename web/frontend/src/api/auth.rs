@@ -11,7 +11,7 @@ use tankovault_api_client::{Client, Error};
 use tessera_client::{Claim, Election, Keeper, Pending, RefreshOutcome, Refresher, TabMessage};
 
 /// How long before the access token's `exp` it is refreshed: comfortably inside any configured
-/// `auth.access_ttl_minutes`.
+/// `auth.session.access_ttl`.
 pub(crate) const REFRESH_BUFFER_MS: f64 = 60_000.0;
 
 /// How long a refresh request may take before it counts as a transient failure. Without a

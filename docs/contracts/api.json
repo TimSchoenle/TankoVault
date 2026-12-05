@@ -2,7 +2,7 @@
   "terrace_contract": 1,
   "producer": {
     "name": "terrace-config",
-    "version": "0.19.0",
+    "version": "0.20.0",
     "loader": "figment"
   },
   "app": {
@@ -750,45 +750,205 @@
         "reserved": false
       },
       {
-        "path": "auth.access_ttl_minutes",
-        "env": "TANKOVAULT_AUTH__ACCESS_TTL_MINUTES",
-        "env_file": "TANKOVAULT_AUTH__ACCESS_TTL_MINUTES_FILE",
-        "secrets_file": "auth__access_ttl_minutes",
-        "docs": "How long an access token stays valid, 5 to 60 minutes. A revocation or a change to what\nthe account may do refuses it on the next request anyway; the lifetime bounds only how\nlong a copied token stays usable.",
-        "ty": "i64",
+        "path": "auth.session.access_ttl",
+        "env": "TANKOVAULT_AUTH__SESSION__ACCESS_TTL",
+        "env_file": "TANKOVAULT_AUTH__SESSION__ACCESS_TTL_FILE",
+        "secrets_file": "auth__session__access_ttl",
+        "docs": "An access token's lifetime.",
+        "ty": "duration",
         "values": [],
         "constraint": {
-          "type": "integer"
-        },
-        "text_constraint": {
-          "pattern": "^\\s*[-+]?[0-9]+\\s*$",
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
           "type": "string"
         },
-        "text_form": "integer",
+        "text_form": "unknown",
         "aliases": [],
         "env_aliases": [],
         "env_file_aliases": [],
         "secrets_file_aliases": [],
-        "default": "30",
-        "default_value": 30,
+        "default": "30m",
+        "default_value": "30m",
         "note": null,
         "required": false,
         "secret": false,
-        "reserved": false
+        "reserved": false,
+        "reload": "restart"
       },
       {
-        "path": "auth.refresh_ttl_days",
-        "env": "TANKOVAULT_AUTH__REFRESH_TTL_DAYS",
-        "env_file": "TANKOVAULT_AUTH__REFRESH_TTL_DAYS_FILE",
-        "secrets_file": "auth__refresh_ttl_days",
-        "docs": "How long a refresh token stays valid, and so how long a signed-out-of-sight session can\ncome back. Each use rotates the token and revokes its predecessor.",
-        "ty": "i64",
+        "path": "auth.session.leeway",
+        "env": "TANKOVAULT_AUTH__SESSION__LEEWAY",
+        "env_file": "TANKOVAULT_AUTH__SESSION__LEEWAY_FILE",
+        "secrets_file": "auth__session__leeway",
+        "docs": "Clock skew tolerated on `exp` across replicas.",
+        "ty": "duration",
         "values": [],
         "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "30s",
+        "default_value": "30s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false,
+        "reload": "restart"
+      },
+      {
+        "path": "auth.session.idle",
+        "env": "TANKOVAULT_AUTH__SESSION__IDLE",
+        "env_file": "TANKOVAULT_AUTH__SESSION__IDLE_FILE",
+        "secrets_file": "auth__session__idle",
+        "docs": "A session ends after this long without a refresh.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "30d",
+        "default_value": "30d",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false,
+        "reload": "restart"
+      },
+      {
+        "path": "auth.session.absolute",
+        "env": "TANKOVAULT_AUTH__SESSION__ABSOLUTE",
+        "env_file": "TANKOVAULT_AUTH__SESSION__ABSOLUTE_FILE",
+        "secrets_file": "auth__session__absolute",
+        "docs": "A session ends this long after it began, however active.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "90d",
+        "default_value": "90d",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false,
+        "reload": "restart"
+      },
+      {
+        "path": "auth.session.rotation_grace",
+        "env": "TANKOVAULT_AUTH__SESSION__ROTATION_GRACE",
+        "env_file": "TANKOVAULT_AUTH__SESSION__ROTATION_GRACE_FILE",
+        "secrets_file": "auth__session__rotation_grace",
+        "docs": "How long after its own rotation a refresh token is still honoured, absorbing a raced or\ninterrupted rotation instead of treating an honest retry as theft.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1m",
+        "default_value": "1m",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false,
+        "reload": "restart"
+      },
+      {
+        "path": "auth.session.revocation_lag",
+        "env": "TANKOVAULT_AUTH__SESSION__REVOCATION_LAG",
+        "env_file": "TANKOVAULT_AUTH__SESSION__REVOCATION_LAG_FILE",
+        "secrets_file": "auth__session__revocation_lag",
+        "docs": "How long the change feed may be silent before the cache stops trusting itself.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "5s",
+        "default_value": "5s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false,
+        "reload": "restart"
+      },
+      {
+        "path": "auth.session.cache_cap",
+        "env": "TANKOVAULT_AUTH__SESSION__CACHE_CAP",
+        "env_file": "TANKOVAULT_AUTH__SESSION__CACHE_CAP_FILE",
+        "secrets_file": "auth__session__cache_cap",
+        "docs": "Most markers the cache holds before it stops trusting itself.",
+        "ty": "usize",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
           "type": "integer"
         },
         "text_constraint": {
-          "pattern": "^\\s*[-+]?[0-9]+\\s*$",
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
           "type": "string"
         },
         "text_form": "integer",
@@ -796,12 +956,106 @@
         "env_aliases": [],
         "env_file_aliases": [],
         "secrets_file_aliases": [],
-        "default": "30",
-        "default_value": 30,
+        "default": "1000000",
+        "default_value": 1000000,
         "note": null,
         "required": false,
         "secret": false,
-        "reserved": false
+        "reserved": false,
+        "reload": "restart"
+      },
+      {
+        "path": "auth.feed.heartbeat",
+        "env": "TANKOVAULT_AUTH__FEED__HEARTBEAT",
+        "env_file": "TANKOVAULT_AUTH__FEED__HEARTBEAT_FILE",
+        "secrets_file": "auth__feed__heartbeat",
+        "docs": "How often a heartbeat is requested, which must come back on the subscription. Keep it\nbelow half the policy's `revocation_lag`.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "2s",
+        "default_value": "2s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false,
+        "reload": "restart"
+      },
+      {
+        "path": "auth.feed.poll",
+        "env": "TANKOVAULT_AUTH__FEED__POLL",
+        "env_file": "TANKOVAULT_AUTH__FEED__POLL_FILE",
+        "secrets_file": "auth__feed__poll",
+        "docs": "How often the whole marker window is also read directly, in case a hint was lost.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "30s",
+        "default_value": "30s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false,
+        "reload": "restart"
+      },
+      {
+        "path": "auth.feed.reconnect_delay",
+        "env": "TANKOVAULT_AUTH__FEED__RECONNECT_DELAY",
+        "env_file": "TANKOVAULT_AUTH__FEED__RECONNECT_DELAY_FILE",
+        "secrets_file": "auth__feed__reconnect_delay",
+        "docs": "How long to wait before resubscribing after a failure.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1s",
+        "default_value": "1s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false,
+        "reload": "restart"
       },
       {
         "path": "auth.webauthn_origin",
@@ -1165,17 +1419,20 @@
         "reserved": false
       },
       {
-        "path": "auth.dpop_origin",
-        "env": "TANKOVAULT_AUTH__DPOP_ORIGIN",
-        "env_file": "TANKOVAULT_AUTH__DPOP_ORIGIN_FILE",
-        "secrets_file": "auth__dpop_origin",
-        "docs": "The public origin `DPoP` proofs name, such as `https://tanko.example.com`, with any path\nprefix a proxy strips. Never read from the request's `Host`, which the client controls.\nDefaults to [`Self::webauthn_origin`], then to `email.base_url`.",
-        "ty": "String",
+        "path": "auth.dpop.origin",
+        "env": "TANKOVAULT_AUTH__DPOP__ORIGIN",
+        "env_file": "TANKOVAULT_AUTH__DPOP__ORIGIN_FILE",
+        "secrets_file": "auth__dpop__origin",
+        "docs": "The public origin (and any path prefix) proofs name, such as `https://app.example.com`.\nConfigured, never read from the request's `Host`, which the client controls.",
+        "ty": "url",
         "values": [],
         "constraint": {
+          "examples": [
+            "https://app.example.com"
+          ],
           "type": "string"
         },
-        "text_form": "text",
+        "text_form": "unknown",
         "aliases": [],
         "env_aliases": [],
         "env_file_aliases": [],
@@ -1185,34 +1442,70 @@
         "note": null,
         "required": false,
         "secret": false,
-        "reserved": false
+        "reserved": false,
+        "reload": "restart"
       },
       {
-        "path": "auth.dpop_nonce_secs",
-        "env": "TANKOVAULT_AUTH__DPOP_NONCE_SECS",
-        "env_file": "TANKOVAULT_AUTH__DPOP_NONCE_SECS_FILE",
-        "secrets_file": "auth__dpop_nonce_secs",
-        "docs": "Seconds one `DPoP` nonce bucket lasts; a nonce is accepted for two buckets.",
-        "ty": "i64",
+        "path": "auth.dpop.iat_window",
+        "env": "TANKOVAULT_AUTH__DPOP__IAT_WINDOW",
+        "env_file": "TANKOVAULT_AUTH__DPOP__IAT_WINDOW_FILE",
+        "secrets_file": "auth__dpop__iat_window",
+        "docs": "How far a proof's `iat` may stray from the server's clock. Wide, because the nonce supplies\nfreshness.",
+        "ty": "duration",
         "values": [],
         "constraint": {
-          "type": "integer"
-        },
-        "text_constraint": {
-          "pattern": "^\\s*[-+]?[0-9]+\\s*$",
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
           "type": "string"
         },
-        "text_form": "integer",
+        "text_form": "unknown",
         "aliases": [],
         "env_aliases": [],
         "env_file_aliases": [],
         "secrets_file_aliases": [],
-        "default": "120",
-        "default_value": 120,
+        "default": null,
+        "default_value": null,
         "note": null,
         "required": false,
         "secret": false,
-        "reserved": false
+        "reserved": false,
+        "reload": "restart"
+      },
+      {
+        "path": "auth.dpop.nonce_bucket",
+        "env": "TANKOVAULT_AUTH__DPOP__NONCE_BUCKET",
+        "env_file": "TANKOVAULT_AUTH__DPOP__NONCE_BUCKET_FILE",
+        "secrets_file": "auth__dpop__nonce_bucket",
+        "docs": "The length of one nonce bucket. A nonce is accepted for between one and two buckets.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false,
+        "reload": "restart"
       },
       {
         "path": "auth.dpop_nonce_key",
@@ -1243,6 +1536,52 @@
         "env_file": "TANKOVAULT_AUTH__DPOP_NONCE_PREVIOUS_KEY_FILE",
         "secrets_file": "auth__dpop_nonce_previous_key",
         "docs": "During a rotation of [`Self::dpop_nonce_key`]: the key it replaced, whose nonces are still\naccepted until two nonce buckets have passed.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "auth.refresh_token_key",
+        "env": "TANKOVAULT_AUTH__REFRESH_TOKEN_KEY",
+        "env_file": "TANKOVAULT_AUTH__REFRESH_TOKEN_KEY_FILE",
+        "secrets_file": "auth__refresh_token_key",
+        "docs": "Key refresh tokens are stored under, as HMAC-SHA-256 digests instead of plain SHA-256, at\nleast 32 bytes. Unset keeps plain SHA-256. Once set, tokens stored under SHA-256 are still\nfound, so no session ends; keep it stable, or every session signs out.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "auth.refresh_token_previous_key",
+        "env": "TANKOVAULT_AUTH__REFRESH_TOKEN_PREVIOUS_KEY",
+        "env_file": "TANKOVAULT_AUTH__REFRESH_TOKEN_PREVIOUS_KEY_FILE",
+        "secrets_file": "auth__refresh_token_previous_key",
+        "docs": "During a rotation of [`Self::refresh_token_key`]: the key it replaced, whose tokens are\nstill found. Set, it replaces the SHA-256 lookup, so set it only once `session.absolute`\nhas passed since the first key was configured.",
         "ty": "SecretString",
         "values": [],
         "constraint": {
@@ -3588,10 +3927,40 @@
       "auth": {
         "additionalProperties": false,
         "properties": {
-          "access_ttl_minutes": {
-            "default": 30,
-            "description": "How long an access token stays valid, 5 to 60 minutes. A revocation or a change to what\nthe account may do refuses it on the next request anyway; the lifetime bounds only how\nlong a copied token stays usable.",
-            "type": "integer"
+          "dpop": {
+            "additionalProperties": false,
+            "properties": {
+              "iat_window": {
+                "description": "How far a proof's `iat` may stray from the server's clock. Wide, because the nonce supplies\nfreshness.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "nonce_bucket": {
+                "description": "The length of one nonce bucket. A nonce is accepted for between one and two buckets.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "origin": {
+                "description": "The public origin (and any path prefix) proofs name, such as `https://app.example.com`.\nConfigured, never read from the request's `Host`, which the client controls.",
+                "examples": [
+                  "https://app.example.com"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "dpop_nonce_key": {
             "description": "The key `DPoP` nonces are derived with, at least 32 bytes and the same on every replica,\nso a nonce one issues every other accepts. Required in production; elsewhere an unset key\nis generated per process.",
@@ -3603,14 +3972,47 @@
             "type": "string",
             "writeOnly": true
           },
-          "dpop_nonce_secs": {
-            "default": 120,
-            "description": "Seconds one `DPoP` nonce bucket lasts; a nonce is accepted for two buckets.",
-            "type": "integer"
-          },
-          "dpop_origin": {
-            "description": "The public origin `DPoP` proofs name, such as `https://tanko.example.com`, with any path\nprefix a proxy strips. Never read from the request's `Host`, which the client controls.\nDefaults to [`Self::webauthn_origin`], then to `email.base_url`.",
-            "type": "string"
+          "feed": {
+            "additionalProperties": false,
+            "properties": {
+              "heartbeat": {
+                "default": "2s",
+                "description": "How often a heartbeat is requested, which must come back on the subscription. Keep it\nbelow half the policy's `revocation_lag`.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "poll": {
+                "default": "30s",
+                "description": "How often the whole marker window is also read directly, in case a hint was lost.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "reconnect_delay": {
+                "default": "1s",
+                "description": "How long to wait before resubscribing after a failure.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "mfa_challenge_ttl_minutes": {
             "default": 5,
@@ -3627,10 +4029,99 @@
             "type": "string",
             "writeOnly": true
           },
-          "refresh_ttl_days": {
-            "default": 30,
-            "description": "How long a refresh token stays valid, and so how long a signed-out-of-sight session can\ncome back. Each use rotates the token and revokes its predecessor.",
-            "type": "integer"
+          "refresh_token_key": {
+            "description": "Key refresh tokens are stored under, as HMAC-SHA-256 digests instead of plain SHA-256, at\nleast 32 bytes. Unset keeps plain SHA-256. Once set, tokens stored under SHA-256 are still\nfound, so no session ends; keep it stable, or every session signs out.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "refresh_token_previous_key": {
+            "description": "During a rotation of [`Self::refresh_token_key`]: the key it replaced, whose tokens are\nstill found. Set, it replaces the SHA-256 lookup, so set it only once `session.absolute`\nhas passed since the first key was configured.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "session": {
+            "additionalProperties": false,
+            "properties": {
+              "absolute": {
+                "default": "90d",
+                "description": "A session ends this long after it began, however active.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "access_ttl": {
+                "default": "30m",
+                "description": "An access token's lifetime.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "cache_cap": {
+                "default": 1000000,
+                "description": "Most markers the cache holds before it stops trusting itself.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "idle": {
+                "default": "30d",
+                "description": "A session ends after this long without a refresh.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "leeway": {
+                "default": "30s",
+                "description": "Clock skew tolerated on `exp` across replicas.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "revocation_lag": {
+                "default": "5s",
+                "description": "How long the change feed may be silent before the cache stops trusting itself.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "rotation_grace": {
+                "default": "1m",
+                "description": "How long after its own rotation a refresh token is still honoured, absorbing a raced or\ninterrupted rotation instead of treating an honest retry as theft.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "signing_key_path": {
             "description": "A file holding the Ed25519 key that signs access tokens, PKCS#8 as PEM (what cert-manager\nwrites to `tls.key`) or DER, instead of [`Self::token_signing_key`]. The file is reread\nevery few seconds: a renewed key verifies as soon as it is read and signs\n[`Self::signing_key_stage_secs`] later, so a key rotates with no deploy at all.",

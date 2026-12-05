@@ -62,15 +62,11 @@ wrote. A new `query!` is `repo_query_plans` (an `EXPLAIN` sweep with a cost ceil
 differential. CI's own command is the full set:
 
 ```bash
-cargo test -p tankovault-db -p tankovault-api -p tankovault-sync -p tessera-pg --features integration
+cargo test -p tankovault-db -p tankovault-api -p tankovault-sync --features integration
 ```
 
-The browser tests are CI-only as well: `frontend-browser` runs `tessera-keys`' IndexedDB round
-trip under `wasm-bindgen-test-runner` in headless Chrome and Firefox. Offline gates only compile
-them (`--all-targets` on the wasm check). Its `WASM_BINDGEN_CLI_VERSION` must equal the frontend
-lockfile's `wasm-bindgen`; `xtask repo-lint` checks that. Likewise `frontend-windows-keys` is the
-only place `tessera-keys`' Windows CNG backend (its only `unsafe`, in `src/windows.rs`) compiles
-and runs.
+`tessera-keys`' browser and Windows CNG tests run in the tessera repository's CI, against the
+tag this workspace pins.
 
 ## Ten rules you will otherwise break
 

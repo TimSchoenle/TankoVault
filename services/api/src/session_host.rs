@@ -11,15 +11,14 @@ use std::sync::Arc;
 use tankovault_domain::{AccountStatus, UserId};
 use tankovault_service::{AuditEvent as AuditRecord, AuditOutcome, AuditSink};
 use tessera_axum::{Authenticator, Challenge, Outcome, ProofRefused};
-use tessera_core::dpop::{DpopConfig, JtiWheel, Nonces};
+use tessera_core::dpop::{DpopConfig, JtiWheel};
 use tessera_core::{
-    Admission, AuditEvent, Ed25519Signer, EndReason, Host, HostReason, NonceKeys, Policy,
-    PublicKey, RevocationCache, Rotation, Sessions, Store, Subject, TokenKeyError, TokenKeys,
-    TokenProfile, Verified,
+    Admission, AuditEvent, Ed25519Signer, EndReason, Host, HostReason, Policy, PublicKey,
+    RevocationCache, Rotation, Sessions, Store, Subject, TokenKeyError, TokenKeys, TokenProfile,
+    Verified,
 };
 use tessera_pg::{PgReplayGuard, PgStore, PgStoreError};
 use time::{Duration, OffsetDateTime};
-use url::Url;
 use uuid::Uuid;
 
 /// The session system as the API runs it.
@@ -92,9 +91,6 @@ const LEEWAY: Duration = Duration::seconds(30);
 /// The most proofs one instance remembers; past it, proofs are refused with a new nonce until
 /// the oldest bucket drains.
 const JTI_CAP: usize = 2_000_000;
-
-/// How far a proof's `iat` may stray from this server's clock; the nonce supplies freshness.
-const IAT_WINDOW: Duration = Duration::seconds(300);
 
 /// A session's owner: a user, written as its lower-case hyphenated id, which is exactly how the
 /// epoch triggers in `migrations/0075` spell `users.id::text`.
@@ -397,24 +393,14 @@ impl AccessGate {
     /// A gate for the tokens `sessions` mints, whose cache starts degraded, so every request is
     /// checked against the database until the change feed has loaded it.
     #[must_use]
-    pub fn new(
-        sessions: &TankoSessions,
-        origin: Url,
-        nonce_bucket: Duration,
-        nonce_keys: NonceKeys,
-        pool: tankovault_db::PgPool,
-    ) -> Self {
+    pub fn new(sessions: &TankoSessions, dpop: DpopConfig, pool: tankovault_db::PgPool) -> Self {
         let mut authenticator = Authenticator::new(
             sessions,
             Arc::new(RevocationCache::new(
                 *sessions.policy(),
                 OffsetDateTime::now_utc(),
             )),
-            DpopConfig {
-                origin,
-                iat_window: IAT_WINDOW,
-                nonces: Nonces::new(nonce_bucket, nonce_keys),
-            },
+            dpop,
             PgReplayGuard::new(pool),
         );
         authenticator.wheel = Arc::new(JtiWheel::new(JTI_CAP));
@@ -522,15 +508,10 @@ pub fn spawn_feed(
     pool: tankovault_db::PgPool,
     cache: Arc<RevocationCache>,
     policy: Policy,
+    feed: tessera_feed::FeedConfig,
     cancel: tokio_util::sync::CancellationToken,
 ) {
-    tokio::spawn(tessera_pg::run_feed(
-        pool,
-        cache,
-        policy,
-        tessera_pg::FeedConfig::for_policy(&policy),
-        cancel,
-    ));
+    tokio::spawn(tessera_pg::run_feed(pool, cache, policy, feed, cancel));
 }
 
 /// The access token in an `Authorization` header under either scheme, unverified.

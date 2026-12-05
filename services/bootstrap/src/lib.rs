@@ -41,20 +41,9 @@ async fn grant_privacy_role(pool: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Schema the session system's tables, functions and migration history live in.
-const TESSERA_SCHEMA: &str = "tessera";
-/// The session system's own history table.
-const TESSERA_HISTORY: &str = "tessera._sqlx_migrations";
-
-/// Applies `tessera-pg`'s migrations, embedded from its directory.
-///
-/// Not `tessera_pg::migrate`, for the reason `migrate_dsr` gives. The schema and history table
-/// must stay equal to `tessera_pg::migrate`'s.
+/// Applies `tessera-pg`'s migrations into its own `tessera` schema and history table.
 async fn migrate_tessera(pool: &PgPool) -> anyhow::Result<()> {
-    let mut migrator = sqlx::migrate!("../../crates/tessera/pg/migrations");
-    migrator.create_schema(TESSERA_SCHEMA);
-    migrator.dangerous_set_table_name(TESSERA_HISTORY);
-    migrator.run(pool).await?;
+    tessera_pg::migrate(pool).await?;
     Ok(())
 }
 
@@ -66,7 +55,8 @@ const DSR_HISTORY: &str = "dsr._sqlx_migrations";
 /// Applies `dsr-store-pg`'s migrations, embedded from its directory.
 ///
 /// Not `dsr_store_pg::migrate`: `xtask` links this crate, and must not compile that crate's
-/// checked queries (see `migrate_dsr_schema` there). The schema and history table must stay equal
+/// checked queries (see `migrate_dsr_schema` there). `tessera-pg` brings its own offline cache in
+/// the dependency, so that reason does not apply to it. The schema and history table must stay equal
 /// to `dsr_store_pg::migrate`'s, or the two would apply the same migrations twice.
 async fn migrate_dsr(pool: &PgPool) -> anyhow::Result<()> {
     let mut migrator = sqlx::migrate!("../../crates/dsr/store-pg/migrations");

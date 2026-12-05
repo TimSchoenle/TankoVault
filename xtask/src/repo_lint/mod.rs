@@ -58,7 +58,6 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     rule!(frontend::the_window_ceiling_matches_the_layout(root)?);
     rule!(frontend::resize_probes_are_siblings(root)?);
     rule!(frontend::elevated_calls_carry_the_elevation(root)?);
-    rule!(frontend::browser_test_runner_matches_the_lockfile(root)?);
     rule!(secrets::published_secrets_are_refused(root)?);
     rule!(secrets::privacy_role_is_its_own(root)?);
     rule!(deploy::dockerfile_ships_every_workspace_binary(root)?);

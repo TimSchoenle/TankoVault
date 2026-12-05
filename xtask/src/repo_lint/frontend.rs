@@ -218,75 +218,6 @@ pub(super) fn autostart_entry_agrees(root: &Path) -> anyhow::Result<Vec<Finding>
     Ok(findings)
 }
 
-/// **CI's `wasm-bindgen` test runner is the lockfile's `wasm-bindgen`.** The runner refuses a
-/// module built by any other version, so a lockfile bump without the pin in `ci.yml` (or the
-/// reverse, from Renovate) turns `frontend-browser` red with a version error, not a test failure.
-pub(super) fn browser_test_runner_matches_the_lockfile(
-    root: &Path,
-) -> anyhow::Result<Vec<Finding>> {
-    let workflow = root.join(".github/workflows/ci.yml");
-    let lockfile = root.join("web/frontend/Cargo.lock");
-    let (Ok(ci), Ok(lock)) = (
-        std::fs::read_to_string(&workflow),
-        std::fs::read_to_string(&lockfile),
-    ) else {
-        anyhow::bail!(
-            "repo-lint: cannot read {} or {} — neither is optional",
-            workflow.display(),
-            lockfile.display()
-        );
-    };
-    let finding = |file: &Path, line: usize, detail: String| Finding {
-        rule: "browser-test-runner-matches-the-lockfile",
-        file: file.to_path_buf(),
-        line,
-        detail,
-    };
-    let Some(locked) = locked_version(&lock, "wasm-bindgen") else {
-        return Ok(vec![finding(
-            &lockfile,
-            1,
-            "no `wasm-bindgen` package in the frontend lockfile".to_owned(),
-        )]);
-    };
-    let Some((number, pinned)) = ci.lines().enumerate().find_map(|(number, line)| {
-        line.trim_start()
-            .strip_prefix("WASM_BINDGEN_CLI_VERSION:")
-            .map(|value| (number, value.trim().trim_matches('"').to_owned()))
-    }) else {
-        return Ok(vec![finding(
-            &workflow,
-            1,
-            "no `WASM_BINDGEN_CLI_VERSION:` pin for the `frontend-browser` job".to_owned(),
-        )]);
-    };
-    Ok(if pinned == locked {
-        Vec::new()
-    } else {
-        vec![finding(
-            &workflow,
-            number + 1,
-            format!(
-                "pins wasm-bindgen-cli {pinned}, but web/frontend/Cargo.lock has wasm-bindgen {locked}"
-            ),
-        )]
-    })
-}
-
-/// The `version` of the lockfile package named exactly `name`.
-fn locked_version(lock: &str, name: &str) -> Option<String> {
-    let mut lines = lock.lines();
-    while let Some(line) = lines.next() {
-        if line.trim() == format!("name = \"{name}\"") {
-            return lines
-                .next()
-                .and_then(|line| line.trim().strip_prefix("version = "))
-                .map(|version| version.trim_matches('"').to_owned());
-        }
-    }
-    None
-}
-
 /// **The desktop window's ceiling is built from the layout it has to hold.**
 ///
 /// `platform::desktop` sizes the window from the rail, the content gutters and the widest
@@ -648,19 +579,6 @@ mod tests {
         ));
         assert!(!builds_a_table_by_hand("Table {"));
         assert!(!builds_a_table_by_hand(r#"tr { class: "ik-row-pick","#));
-    }
-
-    #[test]
-    fn the_locked_version_is_read_for_the_exact_package_name() {
-        let lock = concat!(
-            "[[package]]\nname = \"wasm-bindgen-test\"\nversion = \"0.3.80\"\n\n",
-            "[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\n",
-        );
-        assert_eq!(
-            locked_version(lock, "wasm-bindgen").as_deref(),
-            Some("0.2.130")
-        );
-        assert_eq!(locked_version(lock, "wasm-bindgen-cli"), None);
     }
 
     /// A rule only ever seen green is indistinguishable from one whose pattern never fires:

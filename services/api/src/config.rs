@@ -138,15 +138,18 @@ pub struct AuthConfig {
     #[config(secret)]
     #[serde(skip_serializing)]
     pub password_pepper: SecretString,
-    /// How long an access token stays valid, 5 to 60 minutes. A revocation or a change to what
-    /// the account may do refuses it on the next request anyway; the lifetime bounds only how
-    /// long a copied token stays usable.
-    #[serde(default = "default_access_minutes")]
-    pub access_ttl_minutes: i64,
-    /// How long a refresh token stays valid, and so how long a signed-out-of-sight session can
-    /// come back. Each use rotates the token and revokes its predecessor.
-    #[serde(default = "default_refresh_days")]
-    pub refresh_ttl_days: i64,
+    /// Token and session lifetimes, as durations such as `30m` or `30d`. `access_ttl` must be 5
+    /// to 60 minutes: a revocation refuses a token on the next request anyway, so the lifetime
+    /// bounds only how long a copied token stays usable. `idle` is how long an unused session can
+    /// come back, `absolute` the longest any session lives. Setting any key here requires all.
+    #[serde(default = "default_session")]
+    #[config(nested)]
+    pub session: tessera_core::Policy,
+    /// The revocation change feed's intervals. `heartbeat` must be at most half of
+    /// `session.revocation_lag`.
+    #[serde(default)]
+    #[config(nested)]
+    pub feed: tessera_feed::FeedConfig,
     /// Public origin of the web app, for passkeys, such as `https://tanko.example.com`.
     ///
     /// Cannot be inferred from a request: `Host` is attacker-controlled, and trusting it
@@ -222,14 +225,14 @@ pub struct AuthConfig {
     /// The `aud` every access token carries and must carry: the service tokens are for.
     #[serde(default = "default_token_audience")]
     pub token_audience: String,
-    /// The public origin `DPoP` proofs name, such as `https://tanko.example.com`, with any path
-    /// prefix a proxy strips. Never read from the request's `Host`, which the client controls.
-    /// Defaults to [`Self::webauthn_origin`], then to `email.base_url`.
+    /// `DPoP` proof verification: the public `origin` proofs name, such as
+    /// `https://tanko.example.com` with any path prefix a proxy strips, the `iat_window` a proof's
+    /// issue time may be off by, and the `nonce_bucket` (a nonce is accepted for two). Unset, the
+    /// origin is [`Self::webauthn_origin`], then `email.base_url`, with tessera's default windows;
+    /// set, `origin` is required. Never read from the request's `Host`, which the client controls.
     #[serde(default)]
-    pub dpop_origin: Option<String>,
-    /// Seconds one `DPoP` nonce bucket lasts; a nonce is accepted for two buckets.
-    #[serde(default = "default_dpop_nonce_secs")]
-    pub dpop_nonce_secs: i64,
+    #[config(nested)]
+    pub dpop: Option<tessera_core::dpop::DpopSettings>,
     /// The key `DPoP` nonces are derived with, at least 32 bytes and the same on every replica,
     /// so a nonce one issues every other accepts. Required in production; elsewhere an unset key
     /// is generated per process.
@@ -243,6 +246,20 @@ pub struct AuthConfig {
     #[config(secret)]
     #[serde(skip_serializing)]
     pub dpop_nonce_previous_key: Option<SecretString>,
+    /// Key refresh tokens are stored under, as HMAC-SHA-256 digests instead of plain SHA-256, at
+    /// least 32 bytes. Unset keeps plain SHA-256. Once set, tokens stored under SHA-256 are still
+    /// found, so no session ends; keep it stable, or every session signs out.
+    #[serde(default)]
+    #[config(secret)]
+    #[serde(skip_serializing)]
+    pub refresh_token_key: Option<SecretString>,
+    /// During a rotation of [`Self::refresh_token_key`]: the key it replaced, whose tokens are
+    /// still found. Set, it replaces the SHA-256 lookup, so set it only once `session.absolute`
+    /// has passed since the first key was configured.
+    #[serde(default)]
+    #[config(secret)]
+    #[serde(skip_serializing)]
+    pub refresh_token_previous_key: Option<SecretString>,
 }
 
 impl Default for AuthConfig {
@@ -250,8 +267,8 @@ impl Default for AuthConfig {
     fn default() -> Self {
         Self {
             password_pepper: SecretString::default(),
-            access_ttl_minutes: default_access_minutes(),
-            refresh_ttl_days: default_refresh_days(),
+            session: default_session(),
+            feed: tessera_feed::FeedConfig::default(),
             webauthn_origin: None,
             webauthn_rp_id: None,
             webauthn_rp_name: None,
@@ -267,10 +284,11 @@ impl Default for AuthConfig {
             token_audience: default_token_audience(),
             signing_key_path: None,
             signing_key_stage_secs: default_signing_key_stage_secs(),
-            dpop_origin: None,
-            dpop_nonce_secs: default_dpop_nonce_secs(),
+            dpop: None,
             dpop_nonce_key: None,
             dpop_nonce_previous_key: None,
+            refresh_token_key: None,
+            refresh_token_previous_key: None,
         }
     }
 }
@@ -338,13 +356,9 @@ fn default_worker() -> String {
     "http://worker:8085".to_owned()
 }
 
-fn default_access_minutes() -> i64 {
-    30
-}
-
-/// Two minutes: a nonce then lives two to four, which bounds how long a pre-signed proof works.
-fn default_dpop_nonce_secs() -> i64 {
-    120
+/// Thirty-minute access tokens, sessions that end after 30 idle days.
+fn default_session() -> tessera_core::Policy {
+    crate::session_host::policy(time::Duration::minutes(30), time::Duration::days(30))
 }
 
 /// Two minutes: past the kubelet's default Secret sync, so every replica holds a renewed key
@@ -355,10 +369,6 @@ fn default_signing_key_stage_secs() -> i64 {
 
 fn default_token_audience() -> String {
     "tankovault-api".to_owned()
-}
-
-fn default_refresh_days() -> i64 {
-    30
 }
 
 /// Thirty minutes of *inactivity*. The window slides on every elevated request, so this is how

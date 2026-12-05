@@ -49,13 +49,14 @@ dioxus = { version = "0.7", features = ["router"] }
 # and every gate run here covers it.
 inkstone-ui = { path = "crates/inkstone-ui" }
 # The client half of the tessera session system: single-flight refresh, retry once on 401, and
-# the protocol tabs share a refresh by. Renderer- and transport-free, liftable like
-# `inkstone-ui`; `src/api/auth.rs` supplies the refresh and the channel.
-tessera-client = { path = "crates/tessera-client" }
+# the protocol tabs share a refresh by. Renderer- and transport-free; `src/api/auth.rs` supplies
+# the refresh and the channel. Pinned to the host workspace's tessera tag, so client and server
+# speak one protocol version.
+tessera-client = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
 # The `DPoP` proof key behind `src/api/dpop.rs`: `web` holds a non-extractable WebCrypto key in
 # IndexedDB, `software` a P-256 key whose scalar lives in the OS credential store. The backend
 # is picked by this crate's `web`/`desktop` features below.
-tessera-keys = { path = "crates/tessera-keys" }
+tessera-keys = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 gloo-net = { version = "0.8", features = ["http", "json", "eventsource"], optional = true }
@@ -141,9 +142,9 @@ i18nrs = { version = "0.1.9", default-features = false, features = ["dio"] }
 # ever produced, so there is nothing for a document to inject into and nothing to sanitise. A
 # markdown-to-HTML pipeline would need `dangerous_inner_html`, which is the one door this app
 # keeps shut (see `src/platform/mod.rs` and the served CSP).
-terrace-legal-dioxus = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.4.0" }
-terrace-legal-markdown = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.4.0" }
-terrace-legal-model = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.4.0" }
+terrace-legal-dioxus = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.5.0" }
+terrace-legal-markdown = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.5.0" }
+terrace-legal-model = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.5.0" }
 # The logging facade, on both builds. Already in this graph (`dioxus` logs through it), so this
 # names a crate that is compiled either way instead of adding one. `clippy.toml` bans `dbg!` in
 # favour of it. The *subscriber* that gives the calls somewhere to go is desktop-only, below; on

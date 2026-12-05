@@ -35,7 +35,7 @@ pub struct AppState {
     pub sessions: Arc<crate::session_host::TankoSessions>,
     /// Admits access tokens through this instance's revocation cache and `DPoP` verification.
     pub access_gate: Arc<crate::session_host::AccessGate>,
-    /// How long a minted access token stays valid, from `auth.access_ttl_minutes`.
+    /// How long a minted access token stays valid, from `auth.session.access_ttl`.
     pub access_ttl: time::Duration,
     /// The control-plane, for proxying "Scan now".
     pub control_plane: crate::upstream::Upstream,

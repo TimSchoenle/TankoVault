@@ -479,7 +479,7 @@ out:
    `TANKOVAULT_AUTH__TOKEN_PREVIOUS_PUBLIC_KEY` (`keygen` printed it when that key was made; the
    API publishes nothing you need to copy it from), remove `TOKEN_NEXT_PUBLIC_KEY`, and roll the
    replicas. New tokens carry the new key; tokens the old key signed keep verifying.
-3. **Retire**, one access-token lifetime (`auth.access_ttl_minutes`) plus a minute after the last
+3. **Retire**, one access-token lifetime (`auth.session.access_ttl`) plus a minute after the last
    replica was promoted. Remove `TOKEN_PREVIOUS_PUBLIC_KEY` and roll. Nothing the old key signed
    is still unexpired.
 
@@ -542,9 +542,24 @@ refreshes; to end the sessions too, revoke them from the console.
 
 `auth.dpop_nonce_key` derives the nonces every replica accepts. To rotate it, set the new key as
 `TANKOVAULT_AUTH__DPOP_NONCE_KEY`, move the old one to `TANKOVAULT_AUTH__DPOP_NONCE_PREVIOUS_KEY`,
-and roll every replica; remove the previous key once two nonce buckets (`auth.dpop_nonce_secs`
+and roll every replica; remove the previous key once two nonce buckets (`auth.dpop.nonce_bucket`
 × 2) have passed. Nobody is signed out at any point: a client holding a nonce from the old key
 is at worst asked for a new one, once.
+
+### Keyed refresh-token digests
+
+Refresh tokens are stored as SHA-256 digests by default. Setting `auth.refresh_token_key` (at
+least 32 random bytes, the same on every replica, from the secrets directory or
+`TANKOVAULT_AUTH__REFRESH_TOKEN_KEY_FILE`) stores every newly issued token as an HMAC-SHA-256
+digest under that key instead, so a copy of the database alone no longer lets anyone check a
+guessed token against it. Tokens stored before the switch are still found by their SHA-256
+digest, so nobody is signed out; each one moves to the keyed digest on its next refresh.
+
+To rotate the key, set the new one as `TANKOVAULT_AUTH__REFRESH_TOKEN_KEY` and the old one as
+`TANKOVAULT_AUTH__REFRESH_TOKEN_PREVIOUS_KEY`. A previous key replaces the SHA-256 lookup, so set
+one only once `auth.session.absolute` (90 days by default) has passed since the first key was
+configured, or sessions still on a SHA-256 digest end. Remove the previous key, likewise, only
+after another `auth.session.absolute`. Losing the current key signs everyone out.
 
 ### Guard rails that live in code, not in the schema
 

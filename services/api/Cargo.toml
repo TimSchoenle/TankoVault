@@ -42,9 +42,10 @@ tankovault-recsys = { workspace = true }
 tankovault-domain = { workspace = true, features = ["dns"] }
 tankovault-auth = { workspace = true }
 # The session system: sessions, refresh rotation and access tokens, and their HTTP pieces.
-tessera-core = { workspace = true }
+# `describe`: `auth.session`, `auth.dpop` and `auth.feed` are tessera's own configuration types.
+tessera-core = { workspace = true, features = ["describe"] }
 tessera-axum = { workspace = true }
-tessera-feed = { workspace = true }
+tessera-feed = { workspace = true, features = ["describe"] }
 tessera-pg = { workspace = true }
 # Passwords, reset tokens, the JWT key and the pepper are all `secrecy` wrappers here, and the
 # request DTOs that carry them are too: a handler that logs `?req` must not be able to print

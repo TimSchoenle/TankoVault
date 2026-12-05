@@ -77,6 +77,68 @@ impl Drop for Migrating {
     }
 }
 
+/// How long `tessera_changes` records are kept at least; see [`spawn_maintenance`].
+pub const CHANGE_LOG_RETENTION: time::Duration = time::Duration::hours(1);
+
+/// Spawns this backend's periodic cleanup on `pool` until `cancel` fires.
+///
+/// Ended sessions and dead refresh tokens older than `history` go every
+/// [`tessera_feed::SESSION_PRUNE_EVERY`]; spent `DPoP` proof claims, and `source`'s change records
+/// older than [`CHANGE_LOG_RETENTION`] (or twice the revocation lag, if longer), every
+/// [`tessera_feed::REPLAY_PRUNE_EVERY`]. `history` is raised to
+/// [`tessera_core::Policy::marker_window`] if shorter, because an ended session's row is what
+/// refuses its last access tokens until they expire.
+pub fn spawn_maintenance(
+    pool: SqlitePool,
+    source: SqliteChangeSource,
+    policy: &tessera_core::Policy,
+    history: time::Duration,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    let history = history.max(policy.marker_window());
+    let store = SqliteStore::new(pool.clone());
+    tessera_feed::spawn_periodic(
+        "tessera sessions",
+        tessera_feed::SESSION_PRUNE_EVERY,
+        cancel.clone(),
+        move |now| {
+            let store = store.clone();
+            async move {
+                let Some(before) = tessera_feed::cutoff(now, history) else {
+                    return Ok(0);
+                };
+                let (sessions, tokens) = store.prune(before).await?;
+                Ok::<_, SqliteStoreError>(sessions + tokens)
+            }
+        },
+    );
+    let retention = CHANGE_LOG_RETENTION.max(policy.revocation_lag * 2);
+    let replay = SqliteReplayGuard::new(pool);
+    tessera_feed::spawn_periodic(
+        "tessera DPoP replay guard",
+        tessera_feed::REPLAY_PRUNE_EVERY,
+        cancel.clone(),
+        move |now| {
+            let replay = replay.clone();
+            async move { replay.prune(now).await }
+        },
+    );
+    tessera_feed::spawn_periodic(
+        "tessera change log",
+        tessera_feed::REPLAY_PRUNE_EVERY,
+        cancel,
+        move |now| {
+            let source = source.clone();
+            async move {
+                let Some(before) = tessera_feed::cutoff(now, retention) else {
+                    return Ok(0);
+                };
+                source.prune(before).await
+            }
+        },
+    );
+}
+
 /// `at` as stored: microseconds since the Unix epoch, saturating outside `i64`.
 pub(crate) fn micros(at: OffsetDateTime) -> i64 {
     i64::try_from(at.unix_timestamp_nanos() / 1_000).unwrap_or(if at.unix_timestamp() < 0 {

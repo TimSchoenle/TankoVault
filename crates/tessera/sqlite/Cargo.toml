@@ -20,11 +20,12 @@ sqlx = { workspace = true, features = ["sqlite"] }
 thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
+# `spawn_maintenance` stops when the host cancels it.
+tokio-util = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 tessera-testkit = { workspace = true }
-tokio-util = { workspace = true }
 
 [lints]
 workspace = true

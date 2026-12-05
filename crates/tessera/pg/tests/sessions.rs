@@ -759,15 +759,68 @@ async fn pruning_removes_what_has_ended_and_keeps_what_lives() {
         .prune(OffsetDateTime::now_utc() + Duration::seconds(1))
         .await
         .expect("prune");
-    assert_eq!(pruned_sessions, 1, "the ended session goes");
-    assert!(pruned_tokens >= 1, "the rotated token goes");
+    assert_eq!(
+        pruned_sessions, 1,
+        "the ended session goes, its token with it"
+    );
+    assert_eq!(
+        pruned_tokens, 0,
+        "the live session's rotated token stays: its replay is reuse"
+    );
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM tessera.sessions")
         .fetch_one(&pool)
         .await
         .expect("count");
     assert_eq!(left, 1);
+    let tokens: i64 = sqlx::query_scalar("SELECT count(*) FROM tessera.refresh_tokens")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(tokens, 2, "the live session's rotated and current tokens");
     sessions
         .refresh(&live.refresh, None, now())
         .await
         .expect("the live session still refreshes");
+}
+
+/// `spawn_maintenance` sweeps at once: an expired proof claim goes, a live one stays.
+#[tokio::test]
+async fn maintenance_prunes_expired_proof_claims_and_keeps_live_ones() {
+    let pool = support::fresh_pool().await;
+    let guard = PgReplayGuard::new(pool.clone());
+    let at = OffsetDateTime::now_utc();
+    assert!(
+        guard
+            .claim([1; 32], at - Duration::minutes(1))
+            .await
+            .expect("claim")
+    );
+    assert!(
+        guard
+            .claim([2; 32], at + Duration::minutes(5))
+            .await
+            .expect("claim")
+    );
+    let cancel = CancellationToken::new();
+    tessera_pg::spawn_maintenance(pool.clone(), &policy(), Duration::days(30), cancel.clone());
+    let mut remaining = 2;
+    for _ in 0..100 {
+        remaining = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tessera.dpop_jti")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        if remaining == 1 {
+            break;
+        }
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+    }
+    cancel.cancel();
+    assert_eq!(remaining, 1, "the expired claim is pruned");
+    assert!(
+        !guard
+            .claim([2; 32], at + Duration::minutes(5))
+            .await
+            .expect("claim"),
+        "the live claim is kept"
+    );
 }

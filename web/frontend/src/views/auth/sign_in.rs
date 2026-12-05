@@ -102,6 +102,7 @@ impl SignIn {
             // so each branch is handled inline instead of through a shared result.
             if is_register {
                 match api::cookie_sign_in(
+                    &client,
                     client
                         .register()
                         .body(RegisterRequest {
@@ -110,10 +111,11 @@ impl SignIn {
                             password: password_v,
                         })
                         .send(),
-                    |r| {
-                        r.as_ref().is_ok_and(|res| {
-                            !res.verification_required && res.access_token.is_some()
-                        })
+                    |r| match r {
+                        Ok(res) if !res.verification_required && res.access_token.is_some() => {
+                            api::Started::with(res.token_type.as_deref().unwrap_or_default())
+                        }
+                        _ => api::Started::No,
                     },
                 )
                 .await
@@ -127,6 +129,11 @@ impl SignIn {
                             password.set(String::new());
                         } else if let Some(token) = body.access_token {
                             // No mailer: the account was activated immediately.
+                            let token_type = body.token_type.as_deref().unwrap_or_default();
+                            if !bound(token_type, error, i18n) {
+                                busy.release();
+                                return;
+                            }
                             session.set_token(token);
                             nav.push(Route::Discover {
                                 query: DiscoverQuery::default(),
@@ -141,6 +148,7 @@ impl SignIn {
                 }
             } else {
                 match api::cookie_sign_in(
+                    &client,
                     client
                         .login()
                         .body(LoginRequest {
@@ -148,7 +156,12 @@ impl SignIn {
                             password: password_v,
                         })
                         .send(),
-                    |r| r.as_ref().is_ok_and(|res| res.session.is_some()),
+                    |r| match r {
+                        Ok(res) => res.session.as_ref().map_or(api::Started::No, |tokens| {
+                            api::Started::with(&tokens.token_type)
+                        }),
+                        Err(_) => api::Started::No,
+                    },
                 )
                 .await
                 {
@@ -157,6 +170,10 @@ impl SignIn {
                         match body.session {
                             // No second factor on this account: signed in, as it always was.
                             Some(session_tokens) => {
+                                if !bound(&session_tokens.token_type, error, i18n) {
+                                    busy.release();
+                                    return;
+                                }
                                 session.set_token(session_tokens.access_token);
                                 nav.push(Route::Discover {
                                     query: DiscoverQuery::default(),
@@ -229,9 +246,19 @@ impl SignIn {
                 recovery_code: recovery.then_some(entered),
                 security_key: None,
             };
-            match api::cookie_sign_in(client.mfa_verify().body(body).send(), Result::is_ok).await {
+            match api::cookie_sign_in(&client, client.mfa_verify().body(body).send(), |r| {
+                r.as_ref()
+                    .map_or(api::Started::No, |res| api::Started::with(&res.token_type))
+            })
+            .await
+            {
                 Ok(res) => {
-                    session.set_token(res.into_inner().access_token);
+                    let issued = res.into_inner();
+                    if !bound(&issued.token_type, error, i18n) {
+                        busy.release();
+                        return;
+                    }
+                    session.set_token(issued.access_token);
                     pending_mfa.set(None);
                     second_factor.set(String::new());
                     nav.push(Route::Discover {
@@ -293,6 +320,7 @@ impl SignIn {
             };
 
             match api::cookie_sign_in(
+                &client,
                 client
                     .passkey_login_finish()
                     .body(PasskeyLoginRequest {
@@ -300,12 +328,20 @@ impl SignIn {
                         credential: envelope,
                     })
                     .send(),
-                Result::is_ok,
+                |r| {
+                    r.as_ref()
+                        .map_or(api::Started::No, |res| api::Started::with(&res.token_type))
+                },
             )
             .await
             {
                 Ok(res) => {
-                    session.set_token(res.into_inner().access_token);
+                    let issued = res.into_inner();
+                    if !bound(&issued.token_type, error, i18n) {
+                        busy.release();
+                        return;
+                    }
+                    session.set_token(issued.access_token);
                     nav.push(Route::Discover {
                         query: DiscoverQuery::default(),
                     });
@@ -381,6 +417,19 @@ fn sign_in_failure(status: Option<u16>) -> Option<(&'static str, bool)> {
 /// them through one function costs more indirection than it saves.
 /// [`CeremonyError::Cancelled`] clears the error line instead of writing to it: a ceremony the
 /// reader chose to stop isn't a broken feature.
+/// Whether `token_type` says the server bound the new token to this client's `DPoP` key.
+///
+/// RFC 9449 §5: `Bearer` here is a downgrade, a token anyone who copies it can use. It is not
+/// adopted, and the reader is told the sign-in failed; [`api::cookie_sign_in`] already revoked
+/// the session it came with.
+fn bound(token_type: &str, mut error: Signal<Option<String>>, i18n: Translator) -> bool {
+    if tessera_client::is_bound_token_type(token_type) {
+        return true;
+    }
+    error.set(Some(i18n.t("error.unexpected")));
+    false
+}
+
 fn report(
     outcome: &CeremonyError,
     mut error: Signal<Option<String>>,

@@ -8,7 +8,7 @@ mod error;
 pub(crate) mod session_store;
 
 pub(crate) use auth::{
-    cookie_sign_in, sign_out, use_tab_sync, SessionRefresher, COOKIE_REQUEST_TIMED_OUT,
+    cookie_sign_in, sign_out, use_tab_sync, SessionRefresher, Started, COOKIE_REQUEST_TIMED_OUT,
     REFRESH_BUFFER_MS,
 };
 pub(crate) use error::{

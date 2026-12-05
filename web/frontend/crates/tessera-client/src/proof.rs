@@ -116,6 +116,15 @@ pub trait ProofSigner {
     fn random_id(&self) -> Result<[u8; 16], KeyError>;
 }
 
+/// Whether a token response's `token_type` says the token is bound to the proof key.
+///
+/// RFC 9449 §5: a client that proved a key and is answered `Bearer` got an unbound token, which
+/// anyone who copies it can use. Refuse it instead of adopting it: nothing else tells a client
+/// that the server dropped the binding. The scheme name is compared case-insensitively.
+pub fn is_bound_token_type(token_type: &str) -> bool {
+    token_type.eq_ignore_ascii_case("DPoP")
+}
+
 /// The `ath` a proof must carry for `access_token`: base64url of its SHA-256.
 pub fn access_token_hash(access_token: &str) -> String {
     B64.encode(Sha256::digest(access_token.as_bytes()))
@@ -267,6 +276,18 @@ pub(crate) mod tests {
     use crate::{Classified, Keeper, RefreshOutcome, Refresher};
     use serde_json::Value;
     use std::cell::{Cell, RefCell};
+
+    /// A `Bearer` answer to a proven sign-in is a downgrade, whatever its case.
+    ///
+    /// The bug this pins: the API once announced every token as `DPoP` from a literal, and the
+    /// client never read the field, so neither side would have noticed a token minted unbound.
+    #[test]
+    fn only_dpop_counts_as_a_bound_token_type() {
+        assert!(is_bound_token_type("DPoP"));
+        assert!(is_bound_token_type("dpop"));
+        assert!(!is_bound_token_type("Bearer"));
+        assert!(!is_bound_token_type(""));
+    }
 
     /// A signer with fixed coordinates whose "signature" is a counter, and whose ids count up.
     pub(crate) struct FakeSigner {

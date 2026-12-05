@@ -311,7 +311,7 @@ fn session_system(
     // The harness runs no change feed unless asked: the cache stays degraded and every
     // request is checked against the database, as before the feed first loads.
     let access_gate = Arc::new(tankovault_api::session_host::AccessGate::new(
-        policy,
+        &sessions,
         url::Url::parse(DPOP_ORIGIN).expect("the harness origin parses"),
         Duration::seconds(120),
         tessera_core::NonceKeys::new(
@@ -320,7 +320,6 @@ fn session_system(
         )
         .expect("the harness nonce key is usable"),
         db.pool.clone(),
-        sessions.shared_keys(),
     ));
     if revocation_feed {
         tankovault_api::session_host::spawn_feed(

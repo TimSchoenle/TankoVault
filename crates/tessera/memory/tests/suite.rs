@@ -64,3 +64,27 @@ mod replay {
 mod feed {
     tessera_testkit::feed_suite!(async { super::Fixture(tessera_memory::MemoryStore::new()) });
 }
+
+#[tokio::test]
+async fn pruning_drops_ended_sessions_and_keeps_live_ones() {
+    let store = MemoryStore::new();
+    let pruned = store.clone();
+    tessera_testkit::sessions::pruning_drops_ended_sessions_and_keeps_live_ones(
+        store,
+        Inspector,
+        |before| async move { pruned.prune(before).await },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn pruning_keeps_a_rotated_token_so_its_replay_still_ends_the_session() {
+    let store = MemoryStore::new();
+    let pruned = store.clone();
+    tessera_testkit::sessions::pruning_keeps_a_rotated_token_so_its_replay_still_ends_the_session(
+        store,
+        Inspector,
+        |before| async move { pruned.prune(before).await },
+    )
+    .await;
+}

@@ -110,6 +110,41 @@ impl State {
         }
     }
 
+    /// Deletes sessions that ended or passed their absolute limit before `before`, with their
+    /// tokens, and tokens that expired before it; returns how many sessions and tokens went.
+    ///
+    /// A live session's rotated token stays until it expires: its replay is what reuse detection
+    /// ends the session on.
+    pub(crate) fn prune(&mut self, before: OffsetDateTime) -> (u64, u64) {
+        let sessions_before = self.sessions.len();
+        let tokens_before = self.tokens.len();
+        let ended: Vec<Uuid> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| {
+                s.revoked_at.is_some_and(|at| at < before) || s.absolute_expires_at < before
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ended {
+            if let Some(session) = self.sessions.remove(&id) {
+                for token in session.tokens {
+                    self.tokens.remove(&token);
+                }
+            }
+        }
+        self.tokens.retain(|_, t| t.expires_at >= before);
+        let tokens = &self.tokens;
+        for session in self.sessions.values_mut() {
+            session.tokens.retain(|id| tokens.contains_key(id));
+        }
+        self.by_hash.retain(|_, id| tokens.contains_key(id));
+        (
+            (sessions_before - self.sessions.len()) as u64,
+            (tokens_before - self.tokens.len()) as u64,
+        )
+    }
+
     pub(crate) fn token_row(&self, hash: &str) -> Option<TokenRow> {
         let id = *self.by_hash.get(hash)?;
         let token = self.tokens.get(&id)?;

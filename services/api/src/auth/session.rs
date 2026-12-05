@@ -7,7 +7,7 @@ use axum::extract::{FromRequestParts, OriginalUri, State};
 use axum::http::request::Parts;
 use axum_extra::extract::cookie::CookieJar;
 use tankovault_domain::User;
-use tessera_axum::RefreshCookie;
+use tessera_axum::{RefreshCookie, RefreshTransport};
 use tessera_core::{Minted, SessionError};
 use time::OffsetDateTime;
 
@@ -46,7 +46,7 @@ pub async fn refresh(
         .refresh(&presented, Some(&key), OffsetDateTime::now_utc())
         .await
     {
-        Ok(minted) => Ok(respond(jar, minted)),
+        Ok(minted) => respond(jar, minted),
         // A suspension applied since this session began ends it: the holder of a live refresh
         // cookie must not keep minting access tokens until the cookie expires.
         Err(SessionError::Refused(status)) => Err(ApiError::refused_status(status)),
@@ -146,17 +146,19 @@ pub(super) async fn issue_session_tokens(
                 ApiError::Internal
             }
         })?;
-    let (jar, Json(resp)) = respond(jar, minted);
+    let (jar, Json(resp)) = respond(jar, minted)?;
     Ok((jar, resp))
 }
 
 /// The response to a minted pair: the refresh cookie, and the access token in the body.
-fn respond(jar: CookieJar, minted: Minted) -> (CookieJar, Json<TokenResponse>) {
-    let cookie = RefreshCookie::default().build(&minted.refresh, minted.refresh_max_age);
-    let resp = TokenResponse {
-        token_type: minted.token_type().as_str(),
-        access_token: minted.access,
-        expires_in: minted.expires_in.whole_seconds(),
+fn respond(jar: CookieJar, minted: Minted) -> ApiResult<(CookieJar, Json<TokenResponse>)> {
+    let transport = RefreshTransport::Cookie(RefreshCookie::default());
+    // The cookie transport refuses nothing; only the header transport has an unbound case.
+    let (body, cookie) =
+        tessera_axum::TokenResponse::issue(minted, &transport).map_err(|_| ApiError::Internal)?;
+    let jar = match cookie {
+        Some(cookie) => jar.add(cookie),
+        None => jar,
     };
-    (jar.add(cookie), Json(resp))
+    Ok((jar, Json(body.into())))
 }

@@ -108,6 +108,24 @@ impl MemoryStore {
         tx.hint(event);
     }
 
+    /// Deletes what can no longer change any answer: sessions that ended or passed their absolute
+    /// limit before `before`, with their tokens, and refresh tokens that expired before it.
+    /// Returns how many sessions and tokens went.
+    ///
+    /// Choose `before` at least one access-token lifetime ago: an ended session's access tokens
+    /// are refused by its record until they expire. Waits for any transaction in progress.
+    pub async fn prune(&self, before: OffsetDateTime) -> (u64, u64) {
+        let turn = Arc::clone(&self.transactions).lock_owned().await;
+        let mut state = self
+            .committed
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let pruned = state.prune(before);
+        drop(state);
+        drop(turn);
+        pruned
+    }
+
     /// Committed live refresh tokens of `session`, for tests and diagnostics.
     #[must_use]
     pub fn live_tokens(&self, session: Uuid) -> usize {

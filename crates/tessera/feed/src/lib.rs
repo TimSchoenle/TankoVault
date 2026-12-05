@@ -7,8 +7,16 @@
 //!
 //! A hint is only a hint: whoever can publish on the channel could forge one, so each is
 //! confirmed against the store before it changes the cache, and a forged one changes nothing.
+//!
+//! It also owns an instance's other background work: [`spawn_key_file_watch`] for a signing key
+//! renewed in place, and [`spawn_periodic`], the loop each backend's pruning runs in.
 
 pub mod hint;
+mod key_file;
+mod periodic;
+
+pub use key_file::{KeyFile, KeyFileError, spawn_key_file_watch};
+pub use periodic::{REPLAY_PRUNE_EVERY, SESSION_PRUNE_EVERY, cutoff, spawn_periodic};
 
 use std::future::Future;
 use std::sync::Arc;
@@ -159,14 +167,14 @@ pub async fn run_feed<S: ChangeSource>(
     // Checked up front: `tokio::time::interval` panics on a zero period.
     for (name, period) in [("heartbeat", config.heartbeat), ("poll", config.poll)] {
         if period.is_zero() {
-            return Err(FeedError::ZeroInterval(name));
+            return Err(refused(FeedError::ZeroInterval(name)));
         }
     }
     // Checked up front, with room for a long-running process: `Instant + Duration` panics on
     // overflow, and the loop adds the lag to every moment it hears from the store.
     let lag = policy.revocation_lag.unsigned_abs();
     if Instant::now().checked_add(lag.saturating_mul(2)).is_none() {
-        return Err(FeedError::LagOutOfRange);
+        return Err(refused(FeedError::LagOutOfRange));
     }
     loop {
         match follow(&source, &cache, &policy, &config, &cancel).await {
@@ -192,6 +200,15 @@ pub async fn run_feed<S: ChangeSource>(
     }
 }
 
+/// Logs a configuration the feed cannot run with, which the host may never read off the handle.
+fn refused<E>(error: FeedError<E>) -> FeedError<E>
+where
+    FeedError<E>: std::fmt::Display,
+{
+    tracing::error!(%error, "the session change feed cannot start");
+    error
+}
+
 /// Degrades the cache when dropped while armed: the drop runs on every exit, unwinding and
 /// task abortion included, which a check after the `await` would miss.
 struct DegradeOnExit<'a> {
@@ -203,6 +220,17 @@ impl Drop for DegradeOnExit<'_> {
     fn drop(&mut self) {
         if self.armed {
             self.cache.mark_degraded(OffsetDateTime::now_utc());
+            // Logged here because a host that drops the feed's handle would otherwise never
+            // learn that every request now goes to the store.
+            if std::thread::panicking() {
+                tracing::error!(
+                    "the session change feed panicked; requests are checked against the store"
+                );
+            } else {
+                tracing::error!(
+                    "the session change feed stopped; requests are checked against the store"
+                );
+            }
         }
     }
 }

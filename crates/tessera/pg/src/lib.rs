@@ -2,7 +2,7 @@
 //! [`PgStore`] behind [`tessera_core::Sessions`], the change feed that keeps each instance's
 //! [`tessera_core::RevocationCache`] current, and the shared `DPoP` replay guard.
 //!
-//! [`start`] does all of it in one call. The host runs it (or [`migrate`]) **before** its own
+//! [`start`] does all of it in one call, and [`spawn_maintenance`] keeps the tables pruned. The host runs it (or [`migrate`]) **before** its own
 //! migrations: its triggers call
 //! `tessera.bump_epoch`, and this schema references no host table.
 
@@ -49,8 +49,7 @@ pub struct Started<H: Host<PgStore>> {
     pub sessions: Arc<Sessions<H, PgStore>>,
     /// This instance's revocation cache, which the feed keeps; hand it to the gate.
     pub cache: Arc<RevocationCache>,
-    /// The `DPoP` replay guard every instance shares; prune it periodically
-    /// ([`PgReplayGuard::prune`]).
+    /// The `DPoP` replay guard every instance shares; [`spawn_maintenance`] prunes it.
     pub replay: PgReplayGuard,
     /// The change feed, running until the cancellation token fires. It degrades the cache
     /// itself if it ever stops for another reason.
@@ -93,4 +92,48 @@ pub async fn start<H: Host<PgStore>>(
         replay: PgReplayGuard::new(pool),
         feed,
     })
+}
+
+/// Spawns this backend's periodic cleanup on `pool` until `cancel` fires.
+///
+/// Ended sessions and dead refresh tokens older than `history` go every
+/// [`tessera_feed::SESSION_PRUNE_EVERY`], spent `DPoP` proof claims every
+/// [`tessera_feed::REPLAY_PRUNE_EVERY`].
+///
+/// `history` is how long an ended session stays listable; it is raised to
+/// [`Policy::marker_window`] if shorter, because an ended session's row is what refuses its last
+/// access tokens until they expire, and a feed that starts afresh loads its markers from it.
+pub fn spawn_maintenance(
+    pool: sqlx::PgPool,
+    policy: &Policy,
+    history: time::Duration,
+    cancel: CancellationToken,
+) {
+    let history = history.max(policy.marker_window());
+    let store = PgStore::new(pool.clone());
+    tessera_feed::spawn_periodic(
+        "tessera sessions",
+        tessera_feed::SESSION_PRUNE_EVERY,
+        cancel.clone(),
+        move |now| {
+            let store = store.clone();
+            async move {
+                let Some(before) = tessera_feed::cutoff(now, history) else {
+                    return Ok(0);
+                };
+                let (sessions, tokens) = store.prune(before).await?;
+                Ok::<_, PgStoreError>(sessions + tokens)
+            }
+        },
+    );
+    let replay = PgReplayGuard::new(pool);
+    tessera_feed::spawn_periodic(
+        "tessera DPoP replay guard",
+        tessera_feed::REPLAY_PRUNE_EVERY,
+        cancel,
+        move |now| {
+            let replay = replay.clone();
+            async move { replay.prune(now).await }
+        },
+    );
 }

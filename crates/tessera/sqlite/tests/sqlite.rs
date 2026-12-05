@@ -374,6 +374,57 @@ async fn upgrading_to_host_end_reasons_keeps_every_session_and_refresh_token() {
     );
 }
 
+/// `spawn_maintenance` sweeps at once: an expired proof claim goes, a live one stays.
+#[tokio::test]
+async fn maintenance_prunes_expired_proof_claims_and_keeps_live_ones() {
+    use tessera_core::dpop::ReplayGuard as _;
+    let pool = support::fresh_pool().await;
+    let guard = tessera_sqlite::SqliteReplayGuard::new(pool.clone());
+    let now = time::OffsetDateTime::now_utc();
+    assert!(
+        guard
+            .claim([1; 32], now - time::Duration::minutes(1))
+            .await
+            .expect("claim")
+    );
+    assert!(
+        guard
+            .claim([2; 32], now + time::Duration::minutes(5))
+            .await
+            .expect("claim")
+    );
+    let source = tessera_sqlite::SqliteChangeSource::new(pool.clone(), Duration::from_millis(50))
+        .expect("source");
+    let cancel = tokio_util::sync::CancellationToken::new();
+    tessera_sqlite::spawn_maintenance(
+        pool.clone(),
+        source,
+        &tessera_testkit::sessions::policy(),
+        time::Duration::days(30),
+        cancel.clone(),
+    );
+    let remaining = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tessera_dpop_jti")
+            .fetch_one(&pool)
+            .await
+            .expect("count")
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while remaining().await != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the expired claim is pruned");
+    cancel.cancel();
+    assert!(
+        !guard
+            .claim([2; 32], now + time::Duration::minutes(5))
+            .await
+            .expect("claim"),
+        "the live claim is kept"
+    );
+}
 /// A host trigger on `tessera_sessions` makes the end-reason upgrade fail, and the failure leaves
 /// the host's pool usable.
 ///

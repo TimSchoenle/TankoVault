@@ -108,6 +108,36 @@ impl SqliteStore {
             .await?;
         Ok(())
     }
+
+    /// Deletes what can no longer change any answer: sessions that ended or passed their absolute
+    /// limit before `before`, with their tokens, and refresh tokens that expired before it.
+    /// Returns how many sessions and tokens went.
+    ///
+    /// Choose `before` at least one access-token lifetime ago: an ended session's access tokens
+    /// are refused by its row until they expire. A live session's rotated token is kept until it
+    /// expires: its replay is what reuse detection ends the session on, and a missing row would
+    /// only refuse the replay.
+    ///
+    /// # Errors
+    /// The database's error.
+    pub async fn prune(&self, before: OffsetDateTime) -> Result<(u64, u64), SqliteStoreError> {
+        let before = micros(before);
+        let sessions = sqlx::query!(
+            "DELETE FROM tessera_sessions WHERE revoked_at < $1 OR absolute_expires_at < $1",
+            before,
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        let tokens = sqlx::query!(
+            "DELETE FROM tessera_refresh_tokens WHERE expires_at < $1",
+            before,
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok((sessions, tokens))
+    }
 }
 
 impl Store for SqliteStore {

@@ -12,8 +12,8 @@ reaches a host crate, directly or through anything else.
 |---|---|---|
 | `tessera-core` | Ed25519 token keys with issuer and audience, `at+jwt` token mint and verify, the request gate, the revocation cache, refresh decisions and the session flows over a `Store`, `DPoP` proofs and nonces, device labels, opaque handles | none |
 | `tessera-tower` | `AuthLayer`, a tower layer over `http::Request` that authenticates once, claims a state-changing request's proof in the shared `ReplayGuard`, and leaves the `Outcome` in the extensions (adding `DPoP-Nonce` for bound tokens); credential headers; `WWW-Authenticate` challenges | HTTP types only |
-| `tessera-axum` | the `Authenticated` extractor, the configurable refresh cookie (`__Host-` rules enforced at construction), refresh transports for browsers (cookie) and native clients (a header, accepted only with a `DPoP` proof and delivered only to bound sessions), user-agent classification; re-exports `tessera-tower` | HTTP types only |
-| `tessera-feed` | the `ChangeSource` contract and the loop that keeps a `RevocationCache` within its revocation lag: subscribe before loading, confirm every hint, re-read the whole marker window on each poll, degrade on any doubt | none (Tokio) |
+| `tessera-axum` | the `Authenticated` extractor, the `TokenResponse` body, the configurable refresh cookie (`__Host-` rules enforced at construction), refresh transports for browsers (cookie) and native clients (a header, accepted only with a `DPoP` proof and delivered only to bound sessions), user-agent classification; re-exports `tessera-tower` | HTTP types only |
+| `tessera-feed` | the `ChangeSource` contract and the loop that keeps a `RevocationCache` within its revocation lag: subscribe before loading, confirm every hint, re-read the whole marker window on each poll, degrade on any doubt; the watch on a signing key file renewed in place; the loop backends prune in | the key file (Tokio) |
 | `tessera-pg` | the `tessera` schema and its migrations, `PgStore`, `PgChangeSource` over `LISTEN`/`NOTIFY`, the shared `DPoP` replay guard | Postgres |
 | `tessera-sqlite` | `tessera_`-prefixed tables and their migrations, `SqliteStore` (write transactions begin `IMMEDIATE`), a polling `SqliteChangeSource`, the `DPoP` replay guard | SQLite |
 | `tessera-redis` | `RedisChangeSource`: hints and heartbeats by Redis pub/sub, everything else (and every confirmation) from a wrapped store's source; `RedisHints::publish` for the host; `RedisReplayGuard`, the shared `DPoP` replay guard | Redis |
@@ -41,7 +41,8 @@ Postgres, the wiring is three steps:
 Sign-in handlers call `Authenticator::prove_key` for the proof's key, then `Sessions::start`;
 refresh calls `Sessions::refresh`, and sign-out `Sessions::logout`. A token response carries
 `Minted::token_type()` as its `token_type`, never a literal: it says `Bearer` for an unbound
-session, which is how a client detects the downgrade (RFC 9449 §5). The example also serves a
+session, which is how a client detects the downgrade (RFC 9449 §5).
+`tessera_axum::TokenResponse::issue` builds that body and the refresh cookie from a `Minted`. The example also serves a
 browser client at `http://127.0.0.1:3000` that shows each token and the last `DPoP` proof it sent.
 The rest of this document is what a host must keep true once it is running.
 
@@ -76,8 +77,13 @@ The rest of this document is what a host must keep true once it is running.
   `Authenticator::authenticate_at` from a host's own extractor), which claims the proof of every
   state-changing request in the `ReplayGuard` all instances share, and verify sign-in and refresh
   proofs with `Authenticator::prove_key`, which claims them there only. Build it with
-  `Sessions::shared_keys`, so a key renewal reaches the gate without a restart. Prune the guard's expired
-  claims periodically.
+  `Sessions::shared_keys`, so a key renewal reaches the gate without a restart. Spawn
+  `spawn_maintenance` of the backend (`tessera_pg`, `tessera_sqlite` or `tessera_memory`) per
+  instance: it prunes ended sessions, dead refresh tokens and the guard's expired claims.
+  `RedisReplayGuard` needs no sweep: each claim is a key with a TTL.
+- Keep a signing key that is renewed in place (a cert-manager Secret) with
+  `tessera_feed::KeyFile` and `spawn_key_file_watch`: each renewal verifies at once and signs only
+  after the stage delay, so no instance refuses a token another signed with a key it has not read.
 
 ## Changing the host claims
 
@@ -114,8 +120,7 @@ format the rest is in.
   host's triggers by inserting into the `tessera_epoch_bumps` view, or with
   `SqliteStore::bump_epoch`. Open connections with `tessera_sqlite::connect_options` (WAL, foreign
   keys, a busy timeout). The change source polls `tessera_changes`, a log triggers fill in commit
-  order, so its interval must be well under the revocation lag; prune the log with
-  `SqliteChangeSource::prune`.
+  order, so its interval must be well under the revocation lag; `spawn_maintenance` prunes it.
 - **Redis hints** (`tessera-redis`): wraps the Postgres or SQLite source and takes hints from
   Redis pub/sub instead of `LISTEN` or polling. A publish is not transactional: the host calls
   `RedisHints::publish` after committing, and a lost publish waits for the feed's next re-read,

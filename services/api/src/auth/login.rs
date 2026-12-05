@@ -49,6 +49,17 @@ pub struct TokenResponse {
     pub expires_in: i64,
 }
 
+// Built only over the cookie transport, whose `refresh_token` is always `None`.
+impl From<tessera_axum::TokenResponse> for TokenResponse {
+    fn from(issued: tessera_axum::TokenResponse) -> Self {
+        Self {
+            access_token: issued.access_token,
+            token_type: issued.token_type,
+            expires_in: issued.expires_in,
+        }
+    }
+}
+
 /// How far a sign-in got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]

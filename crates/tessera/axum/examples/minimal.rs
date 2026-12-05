@@ -109,6 +109,15 @@ struct Issued {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = app()?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
+    println!("listening on {ORIGIN}");
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+/// The whole application; spawns its change feed, so it needs a Tokio runtime.
+fn app() -> Result<Router, Box<dyn std::error::Error>> {
     let policy = Policy {
         access_ttl: Duration::minutes(15),
         leeway: Duration::seconds(30),
@@ -160,7 +169,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         cookie: Arc::new(RefreshCookie::default()),
     };
 
-    let app = Router::new()
+    Ok(Router::new()
         .route("/", get(page))
         .route("/app.js", get(script))
         .route("/app.css", get(styles))
@@ -169,11 +178,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/sign-out", post(sign_out))
         .route("/me", get(me))
         .layer(AuthLayer::<Claims, _>::new(authenticator))
-        .with_state(state);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
-    println!("listening on {ORIGIN}");
-    axum::serve(listener, app).await?;
-    Ok(())
+        .with_state(state))
 }
 
 /// The page's policy: nothing but this origin, and no inline script, so an injected one could
@@ -344,4 +349,62 @@ fn rand_bytes() -> [u8; 32] {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ORIGIN, app};
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use base64::Engine as _;
+    use tessera_axum::DPOP_NONCE;
+    use tessera_core::dpop::ProofKey;
+    use time::OffsetDateTime;
+    use tower::ServiceExt as _;
+
+    /// A fixed P-256 test key, PKCS#8 DER in base64.
+    const KEY: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgo/bg2K0F/NAbYH5esUsjRn9eEHtwj5bjmUCPKY1XtwihRANCAARA8CQxf9TtU0MNXuKmpFMbYa6CF7NBrYsx4GY0fmOCAGLhQWlIf4GUJlgD3NJe8q89wTLfFTptFp0rwLnCtDHF";
+
+    /// Refresh once answered a stale or missing nonce with a bare 401, dropping the
+    /// `use_dpop_nonce` challenge and its fresh `DPoP-Nonce`, so a client idle past the nonce's
+    /// lifetime could never refresh again.
+    #[tokio::test]
+    async fn refresh_answers_a_stale_nonce_with_a_challenge_the_client_can_retry() {
+        let der = base64::engine::general_purpose::STANDARD
+            .decode(KEY)
+            .expect("key decodes");
+        let key = ProofKey::from_pkcs8_der(&der).expect("key loads");
+        let proof = key
+            .sign(
+                "POST",
+                &format!("{ORIGIN}/refresh"),
+                None,
+                None,
+                OffsetDateTime::now_utc(),
+            )
+            .expect("proof signs");
+        let request = Request::post("/refresh")
+            .header(header::COOKIE, "__Host-refresh_token=any")
+            .header("DPoP", proof)
+            .body(Body::empty())
+            .expect("request builds");
+
+        let response = app()
+            .expect("app builds")
+            .oneshot(request)
+            .await
+            .expect("served");
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let challenge = response
+            .headers()
+            .get(header::WWW_AUTHENTICATE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        assert!(
+            challenge.contains("use_dpop_nonce"),
+            "challenge: {challenge}"
+        );
+        assert!(response.headers().contains_key(DPOP_NONCE));
+    }
 }

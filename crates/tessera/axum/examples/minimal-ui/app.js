@@ -26,6 +26,8 @@ const jkt = b64url(await sha256(JSON.stringify({ crv, kty, x, y })));
 
 let nonce = null;
 let accessToken = null;
+let tokenType = null;
+let lastProof = null;
 
 async function proof(method, path, token) {
   const header = { typ: "dpop+jwt", alg: "ES256", jwk };
@@ -48,7 +50,9 @@ async function proof(method, path, token) {
 }
 
 async function call(method, path, { body, token } = {}, retried = false) {
-  const headers = { DPoP: await proof(method, path, token) };
+  const sent = await proof(method, path, token);
+  lastProof = { request: `${method} ${path}`, jwt: sent };
+  const headers = { DPoP: sent };
   if (token) headers.Authorization = `DPoP ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(path, {
@@ -88,15 +92,23 @@ function decodeSegment(segment) {
 function render() {
   $("jkt").textContent = jkt;
   $("nonce").textContent = nonce ?? "none yet";
+  $("token-type").textContent = tokenType ?? "none";
   $("token").textContent = accessToken ?? "none";
   const [header, claims] = accessToken ? accessToken.split(".") : [];
   $("token-header").textContent = header ? decodeSegment(header) : "";
   $("token-claims").textContent = claims ? decodeSegment(claims) : "";
+  $("proof-request").textContent = lastProof?.request ?? "none yet";
+  $("proof").textContent = lastProof?.jwt ?? "none yet";
+  const [proofHeader, proofClaims] = lastProof ? lastProof.jwt.split(".") : [];
+  $("proof-header").textContent = proofHeader ? decodeSegment(proofHeader) : "";
+  $("proof-claims").textContent = proofClaims ? decodeSegment(proofClaims) : "";
 }
 
 async function issue(path, body) {
   const { status, text } = await call("POST", path, { body });
-  accessToken = status === 200 ? JSON.parse(text).access_token : null;
+  const issued = status === 200 ? JSON.parse(text) : null;
+  accessToken = issued?.access_token ?? null;
+  tokenType = issued?.token_type ?? null;
   render();
 }
 
@@ -109,10 +121,12 @@ $("me").addEventListener("click", () => call("GET", "/me", { token: accessToken 
 $("sign-out").addEventListener("click", async () => {
   await call("POST", "/sign-out");
   accessToken = null;
+  tokenType = null;
   render();
 });
 $("forget").addEventListener("click", () => {
   accessToken = null;
+  tokenType = null;
   render();
 });
 

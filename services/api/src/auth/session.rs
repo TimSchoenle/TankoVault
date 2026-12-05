@@ -153,11 +153,9 @@ pub(super) async fn issue_session_tokens(
 /// The response to a minted pair: the refresh cookie, and the access token in the body.
 fn respond(jar: CookieJar, minted: Minted) -> (CookieJar, Json<TokenResponse>) {
     let cookie = RefreshCookie::default().build(&minted.refresh, minted.refresh_max_age);
-    // RFC 9449 §5: every session is bound, so every token is announced as `DPoP` and presented
-    // under that scheme with a proof.
     let resp = TokenResponse {
+        token_type: minted.token_type().as_str(),
         access_token: minted.access,
-        token_type: "DPoP",
         expires_in: minted.expires_in.whole_seconds(),
     };
     (jar.add(cookie), Json(resp))

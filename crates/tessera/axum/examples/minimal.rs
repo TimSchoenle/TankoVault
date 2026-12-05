@@ -101,6 +101,7 @@ struct SignIn {
 #[derive(Serialize)]
 struct Issued {
     access_token: String,
+    token_type: &'static str,
     expires_in: i64,
 }
 
@@ -316,6 +317,7 @@ fn issued(state: &AppState, jar: CookieJar, minted: &tessera_core::Minted) -> Re
     let jar = jar.add(state.cookie.build(&minted.refresh, minted.refresh_max_age));
     let body = Issued {
         access_token: minted.access.expose_secret().to_owned(),
+        token_type: minted.token_type().as_str(),
         expires_in: minted.expires_in.whole_seconds(),
     };
     (jar, Json(body)).into_response()

@@ -421,8 +421,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"]
 # because an operator who sets it believes traces are exported and finds out during an incident.
 # Add the crates together with an `otlp_endpoint` knob and an actual `OpenTelemetryLayer` in
 # `crates/service/src/telemetry.rs`, or not at all.
-metrics = "0.24"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 # Error reporting and performance tracing, off unless an operator configures a DSN
 # (`crates/service/src/sentry.rs`). One crate, not three: `sentry` re-exports `sentry-tracing`
 # and `sentry-tower` under `sentry::integrations::*`, so the three versions cannot drift.

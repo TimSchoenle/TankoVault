@@ -164,25 +164,68 @@ fn logout_due(written: bool, read: &Result<Option<String>, ()>, record: &str) ->
     !written || still_owed(read, record)
 }
 
-/// [`cookie_request`] for a sign-in: forgets an owed revocation once `issued` says the response
-/// started a session, while the cookie lock is still held. Forgotten after the lock is released,
-/// a revocation retry queued behind it still found the record and revoked the new session.
-pub(crate) fn cookie_sign_in<'a, R: TimesOut + 'a>(
-    work: impl Future<Output = R> + 'a,
-    issued: impl FnOnce(&R) -> bool + 'a,
-) -> std::pin::Pin<Box<dyn Future<Output = R> + 'a>> {
-    cookie_request(forgetting_on_sign_in(work, issued, forget_owed_revocation))
+/// Whether a sign-in response started a session, and whether its token is bound to this
+/// client's `DPoP` key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Started {
+    /// No session: an error, or a step still owed.
+    No,
+    /// A session whose token is bound.
+    Bound,
+    /// A session whose token is not bound (RFC 9449 §5): not adopted, and revoked.
+    Unbound,
 }
 
-/// `work`'s result, after running `forget` if `issued` says it started a session.
-async fn forgetting_on_sign_in<R>(
+impl Started {
+    /// A response that started a session announcing `token_type`.
+    pub(crate) fn with(token_type: &str) -> Self {
+        if tessera_client::is_bound_token_type(token_type) {
+            Self::Bound
+        } else {
+            Self::Unbound
+        }
+    }
+}
+
+/// [`cookie_request`] for a sign-in: forgets an owed revocation once `issued` says the response
+/// started a session, and revokes an unbound one, while the cookie lock is still held.
+///
+/// Both inside the lock because the cookie is only this response's until the lock is released.
+/// Forgotten after it, a revocation retry queued behind it still found the record and revoked
+/// the new session; revoked after it, through [`sign_out`], the logout carried whichever cookie
+/// another tab's sign-in had set meanwhile.
+pub(crate) fn cookie_sign_in<'a, R: TimesOut + 'a>(
+    client: &Client,
+    work: impl Future<Output = R> + 'a,
+    issued: impl FnOnce(&R) -> Started + 'a,
+) -> std::pin::Pin<Box<dyn Future<Output = R> + 'a>> {
+    let client = client.clone();
+    cookie_request(forgetting_on_sign_in(
+        work,
+        issued,
+        forget_owed_revocation,
+        move || async move {
+            // Failing leaves a cookie whose refresh the client refuses for the same reason.
+            let _unrevoked = client.logout().send().await;
+        },
+    ))
+}
+
+/// `work`'s result, after running `forget` if `issued` says it started a session, and `revoke`
+/// if that session's token is unbound.
+async fn forgetting_on_sign_in<R, F: Future<Output = ()>>(
     work: impl Future<Output = R>,
-    issued: impl FnOnce(&R) -> bool,
+    issued: impl FnOnce(&R) -> Started,
     forget: impl FnOnce(),
+    revoke: impl FnOnce() -> F,
 ) -> R {
     let result = work.await;
-    if issued(&result) {
+    let started = issued(&result);
+    if started != Started::No {
         forget();
+    }
+    if started == Started::Unbound {
+        revoke().await;
     }
     result
 }
@@ -1672,8 +1715,9 @@ mod tests {
         let forgot = std::cell::Cell::new(false);
         let result = block_on(super::forgetting_on_sign_in(
             async { 7 },
-            |_| true,
+            |_| super::Started::Bound,
             || forgot.set(true),
+            || async { panic!("a bound session is kept") },
         ));
         assert_eq!(result, 7);
         assert!(forgot.get());
@@ -1681,13 +1725,33 @@ mod tests {
         let forgot = std::cell::Cell::new(false);
         block_on(super::forgetting_on_sign_in(
             async {},
-            |()| false,
+            |()| super::Started::No,
             || forgot.set(true),
+            || async { panic!("no session, nothing to revoke") },
         ));
         assert!(
             !forgot.get(),
             "a response that started no session keeps the record"
         );
+    }
+
+    /// An unbound sign-in is revoked before the cookie lock is released.
+    ///
+    /// The bug this pins: the unbound session was revoked by a detached [`super::sign_out`] after
+    /// the lock, whose logout could carry the cookie another tab's sign-in had set meanwhile and
+    /// revoke that session instead.
+    #[test]
+    fn an_unbound_sign_in_is_revoked_before_it_returns() {
+        let forgot = std::cell::Cell::new(false);
+        let revoked = std::cell::Cell::new(false);
+        block_on(super::forgetting_on_sign_in(
+            async {},
+            |()| super::Started::Unbound,
+            || forgot.set(true),
+            || async { revoked.set(true) },
+        ));
+        assert!(forgot.get(), "the cookie is the new session's either way");
+        assert!(revoked.get());
     }
 
     /// The review caught it: a sign-out queued behind another tab's sign-in still sent its

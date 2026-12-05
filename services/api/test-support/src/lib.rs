@@ -312,13 +312,16 @@ fn session_system(
     // request is checked against the database, as before the feed first loads.
     let access_gate = Arc::new(tankovault_api::session_host::AccessGate::new(
         &sessions,
-        url::Url::parse(DPOP_ORIGIN).expect("the harness origin parses"),
-        Duration::seconds(120),
-        tessera_core::NonceKeys::new(
-            secrecy::SecretSlice::from(b"harness-dpop-nonce-key-0123456789".to_vec()),
-            None,
+        tessera_core::dpop::DpopSettings::new(
+            url::Url::parse(DPOP_ORIGIN).expect("the harness origin parses"),
         )
-        .expect("the harness nonce key is usable"),
+        .into_config(
+            tessera_core::NonceKeys::new(
+                secrecy::SecretSlice::from(b"harness-dpop-nonce-key-0123456789".to_vec()),
+                None,
+            )
+            .expect("the harness nonce key is usable"),
+        ),
         db.pool.clone(),
     ));
     if revocation_feed {
@@ -326,6 +329,7 @@ fn session_system(
             db.pool.clone(),
             access_gate.cache(),
             policy,
+            tessera_feed::FeedConfig::for_policy(&policy),
             tokio_util::sync::CancellationToken::new(),
         );
     }

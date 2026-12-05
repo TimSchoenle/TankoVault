@@ -938,3 +938,53 @@ pub async fn pruning_drops_ended_sessions_and_keeps_live_ones<S, I, P, F>(
         .await
         .expect("the live session still refreshes");
 }
+
+/// A prune keeps a live session's rotated refresh token, so replaying it still ends the session.
+///
+/// The bug this pins: prune deleted refresh tokens by `revoked_at`, so a token rotated more than
+/// the history ago was gone; its replay found no row and was refused, but the session it was
+/// stolen from lived on, with no `ReuseDetected` audit.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn pruning_keeps_a_rotated_token_so_its_replay_still_ends_the_session<S, I, P, F>(
+    store: S,
+    _inspect: I,
+    prune: P,
+) where
+    S: Store,
+    I: Inspect<S>,
+    P: FnOnce(OffsetDateTime) -> F,
+    F: Future<Output = (u64, u64)>,
+{
+    let sessions = sessions(store);
+    let first = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let second = sessions
+        .refresh(&first.refresh, None, t0() + Duration::minutes(1))
+        .await
+        .expect("refresh");
+
+    let swept = t0() + Duration::hours(2);
+    let (pruned, tokens) = prune(swept).await;
+    assert_eq!((pruned, tokens), (0, 0), "nothing of a live session goes");
+
+    let replay = swept + Duration::minutes(1);
+    assert!(matches!(
+        sessions.refresh(&first.refresh, None, replay).await,
+        Err(SessionError::ReuseDetected)
+    ));
+    assert!(matches!(
+        sessions.refresh(&second.refresh, None, replay).await,
+        Err(SessionError::SessionEnded)
+    ));
+    assert!(
+        sessions
+            .host()
+            .events()
+            .iter()
+            .any(|e| matches!(e, AuditEvent::ReuseDetected { .. }))
+    );
+}

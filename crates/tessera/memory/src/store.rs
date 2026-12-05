@@ -109,7 +109,7 @@ impl MemoryStore {
     }
 
     /// Deletes what can no longer change any answer: sessions that ended or passed their absolute
-    /// limit before `before`, with their tokens, and refresh tokens revoked or expired before it.
+    /// limit before `before`, with their tokens, and refresh tokens that expired before it.
     /// Returns how many sessions and tokens went.
     ///
     /// Choose `before` at least one access-token lifetime ago: an ended session's access tokens

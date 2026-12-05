@@ -83,17 +83,23 @@ impl KeyFile {
         ))
     }
 
-    /// Rereads the file and returns the keys to use at `now`.
+    /// Rereads the file and returns the keys to use at the time `now` gives.
     ///
-    /// A renewed key is staged, and a staged or replaced key promoted or retired when due. A file
+    /// `now` is read after the file, so a slow read cannot shorten the stage. A renewed key is
+    /// staged, and a staged or replaced key promoted or retired when due. A file
     /// that cannot be read or parsed keeps the keys already held: an unreadable renewal must not
     /// stop the instance signing.
     ///
     /// # Errors
     /// [`KeyFileError::Key`] only if the staged keys cannot be assembled, which distinct valid
     /// keys rule out.
-    pub async fn poll(&mut self, now: OffsetDateTime) -> Result<TokenKeys, KeyFileError> {
-        match read_async(&self.path).await {
+    pub async fn poll(
+        &mut self,
+        now: impl FnOnce() -> OffsetDateTime,
+    ) -> Result<TokenKeys, KeyFileError> {
+        let read = read_async(&self.path).await;
+        let now = now();
+        match read {
             Ok(contents) if contents.expose_secret() != self.contents.expose_secret() => {
                 match signer_from(&self.path, &contents) {
                     Ok(signer) => {
@@ -134,7 +140,7 @@ where
                 () = cancel.cancelled() => return,
                 _ = tick.tick() => {}
             }
-            match key_file.poll(OffsetDateTime::now_utc()).await {
+            match key_file.poll(OffsetDateTime::now_utc).await {
                 Ok(keys) => sessions.replace_keys(keys),
                 Err(error) => tracing::error!(%error, "the signing keys could not be assembled"),
             }
@@ -233,7 +239,7 @@ mod tests {
 
         let renewed_at = OffsetDateTime::now_utc();
         std::fs::write(&path, tessera_core::generate_signing_key().expose_secret()).expect("renew");
-        let staged = file.poll(renewed_at).await.expect("poll");
+        let staged = file.poll(|| renewed_at).await.expect("poll");
         assert_eq!(
             staged.current().kid(),
             old,
@@ -242,7 +248,7 @@ mod tests {
         assert_eq!(verifying(&staged), 2, "but it verifies at once");
 
         let promoted = file
-            .poll(renewed_at + stage + Duration::seconds(1))
+            .poll(|| renewed_at + stage + Duration::seconds(1))
             .await
             .expect("poll");
         assert_ne!(
@@ -257,7 +263,7 @@ mod tests {
         );
 
         let retired = file
-            .poll(renewed_at + stage + policy.access_ttl + Duration::minutes(2))
+            .poll(|| renewed_at + stage + policy.access_ttl + Duration::minutes(2))
             .await
             .expect("poll");
         assert_eq!(
@@ -280,7 +286,7 @@ mod tests {
         let (mut file, first) =
             KeyFile::open(&path, profile, Duration::minutes(2), &policy).expect("open");
         std::fs::remove_file(&path).expect("remove");
-        let kept = file.poll(OffsetDateTime::now_utc()).await.expect("poll");
+        let kept = file.poll(OffsetDateTime::now_utc).await.expect("poll");
         assert_eq!(kept.current().kid(), first.current().kid());
         let _ = std::fs::remove_dir_all(&dir);
     }

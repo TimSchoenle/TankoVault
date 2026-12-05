@@ -16,7 +16,8 @@ pub const SESSION_PRUNE_EVERY: Duration = Duration::from_secs(3600);
 /// Runs `task` with the current time every `every` until `cancel` fires, the first time at once.
 ///
 /// `task` answers how many rows it deleted. A failure is logged under `name` and the loop goes
-/// on: a missed sweep only leaves rows for the next.
+/// on: a missed sweep only leaves rows for the next. A sweep still running when `cancel` fires
+/// is dropped, so `task`'s future must be safe to drop at any await.
 ///
 /// # Panics
 /// If `every` is zero, as `tokio::time::interval` does.
@@ -38,7 +39,11 @@ where
                 () = cancel.cancelled() => return,
                 _ = tick.tick() => {}
             }
-            match task(OffsetDateTime::now_utc()).await {
+            let swept = tokio::select! {
+                () = cancel.cancelled() => return,
+                swept = task(OffsetDateTime::now_utc()) => swept,
+            };
+            match swept {
                 Ok(deleted) => tracing::debug!(task = name, deleted, "pruned"),
                 Err(error) => tracing::warn!(task = name, %error, "pruning failed"),
             }
@@ -78,5 +83,31 @@ mod tests {
         .expect("the loop runs on after the failed sweep");
         cancel.cancel();
         task.await.expect("the loop stops on cancellation");
+    }
+
+    /// Cancellation stops the loop while a sweep is still waiting.
+    ///
+    /// The bug this pins: the sweep was awaited outside the `select!`, so a sweep stuck behind a
+    /// lock (an open `MemoryTx`, a busy database) held shutdown up until it finished.
+    #[tokio::test]
+    async fn cancellation_stops_a_sweep_that_is_still_waiting() {
+        let cancel = CancellationToken::new();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let notify = Arc::clone(&started);
+        let task = spawn_periodic(
+            "test",
+            Duration::from_secs(3600),
+            cancel.clone(),
+            move |_| {
+                notify.notify_one();
+                std::future::pending::<Result<u64, &str>>()
+            },
+        );
+        started.notified().await;
+        cancel.cancel();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the pending sweep does not hold up cancellation")
+            .expect("the loop stops cleanly");
     }
 }

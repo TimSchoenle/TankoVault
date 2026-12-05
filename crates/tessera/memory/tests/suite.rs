@@ -76,3 +76,15 @@ async fn pruning_drops_ended_sessions_and_keeps_live_ones() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn pruning_keeps_a_rotated_token_so_its_replay_still_ends_the_session() {
+    let store = MemoryStore::new();
+    let pruned = store.clone();
+    tessera_testkit::sessions::pruning_keeps_a_rotated_token_so_its_replay_still_ends_the_session(
+        store,
+        Inspector,
+        |before| async move { pruned.prune(before).await },
+    )
+    .await;
+}

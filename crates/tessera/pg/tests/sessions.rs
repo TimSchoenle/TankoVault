@@ -759,13 +759,24 @@ async fn pruning_removes_what_has_ended_and_keeps_what_lives() {
         .prune(OffsetDateTime::now_utc() + Duration::seconds(1))
         .await
         .expect("prune");
-    assert_eq!(pruned_sessions, 1, "the ended session goes");
-    assert!(pruned_tokens >= 1, "the rotated token goes");
+    assert_eq!(
+        pruned_sessions, 1,
+        "the ended session goes, its token with it"
+    );
+    assert_eq!(
+        pruned_tokens, 0,
+        "the live session's rotated token stays: its replay is reuse"
+    );
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM tessera.sessions")
         .fetch_one(&pool)
         .await
         .expect("count");
     assert_eq!(left, 1);
+    let tokens: i64 = sqlx::query_scalar("SELECT count(*) FROM tessera.refresh_tokens")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(tokens, 2, "the live session's rotated and current tokens");
     sessions
         .refresh(&live.refresh, None, now())
         .await

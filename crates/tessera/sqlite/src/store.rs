@@ -110,11 +110,13 @@ impl SqliteStore {
     }
 
     /// Deletes what can no longer change any answer: sessions that ended or passed their absolute
-    /// limit before `before`, with their tokens, and refresh tokens revoked or expired before it.
+    /// limit before `before`, with their tokens, and refresh tokens that expired before it.
     /// Returns how many sessions and tokens went.
     ///
     /// Choose `before` at least one access-token lifetime ago: an ended session's access tokens
-    /// are refused by its row until they expire.
+    /// are refused by its row until they expire. A live session's rotated token is kept until it
+    /// expires: its replay is what reuse detection ends the session on, and a missing row would
+    /// only refuse the replay.
     ///
     /// # Errors
     /// The database's error.
@@ -128,7 +130,7 @@ impl SqliteStore {
         .await?
         .rows_affected();
         let tokens = sqlx::query!(
-            "DELETE FROM tessera_refresh_tokens WHERE revoked_at < $1 OR expires_at < $1",
+            "DELETE FROM tessera_refresh_tokens WHERE expires_at < $1",
             before,
         )
         .execute(&self.pool)

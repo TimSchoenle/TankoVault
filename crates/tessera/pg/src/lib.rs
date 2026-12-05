@@ -100,16 +100,16 @@ pub async fn start<H: Host<PgStore>>(
 /// [`tessera_feed::SESSION_PRUNE_EVERY`], spent `DPoP` proof claims every
 /// [`tessera_feed::REPLAY_PRUNE_EVERY`].
 ///
-/// `history` is how long an ended session stays listable; it is raised to `policy`'s access-token
-/// lifetime and leeway if shorter, because an ended session's row is what refuses its last access
-/// tokens until they expire.
+/// `history` is how long an ended session stays listable; it is raised to
+/// [`Policy::marker_window`] if shorter, because an ended session's row is what refuses its last
+/// access tokens until they expire, and a feed that starts afresh loads its markers from it.
 pub fn spawn_maintenance(
     pool: sqlx::PgPool,
     policy: &Policy,
     history: time::Duration,
     cancel: CancellationToken,
 ) {
-    let history = history.max(policy.access_ttl + policy.leeway);
+    let history = history.max(policy.marker_window());
     let store = PgStore::new(pool.clone());
     tessera_feed::spawn_periodic(
         "tessera sessions",
@@ -118,7 +118,11 @@ pub fn spawn_maintenance(
         move |now| {
             let store = store.clone();
             async move {
-                let (sessions, tokens) = store.prune(now - history).await?;
+                // A history reaching before the earliest representable time keeps everything.
+                let Some(before) = now.checked_sub(history) else {
+                    return Ok(0);
+                };
+                let (sessions, tokens) = store.prune(before).await?;
                 Ok::<_, PgStoreError>(sessions + tokens)
             }
         },

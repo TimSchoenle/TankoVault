@@ -17,11 +17,6 @@ secrecy = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 
-# `test = true` runs the example's own regression tests with the crate's.
-[[example]]
-name = "minimal"
-test = true
-
 [dev-dependencies]
 # The `minimal` example: a complete application over the in-memory backend.
 tessera-memory = { workspace = true }

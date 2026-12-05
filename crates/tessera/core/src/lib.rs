@@ -29,14 +29,14 @@ pub use keys::{KeyError, MIN_KEY_BYTES, NonceKeys};
 pub use policy::Policy;
 pub use refresh::{Decision, Refusal, SessionState, TokenState, decide};
 pub use sessions::{
-    Admission, AuditEvent, EndReason, Ended, Host, Minted, NewSession, NewToken, SessionError,
-    SessionInfo, SessionRow, Sessions, Standing, Store, TokenRow,
+    AccessTokenType, Admission, AuditEvent, EndReason, Ended, Host, Minted, NewSession, NewToken,
+    SessionError, SessionInfo, SessionRow, Sessions, Standing, Store, TokenRow,
 };
 pub use staged::StagedKeys;
 pub use subject::{Subject, valid_ref};
 pub use token::{
-    AccessClaims, Confirmation, Outdated, RESERVED_CLAIMS, TOKEN_TYPE, TOKEN_VERSION, TokenError,
-    Verified, VersionPolicy, VersionedClaims, mint, reserved_claim_collision, verify,
+    AccessClaims, Confirmation, MintRequest, Outdated, RESERVED_CLAIMS, TOKEN_TYPE, TOKEN_VERSION,
+    TokenError, Verified, VersionPolicy, VersionedClaims, mint, reserved_claim_collision, verify,
 };
 pub use token_keys::{
     Ed25519Signer, PublicKey, Rotation, SharedKeys, SignError, SigningAlgorithm, TokenKeyError,

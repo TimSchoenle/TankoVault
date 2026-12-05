@@ -20,6 +20,31 @@ reaches a host crate, directly or through anything else.
 | `tessera-memory` | `MemoryStore`, `MemoryReplayGuard` and `MemoryChangeSource` for an application that runs as one process; nothing survives a restart | none |
 | `tessera-testkit` | the behaviour every backend must show (session flows, replay guard, change source), as cases each backend's tests run against itself | none |
 
+## Quick start
+
+`crates/tessera/axum/examples/minimal.rs` is a complete application in under 300 lines: sign-in
+with a `DPoP` proof, a protected route, refresh and sign-out, all in memory. Run it with
+`cargo run -p tessera-axum --example minimal`; CI compiles it with every other target. On
+Postgres, the wiring is three steps:
+
+1. **Implement `Host`** for your application: its `Subject` (how a user id is spelled in a
+   token), its `Claims` (what every token carries, with `VersionedClaims::VERSION`), and
+   `load_claims`, which says whether a subject may hold a session.
+2. **Start it** before your own migrations:
+   `let started = tessera_pg::start(pool, host, keys, policy, cancel).await?;` runs the
+   migrations, builds `Sessions` and spawns the change feed into a fresh revocation cache.
+3. **Gate requests** with
+   `Authenticator::new(&started.sessions, started.cache, dpop, started.replay)` behind
+   `AuthLayer`, and take `Authenticated<Claims>` in handlers. When `needs_database` is set, the
+   cache could not vouch for the token: settle it with `Sessions::confirm` before acting.
+
+Sign-in handlers call `Authenticator::prove_key` for the proof's key, then `Sessions::start`;
+refresh calls `Sessions::refresh`, and sign-out `Sessions::logout`. A token response carries
+`Minted::token_type()` as its `token_type`, never a literal: it says `Bearer` for an unbound
+session, which is how a client detects the downgrade (RFC 9449 §5). The example also serves a
+browser client at `http://127.0.0.1:3000` that shows each token and the last `DPoP` proof it sent.
+The rest of this document is what a host must keep true once it is running.
+
 ## Adopting it
 
 - Run `tessera_pg::migrate` **before** the host's own migrations: host triggers call

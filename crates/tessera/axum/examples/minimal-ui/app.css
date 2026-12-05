@@ -1,0 +1,73 @@
+body {
+  font: 15px/1.5 system-ui, sans-serif;
+  margin: 0;
+  background: #f6f6f4;
+  color: #1d1d1b;
+}
+
+main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+section {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 0.5rem 1rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.hint {
+  color: #555;
+}
+
+form,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+input,
+button {
+  font: inherit;
+  padding: 0.3rem 0.7rem;
+}
+
+dt {
+  font-weight: 600;
+}
+
+dd {
+  margin: 0 0 0.5rem;
+  word-break: break-all;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+}
+
+pre {
+  background: #f0f0ee;
+  padding: 0.5rem;
+  overflow-x: auto;
+  font-size: 13px;
+  min-height: 1.5em;
+}
+
+#log li {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  margin-bottom: 0.3rem;
+  word-break: break-all;
+}
+
+.ok {
+  color: #1b6e2a;
+}
+
+.refused {
+  color: #a1260d;
+}

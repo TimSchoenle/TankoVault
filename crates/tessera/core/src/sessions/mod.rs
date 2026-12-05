@@ -38,6 +38,42 @@ pub struct Minted {
     pub jkt: Option<String>,
 }
 
+impl Minted {
+    /// The `token_type` for the token response (RFC 6749 §5.1), derived from the binding.
+    ///
+    /// Hosts should send this instead of a literal: a client detects a downgrade to an unbound
+    /// token only by this value (RFC 9449 §5), so it must follow `jkt`, not an assumption.
+    #[must_use]
+    pub const fn token_type(&self) -> AccessTokenType {
+        if self.jkt.is_some() {
+            AccessTokenType::Dpop
+        } else {
+            AccessTokenType::Bearer
+        }
+    }
+}
+
+/// An access token type (RFC 6749 §7.1), which is also the `Authorization` scheme it is sent
+/// under. Not the JWT header `typ`, which is [`crate::TOKEN_TYPE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AccessTokenType {
+    /// Bound to a `DPoP` key (RFC 9449).
+    Dpop,
+    /// Unbound (RFC 6750).
+    Bearer,
+}
+
+impl AccessTokenType {
+    /// Its registered name: `DPoP` or `Bearer`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Dpop => "DPoP",
+            Self::Bearer => "Bearer",
+        }
+    }
+}
+
 /// Why a session operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError<E, R> {
@@ -664,12 +700,14 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         let keys = self.keys.load();
         let access = mint(
             &keys,
-            subject_ref,
-            session,
-            epoch,
-            jkt,
-            claims,
-            self.policy.access_ttl,
+            &crate::MintRequest {
+                subject: subject_ref,
+                session,
+                epoch,
+                jkt,
+                claims,
+                ttl: self.policy.access_ttl,
+            },
             now,
         )
         .await
@@ -682,5 +720,34 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
             session,
             jkt: jkt.map(str::to_owned),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AccessTokenType, Minted};
+    use secrecy::SecretString;
+    use time::Duration;
+    use uuid::Uuid;
+
+    fn minted(jkt: Option<&str>) -> Minted {
+        Minted {
+            access: SecretString::from("access"),
+            expires_in: Duration::minutes(15),
+            refresh: SecretString::from("refresh"),
+            refresh_max_age: Duration::days(30),
+            session: Uuid::nil(),
+            jkt: jkt.map(str::to_owned),
+        }
+    }
+
+    /// A host announcing every token as `DPoP` from a literal labels an unbound token `DPoP` too,
+    /// hiding the downgrade RFC 9449 §5 lets a client detect.
+    #[test]
+    fn the_token_type_follows_the_binding() {
+        assert_eq!(minted(Some("jkt")).token_type(), AccessTokenType::Dpop);
+        assert_eq!(minted(None).token_type(), AccessTokenType::Bearer);
+        assert_eq!(AccessTokenType::Dpop.as_str(), "DPoP");
+        assert_eq!(AccessTokenType::Bearer.as_str(), "Bearer");
     }
 }

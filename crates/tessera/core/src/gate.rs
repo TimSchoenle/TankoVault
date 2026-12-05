@@ -285,12 +285,14 @@ mod tests {
             };
             crate::test_executor::block_on(mint(
                 &self.keys,
-                "u-1",
-                session,
-                1,
-                jkt,
-                &claims,
-                Duration::minutes(30),
+                &crate::MintRequest {
+                    subject: "u-1",
+                    session,
+                    epoch: 1,
+                    jkt,
+                    claims: &claims,
+                    ttl: Duration::minutes(30),
+                },
                 now(),
             ))
             .expect("mint")

@@ -12,8 +12,9 @@ pub use authenticate::{Authenticated, Rejected};
 pub use cookie::{CookieError, RefreshCookie};
 pub use device::classify;
 pub use tessera_tower::{
-    AuthLayer, AuthService, Authenticator, Challenge, Credentials, DPOP, DPOP_NONCE, HeaderError,
-    Outcome, ProofRefused, Refusal, Scheme, challenge, credentials, dpop_proof,
+    AuthLayer, AuthService, Authenticator, Challenge, Credentials, DEFAULT_PROOF_MEMORY, DPOP,
+    DPOP_NONCE, HeaderError, Outcome, ProofRefused, Refusal, Scheme, challenge, credentials,
+    dpop_proof,
 };
 pub use transport::{
     DEFAULT_REFRESH_HEADER, Delivery, RefreshHeader, RefreshTransport, TransportError,

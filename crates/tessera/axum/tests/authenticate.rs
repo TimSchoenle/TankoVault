@@ -140,12 +140,14 @@ impl World {
         };
         mint(
             &self.authenticator.keys.load(),
-            "u-1",
-            session,
-            1,
-            jkt,
-            &claims,
-            Duration::minutes(30),
+            &tessera_core::MintRequest {
+                subject: "u-1",
+                session,
+                epoch: 1,
+                jkt,
+                claims: &claims,
+                ttl: Duration::minutes(30),
+            },
             OffsetDateTime::now_utc(),
         )
         .await

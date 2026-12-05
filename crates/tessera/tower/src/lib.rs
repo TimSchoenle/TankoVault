@@ -7,7 +7,7 @@ mod challenge;
 mod headers;
 mod layer;
 
-pub use authenticate::{Authenticator, Outcome, ProofRefused, Refusal};
+pub use authenticate::{Authenticator, DEFAULT_PROOF_MEMORY, Outcome, ProofRefused, Refusal};
 pub use challenge::{Challenge, DPOP_NONCE, challenge};
 pub use headers::{Credentials, DPOP, HeaderError, Scheme, credentials, dpop_proof};
 pub use layer::{AuthLayer, AuthService};

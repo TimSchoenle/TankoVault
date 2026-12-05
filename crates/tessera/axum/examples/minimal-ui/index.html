@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>tessera minimal</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>tessera minimal</h1>
+    <p class="hint">
+      Open this page at exactly <code>http://127.0.0.1:3000</code>: every DPoP proof names that
+      origin, so <code>localhost</code> is refused. The proof key lives only in this tab; reloading
+      makes a new one, and the refresh cookie stays bound to the old key.
+    </p>
+
+    <section>
+      <h2>Session</h2>
+      <form id="sign-in">
+        <label for="name">Name</label>
+        <input id="name" name="name" value="alice" required autocomplete="off">
+        <button type="submit">Sign in</button>
+      </form>
+      <div class="actions">
+        <button id="me" type="button">GET /me</button>
+        <button id="refresh" type="button">Refresh</button>
+        <button id="sign-out" type="button">Sign out</button>
+        <button id="forget" type="button">Forget access token</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>State</h2>
+      <dl>
+        <dt>Key thumbprint (jkt)</dt><dd id="jkt">generating…</dd>
+        <dt>Server nonce</dt><dd id="nonce">none yet</dd>
+        <dt>Token type</dt><dd id="token-type">none</dd>
+        <dt>Access token</dt><dd id="token">none</dd>
+      </dl>
+      <h3>Token header</h3>
+      <pre id="token-header"></pre>
+      <h3>Token claims</h3>
+      <pre id="token-claims"></pre>
+      <h3>Last DPoP proof</h3>
+      <dl>
+        <dt>Sent with</dt><dd id="proof-request">none yet</dd>
+        <dt>Raw</dt><dd id="proof">none yet</dd>
+      </dl>
+      <h3>Proof header</h3>
+      <pre id="proof-header"></pre>
+      <h3>Proof claims</h3>
+      <pre id="proof-claims"></pre>
+    </section>
+
+    <section>
+      <h2>Requests</h2>
+      <ol id="log" reversed></ol>
+    </section>
+  </main>
+</body>
+</html>

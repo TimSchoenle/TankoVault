@@ -820,7 +820,7 @@ async fn resolve_and_erase(
     operator: UserId,
 ) -> ApiResult<()> {
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, subject).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, subject).await?;
     // Resolve before erasing: erasure nulls the request's `user_id`, so resolving afterward
     // would record the outcome against a row whose subject link is already gone.
     let resolved = tankovault_db::repo::gdpr::resolve(

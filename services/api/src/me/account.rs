@@ -90,7 +90,7 @@ pub async fn patch_profile(
     }
 
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, user.user_id).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, user.user_id).await?;
     user.reauthorize(&state, &mut tx).await?;
     let before = tankovault_db::repo::users::get(&mut *tx, user.user_id).await?;
     // `citext` is case-insensitive; match that so a case-only change isn't treated as an address
@@ -103,23 +103,27 @@ pub async fn patch_profile(
     let link = if email_changing {
         // The credential the address protects has changed hands: same rule as a password reset,
         // every session dies. In the transaction, so no later failure can keep them alive.
-        tankovault_db::repo::users::revoke_all_sessions(
-            &mut *tx,
-            user.user_id,
-            tankovault_db::repo::users::reason::EMAIL_CHANGED,
-        )
-        .await?;
+        let ended = state
+            .sessions
+            .end_all(
+                &mut tx,
+                &crate::session_host::SessionSubject(user.user_id),
+                tessera_core::EndReason::EmailChanged,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await?;
         tankovault_db::repo::users::void_email_verifications(&mut *tx, user.user_id).await?;
         tankovault_db::repo::users::void_password_resets(&mut *tx, user.user_id).await?;
         tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, user.user_id).await?;
-        Some(crate::auth::issue_verification_link(&mut *tx, &state, &updated).await?)
+        let link = crate::auth::issue_verification_link(&mut *tx, &state, &updated).await?;
+        Some((link, ended))
     } else {
         None
     };
     tankovault_db::commit(tx).await?;
 
-    if let Some(link) = link {
-        state.export_jobs.void_tickets(user.user_id).await;
+    if let Some((link, ended)) = link {
+        state.sessions.finish(ended).await;
         // Only the old address can warn the legitimate owner this happened.
         crate::mailer::send_in_background(
             &state,
@@ -186,19 +190,22 @@ pub async fn change_password(
 
     let hash = crate::auth::kdf::hash_password(&body.new_password, &state.password_pepper).await?;
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, user.user_id).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, user.user_id).await?;
     user.reauthorize(&state, &mut tx).await?;
     tankovault_db::repo::users::update_password(&mut *tx, user.user_id, &hash).await?;
     tankovault_db::repo::users::void_password_resets(&mut *tx, user.user_id).await?;
-    tankovault_db::repo::users::revoke_all_sessions(
-        &mut *tx,
-        user.user_id,
-        tankovault_db::repo::users::reason::PASSWORD_CHANGED,
-    )
-    .await?;
+    let ended = state
+        .sessions
+        .end_all(
+            &mut tx,
+            &crate::session_host::SessionSubject(user.user_id),
+            tessera_core::EndReason::PasswordChanged,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
     tankovault_db::repo::users::mfa::revoke_step_ups(&mut *tx, user.user_id).await?;
     tankovault_db::commit(tx).await?;
-    state.export_jobs.void_tickets(user.user_id).await;
+    state.sessions.finish(ended).await;
 
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
@@ -232,14 +239,21 @@ pub async fn sessions(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> ApiResult<Json<Vec<SessionDto>>> {
-    let list = tankovault_db::repo::users::list_sessions(&state.pool, user.user_id).await?;
+    let list = state
+        .sessions
+        .list(
+            &crate::session_host::SessionSubject(user.user_id),
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
     let out = list
         .into_iter()
         .map(|s| SessionDto {
             id: s.id.to_string(),
-            family_id: s.family_id.to_string(),
+            // The session id: the published shape once told a token family from its session.
+            family_id: s.id.to_string(),
             created_at: s.created_at,
-            expires_at: s.expires_at,
+            expires_at: s.renewable_until,
         })
         .collect();
     Ok(Json(out))
@@ -272,14 +286,24 @@ pub async fn delete_session(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, user.user_id).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, user.user_id).await?;
     user.reauthorize(&state, &mut tx).await?;
-    let revoked = tankovault_db::repo::users::revoke_session(&mut *tx, user.user_id, id).await?;
+    let ended = state
+        .sessions
+        .end_session(
+            &mut tx,
+            &crate::session_host::SessionSubject(user.user_id),
+            id,
+            tessera_core::EndReason::UserRevoked,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
     tankovault_db::commit(tx).await?;
+    let revoked = ended.count();
+    state.sessions.finish(ended).await;
     if revoked == 0 {
         return Err(ApiError::NotFound);
     }
-    state.export_jobs.void_tickets(user.user_id).await;
     Ok(Json(serde_json::json!({ "revoked": revoked })))
 }
 

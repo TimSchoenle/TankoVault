@@ -80,10 +80,20 @@ pub trait Host<S: Store>: Send + Sync {
     /// Records `event`. After the commit it describes.
     fn audit(&self, event: AuditEvent) -> impl Future<Output = ()> + Send;
 
-    /// Called after any commit that ended one of `subject`'s sessions, for host-side state tied
-    /// to a session (download tickets, stream tickets).
-    fn sessions_ended(&self, subject: &Self::Subject) -> impl Future<Output = ()> + Send {
-        let _ = subject;
-        async {}
+    /// Revokes host credentials tied to `subject`'s sessions (download tickets, step-up grants)
+    /// in the transaction that ends them: whenever a session ends, and on every
+    /// [`Sessions::end_all`](crate::Sessions::end_all) even when none was left.
+    ///
+    /// In the transaction, not after its commit, so no dropped request or crash between the two
+    /// can leave a credential alive that outlives the session that earned it. It runs under the
+    /// subject lock: it may write host rows, but must not wait on one that a transaction holds
+    /// while it waits for that lock.
+    fn end_credentials(
+        &self,
+        tx: &mut S::Tx,
+        subject: &Self::Subject,
+    ) -> impl Future<Output = Result<(), S::Error>> + Send {
+        let _ = (tx, subject);
+        async { Ok(()) }
     }
 }

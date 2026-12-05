@@ -182,7 +182,7 @@ pub async fn delete_account(
 /// the administrative erasure does, or the two deadlock.
 async fn erase_own_account(state: &AppState, user: &AuthUser) -> ApiResult<()> {
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, user.user_id).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, user.user_id).await?;
     user.reauthorize(state, &mut tx).await?;
     tankovault_db::repo::gdpr::close_open_for_self_erasure(&mut tx, user.user_id).await?;
     tankovault_db::repo::privacy::erase_user(&mut *tx, user.user_id).await?;

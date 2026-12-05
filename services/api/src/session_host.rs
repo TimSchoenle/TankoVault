@@ -27,6 +27,22 @@ use uuid::Uuid;
 /// The session system as the API runs it.
 pub type TankoSessions = Sessions<TankoHost, PgStore>;
 
+/// Takes `user`'s session lock in `tx`: the account row, then the session system's subject lock,
+/// in that order. Take it before anything else the transaction reads or writes.
+///
+/// # Errors
+/// `ApiError::Internal` (or a timeout) when the database fails.
+pub async fn lock_sessions(
+    sessions: &TankoSessions,
+    tx: &mut tankovault_db::PgTransaction<'static>,
+    user: UserId,
+) -> Result<(), ApiError> {
+    if tankovault_db::repo::users::lock_account(tx, user).await? {
+        sessions.lock(tx, &SessionSubject(user)).await?;
+    }
+    Ok(())
+}
+
 /// Clock skew tolerated on an access token's `exp`: replicas share the key, not a clock. Epochs
 /// are counters, so this bounds only expiry.
 const LEEWAY: Duration = Duration::seconds(30);
@@ -76,9 +92,8 @@ impl tessera_core::VersionedClaims for TankoClaims {
 }
 
 /// The host: reads claims from the catalogue, records session events in the audit trail, and
-/// voids the download tickets a session held when it ends.
+/// voids the download tickets and step-up grants a session held when it ends.
 pub struct TankoHost {
-    pool: tankovault_db::PgPool,
     audit: Arc<dyn AuditSink>,
     export_jobs: ExportJobs,
 }
@@ -86,7 +101,7 @@ pub struct TankoHost {
 fn store_error(error: tankovault_db::DbError) -> PgStoreError {
     match error {
         tankovault_db::DbError::Sqlx(error) => PgStoreError::Sqlx(error),
-        _ => PgStoreError::Corrupt("the claims lookup failed"),
+        _ => PgStoreError::Corrupt("a host lookup failed"),
     }
 }
 
@@ -179,15 +194,19 @@ impl Host<PgStore> for TankoHost {
         self.audit.record(record).await;
     }
 
-    async fn sessions_ended(&self, subject: &SessionSubject) {
-        self.export_jobs.void_tickets(subject.0).await;
-        // A step-up outliving the session that earned it would leave the next holder of the
-        // browser an elevation the previous one earned. Best effort: grants expire on their own.
-        if let Err(error) =
-            tankovault_db::repo::users::mfa::revoke_step_ups(&self.pool, subject.0).await
-        {
-            tracing::warn!(%error, "revoking step-up grants after a session ended failed");
-        }
+    async fn end_credentials(
+        &self,
+        tx: &mut <PgStore as Store>::Tx,
+        subject: &SessionSubject,
+    ) -> Result<(), PgStoreError> {
+        // A download ticket is a credential of its own, and a step-up outliving the session that
+        // earned it would leave the next holder of the browser an elevation the previous one
+        // earned. Revoked with the sessions, so no dropped request between the two leaves either.
+        self.export_jobs.void_tickets_in(tx, subject.0).await?;
+        tankovault_db::repo::users::mfa::revoke_step_ups(&mut **tx, subject.0)
+            .await
+            .map_err(store_error)?;
+        Ok(())
     }
 }
 
@@ -385,11 +404,7 @@ pub fn sessions(
     policy: Policy,
 ) -> TankoSessions {
     Sessions::new(
-        TankoHost {
-            pool: pool.clone(),
-            audit,
-            export_jobs,
-        },
+        TankoHost { audit, export_jobs },
         PgStore::new(pool),
         keys,
         policy,

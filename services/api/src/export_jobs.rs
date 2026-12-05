@@ -420,6 +420,20 @@ impl ExportJobs {
         }
     }
 
+    /// [`Self::void_tickets`] in the transaction that ends the sessions, so both commit together.
+    ///
+    /// # Errors
+    /// The database's error.
+    pub(crate) async fn void_tickets_in(
+        &self,
+        tx: &mut tankovault_db::PgTransaction<'static>,
+        subject: UserId,
+    ) -> Result<(), tessera_pg::PgStoreError> {
+        let subject = SubjectRef::new(subject.as_uuid().to_string())
+            .map_err(|_| tessera_pg::PgStoreError::Corrupt("a user id is not a subject ref"))?;
+        Ok(PgJobStore::void_tickets_in(&mut **tx, &subject).await?)
+    }
+
     /// Gives back the download [`Self::redeem`] counted for a volume that could not be opened.
     pub(crate) async fn refund(&self, download: &Download) {
         if let Err(error) = self.store.refund_download(download.sealed.artifact).await {

@@ -79,22 +79,28 @@ pub async fn set_user_status(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, target).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, target).await?;
     tankovault_db::repo::user_admin::set_status(&mut *tx, target, body.status, reason).await?;
 
-    let revoked = if body.revoke_sessions {
-        tankovault_db::repo::users::revoke_all_sessions(
-            &mut *tx,
-            target,
-            tankovault_db::repo::users::reason::ADMIN_REVOKED,
+    let ended = if body.revoke_sessions {
+        Some(
+            state
+                .sessions
+                .end_all(
+                    &mut tx,
+                    &crate::session_host::SessionSubject(target),
+                    tessera_core::EndReason::AdminRevoked,
+                    time::OffsetDateTime::now_utc(),
+                )
+                .await?,
         )
-        .await?
     } else {
-        0
+        None
     };
+    let revoked = ended.as_ref().map_or(0, tessera_core::Ended::count);
     tankovault_db::commit(tx).await?;
-    if body.revoke_sessions {
-        state.export_jobs.void_tickets(target).await;
+    if let Some(ended) = ended {
+        state.sessions.finish(ended).await;
     }
 
     audit(
@@ -142,15 +148,19 @@ pub async fn revoke_user_sessions(
     guard_not_super_user(&state, &user, target, "user.sessions.revoke").await?;
     guard_outranks(&state, &user, target, "user.sessions.revoke").await?;
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, target).await?;
-    let revoked = tankovault_db::repo::users::revoke_all_sessions(
-        &mut *tx,
-        target,
-        tankovault_db::repo::users::reason::ADMIN_REVOKED,
-    )
-    .await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, target).await?;
+    let ended = state
+        .sessions
+        .end_all(
+            &mut tx,
+            &crate::session_host::SessionSubject(target),
+            tessera_core::EndReason::AdminRevoked,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await?;
+    let revoked = ended.count();
     tankovault_db::commit(tx).await?;
-    state.export_jobs.void_tickets(target).await;
+    state.sessions.finish(ended).await;
     audit(
         &state,
         &user,

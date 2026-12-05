@@ -58,12 +58,21 @@ impl tessera_core::VersionedClaims for Claims {
 pub struct TestHost {
     refused: Mutex<bool>,
     audit: Mutex<Vec<AuditEvent>>,
+    ended_hooks: Mutex<u32>,
 }
 
 impl TestHost {
     /// Refuses every subject from now on.
     pub fn refuse(&self) {
         *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    /// How often [`Host::end_credentials`] ran.
+    pub fn ended_hooks(&self) -> u32 {
+        *self
+            .ended_hooks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The audit trail so far.
@@ -101,6 +110,18 @@ impl<S: Store> Host<S> for TestHost {
             .unwrap_or_else(PoisonError::into_inner)
             .push(event);
         std::future::ready(())
+    }
+
+    fn end_credentials(
+        &self,
+        _tx: &mut S::Tx,
+        _subject: &Reader,
+    ) -> impl Future<Output = Result<(), S::Error>> + Send {
+        *self
+            .ended_hooks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) += 1;
+        std::future::ready(Ok(()))
     }
 }
 
@@ -437,7 +458,8 @@ pub async fn ending_every_session_moves_the_epoch_for_the_next_token<S: Store, I
         .await
         .expect("end all");
     store.commit(tx).await.expect("commit");
-    assert_eq!(ended, 1);
+    assert_eq!(ended.count(), 1);
+    sessions.finish(ended).await;
     assert!(matches!(
         sessions.refresh(&minted.refresh, None, t0()).await,
         Err(SessionError::SessionEnded)
@@ -527,26 +549,25 @@ pub async fn the_session_list_shows_live_sessions_newest_first_and_ending_one_by
     let store = sessions.store();
     let mut tx = store.begin().await.expect("begin");
     let other = Reader("someone-else".to_owned());
-    assert!(
-        !sessions
-            .end_session(&mut tx, &other, first.session, EndReason::UserRevoked, t0())
-            .await
-            .expect("end"),
-        "a session is ended only by its owner"
-    );
-    assert!(
-        sessions
-            .end_session(
-                &mut tx,
-                &reader(),
-                first.session,
-                EndReason::UserRevoked,
-                t0()
-            )
-            .await
-            .expect("end")
-    );
+    let foreign = sessions
+        .end_session(&mut tx, &other, first.session, EndReason::UserRevoked, t0())
+        .await
+        .expect("end");
+    assert_eq!(foreign.count(), 0, "a session is ended only by its owner");
+    let own = sessions
+        .end_session(
+            &mut tx,
+            &reader(),
+            first.session,
+            EndReason::UserRevoked,
+            t0(),
+        )
+        .await
+        .expect("end");
+    assert_eq!(own.sessions(), [first.session]);
     store.commit(tx).await.expect("commit");
+    sessions.finish(foreign).await;
+    sessions.finish(own).await;
     let listed = sessions.list(&reader(), t0()).await.expect("list");
     assert_eq!(
         listed.iter().map(|s| s.id).collect::<Vec<_>>(),
@@ -597,7 +618,7 @@ pub async fn an_uncommitted_transaction_leaves_nothing_behind<S: Store, I: Inspe
         .expect("start");
     let store = sessions.store();
     let mut tx = store.begin().await.expect("begin");
-    sessions
+    let _rolled_back = sessions
         .end_all(&mut tx, &reader(), EndReason::AdminRevoked, t0())
         .await
         .expect("end all");
@@ -638,4 +659,137 @@ pub async fn replaced_keys_sign_the_next_token<S: Store, I: Inspect<S>>(store: S
         ),
         Ok(Verified::Current(_))
     ));
+}
+
+/// Ending sessions in a host transaction runs the credential hook in that transaction, and owes
+/// one audit per session to `finish`.
+///
+/// Sessions a host ended in its own transaction used to skip the host's hooks and audit unless
+/// each call site repeated them by hand, and the copies drifted: some voided download tickets
+/// but left step-up grants alive. Then `finish` skipped the hook when an `end_all` found no live
+/// session, so a download ticket minted by an already-expired session survived the sign-out.
+/// Then the hook ran in `finish`, after the commit, so a request dropped in between left the
+/// tickets alive and a retry, finding nothing to end, never ran it again.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_per_session<
+    S: Store,
+    I: Inspect<S>,
+>(
+    store: S,
+    _inspect: I,
+) {
+    let sessions = sessions(store);
+    let first = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let second = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let store = sessions.store();
+    let mut tx = store.begin().await.expect("begin");
+    let ended = sessions
+        .end_all(&mut tx, &reader(), EndReason::PasswordChanged, t0())
+        .await
+        .expect("end all");
+    assert_eq!(
+        sessions.host().ended_hooks(),
+        1,
+        "the hook runs in the transaction that ends the sessions"
+    );
+    store.commit(tx).await.expect("commit");
+    let mut reported = ended.sessions().to_vec();
+    reported.sort_unstable();
+    let mut expected = vec![first.session, second.session];
+    expected.sort_unstable();
+    assert_eq!(reported, expected);
+    assert!(
+        sessions
+            .host()
+            .events()
+            .iter()
+            .all(|event| !matches!(event, AuditEvent::SessionEnded { .. })),
+        "nothing is audited before finish"
+    );
+
+    sessions.finish(ended).await;
+    assert_eq!(sessions.host().ended_hooks(), 1, "finish runs no hook");
+    let mut audited: Vec<Uuid> = sessions
+        .host()
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            AuditEvent::SessionEnded {
+                session,
+                reason: EndReason::PasswordChanged,
+                ..
+            } => Some(session),
+            _ => None,
+        })
+        .collect();
+    audited.sort_unstable();
+    assert_eq!(audited, expected);
+
+    let mut tx = store.begin().await.expect("begin");
+    let nothing = sessions
+        .end_all(&mut tx, &reader(), EndReason::PasswordChanged, t0())
+        .await
+        .expect("end all");
+    store.commit(tx).await.expect("commit");
+    assert_eq!(nothing.count(), 0);
+    sessions.finish(nothing).await;
+    assert_eq!(
+        sessions.host().ended_hooks(),
+        2,
+        "an end_all with nothing left still runs the hook"
+    );
+
+    let mut tx = store.begin().await.expect("begin");
+    let unknown = sessions
+        .end_session(
+            &mut tx,
+            &reader(),
+            first.session,
+            EndReason::UserRevoked,
+            t0(),
+        )
+        .await
+        .expect("end session");
+    store.commit(tx).await.expect("commit");
+    sessions.finish(unknown).await;
+    assert_eq!(
+        sessions.host().ended_hooks(),
+        2,
+        "ending one session that has already ended runs no hook"
+    );
+}
+
+/// A session whose refresh token has expired is no longer listed, though its row is still live;
+/// its listed expiry is that token's.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn an_idle_session_is_not_listed<S: Store, I: Inspect<S>>(store: S, _inspect: I) {
+    let sessions = sessions(store);
+    let minted = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let idle = policy().idle;
+    let listed = sessions
+        .list(&reader(), t0() + idle - Duration::seconds(1))
+        .await
+        .expect("list");
+    assert_eq!(
+        listed.iter().map(|s| s.id).collect::<Vec<_>>(),
+        [minted.session]
+    );
+    assert_eq!(listed[0].renewable_until, t0() + idle);
+    assert_eq!(
+        sessions.list(&reader(), t0() + idle).await.expect("list"),
+        [] as [tessera_core::SessionInfo; 0]
+    );
 }

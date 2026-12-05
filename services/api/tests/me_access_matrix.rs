@@ -907,9 +907,7 @@ async fn every_me_endpoint_refuses_a_token_whose_session_ended() {
     let app = TestApp::spawn_with(matrix_config()).await;
     let user = app.seed_user("ended", &[], AccountStatus::Active).await;
     let session = app.sign_in(user).await;
-    tankovault_db::repo::users::revoke_session(&app.db.pool, user, session.session)
-        .await
-        .expect("revoke");
+    assert_eq!(app.end_session(user, session.session).await, 1);
     every_header_gate_refuses(
         &app,
         &session.bearer,

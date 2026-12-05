@@ -62,6 +62,11 @@ serde_json = { workspace = true }
 # The section parity suite writes parts to the engine's filesystem blob store and reads them back.
 dsr-blob = { path = "../dsr/blob" }
 bytes = { workspace = true }
+# The session suites drive the session system's own `Sessions` over this database, the one path
+# the API ends and lists sessions by.
+tessera-core = { workspace = true }
+tessera-pg = { workspace = true }
+tessera-testkit = { workspace = true }
 
 [lints]
 workspace = true

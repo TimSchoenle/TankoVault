@@ -136,6 +136,9 @@ pub struct SessionInfo {
     pub last_refreshed_at: OffsetDateTime,
     /// When it ends however active it is.
     pub absolute_expires_at: OffsetDateTime,
+    /// When it stops being renewable: the expiry of its latest live refresh token, cut short by
+    /// its absolute limit.
+    pub renewable_until: OffsetDateTime,
     /// The device it was started from.
     pub device: Option<DeviceLabel>,
 }
@@ -224,16 +227,17 @@ pub trait Store: Send + Sync {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
-    /// Ends every live session of `subject` and bumps its epoch, returning how many ended.
+    /// Ends every live session of `subject` and bumps its epoch, returning the sessions it ended.
     fn end_all(
         &self,
         tx: &mut Self::Tx,
         subject: &str,
         reason: EndReason,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<u64, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Vec<Uuid>, Self::Error>> + Send;
 
-    /// `subject`'s live sessions, newest first.
+    /// `subject`'s sessions that can still be renewed at `now`: not ended, holding a live
+    /// refresh token that has not expired, and short of their absolute limit; newest first.
     fn list(
         &self,
         tx: &mut Self::Tx,

@@ -62,7 +62,7 @@ pub(crate) async fn freeze(
         singleton_class: TaskClass::new(SINGLETON_CLASS).map_err(|e| internal(&e))?,
     };
     let mut tx = tankovault_db::begin(&state.pool).await?;
-    tankovault_db::repo::users::lock_sessions(&mut tx, erasure.subject).await?;
+    crate::session_host::lock_sessions(&state.sessions, &mut tx, erasure.subject).await?;
     if erasure.reauthorize {
         user.reauthorize(state, &mut tx).await?;
     }

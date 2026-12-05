@@ -134,7 +134,7 @@ pub async fn freeze(
     now: OffsetDateTime,
 ) -> DbResult<FreezeOutcome> {
     lock_administrators(tx).await?;
-    users::lock_sessions(tx, freeze.subject).await?;
+    lock_subject(tx, freeze.subject).await?;
     let Some(principal) = permissions::resolve(&mut **tx, freeze.subject).await? else {
         return Ok(FreezeOutcome::NotFound);
     };
@@ -160,7 +160,7 @@ pub async fn freeze(
     )
     .execute(&mut **tx)
     .await?;
-    users::revoke_all_sessions(&mut **tx, freeze.subject, users::reason::ERASURE).await?;
+    end_sessions(tx, freeze.subject).await?;
     users::mfa::revoke_step_ups(&mut **tx, freeze.subject).await?;
 
     let options = EraseOptions {
@@ -186,6 +186,35 @@ pub async fn freeze(
         CreateOutcome::Created => Ok(FreezeOutcome::Frozen(id)),
         CreateOutcome::Active(active) => Ok(FreezeOutcome::AlreadyErasing(Some(active))),
     }
+}
+
+/// Locks the account row, then tessera's subject row: the order every session end takes.
+async fn lock_subject(tx: &mut Transaction<'_, Postgres>, subject: UserId) -> DbResult<()> {
+    if users::lock_account(tx, subject).await? {
+        sqlx::query_scalar!(
+            "SELECT tessera.lock_subject($1::uuid::text) AS \"epoch!\"",
+            subject.as_uuid(),
+        )
+        .fetch_one(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Ends every session of `subject` in the freeze's transaction.
+///
+/// Straight through tessera's SQL rather than `Sessions::end_all`: the privacy service re-runs
+/// freezes with no session host, and the hooks that host would run (download tickets, step-ups)
+/// are covered by the freeze itself and by its caller.
+async fn end_sessions(tx: &mut PgConnection, subject: UserId) -> DbResult<()> {
+    sqlx::query_scalar!(
+        "SELECT tessera.end_subject_sessions($1::uuid::text, $2) AS \"ended!\"",
+        subject.as_uuid(),
+        "erasure",
+    )
+    .fetch_one(tx)
+    .await?;
+    Ok(())
 }
 
 async fn active_erasure(

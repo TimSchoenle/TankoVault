@@ -337,9 +337,7 @@ async fn the_feed_carries_revocations_and_account_changes_to_the_cache() {
         .await;
     let ended = app.sign_in(reader).await;
     eventually_cached(&app, &ended.bearer, (StatusCode::OK, None)).await;
-    tankovault_db::repo::users::revoke_session(&app.db.pool, reader, ended.session)
-        .await
-        .expect("revoke");
+    assert_eq!(app.end_session(reader, ended.session).await, 1);
     eventually_cached(
         &app,
         &ended.bearer,
@@ -560,7 +558,7 @@ async fn a_token_gone_stale_during_the_wait_can_no_longer_act() {
         .await;
 
     let mut owner = app.db.pool.begin().await.expect("begin");
-    tankovault_db::repo::users::lock_sessions(&mut owner, user)
+    tankovault_api::session_host::lock_sessions(app.sessions(), &mut owner, user)
         .await
         .expect("lock");
     let request = {
@@ -658,9 +656,7 @@ async fn a_ticket_from_an_ended_session_opens_no_stream() {
 
     let ended = app.sign_in(user).await;
     let ticket = mint(ended.bearer.clone()).await;
-    tankovault_db::repo::users::revoke_session(&app.db.pool, user, ended.session)
-        .await
-        .expect("revoke");
+    assert_eq!(app.end_session(user, ended.session).await, 1);
     assert_eq!(
         open(ticket).await,
         (StatusCode::UNAUTHORIZED, Some("unauthorized".to_owned()))

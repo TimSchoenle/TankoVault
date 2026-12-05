@@ -272,7 +272,7 @@ pub async fn update_identity<'e, E: PgExecutor<'e>>(
 ///
 /// Suspending clears nothing else: data, grants and links are untouched, so a suspension is
 /// reversible and not a covert deletion. Revoking live sessions is a separate call
-/// ([`crate::repo::users::revoke_all_sessions`]), so an operator knows which they performed.
+/// (`Sessions::end_all` in the API), so an operator knows which they performed.
 ///
 /// Reinstating clears `suspended_at` and the reason, so a later suspension records its own
 /// timestamp. Setting the status an account already has succeeds and refreshes

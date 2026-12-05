@@ -235,7 +235,12 @@ async fn concurrent_refreshes_of_one_token_do_not_fork_the_family() {
         .expect("query")
         .expect("registered")
         .user;
-    let live = tankovault_db::repo::users::list_sessions(&app.db.pool, user.id)
+    let live = app
+        .sessions()
+        .list(
+            &tankovault_api::session_host::SessionSubject(user.id),
+            time::OffsetDateTime::now_utc(),
+        )
         .await
         .expect("query");
     assert_eq!(
@@ -400,7 +405,6 @@ async fn begin_rotation(
 /// its row.
 #[tokio::test]
 async fn ending_a_session_waits_for_a_rotation_in_flight() {
-    use tankovault_db::repo::users;
     use tankovault_domain::{AccountStatus, Permission};
 
     let app = std::sync::Arc::new(
@@ -464,7 +468,12 @@ async fn ending_a_session_waits_for_a_rotation_in_flight() {
         rotation.commit().await.expect("commit");
         let status = request.await.expect("join");
         assert!(status.is_success(), "{end}: {status}");
-        let live = users::list_sessions(&app.db.pool, user)
+        let live = app
+            .sessions()
+            .list(
+                &tankovault_api::session_host::SessionSubject(user),
+                time::OffsetDateTime::now_utc(),
+            )
             .await
             .expect("sessions");
         assert!(live.is_empty(), "{end} left the rotated session listed");

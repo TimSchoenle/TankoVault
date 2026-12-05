@@ -260,6 +260,86 @@ async fn an_administrator_cannot_sign_out_an_account_that_outranks_them() {
     );
 }
 
+/// Live step-up grants of `user`.
+async fn live_step_ups(app: &TestApp, user: tankovault_domain::UserId) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM step_up_grants WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(user.as_uuid())
+    .fetch_one(&app.db.pool)
+    .await
+    .expect("count step-ups")
+}
+
+/// Whether `auth.session.end` was audited for `session`.
+fn session_end_audited(app: &TestApp, session: uuid::Uuid) -> bool {
+    app.audit.events().iter().any(|e| {
+        e.action == "auth.session.end" && e.detail["session"] == json!(session.to_string())
+    })
+}
+
+/// The bug: the forced sign-out and the reader's own revoke ended sessions with statements of
+/// their own, so neither ran the session system's hooks: a step-up earned in the ended session
+/// outlived it, and no `auth.session.end` was audited. Both now end through `Sessions`.
+#[tokio::test]
+async fn ending_a_session_from_the_api_revokes_its_elevation_and_audits_it() {
+    let app = TestApp::spawn().await;
+    let (bearer, step_up) = admin(
+        &app,
+        "closer",
+        &[Permission::UsersSessions],
+        AccountStatus::Active,
+    )
+    .await;
+
+    let forced = app.seed_user("forced", &[], AccountStatus::Active).await;
+    let session = app.sign_in(forced).await;
+    app.step_up(forced, StepUpMethod::Password).await;
+    assert_eq!(live_step_ups(&app, forced).await, 1);
+    let (status, _) = app
+        .call_elevated(
+            "POST",
+            &format!("/v1/admin/users/{}/revoke-sessions", forced.as_uuid()),
+            Some(&bearer),
+            Some(&step_up),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        live_step_ups(&app, forced).await,
+        0,
+        "the elevation outlived a forced sign-out"
+    );
+    assert!(
+        session_end_audited(&app, session.session),
+        "the forced sign-out was not audited"
+    );
+
+    let leaver = app.seed_user("leaver", &[], AccountStatus::Active).await;
+    let session = app.sign_in(leaver).await;
+    let own = app.step_up(leaver, StepUpMethod::Password).await;
+    let (status, _) = app
+        .call_elevated(
+            "DELETE",
+            &format!("/v1/me/sessions/{}", session.session),
+            Some(&app.bearer(leaver)),
+            Some(&own),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        live_step_ups(&app, leaver).await,
+        0,
+        "the elevation outlived a revoked session"
+    );
+    assert!(
+        session_end_audited(&app, session.session),
+        "the revoke was not audited"
+    );
+}
+
 /// The bug: fulfilling an erasure request ran the erasure cascade with neither guard that
 /// administrative deletion applies, so `privacy.write` plus `users.delete` could erase the
 /// owner, or the only account able to grant permissions, by way of the privacy queue.

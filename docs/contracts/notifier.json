@@ -7,7 +7,7 @@
   },
   "app": {
     "name": "tankovault-notifier",
-    "version": "v14.0.0",
+    "version": "v15.0.0",
     "source": "https://github.com/TimSchoenle/TankoVault"
   },
   "schema": {

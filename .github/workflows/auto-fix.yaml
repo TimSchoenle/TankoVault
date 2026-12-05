@@ -443,7 +443,7 @@ jobs:
       - name: BoringSSL build dependencies
         uses: $/.github/actions/boringssl-deps
 
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
 
@@ -465,7 +465,7 @@ jobs:
 
       # The version `ci.yml`'s `deny` job runs (cargo-deny-action's image): a different release can
       # disagree about which skip entries are unnecessary.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-deny@0.22.2
 
@@ -474,7 +474,7 @@ jobs:
       # the graph from disk. The action runs the `cargo-deny` binary, not `cargo deny`, so the
       # branch's `.cargo/config.toml` aliases cannot redirect it.
       - name: prune resolved cargo-deny skip entries
-        uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@7b64475e8451f0845ed0687fe2b5af9f6c7e6dc8 # tag=actions-rust-cargo-deny-prune-v1.2.0
+        uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@a89ce2a0556cbbedc9e5927f14d107c2c4ba5995 # tag=actions-rust-cargo-deny-prune-v1.3.0
 
       # Only clippy's *machine-applicable* suggestions are applied; that is rustfix's contract,
       # not a flag. A lint with no concrete replacement (`too_many_lines`, which wants a judgement
@@ -534,7 +534,7 @@ jobs:
 
       # The same recipe a developer runs, not a second spelling of it in YAML.
       - name: Install just
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: just
 
@@ -547,7 +547,7 @@ jobs:
         run: just contract-json
 
       # Same Node major as `ci.yml`'s `css` job, which is what judges the result.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
 

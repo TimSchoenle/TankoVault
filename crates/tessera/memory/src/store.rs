@@ -180,6 +180,14 @@ impl Store for MemoryStore {
         ready(Ok(tx.work.epoch(subject, OffsetDateTime::now_utc())))
     }
 
+    fn epoch(
+        &self,
+        tx: &mut MemoryTx,
+        subject: &str,
+    ) -> impl Future<Output = Result<i64, MemoryStoreError>> + Send {
+        ready(Ok(tx.work.current_epoch(subject)))
+    }
+
     fn find_token(
         &self,
         tx: &mut MemoryTx,

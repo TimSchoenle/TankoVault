@@ -144,6 +144,16 @@ impl Store for SqliteStore {
         .await?)
     }
 
+    async fn epoch(&self, tx: &mut Self::Tx, subject: &str) -> Result<i64, SqliteStoreError> {
+        Ok(sqlx::query_scalar!(
+            "SELECT coalesce((SELECT epoch FROM tessera_subject_epochs WHERE subject = $1), 1) \
+             AS \"epoch!: i64\"",
+            subject,
+        )
+        .fetch_one(&mut **tx)
+        .await?)
+    }
+
     async fn find_token(
         &self,
         tx: &mut Self::Tx,

@@ -31,6 +31,7 @@ macro_rules! session_suite {
             replaced_keys_sign_the_next_token,
             ending_sessions_in_a_host_transaction_owes_one_hook_and_an_audit_per_session,
             an_idle_session_is_not_listed,
+            confirm_settles_a_token_as_the_cache_would,
         );
     };
     (@cases $make:expr, $inspect:expr; $($case:ident),+ $(,)?) => {

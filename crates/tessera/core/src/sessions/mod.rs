@@ -90,6 +90,17 @@ impl<E, R> From<Refusal> for SessionError<E, R> {
     }
 }
 
+/// What storage says of an access token, as [`Sessions::confirm`] settles it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Its session is live and nothing its claims depend on changed since the mint.
+    Current,
+    /// Minted before its subject's latest epoch; the client refreshes.
+    Stale,
+    /// Its session ended; a refresh will fail too.
+    SessionEnded,
+}
+
 /// Sessions ended in a host's transaction, whose audit records are still owed.
 ///
 /// Pass it to [`Sessions::finish`] once that transaction has committed: before, the records
@@ -547,6 +558,38 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
                 })
                 .await;
         }
+    }
+
+    /// Settles in storage what the revocation cache would have for an access token of `subject`
+    /// in `session` minted at `epoch`, for a token the cache cannot vouch for
+    /// ([`crate::Verdict::Degraded`]).
+    ///
+    /// A session that is gone, ended, past its absolute limit or someone else's is
+    /// [`Standing::SessionEnded`]; that wins over [`Standing::Stale`], as in the cache.
+    ///
+    /// # Errors
+    /// The store's error.
+    pub async fn confirm(
+        &self,
+        tx: &mut S::Tx,
+        subject: &H::Subject,
+        session: Uuid,
+        epoch: i64,
+        now: OffsetDateTime,
+    ) -> std::result::Result<Standing, S::Error> {
+        let subject_ref = subject.to_ref();
+        let live = self.store.session(tx, session).await?.is_some_and(|row| {
+            row.subject == subject_ref
+                && row.state.revoked_at.is_none()
+                && row.state.absolute_expires_at > now
+        });
+        if !live {
+            return Ok(Standing::SessionEnded);
+        }
+        if self.store.epoch(tx, &subject_ref).await? > epoch {
+            return Ok(Standing::Stale);
+        }
+        Ok(Standing::Current)
     }
 
     /// `subject`'s sessions that can still be renewed, newest first.

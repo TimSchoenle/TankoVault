@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use tessera_core::{
     AccessClaims, Admission, AuditEvent, Ed25519Signer, EndReason, Host, Minted, Policy, Rotation,
-    SessionError, Sessions, Store, Subject, TokenKeys, TokenProfile, Verified,
+    SessionError, Sessions, Standing, Store, Subject, TokenKeys, TokenProfile, Verified,
     generate_signing_key, verify,
 };
 use time::{Duration, OffsetDateTime};
@@ -791,5 +791,91 @@ pub async fn an_idle_session_is_not_listed<S: Store, I: Inspect<S>>(store: S, _i
     assert_eq!(
         sessions.list(&reader(), t0() + idle).await.expect("list"),
         [] as [tessera_core::SessionInfo; 0]
+    );
+}
+
+/// `confirm` settles a token as the cache would.
+///
+/// Current while its session lives and its epoch holds, stale once the subject moves on, ended
+/// once its session does, and ended for a session that is someone else's, unknown, or past its
+/// absolute limit.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn confirm_settles_a_token_as_the_cache_would<S: Store, I: Inspect<S>>(
+    store: S,
+    _inspect: I,
+) {
+    let sessions = sessions(store);
+    let first = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let epoch = claims_of(&first, t0()).uep;
+    let confirm = |subject: Reader, session: Uuid, epoch: i64, now: OffsetDateTime| {
+        let sessions = &sessions;
+        async move {
+            let store = sessions.store();
+            let mut tx = store.begin().await.expect("begin");
+            let standing = sessions
+                .confirm(&mut tx, &subject, session, epoch, now)
+                .await
+                .expect("confirm");
+            store.commit(tx).await.expect("commit");
+            standing
+        }
+    };
+    assert_eq!(
+        confirm(reader(), first.session, epoch, t0()).await,
+        Standing::Current
+    );
+    assert_eq!(
+        confirm(
+            Reader("someone-else".to_owned()),
+            first.session,
+            epoch,
+            t0()
+        )
+        .await,
+        Standing::SessionEnded,
+        "a session confirms only for its owner"
+    );
+    assert_eq!(
+        confirm(reader(), Uuid::now_v7(), epoch, t0()).await,
+        Standing::SessionEnded
+    );
+    assert_eq!(
+        confirm(reader(), first.session, epoch, t0() + policy().absolute).await,
+        Standing::SessionEnded,
+        "a session past its absolute limit has ended"
+    );
+
+    let store = sessions.store();
+    let mut tx = store.begin().await.expect("begin");
+    let ended = sessions
+        .end_all(&mut tx, &reader(), EndReason::PasswordChanged, t0())
+        .await
+        .expect("end all");
+    store.commit(tx).await.expect("commit");
+    sessions.finish(ended).await;
+    assert_eq!(
+        confirm(reader(), first.session, epoch, t0()).await,
+        Standing::SessionEnded
+    );
+
+    let second = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let current = claims_of(&second, t0()).uep;
+    assert!(current > epoch, "ending every session moves the epoch");
+    assert_eq!(
+        confirm(reader(), second.session, epoch, t0()).await,
+        Standing::Stale,
+        "a token minted before the move is stale"
+    );
+    assert_eq!(
+        confirm(reader(), second.session, current, t0()).await,
+        Standing::Current
     );
 }

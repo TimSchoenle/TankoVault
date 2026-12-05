@@ -170,6 +170,16 @@ pub trait Store: Send + Sync {
         subject: &str,
     ) -> impl Future<Output = Result<i64, Self::Error>> + Send;
 
+    /// `subject`'s current epoch, `1` when nothing has bumped it, read without locking it.
+    ///
+    /// For confirming a token the cache cannot vouch for: unlike [`Self::lock_subject`] it writes
+    /// nothing, so a degraded cache does not turn every request into a write.
+    fn epoch(
+        &self,
+        tx: &mut Self::Tx,
+        subject: &str,
+    ) -> impl Future<Output = Result<i64, Self::Error>> + Send;
+
     /// The token whose digest is `hash`.
     fn find_token(
         &self,

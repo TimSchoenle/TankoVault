@@ -54,23 +54,6 @@ pub async fn resolve<'e, E: PgExecutor<'e>>(
     resolve_inner(exec, user_id, None).await
 }
 
-/// As [`resolve`], but `None` also when the session `session` (`tessera.sessions`) has ended or
-/// passed its absolute lifetime.
-///
-/// This is what ends an access token with its session: logout, a revoked session, a password
-/// reset and a forced sign-out all end the session, and the token minted under it must stop
-/// working on the next request, not at its expiry. Folded into the same round trip.
-///
-/// # Errors
-/// `Sqlx` only; `Ok(None)` means the account is gone or the session has ended.
-pub async fn resolve_for_session<'e, E: PgExecutor<'e>>(
-    exec: E,
-    user_id: UserId,
-    session: Uuid,
-) -> DbResult<Option<Principal>> {
-    resolve_inner(exec, user_id, Some(session)).await
-}
-
 async fn resolve_inner<'e, E: PgExecutor<'e>>(
     exec: E,
     user_id: UserId,

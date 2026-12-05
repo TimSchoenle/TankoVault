@@ -92,8 +92,8 @@ impl KeyFile {
     /// # Errors
     /// [`KeyFileError::Key`] only if the staged keys cannot be assembled, which distinct valid
     /// keys rule out.
-    pub fn poll(&mut self, now: OffsetDateTime) -> Result<TokenKeys, KeyFileError> {
-        match read(&self.path) {
+    pub async fn poll(&mut self, now: OffsetDateTime) -> Result<TokenKeys, KeyFileError> {
+        match read_async(&self.path).await {
             Ok(contents) if contents.expose_secret() != self.contents.expose_secret() => {
                 match signer_from(&self.path, &contents) {
                     Ok(signer) => {
@@ -134,7 +134,7 @@ where
                 () = cancel.cancelled() => return,
                 _ = tick.tick() => {}
             }
-            match key_file.poll(OffsetDateTime::now_utc()) {
+            match key_file.poll(OffsetDateTime::now_utc()).await {
                 Ok(keys) => sessions.replace_keys(keys),
                 Err(error) => tracing::error!(%error, "the signing keys could not be assembled"),
             }
@@ -149,6 +149,18 @@ fn key_error(path: &Path, source: TokenKeyError) -> KeyFileError {
     }
 }
 
+// Off the async worker threads: a slow or stalled mount must not hold up other tasks.
+async fn read_async(path: &Path) -> Result<SecretSlice<u8>, KeyFileError> {
+    tokio::fs::read(path)
+        .await
+        .map(SecretSlice::from)
+        .map_err(|source| KeyFileError::Read {
+            path: path.display().to_string(),
+            source,
+        })
+}
+
+/// The startup read, which may block: nothing is served yet.
 fn read(path: &Path) -> Result<SecretSlice<u8>, KeyFileError> {
     std::fs::read(path)
         .map(SecretSlice::from)
@@ -205,8 +217,8 @@ mod tests {
     ///
     /// The bug this pins: an instance that read a renewed Secret signed with the new key at once,
     /// while instances that had not read it yet refused those tokens as forged.
-    #[test]
-    fn a_renewed_key_file_is_staged_then_promoted_then_retired() {
+    #[tokio::test]
+    async fn a_renewed_key_file_is_staged_then_promoted_then_retired() {
         let verifying =
             |keys: &tessera_core::TokenKeys| keys.jwks()["keys"].as_array().map_or(0, Vec::len);
         let dir = std::env::temp_dir().join(format!("tessera-key-file-{}", uuid::Uuid::now_v7()));
@@ -221,7 +233,7 @@ mod tests {
 
         let renewed_at = OffsetDateTime::now_utc();
         std::fs::write(&path, tessera_core::generate_signing_key().expose_secret()).expect("renew");
-        let staged = file.poll(renewed_at).expect("poll");
+        let staged = file.poll(renewed_at).await.expect("poll");
         assert_eq!(
             staged.current().kid(),
             old,
@@ -231,6 +243,7 @@ mod tests {
 
         let promoted = file
             .poll(renewed_at + stage + Duration::seconds(1))
+            .await
             .expect("poll");
         assert_ne!(
             promoted.current().kid(),
@@ -245,6 +258,7 @@ mod tests {
 
         let retired = file
             .poll(renewed_at + stage + policy.access_ttl + Duration::minutes(2))
+            .await
             .expect("poll");
         assert_eq!(
             verifying(&retired),
@@ -255,8 +269,8 @@ mod tests {
     }
 
     /// An unreadable reread keeps the key the instance already signs with.
-    #[test]
-    fn a_vanished_key_file_keeps_the_current_key() {
+    #[tokio::test]
+    async fn a_vanished_key_file_keeps_the_current_key() {
         let dir = std::env::temp_dir().join(format!("tessera-key-file-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).expect("a scratch directory");
         let path = dir.join("tls.key");
@@ -266,7 +280,7 @@ mod tests {
         let (mut file, first) =
             KeyFile::open(&path, profile, Duration::minutes(2), &policy).expect("open");
         std::fs::remove_file(&path).expect("remove");
-        let kept = file.poll(OffsetDateTime::now_utc()).expect("poll");
+        let kept = file.poll(OffsetDateTime::now_utc()).await.expect("poll");
         assert_eq!(kept.current().kid(), first.current().kid());
         let _ = std::fs::remove_dir_all(&dir);
     }

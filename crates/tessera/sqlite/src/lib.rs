@@ -52,7 +52,29 @@ pub fn connect_options(filename: impl AsRef<std::path::Path>) -> SqliteConnectOp
 pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::migrate::MigrateError> {
     let mut migrator = sqlx::migrate!("./migrations");
     migrator.dangerous_set_table_name(HISTORY_TABLE);
-    migrator.run(pool).await
+    let mut migrating = Migrating {
+        connection: pool.acquire().await?,
+        done: false,
+    };
+    migrator.run(&mut *migrating.connection).await?;
+    migrating.done = true;
+    Ok(())
+}
+
+/// A table rebuild turns foreign keys off and holds a transaction until its last statement. A
+/// migration that fails or is cancelled before then must not hand that connection back to the
+/// host's pool, so it is closed unless the run completed.
+struct Migrating {
+    connection: sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    done: bool,
+}
+
+impl Drop for Migrating {
+    fn drop(&mut self) {
+        if !self.done {
+            self.connection.close_on_drop();
+        }
+    }
 }
 
 /// `at` as stored: microseconds since the Unix epoch, saturating outside `i64`.

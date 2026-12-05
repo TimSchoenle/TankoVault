@@ -99,17 +99,19 @@ jobs:
       deps_scope: ${{ steps.depsscope.outputs.scope }}
       # Each is `true` on a full run, so a downstream job only tests its own filter. A skipped
       # filter step yields `''`, which is not `'true'`.
-      rust: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.rust == 'true' }}
-      frontend: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.frontend == 'true' }}
-      docker: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.docker == 'true' }}
+      rust: ${{ steps.release.outputs.release != 'true' && (steps.decide.outputs.full == 'true' || steps.filter.outputs.rust == 'true') }}
+      frontend: ${{ steps.release.outputs.release != 'true' && (steps.decide.outputs.full == 'true' || steps.filter.outputs.frontend == 'true') }}
+      docker: ${{ steps.release.outputs.release != 'true' && (steps.decide.outputs.full == 'true' || steps.filter.outputs.docker == 'true') }}
       # The image legs. Narrower than `docker` on a pull request only; `imagescope` says why.
       image: ${{ steps.imagescope.outputs.image }}
       image_frontend: ${{ steps.imagescope.outputs.frontend }}
       narrow: ${{ steps.decide.outputs.narrow }}
       # `false` only in the middle of a pull-request stack; `stack tier` says why.
-      heavy: ${{ steps.decide.outputs.full == 'true' || steps.stack.outputs.heavy == 'true' }}
-      notices: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.notices == 'true' }}
-      compose: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.compose == 'true' }}
+      heavy: ${{ steps.release.outputs.release != 'true' && (steps.decide.outputs.full == 'true' || steps.stack.outputs.heavy == 'true') }}
+      # `true` for a release-please pull request; `release pull request` says what that changes.
+      release: ${{ steps.release.outputs.release == 'true' }}
+      notices: ${{ steps.release.outputs.release != 'true' && (steps.decide.outputs.full == 'true' || steps.filter.outputs.notices == 'true') }}
+      compose: ${{ steps.release.outputs.release != 'true' && (steps.decide.outputs.full == 'true' || steps.filter.outputs.compose == 'true') }}
       readme: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.readme == 'true' }}
     steps:
       - name: Harden Runner
@@ -162,6 +164,35 @@ jobs:
             echo 'images=["api","bootstrap","worker","control-plane","notifier","privacy","sync","challenge-solver","render"]' >> "$GITHUB_OUTPUT"
             echo "narrow=false" >> "$GITHUB_OUTPUT"
           fi
+
+      # A release-please pull request bumps the version (manifests, `Cargo.lock`, the client's
+      # version constant, the contracts) and writes the changelog, and every suite already ran on
+      # the commits being released. On one, the `rust`, `frontend`, `docker`, `notices`,
+      # `compose` and `heavy` outputs read `false`, so those suites skip. Still run: `lint`
+      # (compiles the workspace at the new version), `supply-chain` (the lockfile agrees),
+      # `readme` and `secrets`. Skipped jobs pass `CI`, so the pull request stays mergeable.
+      #
+      # Decided once, here: a `release-please--` branch of this repository (a fork cannot claim
+      # the name), opened by the release App.
+      - name: release pull request
+        id: release
+        env:
+          # automatic-release-manager[bot], the GitHub App that opens the release-please pull
+          # requests. Its user id, not its login: an id cannot be taken over by renaming.
+          RELEASE_BOT_USER_ID: "248313786"
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] \
+            && [[ "$HEAD_REF" == release-please--* ]] \
+            && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] \
+            && [ "$AUTHOR_ID" = "$RELEASE_BOT_USER_ID" ]; then
+            release=true
+            echo "::notice::release-please pull request: suites skipped"
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
 
       # Every pull request in a stack runs this workflow, so one push near the bottom of an
       # eleven-PR stack re-runs every gate eleven times. The expensive tier (integration suites,
@@ -1491,7 +1522,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [changes]
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.release == 'true'
     permissions:
       contents: read # to check out the code
     steps:

@@ -5,11 +5,14 @@
 //! cargo run -p tessera-axum --example minimal
 //! ```
 //!
+//! Then open <http://127.0.0.1:3000>: the page there is a browser client that signs its `DPoP`
+//! proofs with the browser's Web Crypto API and drives every route below.
+//!
 //! A real deployment swaps `tessera-memory` for `tessera-pg` (`tessera_pg::start`) and loads the
 //! signing key and the nonce key from its secret store instead of generating them.
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -155,6 +158,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let app = Router::new()
+        .route("/", get(page))
+        .route("/app.js", get(script))
+        .route("/app.css", get(styles))
         .route("/sign-in", post(sign_in))
         .route("/refresh", post(refresh))
         .route("/sign-out", post(sign_out))
@@ -165,6 +171,45 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("listening on {ORIGIN}");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// The page's policy: nothing but this origin, and no inline script, so an injected one could
+/// neither run nor send the in-memory access token anywhere.
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+                   base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// The browser client.
+async fn page() -> Response {
+    asset(
+        "text/html; charset=utf-8",
+        include_str!("minimal-ui/index.html"),
+    )
+}
+
+async fn script() -> Response {
+    asset(
+        "text/javascript; charset=utf-8",
+        include_str!("minimal-ui/app.js"),
+    )
+}
+
+async fn styles() -> Response {
+    asset(
+        "text/css; charset=utf-8",
+        include_str!("minimal-ui/app.css"),
+    )
+}
+
+fn asset(content_type: &'static str, body: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_SECURITY_POLICY, CSP),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// Starts a session bound to the key the `DPoP` proof proves.

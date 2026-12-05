@@ -82,8 +82,7 @@ pub fn spawn_maintenance(
         move |now| {
             let store = store.clone();
             async move {
-                // A history reaching before the earliest representable time keeps everything.
-                let Some(before) = now.checked_sub(history) else {
+                let Some(before) = tessera_feed::cutoff(now, history) else {
                     return Ok(0);
                 };
                 let (sessions, tokens) = store.prune(before).await?;
@@ -109,7 +108,7 @@ pub fn spawn_maintenance(
         move |now| {
             let source = source.clone();
             async move {
-                let Some(before) = now.checked_sub(retention) else {
+                let Some(before) = tessera_feed::cutoff(now, retention) else {
                     return Ok(0);
                 };
                 source.prune(before).await

@@ -274,6 +274,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The clock is read after the file, so the stage runs from when the key was observed.
+    ///
+    /// The bug this pins: the stage started at a time taken before the read, so a read slower
+    /// than the stage delay let the renewed key sign at once, before other instances had read it.
+    #[tokio::test]
+    async fn the_stage_starts_after_the_read() {
+        let verifying =
+            |keys: &tessera_core::TokenKeys| keys.jwks()["keys"].as_array().map_or(0, Vec::len);
+        let dir = std::env::temp_dir().join(format!("tessera-key-file-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let path = dir.join("tls.key");
+        std::fs::write(&path, tessera_core::generate_signing_key().expose_secret()).expect("write");
+        let policy = policy();
+        let (mut file, _) =
+            KeyFile::open(&path, profile(), Duration::minutes(2), &policy).expect("open");
+
+        // The renewal lands while the clock is read: a clock read before the file would see it.
+        let renewed = file
+            .poll(|| {
+                std::fs::write(&path, tessera_core::generate_signing_key().expose_secret())
+                    .expect("renew");
+                OffsetDateTime::now_utc()
+            })
+            .await
+            .expect("poll");
+        assert_eq!(
+            verifying(&renewed),
+            1,
+            "this poll read the file before the clock"
+        );
+        let staged = file.poll(OffsetDateTime::now_utc).await.expect("poll");
+        assert_eq!(verifying(&staged), 2, "the next poll stages the renewal");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An unreadable reread keeps the key the instance already signs with.
     #[tokio::test]
     async fn a_vanished_key_file_keeps_the_current_key() {

@@ -13,6 +13,13 @@ pub const REPLAY_PRUNE_EVERY: Duration = Duration::from_secs(300);
 /// How often a backend's `spawn_maintenance` prunes ended sessions and dead refresh tokens.
 pub const SESSION_PRUNE_EVERY: Duration = Duration::from_secs(3600);
 
+/// The time before which a sweep at `now` deletes what it keeps for `keep`; `None` when that
+/// reaches before the earliest representable time, so nothing is old enough to go.
+#[must_use]
+pub fn cutoff(now: OffsetDateTime, keep: time::Duration) -> Option<OffsetDateTime> {
+    now.checked_sub(keep)
+}
+
 /// Runs `task` with the current time every `every` until `cancel` fires, the first time at once.
 ///
 /// `task` answers how many rows it deleted. A failure is logged under `name` and the loop goes
@@ -53,7 +60,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::spawn_periodic;
+    use super::{cutoff, spawn_periodic};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
@@ -83,6 +90,21 @@ mod tests {
         .expect("the loop runs on after the failed sweep");
         cancel.cancel();
         task.await.expect("the loop stops on cancellation");
+    }
+
+    /// An extreme retention keeps everything instead of panicking.
+    ///
+    /// The bug this pins: `now - history` panicked for a `history` reaching before the earliest
+    /// representable time, which ended the maintenance task silently and stopped pruning for the
+    /// life of the process.
+    #[test]
+    fn an_out_of_range_retention_keeps_everything() {
+        let now = time::OffsetDateTime::now_utc();
+        assert_eq!(cutoff(now, time::Duration::MAX), None);
+        assert_eq!(
+            cutoff(now, time::Duration::hours(1)),
+            Some(now - time::Duration::hours(1))
+        );
     }
 
     /// Cancellation stops the loop while a sweep is still waiting.

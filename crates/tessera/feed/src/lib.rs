@@ -16,7 +16,7 @@ mod key_file;
 mod periodic;
 
 pub use key_file::{KeyFile, KeyFileError, spawn_key_file_watch};
-pub use periodic::{REPLAY_PRUNE_EVERY, SESSION_PRUNE_EVERY, spawn_periodic};
+pub use periodic::{REPLAY_PRUNE_EVERY, SESSION_PRUNE_EVERY, cutoff, spawn_periodic};
 
 use std::future::Future;
 use std::sync::Arc;

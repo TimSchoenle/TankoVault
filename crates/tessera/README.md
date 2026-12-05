@@ -77,8 +77,9 @@ The rest of this document is what a host must keep true once it is running.
   state-changing request in the `ReplayGuard` all instances share, and verify sign-in and refresh
   proofs with `Authenticator::prove_key`, which claims them there only. Build it with
   `Sessions::shared_keys`, so a key renewal reaches the gate without a restart. Spawn
-  `tessera_pg::spawn_maintenance` (or `tessera_sqlite::spawn_maintenance`) per instance: it prunes
-  the guard's expired claims and the backend's dead rows.
+  `spawn_maintenance` of the backend (`tessera_pg`, `tessera_sqlite` or `tessera_memory`) per
+  instance: it prunes ended sessions, dead refresh tokens and the guard's expired claims.
+  `RedisReplayGuard` needs no sweep: each claim is a key with a TTL.
 - Keep a signing key that is renewed in place (a cert-manager Secret) with
   `tessera_feed::KeyFile` and `spawn_key_file_watch`: each renewal verifies at once and signs only
   after the stage delay, so no instance refuses a token another signed with a key it has not read.
@@ -118,8 +119,7 @@ format the rest is in.
   host's triggers by inserting into the `tessera_epoch_bumps` view, or with
   `SqliteStore::bump_epoch`. Open connections with `tessera_sqlite::connect_options` (WAL, foreign
   keys, a busy timeout). The change source polls `tessera_changes`, a log triggers fill in commit
-  order, so its interval must be well under the revocation lag; prune the log with
-  `SqliteChangeSource::prune`.
+  order, so its interval must be well under the revocation lag; `spawn_maintenance` prunes it.
 - **Redis hints** (`tessera-redis`): wraps the Postgres or SQLite source and takes hints from
   Redis pub/sub instead of `LISTEN` or polling. A publish is not transactional: the host calls
   `RedisHints::publish` after committing, and a lost publish waits for the feed's next re-read,

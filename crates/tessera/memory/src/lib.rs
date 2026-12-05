@@ -13,3 +13,34 @@ mod store;
 pub use replay::MemoryReplayGuard;
 pub use source::{MemoryChangeSource, MemorySubscription};
 pub use store::{MemoryStore, MemoryStoreError, MemoryTx};
+
+use std::convert::Infallible;
+use tessera_core::Policy;
+use tokio_util::sync::CancellationToken;
+
+/// Spawns `store`'s periodic cleanup until `cancel` fires: ended sessions and dead refresh tokens
+/// older than `history` go every [`tessera_feed::SESSION_PRUNE_EVERY`].
+///
+/// `history` is raised to `policy`'s access-token lifetime and leeway if shorter, because an
+/// ended session's record is what refuses its last access tokens. The replay guard needs no
+/// sweep: it prunes itself as it claims.
+pub fn spawn_maintenance(
+    store: MemoryStore,
+    policy: &Policy,
+    history: time::Duration,
+    cancel: CancellationToken,
+) {
+    let history = history.max(policy.access_ttl + policy.leeway);
+    tessera_feed::spawn_periodic(
+        "tessera sessions",
+        tessera_feed::SESSION_PRUNE_EVERY,
+        cancel,
+        move |now| {
+            let store = store.clone();
+            async move {
+                let (sessions, tokens) = store.prune(now - history).await;
+                Ok::<_, Infallible>(sessions + tokens)
+            }
+        },
+    );
+}

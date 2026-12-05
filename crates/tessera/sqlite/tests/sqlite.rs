@@ -400,6 +400,7 @@ async fn maintenance_prunes_expired_proof_claims_and_keeps_live_ones() {
         pool.clone(),
         source,
         &tessera_testkit::sessions::policy(),
+        time::Duration::days(30),
         cancel.clone(),
     );
     let remaining = || async {

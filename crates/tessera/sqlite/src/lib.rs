@@ -58,19 +58,34 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::migrate::MigrateErro
 /// How long `tessera_changes` records are kept at least; see [`spawn_maintenance`].
 pub const CHANGE_LOG_RETENTION: time::Duration = time::Duration::hours(1);
 
-/// Spawns this backend's periodic cleanup until `cancel` fires.
+/// Spawns this backend's periodic cleanup on `pool` until `cancel` fires.
 ///
-/// Spent `DPoP` proof claims on `pool` and `source`'s change records go every
-/// [`tessera_feed::REPLAY_PRUNE_EVERY`].
-///
-/// Change records are kept for [`CHANGE_LOG_RETENTION`], or twice `policy`'s revocation lag if
-/// that is longer: a follower further behind has degraded and reloads from the tables.
+/// Ended sessions and dead refresh tokens older than `history` go every
+/// [`tessera_feed::SESSION_PRUNE_EVERY`]; spent `DPoP` proof claims, and `source`'s change records
+/// older than [`CHANGE_LOG_RETENTION`] (or twice the revocation lag, if longer), every
+/// [`tessera_feed::REPLAY_PRUNE_EVERY`]. `history` is raised to `policy`'s access-token lifetime
+/// and leeway if shorter, because an ended session's row is what refuses its last access tokens.
 pub fn spawn_maintenance(
     pool: SqlitePool,
     source: SqliteChangeSource,
     policy: &tessera_core::Policy,
+    history: time::Duration,
     cancel: tokio_util::sync::CancellationToken,
 ) {
+    let history = history.max(policy.access_ttl + policy.leeway);
+    let store = SqliteStore::new(pool.clone());
+    tessera_feed::spawn_periodic(
+        "tessera sessions",
+        tessera_feed::SESSION_PRUNE_EVERY,
+        cancel.clone(),
+        move |now| {
+            let store = store.clone();
+            async move {
+                let (sessions, tokens) = store.prune(now - history).await?;
+                Ok::<_, SqliteStoreError>(sessions + tokens)
+            }
+        },
+    );
     let retention = CHANGE_LOG_RETENTION.max(policy.revocation_lag * 2);
     let replay = SqliteReplayGuard::new(pool);
     tessera_feed::spawn_periodic(

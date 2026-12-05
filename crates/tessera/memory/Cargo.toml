@@ -15,6 +15,8 @@ thiserror = { workspace = true }
 time = { workspace = true }
 # The store's lock is held across a transaction's awaits, and hints go out on a broadcast.
 tokio = { workspace = true }
+# `spawn_maintenance` stops when the host cancels it.
+tokio-util = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

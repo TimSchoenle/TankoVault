@@ -888,3 +888,53 @@ pub async fn confirm_settles_a_token_as_the_cache_would<S: Store, I: Inspect<S>>
 fn host_end(token: &'static str) -> EndReason {
     HostReason::from_static(token).into()
 }
+
+/// A backend's prune deletes an ended session and its tokens, and keeps a live one refreshing.
+///
+/// `prune` deletes what ended before the time it is given, answering (sessions, tokens) deleted;
+/// it must act on the same data as `store`.
+///
+/// Not part of [`crate::session_suite!`]: pruning is each backend's own method, not a `Store`
+/// operation.
+///
+/// # Panics
+/// When the backend breaks the contract.
+pub async fn pruning_drops_ended_sessions_and_keeps_live_ones<S, I, P, F>(
+    store: S,
+    inspect: I,
+    prune: P,
+) where
+    S: Store,
+    I: Inspect<S>,
+    P: FnOnce(OffsetDateTime) -> F,
+    F: Future<Output = (u64, u64)>,
+{
+    let sessions = sessions(store);
+    let ended = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    let live = sessions
+        .start(&reader(), None, None, t0())
+        .await
+        .expect("start");
+    sessions.logout(&ended.refresh, t0()).await.expect("logout");
+
+    let (pruned, _tokens) = prune(t0() + Duration::minutes(1)).await;
+    assert_eq!(pruned, 1, "only the ended session goes");
+    assert_eq!(
+        inspect.end_reason(sessions.store(), ended.session).await,
+        None,
+        "the ended session is gone"
+    );
+    assert!(
+        sessions
+            .refresh(&ended.refresh, None, t0() + Duration::minutes(2))
+            .await
+            .is_err()
+    );
+    sessions
+        .refresh(&live.refresh, None, t0() + Duration::minutes(2))
+        .await
+        .expect("the live session still refreshes");
+}

@@ -79,3 +79,15 @@ mod replay {
 mod feed {
     tessera_testkit::feed_suite!(async { super::Fixture(crate::support::fresh_pool().await) });
 }
+
+#[tokio::test]
+async fn pruning_drops_ended_sessions_and_keeps_live_ones() {
+    let store = SqliteStore::new(support::fresh_pool().await);
+    let pruned = store.clone();
+    tessera_testkit::sessions::pruning_drops_ended_sessions_and_keeps_live_ones(
+        store,
+        Inspector,
+        |before| async move { pruned.prune(before).await.expect("prune") },
+    )
+    .await;
+}

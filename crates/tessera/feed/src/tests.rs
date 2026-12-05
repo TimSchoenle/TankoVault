@@ -376,3 +376,20 @@ async fn a_cancelled_feed_leaves_the_cache_as_it_was() {
     assert!(task.await.expect("the feed ends").is_ok());
     assert_eq!(cache.health(), Health::Healthy);
 }
+
+/// `tessera_pg::start` took the default 2 s heartbeat whatever the policy said, so a 1 s
+/// revocation lag degraded a healthy, quiet feed between every pair of beats.
+#[test]
+fn the_heartbeat_fits_inside_a_short_revocation_lag() {
+    let mut short = policy();
+    short.revocation_lag = time::Duration::seconds(1);
+    assert_eq!(
+        FeedConfig::for_policy(&short).heartbeat,
+        Duration::from_millis(500)
+    );
+    let mut long = policy();
+    long.revocation_lag = time::Duration::seconds(30);
+    let config = FeedConfig::for_policy(&long);
+    assert_eq!(config.heartbeat, FeedConfig::default().heartbeat);
+    assert_eq!(config.poll, FeedConfig::default().poll);
+}

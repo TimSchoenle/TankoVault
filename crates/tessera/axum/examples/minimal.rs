@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
-use secrecy::{ExposeSecret as _, SecretSlice};
+use secrecy::{ExposeSecret as _, SecretSlice, SecretString};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -100,7 +100,9 @@ struct SignIn {
 
 #[derive(Serialize)]
 struct Issued {
-    access_token: String,
+    // The one place the access token leaves its `SecretString`: onto the wire, to its holder.
+    #[serde(serialize_with = "expose")]
+    access_token: SecretString,
     token_type: &'static str,
     expires_in: i64,
 }
@@ -240,7 +242,7 @@ async fn sign_in(
         .start(&User(body.name), Some(&jkt), None, now)
         .await
     {
-        Ok(minted) => issued(&state, jar, &minted),
+        Ok(minted) => issued(&state, jar, minted),
         Err(_) => StatusCode::FORBIDDEN.into_response(),
     }
 }
@@ -251,15 +253,23 @@ async fn refresh(State(state): State<AppState>, headers: HeaderMap, jar: CookieJ
     let Some(presented) = state.cookie.read(&jar) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let Ok(jkt) = state
+    // Forwarded as sign-in does: a stale nonce must reach the client as a `use_dpop_nonce`
+    // challenge carrying a fresh one, or it cannot retry.
+    let jkt = match state
         .authenticator
         .prove_key(&headers, "POST", "/refresh", now)
         .await
-    else {
-        return StatusCode::UNAUTHORIZED.into_response();
+    {
+        Ok(jkt) => jkt,
+        Err(tessera_axum::ProofRefused::Refused(refusal)) => {
+            return refusal.into_response(axum::body::Body::empty());
+        }
+        Err(tessera_axum::ProofRefused::Unavailable(_)) => {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
     };
     match state.sessions.refresh(&presented, Some(&jkt), now).await {
-        Ok(minted) => issued(&state, jar, &minted),
+        Ok(minted) => issued(&state, jar, minted),
         Err(_) => (jar.add(state.cookie.removal()), StatusCode::UNAUTHORIZED).into_response(),
     }
 }
@@ -313,14 +323,18 @@ async fn me(
     Json(serde_json::json!({ "name": admitted.claims.host.name })).into_response()
 }
 
-fn issued(state: &AppState, jar: CookieJar, minted: &tessera_core::Minted) -> Response {
+fn issued(state: &AppState, jar: CookieJar, minted: tessera_core::Minted) -> Response {
     let jar = jar.add(state.cookie.build(&minted.refresh, minted.refresh_max_age));
     let body = Issued {
-        access_token: minted.access.expose_secret().to_owned(),
         token_type: minted.token_type().as_str(),
         expires_in: minted.expires_in.whole_seconds(),
+        access_token: minted.access,
     };
     (jar, Json(body)).into_response()
+}
+
+fn expose<S: serde::Serializer>(secret: &SecretString, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(secret.expose_secret())
 }
 
 /// 32 random bytes for the nonce key; a real deployment loads a persistent one, shared by

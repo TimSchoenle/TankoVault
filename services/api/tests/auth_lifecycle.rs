@@ -1332,7 +1332,7 @@ async fn a_session_or_elevation_ended_during_the_wait_can_no_longer_act() {
                         .end_all(
                             &mut owner,
                             &tankovault_api::session_host::SessionSubject(user),
-                            tessera_core::EndReason::PasswordReset,
+                            tankovault_api::session_host::SessionEnd::PasswordReset.into(),
                             time::OffsetDateTime::now_utc(),
                         )
                         .await

@@ -117,7 +117,7 @@ impl MemoryStore {
     /// Why `session` ended, if it has, for tests and diagnostics.
     #[must_use]
     pub fn end_reason(&self, session: Uuid) -> Option<EndReason> {
-        self.read(|state| state.sessions.get(&session).and_then(|s| s.reason))
+        self.read(|state| state.sessions.get(&session).and_then(|s| s.reason.clone()))
     }
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<Message> {
@@ -256,7 +256,7 @@ impl Store for MemoryStore {
         &self,
         tx: &mut MemoryTx,
         id: Uuid,
-        reason: EndReason,
+        reason: &EndReason,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, MemoryStoreError>> + Send {
         ready(Ok(end(tx, id, reason, now)))
@@ -266,7 +266,7 @@ impl Store for MemoryStore {
         &self,
         tx: &mut MemoryTx,
         subject: &str,
-        reason: EndReason,
+        reason: &EndReason,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Vec<Uuid>, MemoryStoreError>> + Send {
         let live: Vec<Uuid> = tx
@@ -296,7 +296,7 @@ impl Store for MemoryStore {
 }
 
 /// Ends `id` in `tx`, announcing it on commit when it was live.
-fn end(tx: &mut MemoryTx, id: Uuid, reason: EndReason, now: OffsetDateTime) -> bool {
+fn end(tx: &mut MemoryTx, id: Uuid, reason: &EndReason, now: OffsetDateTime) -> bool {
     let ended = tx.work.end(id, reason, now);
     if ended {
         tx.hint(Event::SessionEnded {

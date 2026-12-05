@@ -516,7 +516,7 @@ impl TestApp {
                 &mut tx,
                 &tankovault_api::session_host::SessionSubject(user),
                 session,
-                tessera_core::EndReason::UserRevoked,
+                tankovault_api::session_host::SessionEnd::UserRevoked.into(),
                 time::OffsetDateTime::now_utc(),
             )
             .await

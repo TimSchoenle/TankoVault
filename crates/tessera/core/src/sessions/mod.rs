@@ -5,7 +5,10 @@ mod host;
 mod store;
 
 pub use host::{Admission, AuditEvent, Host};
-pub use store::{EndReason, NewSession, NewToken, SessionInfo, SessionRow, Store, TokenRow};
+pub use store::{
+    EndReason, HostReason, InvalidReason, NewSession, NewToken, SessionInfo, SessionRow, Store,
+    TokenRow,
+};
 
 use crate::device::DeviceLabel;
 use crate::opaque::{generate_handle, hash_handle};
@@ -443,7 +446,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
     ) -> Result<Minted, S, H> {
         let ended = self
             .store
-            .end_session(&mut tx, session.id, EndReason::ReuseDetected, now)
+            .end_session(&mut tx, session.id, &EndReason::ReuseDetected, now)
             .await
             .map_err(SessionError::Store)?;
         if ended {
@@ -544,7 +547,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
         self.store.lock_subject(tx, &subject_ref).await?;
         let ended = match self.store.session(tx, session).await? {
             Some(row) if row.subject == subject_ref => {
-                self.store.end_session(tx, session, reason, now).await?
+                self.store.end_session(tx, session, &reason, now).await?
             }
             _ => false,
         };
@@ -574,7 +577,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
     ) -> std::result::Result<Ended, S::Error> {
         let subject_ref = subject.to_ref();
         self.store.lock_subject(tx, &subject_ref).await?;
-        let sessions = self.store.end_all(tx, &subject_ref, reason, now).await?;
+        let sessions = self.store.end_all(tx, &subject_ref, &reason, now).await?;
         // Even with no session left: a credential can outlive the session that minted it.
         self.host.end_credentials(tx, subject).await?;
         Ok(Ended {
@@ -596,7 +599,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
                 .audit(AuditEvent::SessionEnded {
                     subject: subject.clone(),
                     session,
-                    reason,
+                    reason: reason.clone(),
                 })
                 .await;
         }
@@ -660,7 +663,7 @@ impl<S: Store, H: Host<S>> Sessions<H, S> {
     ) -> Result<(), S, H> {
         let ended = self
             .store
-            .end_session(&mut tx, session, reason, now)
+            .end_session(&mut tx, session, &reason, now)
             .await
             .map_err(SessionError::Store)?;
         if ended {

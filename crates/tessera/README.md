@@ -62,6 +62,12 @@ The rest of this document is what a host must keep true once it is running.
   (download tickets, step-up grants) are revoked atomically with it. Both return an `Ended`
   receipt: pass it to `Sessions::finish` after the commit, which audits each ended session. A
   statement of the host's own skips both.
+- Name the host's own end reasons with an enum of its own, `impl From<YourEnd> for HostReason`
+  via `HostReason::from_static`, and `impl From<YourEnd> for EndReason` through it (Rust does not
+  chain the two), so `end_all(.., YourEnd::PasswordChanged.into(), ..)` reads as the host's
+  vocabulary. A reason is `[a-z][a-z0-9_]{0,63}` and not one of tessera's
+  four (`logout`, `reuse_detected`, `refused`, `dpop_key_mismatch`); audit records carry it as
+  `EndReason::Host`.
 - Spawn `tessera_pg::run_feed` (or `tessera_feed::run_feed` over another backend's
   `ChangeSource`) per instance before serving requests; while the cache reports `Degraded`, settle
   each token with `Sessions::confirm`, which answers as the cache would from storage. The feed degrades the cache itself whenever it stops for any

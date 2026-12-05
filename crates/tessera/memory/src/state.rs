@@ -244,14 +244,14 @@ impl State {
         true
     }
 
-    pub(crate) fn end(&mut self, id: Uuid, reason: EndReason, now: OffsetDateTime) -> bool {
+    pub(crate) fn end(&mut self, id: Uuid, reason: &EndReason, now: OffsetDateTime) -> bool {
         let Some(session) = self.sessions.get_mut(&id) else {
             return false;
         };
         let ended = session.revoked_at.is_none();
         if ended {
             session.revoked_at = Some(now);
-            session.reason = Some(reason);
+            session.reason = Some(reason.clone());
         }
         self.revoke_live(id, now);
         ended

@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::time::Duration as StdDuration;
 use tessera_core::dpop::ReplayGuard as _;
 use tessera_core::{
-    Admission, AuditEvent, Ed25519Signer, EndReason, Health, Host, Policy, RevocationCache,
-    Rotation, SessionError, Sessions, Store, Subject, TokenKeys, TokenProfile, Verdict,
-    generate_signing_key,
+    Admission, AuditEvent, Ed25519Signer, EndReason, Health, Host, HostReason, Policy,
+    RevocationCache, Rotation, SessionError, Sessions, Store, Subject, TokenKeys, TokenProfile,
+    Verdict, generate_signing_key,
 };
 use tessera_pg::{FeedConfig, PgReplayGuard, PgStore, PgStoreError, run_feed};
 use time::{Duration, OffsetDateTime};
@@ -229,7 +229,12 @@ async fn ending_every_session_bumps_the_epoch_for_the_next_token() {
     let store = sessions.store();
     let mut tx = store.begin().await.expect("begin");
     let ended = sessions
-        .end_all(&mut tx, &subject, EndReason::PasswordReset, now())
+        .end_all(
+            &mut tx,
+            &subject,
+            HostReason::from_static("password_reset").into(),
+            now(),
+        )
         .await
         .expect("end all");
     store.commit(tx).await.expect("commit");
@@ -488,7 +493,7 @@ async fn forgetting_a_subject_waits_for_a_session_ending_under_the_lock() {
     }
     assert!(blocked, "forgetting must wait for the lock");
     store
-        .end_session(&mut holder, minted.session, EndReason::Logout, now())
+        .end_session(&mut holder, minted.session, &EndReason::Logout, now())
         .await
         .expect("end the session under the lock");
     store.commit(holder).await.expect("commit");

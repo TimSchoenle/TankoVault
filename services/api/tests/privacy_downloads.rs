@@ -633,7 +633,7 @@ async fn tickets_are_voided_in_the_transaction_that_ends_the_sessions() {
             .end_all(
                 &mut tx,
                 &subject,
-                tessera_core::EndReason::AdminRevoked,
+                tankovault_api::session_host::SessionEnd::AdminRevoked.into(),
                 time::OffsetDateTime::now_utc(),
             )
             .await

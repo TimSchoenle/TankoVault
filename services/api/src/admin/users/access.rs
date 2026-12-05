@@ -89,7 +89,7 @@ pub async fn set_user_status(
                 .end_all(
                     &mut tx,
                     &crate::session_host::SessionSubject(target),
-                    tessera_core::EndReason::AdminRevoked,
+                    crate::session_host::SessionEnd::AdminRevoked.into(),
                     time::OffsetDateTime::now_utc(),
                 )
                 .await?,
@@ -154,7 +154,7 @@ pub async fn revoke_user_sessions(
         .end_all(
             &mut tx,
             &crate::session_host::SessionSubject(target),
-            tessera_core::EndReason::AdminRevoked,
+            crate::session_host::SessionEnd::AdminRevoked.into(),
             time::OffsetDateTime::now_utc(),
         )
         .await?;

@@ -108,7 +108,7 @@ pub async fn patch_profile(
             .end_all(
                 &mut tx,
                 &crate::session_host::SessionSubject(user.user_id),
-                tessera_core::EndReason::EmailChanged,
+                crate::session_host::SessionEnd::EmailChanged.into(),
                 time::OffsetDateTime::now_utc(),
             )
             .await?;
@@ -199,7 +199,7 @@ pub async fn change_password(
         .end_all(
             &mut tx,
             &crate::session_host::SessionSubject(user.user_id),
-            tessera_core::EndReason::PasswordChanged,
+            crate::session_host::SessionEnd::PasswordChanged.into(),
             time::OffsetDateTime::now_utc(),
         )
         .await?;
@@ -294,7 +294,7 @@ pub async fn delete_session(
             &mut tx,
             &crate::session_host::SessionSubject(user.user_id),
             id,
-            tessera_core::EndReason::UserRevoked,
+            crate::session_host::SessionEnd::UserRevoked.into(),
             time::OffsetDateTime::now_utc(),
         )
         .await?;

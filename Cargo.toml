@@ -20,15 +20,6 @@ members = [
     "crates/dsr/blob",
     "crates/dsr/archive",
     "crates/dsr/runtime",
-    "crates/tessera/core",
-    "crates/tessera/axum",
-    "crates/tessera/tower",
-    "crates/tessera/pg",
-    "crates/tessera/feed",
-    "crates/tessera/memory",
-    "crates/tessera/testkit",
-    "crates/tessera/sqlite",
-    "crates/tessera/redis",
     "crates/api-client",
     "crates/test-support",
     "services/api",
@@ -145,13 +136,6 @@ tankovault-fetch = { path = "crates/fetch" }
 tankovault-solver = { path = "crates/solver" }
 tankovault-adapters = { path = "crates/adapters" }
 tankovault-auth = { path = "crates/auth" }
-tessera-core = { path = "crates/tessera/core" }
-tessera-feed = { path = "crates/tessera/feed" }
-tessera-memory = { path = "crates/tessera/memory" }
-tessera-testkit = { path = "crates/tessera/testkit" }
-tessera-tower = { path = "crates/tessera/tower" }
-tessera-axum = { path = "crates/tessera/axum" }
-tessera-pg = { path = "crates/tessera/pg" }
 tankovault-email = { path = "crates/email" }
 tankovault-matcher = { path = "crates/matcher" }
 tankovault-recsys = { path = "crates/recsys" }
@@ -193,9 +177,6 @@ futures = "0.3"
 axum = { version = "0.8", features = ["macros", "json", "query"] }
 axum-extra = { version = "0.12", features = ["cookie", "typed-header", "query"] }
 tower = { version = "0.5", features = ["util", "timeout", "limit"] }
-# Already in the graph through axum and hyper; named for `tessera-tower`, which takes no
-# framework.
-http = "1"
 # `catch-panic`: turns a panicking handler into a 500 for that one request instead of a
 # process abort. See the `panic = "unwind"` note in the release profile at the end of this file.
 tower-http = { version = "0.7", features = ["trace", "cors", "compression-full", "timeout", "request-id", "set-header", "catch-panic"] }
@@ -293,7 +274,7 @@ anyhow = "1"
 # wherever the derive is), and generating a contract would then compile the whole service tree a
 # second time under a different feature set. The image build generates nine contracts from the
 # binaries it has already compiled; that only works while the schema half is always present.
-terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", tag = "v0.19.0", default-features = false }
+terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", tag = "v0.20.0", default-features = false }
 # The operator's legal documents: configuration, validation into a served catalog, and the axum
 # responders (`ETag`/`304`/`Vary`). Every body is a configuration value, so terrace reads, watches
 # and reloads the mounted files and the library does no I/O. Pinned by tag like `terrace-config`.
@@ -301,8 +282,20 @@ terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", tag = 
 #
 # `utoipa` puts `ToSchema`/`IntoParams` on the wire types. `consent` stays off: it adds fields to
 # both published schemas.
-terrace-legal = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.4.0" }
-terrace-legal-axum = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.4.0", features = ["utoipa"] }
+terrace-legal = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.5.0" }
+terrace-legal-axum = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.5.0", features = ["utoipa"] }
+# The session system: DPoP-bound access tokens, refresh rotation, fleet-wide revocation, and the
+# Postgres store and change feed behind them. Pinned by tag like `terrace-config`; one tag for
+# every crate, since they are released together.
+#
+# `describe` on core and feed puts `Describe` on `Policy`, `DpopSettings` and `FeedConfig`, which
+# `auth.session`, `auth.dpop` and `auth.feed` are. It needs the same `terrace-describe` tag as
+# `terrace-config` above.
+tessera-core = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
+tessera-feed = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
+tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
+tessera-pg = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
+tessera-testkit = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
 
 # --- auth / security ---
 # Every secret value in this workspace is a `secrecy` type (`SecretString` for text,
@@ -325,8 +318,6 @@ terrace-legal-axum = { git = "https://github.com/TimSchoenle/terrace-legal", tag
 # at that one field with `serialize_with`, which is the audit trail this trade wants.
 secrecy = { version = "0.10", features = ["serde"] }
 argon2 = "0.6"
-jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
-ed25519-dalek = "2.2"
 aes-gcm = "0.11"
 rand = "0.10"
 sha2 = "0.11"

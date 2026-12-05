@@ -89,7 +89,11 @@ const DOC: &str = "docs/CONFIGURATION.md";
 ///
 /// Their sources are read from wherever Cargo checked them out, so the surface follows the pinned
 /// tag. A crate missing here is not silent: its `#[config(nested)]` field fails the walk.
-const EXTERNAL: &[(&str, &str)] = &[("terrace-legal", "terrace_legal")];
+const EXTERNAL: &[(&str, &str)] = &[
+    ("terrace-legal", "terrace_legal"),
+    ("tessera-core", "tessera_core"),
+    ("tessera-feed", "tessera_feed"),
+];
 
 /// Derives the configuration surface and, with `check`, compares it against the document.
 ///
@@ -191,6 +195,14 @@ fn derive(root: &Path) -> Result<BTreeSet<String>> {
 /// `--locked` so the sources read are the ones `Cargo.lock` pins, not whatever a fresh resolve
 /// would pick.
 fn package_src(root: &Path, package: &str) -> Result<std::path::PathBuf> {
+    Ok(package_dir(root, package)?.join("src"))
+}
+
+/// The directory of `package` as this workspace resolved it, from `Cargo.lock` (`--locked`).
+///
+/// # Errors
+/// When `cargo metadata` fails or does not resolve exactly one package of that name.
+pub(crate) fn package_dir(root: &Path, package: &str) -> Result<std::path::PathBuf> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = std::process::Command::new(cargo)
         .args([
@@ -227,7 +239,7 @@ fn package_src(root: &Path, package: &str) -> Result<std::path::PathBuf> {
     let dir = Path::new(manifest)
         .parent()
         .context("a manifest path has a parent")?;
-    Ok(dir.join("src"))
+    Ok(dir.to_path_buf())
 }
 
 fn section(report: &mut String, keys: &[&String], headline: &str) {

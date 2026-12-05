@@ -302,10 +302,11 @@ fn block_from(item: &syn::ItemStruct, origin: &str) -> Result<Option<Block>> {
     let syn::Fields::Named(named) = &item.fields else {
         return Ok(None);
     };
-    if !derives_deserialize(&item.attrs) {
+    let attrs = expand_cfg_attr(&item.attrs)?;
+    if !derives_deserialize(&attrs) {
         return Ok(None);
     }
-    reject_container_renames(&item.attrs)?;
+    reject_container_renames(&attrs)?;
 
     let mut fields = Vec::with_capacity(named.named.len());
     for field in &named.named {
@@ -313,7 +314,9 @@ fn block_from(item: &syn::ItemStruct, origin: &str) -> Result<Option<Block>> {
             .ident
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("named fields have idents"))?;
-        let meta = field_serde(&field.attrs).with_context(|| format!("field `{ident}`"))?;
+        let meta = expand_cfg_attr(&field.attrs)
+            .and_then(|attrs| field_serde(&attrs))
+            .with_context(|| format!("field `{ident}`"))?;
         if meta.skip {
             continue;
         }
@@ -328,6 +331,31 @@ fn block_from(item: &syn::ItemStruct, origin: &str) -> Result<Option<Block>> {
         origin: origin.to_owned(),
         fields,
     }))
+}
+
+/// `attrs` with every `#[cfg_attr(predicate, a, b)]` replaced by `#[a]` and `#[b]`.
+///
+/// Every predicate is taken as true: a dependency's configuration types derive `Deserialize` and
+/// carry their `serde` and `config` attributes behind its own features (tessera's `serde` and
+/// `describe`), which this workspace turns on wherever it nests them.
+fn expand_cfg_attr(attrs: &[syn::Attribute]) -> Result<Vec<syn::Attribute>> {
+    let mut out = Vec::with_capacity(attrs.len());
+    for attr in attrs {
+        if !attr.path().is_ident("cfg_attr") {
+            out.push(attr.clone());
+            continue;
+        }
+        let metas = attr.parse_args_with(
+            syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+        )?;
+        for meta in metas.into_iter().skip(1) {
+            out.push(syn::Attribute {
+                meta,
+                ..attr.clone()
+            });
+        }
+    }
+    Ok(out)
 }
 
 fn derives_deserialize(attrs: &[syn::Attribute]) -> bool {
@@ -475,11 +503,10 @@ fn type_ref(ty: &syn::Type) -> Option<TypeRef> {
             _ => None,
         });
     }
+    // The crate is the first segment: `tessera_core::dpop::DpopSettings` lives in
+    // `tessera_core`, whatever module of it declares the type.
     Some(TypeRef {
-        qualifier: segments
-            .len()
-            .checked_sub(2)
-            .map(|i| segments[i].ident.to_string()),
+        qualifier: (segments.len() > 1).then(|| segments[0].ident.to_string()),
         name: last.ident.to_string(),
     })
 }
@@ -826,6 +853,42 @@ mod tests {
                 "TANKOVAULT_LEGAL__DEFAULT_LOCALE",
                 "TANKOVAULT_LEGAL__NESTED__LIMIT"
             ]
+        );
+    }
+
+    /// A dependency's block behind `cfg_attr` (tessera's `serde` feature), named through a module
+    /// of its crate, is walked like any other.
+    ///
+    /// The bug it pins: `tessera_core::dpop::DpopSettings` was looked up in a crate called `dpop`,
+    /// and a block whose `Deserialize` sat in `cfg_attr` was not a block at all.
+    #[test]
+    fn a_feature_gated_block_in_a_module_of_an_external_crate_is_walked() {
+        let local = table(
+            r"
+            #[derive(Deserialize)]
+            struct Config { #[config(nested)] dpop: Option<tessera_core::dpop::DpopSettings> }
+        ",
+        );
+        let mut external = External::default();
+        external.insert(
+            "tessera_core",
+            table(
+                r#"
+                #[cfg_attr(feature = "serde", derive(serde::Deserialize), serde(deny_unknown_fields))]
+                struct DpopSettings {
+                    origin: Url,
+                    #[cfg_attr(feature = "serde", serde(rename = "window"))]
+                    iat_window: Duration,
+                }
+            "#,
+            ),
+        );
+        assert_eq!(
+            walk(&local, &Table::default(), &external, "Config")
+                .expect("resolves")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["TANKOVAULT_DPOP__ORIGIN", "TANKOVAULT_DPOP__WINDOW"]
         );
     }
 

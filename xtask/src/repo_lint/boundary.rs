@@ -1,5 +1,5 @@
-//! Owns the rules that keep the extractable crate families (`crates/dsr/*`, `crates/tessera/*`)
-//! free of host crates, and host SQL out of the session system's tables.
+//! Owns the rules that keep the extractable crate families (`crates/dsr/*`) free of host crates,
+//! and host SQL out of the session system's tables.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -17,17 +17,11 @@ struct Family {
 }
 
 /// Every extractable family, by directory, so a crate added to one is covered without an edit: the
-/// data-subject-request engine, and the session system (`tessera-core`, `-pg`, `-tower`, `-axum`).
-const FAMILIES: [Family; 2] = [
-    Family {
-        dir: "crates/dsr",
-        rule: "dsr-engine-boundary",
-    },
-    Family {
-        dir: "crates/tessera",
-        rule: "tessera-boundary",
-    },
-];
+/// data-subject-request engine. The session system has moved to its own repository already.
+const FAMILIES: [Family; 1] = [Family {
+    dir: "crates/dsr",
+    rule: "dsr-engine-boundary",
+}];
 
 /// **No crate in an extractable family may reach a host crate, directly or through anything
 /// else.**

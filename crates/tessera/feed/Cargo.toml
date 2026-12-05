@@ -4,12 +4,14 @@ version = "0.1.0"
 edition.workspace = true
 authors.workspace = true
 rust-version.workspace = true
-description = "The tessera change feed: the ChangeSource contract a storage backend implements, and the loop that keeps a RevocationCache within its revocation lag."
+description = "The tessera change feed and background tasks: the ChangeSource contract, the loop that keeps a RevocationCache within its revocation lag, the signing key file watch and periodic pruning."
 # Not published yet; may depend on no host crate (the `tessera-boundary` repo lint).
 publish = false
 
 [dependencies]
 tessera-core = { workspace = true }
+# A signing key file's contents.
+secrecy = { workspace = true }
 # The hint payloads' JSON.
 serde_json = { workspace = true }
 thiserror = { workspace = true }

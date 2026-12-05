@@ -17,11 +17,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
-use secrecy::{ExposeSecret as _, SecretSlice, SecretString};
+use secrecy::SecretSlice;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::Arc;
-use tessera_axum::{AuthLayer, Authenticated, Authenticator, RefreshCookie};
+use tessera_axum::{
+    AuthLayer, Authenticated, Authenticator, RefreshCookie, RefreshTransport, TokenResponse,
+};
 use tessera_core::dpop::{DpopConfig, Nonces};
 use tessera_core::{
     Admission, AuditEvent, Ed25519Signer, Host, NonceKeys, Policy, RevocationCache, Rotation,
@@ -96,15 +98,6 @@ struct AppState {
 #[derive(Deserialize)]
 struct SignIn {
     name: String,
-}
-
-#[derive(Serialize)]
-struct Issued {
-    // The one place the access token leaves its `SecretString`: onto the wire, to its holder.
-    #[serde(serialize_with = "expose")]
-    access_token: SecretString,
-    token_type: &'static str,
-    expires_in: i64,
 }
 
 #[tokio::main]
@@ -329,17 +322,12 @@ async fn me(
 }
 
 fn issued(state: &AppState, jar: CookieJar, minted: tessera_core::Minted) -> Response {
-    let jar = jar.add(state.cookie.build(&minted.refresh, minted.refresh_max_age));
-    let body = Issued {
-        token_type: minted.token_type().as_str(),
-        expires_in: minted.expires_in.whole_seconds(),
-        access_token: minted.access,
-    };
-    (jar, Json(body)).into_response()
-}
-
-fn expose<S: serde::Serializer>(secret: &SecretString, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(secret.expose_secret())
+    let transport = RefreshTransport::Cookie((*state.cookie).clone());
+    match TokenResponse::issue(minted, &transport) {
+        Ok((body, Some(cookie))) => (jar.add(cookie), Json(body)).into_response(),
+        Ok((body, None)) => (jar, Json(body)).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// 32 random bytes for the nonce key; a real deployment loads a persistent one, shared by

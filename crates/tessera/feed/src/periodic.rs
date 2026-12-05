@@ -1,0 +1,82 @@
+//! The loop a backend's periodic cleanup runs in.
+
+use std::fmt::Display;
+use std::future::Future;
+use std::time::Duration;
+
+use time::OffsetDateTime;
+use tokio_util::sync::CancellationToken;
+
+/// How often a backend's `spawn_maintenance` prunes spent `DPoP` proof claims.
+pub const REPLAY_PRUNE_EVERY: Duration = Duration::from_secs(300);
+
+/// How often a backend's `spawn_maintenance` prunes ended sessions and dead refresh tokens.
+pub const SESSION_PRUNE_EVERY: Duration = Duration::from_secs(3600);
+
+/// Runs `task` with the current time every `every` until `cancel` fires, the first time at once.
+///
+/// `task` answers how many rows it deleted. A failure is logged under `name` and the loop goes
+/// on: a missed sweep only leaves rows for the next.
+///
+/// # Panics
+/// If `every` is zero, as `tokio::time::interval` does.
+pub fn spawn_periodic<F, Fut, E>(
+    name: &'static str,
+    every: Duration,
+    cancel: CancellationToken,
+    mut task: F,
+) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut(OffsetDateTime) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<u64, E>> + Send,
+    E: Display,
+{
+    let mut tick = tokio::time::interval(every);
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                () = cancel.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            match task(OffsetDateTime::now_utc()).await {
+                Ok(deleted) => tracing::debug!(task = name, deleted, "pruned"),
+                Err(error) => tracing::warn!(task = name, %error, "pruning failed"),
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spawn_periodic;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
+
+    /// A failing sweep does not end the loop, and cancellation does.
+    #[tokio::test]
+    async fn a_failed_sweep_keeps_the_loop_running_until_cancelled() {
+        let runs = Arc::new(AtomicU32::new(0));
+        let cancel = CancellationToken::new();
+        let counted = Arc::clone(&runs);
+        let task = spawn_periodic(
+            "test",
+            Duration::from_millis(10),
+            cancel.clone(),
+            move |_| {
+                let run = counted.fetch_add(1, Ordering::SeqCst);
+                async move { if run == 0 { Err("down") } else { Ok(1) } }
+            },
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while runs.load(Ordering::SeqCst) < 3 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the loop runs on after the failed sweep");
+        cancel.cancel();
+        task.await.expect("the loop stops on cancellation");
+    }
+}

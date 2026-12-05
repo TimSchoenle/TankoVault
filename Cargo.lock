@@ -6272,6 +6272,7 @@ dependencies = [
  "terrace-legal-axum",
  "tessera-axum",
  "tessera-core",
+ "tessera-feed",
  "tessera-pg",
  "thiserror 2.0.21",
  "time",
@@ -6970,6 +6971,7 @@ dependencies = [
 name = "tessera-feed"
 version = "0.1.0"
 dependencies = [
+ "secrecy",
  "serde_json",
  "tessera-core",
  "thiserror 2.0.21",

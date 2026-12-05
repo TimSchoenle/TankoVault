@@ -12,6 +12,44 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [15.0.0](https://github.com/TimSchoenle/TankoVault/compare/v14.0.0...v15.0.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** the old auth keys are no longer read. Migrate: auth.access_ttl_minutes = N -> auth.session.access_ttl = "Nm"; auth.refresh_ttl_days = N -> auth.session.idle = "Nd"; auth.dpop_origin -> auth.dpop.origin; auth.dpop_nonce_secs = N -> auth.dpop.nonce_bucket = "Ns". A TOML [auth.session] table must name all seven keys; environment variables (TANKOVAULT_AUTH__SESSION__ACCESS_TTL) may set them one by one.
+* **tessera:** EndReason loses the UserRevoked, AdminRevoked, PasswordChanged, PasswordReset, EmailChanged and Erasure variants and is no longer Copy; Store::end_session and Store::end_all take &EndReason.
+* **api:** `tessera_core::Store::end_all` returns `Vec<Uuid>`, `SessionInfo` has a new field, and `Sessions::end_session`/`end_all` return `Ended` instead of a count.
+
+### Features
+
+* **api:** adopt tessera v0.1.0 and its config blocks ([#817](https://github.com/TimSchoenle/TankoVault/issues/817)) ([0b3aabe](https://github.com/TimSchoenle/TankoVault/commit/0b3aabe0b869df8b0d8b6deee2c575dbd3388c74))
+* **auth:** refresh instead of sign out for tokens in an outdated claims format ([#802](https://github.com/TimSchoenle/TankoVault/issues/802)) ([00db11e](https://github.com/TimSchoenle/TankoVault/commit/00db11e501d71c2236a600695df7188bcb027553))
+* **tessera:** add one-call setup, MintRequest and a runnable axum example ([#807](https://github.com/TimSchoenle/TankoVault/issues/807)) ([ae4c187](https://github.com/TimSchoenle/TankoVault/commit/ae4c187eab370b2dcb328737f4cf3dea0a7ba3bf))
+* **tessera:** let the host name its own session end reasons ([#809](https://github.com/TimSchoenle/TankoVault/issues/809)) ([e453a22](https://github.com/TimSchoenle/TankoVault/commit/e453a229176466757be81dc7a8351ad47549cbb2))
+* **tessera:** ship background tasks, pruning on every backend and the token_type check ([#815](https://github.com/TimSchoenle/TankoVault/issues/815)) ([b1fbcbd](https://github.com/TimSchoenle/TankoVault/commit/b1fbcbd65b850936aef2158e1294102ba4ce5c16))
+
+
+### Bug Fixes
+
+* **auth:** degrade the revocation cache whenever the change feed stops ([#803](https://github.com/TimSchoenle/TankoVault/issues/803)) ([a9bbcc7](https://github.com/TimSchoenle/TankoVault/commit/a9bbcc7a86792448f9fbf1586daa150cb097d293))
+
+
+### Code Refactoring
+
+* **api:** admit tokens through tessera-tower's authenticator ([#806](https://github.com/TimSchoenle/TankoVault/issues/806)) ([f5ecee1](https://github.com/TimSchoenle/TankoVault/commit/f5ecee17b25d0ea8b866e352a9745975f23b0204))
+* **api:** end and list sessions only through tessera ([#804](https://github.com/TimSchoenle/TankoVault/issues/804)) ([c336ccc](https://github.com/TimSchoenle/TankoVault/commit/c336cccffc08026d840c5bd993bad32b603bf8b4))
+* **api:** settle unvouched tokens through tessera's confirm ([#805](https://github.com/TimSchoenle/TankoVault/issues/805)) ([57ea636](https://github.com/TimSchoenle/TankoVault/commit/57ea636ff1c53b8dc593ec1a61be68e557632f94))
+
+
+### Dependencies
+
+* **deps:** update lukemathwalker/cargo-chef docker tag to latest-rust-1.100.1-alpine ([#775](https://github.com/TimSchoenle/TankoVault/issues/775)) ([f2c5a81](https://github.com/TimSchoenle/TankoVault/commit/f2c5a81c8ef0eef11ea4cb8a8376926c68543de0))
+* **deps:** update metrics ([#811](https://github.com/TimSchoenle/TankoVault/issues/811)) ([a256502](https://github.com/TimSchoenle/TankoVault/commit/a2565023f8a4c843963e3f52b812ad5d9bc91a67))
+* **deps:** update rust crate http to v1.6.0 ([#812](https://github.com/TimSchoenle/TankoVault/issues/812)) ([4850138](https://github.com/TimSchoenle/TankoVault/commit/48501386b642b7653a45d2592139b712809e11f8))
+* **deps:** update rust:1.100.1-trixie docker digest to 6dcfb31 ([#788](https://github.com/TimSchoenle/TankoVault/issues/788)) ([b8db0ea](https://github.com/TimSchoenle/TankoVault/commit/b8db0ea484b5d3b878d2a364abd669e383859ae0))
+* **deps:** update rust:1.100.1-trixie docker digest to 81a87d0 ([#813](https://github.com/TimSchoenle/TankoVault/issues/813)) ([7a60569](https://github.com/TimSchoenle/TankoVault/commit/7a6056984c65c586403e9ae1b44cc0e932d679bb))
+
 ## [14.0.0](https://github.com/TimSchoenle/TankoVault/compare/v13.0.0...v14.0.0) (2026-12-04)
 
 

@@ -485,7 +485,7 @@ by the block naming that crate.
   - rustc_version 0.4.1
   - rusticata-macros 4.1.0
   - rustix 1.1.6
-  - rustls 0.23.46
+  - rustls 0.23.47
   - rustls-native-certs 0.8.5
   - rustls-platform-verifier 0.7.1
   - rustversion 1.0.23

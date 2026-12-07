@@ -421,7 +421,7 @@ jobs:
       # git plumbing and fails if HEAD is anywhere else. The commit is fetched without a checkout,
       # so none of the branch's files are on disk in the job that holds the App key.
       - name: Fetch The Head
-        uses: TimSchoenle/actions/actions/common/fetch-head@77cf5435d9a0ff5b96866d06fc6344783b67c725 # tag=actions-common-fetch-head-v2.1.0
+        uses: TimSchoenle/actions/actions/common/fetch-head@1fbd338a154d7296a1bf5e18fbd226d6316dce95 # tag=actions-common-fetch-head-v2.1.1
         with:
           sha: ${{ github.event.workflow_run.head_sha }}
 

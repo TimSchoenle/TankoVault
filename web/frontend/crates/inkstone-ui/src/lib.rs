@@ -14,25 +14,31 @@
 //! for them that failure mode is impossible, not documented. `Custom` tokens name a rule in the
 //! host's stylesheet, which this crate cannot check.
 
+mod alpha;
 mod button;
 mod confirm;
+mod cover;
 mod crumbs;
 mod display;
 mod feedback;
 mod field;
 mod layout;
 mod menu;
+mod notice;
 mod overlay;
 mod pager;
 mod pill;
+mod shell;
 pub mod skin;
 mod table;
 mod tabs;
 mod timeline;
 mod tone;
 
+pub use alpha::{AlphaDivider, AlphaIndex, AlphaLetter};
 pub use button::{button_class, Button, ButtonType, IconButton, Switch, ToggleButton};
 pub use confirm::{DangerRow, DangerZone, InlineConfirm, TypeToConfirm};
+pub use cover::{cover_card_class, CoverArt, CoverCardContent};
 pub use crumbs::{Breadcrumbs, Crumb};
 pub use display::{
     CodeBlock, CodeEditor, Live, LiveDot, Meter, MeterSegment, PageHead, PageTitle, RunRing,
@@ -48,9 +54,11 @@ pub use field::{
 };
 pub use layout::{Brush, Card, Kv, KvRow, Row, Section, Stack, Tile};
 pub use menu::{Menu, MenuCatch, MenuEntry};
+pub use notice::{Toast, ToastDismiss, ToastRegion, Tooltip};
 pub use overlay::{Modal, ModalSize, Sheet, SheetPlacement};
 pub use pager::{page_window, Pager, PagerLabels};
 pub use pill::{initial, Avatar, Badge, Chip, Pill, StatusDot};
+pub use shell::AppShell;
 pub use skin::{use_skin, Flag, Inkstone, Part, Skin, SkinHandle, SkinProvider, Variant};
 pub use table::{Table, TableColumn};
 pub use tabs::{TabBar, TabItem};

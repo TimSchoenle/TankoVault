@@ -23,7 +23,10 @@ use crate::views::{DiscoverQuery, SearchQuery};
 use crate::wire::types::{Feature, MeStats};
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::{button_class, Button, Gap, Hint, PageTitle, Pill, Size, Tone};
+use inkstone_ui::{
+    button_class, cover_card_class, Button, CoverCardContent, Gap, Hint, PageTitle, Pill, Size,
+    Tone,
+};
 use progenitor_client::ResponseValue;
 #[component]
 pub(crate) fn Home() -> Element {
@@ -341,10 +344,10 @@ fn ContinueCard(item: ContinueItem) -> Element {
     let next = item.next_number.map(chapter_number);
     let last = chapter_number(item.last_read_number);
     rsx! {
-        Link { to: Route::Series { id: item.series_id.to_string() }, class: "ik-card",
-            Cover { url: item.cover_url.clone(), title: item.series_title.clone() }
-            div { class: "ik-card-body",
-                div { class: "ik-card-title", "{item.series_title}" }
+        Link { to: Route::Series { id: item.series_id.to_string() }, class: cover_card_class(),
+            CoverCardContent {
+                cover: rsx! { Cover { url: item.cover_url.clone(), title: item.series_title.clone() } },
+                title: item.series_title.clone(),
                 div { class: "ik-card-meta",
                     match next {
                         Some(n) => rsx! {

@@ -1,44 +1,18 @@
-//! Owns the cover artwork and the cover card used by every grid.
+//! Owns the app's cover art and catalogue cover card, on the kit's `CoverArt` and
+//! `CoverCardContent`.
 
 use crate::i18n::use_i18n;
 use crate::models::{ContentTypeExt, SeriesStatusExt, SeriesSummary};
 use crate::util::initial;
 use crate::Route;
 use dioxus::prelude::*;
+use inkstone_ui::{cover_card_class, CoverArt, CoverCardContent};
 
-/// A cover image with a typographic fallback when there is no artwork to show.
-///
-/// The fallback covers two cases, not one: a series with no stored `cover_url`, and a stored URL
-/// that does not load. The second is why this is a component with state instead of a `match` on
-/// the option: a broken `<img>` is replaced by the browser with an inline alt-text box that
-/// ignores `aspect-ratio`, so it collapses to the height of one line of text and drags every
-/// neighbour in the row up with it. That is what made a single unreachable cover host visibly
-/// break the "More like this" rail's spacing. Swapping the element out keeps the box the layout
-/// reserved.
+/// A cover image, falling back to the title's initial when there is no artwork to show.
 #[component]
 pub(crate) fn Cover(url: Option<String>, title: String) -> Element {
-    let mut broken = use_signal(|| false);
-    // Cleared when the prop changes: this component's instance is reused as a list re-renders,
-    // so a failure recorded for one series would otherwise suppress the next one's artwork.
-    use_effect(use_reactive!(|url| {
-        let _ = &url;
-        broken.set(false);
-    }));
-
-    match url {
-        Some(src) if !src.is_empty() && !*broken.read() => rsx! {
-            img {
-                class: "ik-cover",
-                src: "{src}",
-                alt: "{title}",
-                loading: "lazy",
-                decoding: "async",
-                onerror: move |_| broken.set(true),
-            }
-        },
-        _ => rsx! {
-            div { class: "ik-cover-fallback", "{initial(&title)}" }
-        },
+    rsx! {
+        CoverArt { src: url, fallback: initial(&title), alt: title }
     }
 }
 
@@ -55,17 +29,15 @@ pub(crate) fn CoverCard(series: ReadSignal<SeriesSummary>) -> Element {
     let i18n = use_i18n();
     let series = series.read();
     rsx! {
-        Link { to: Route::Series { id: series.id.to_string() }, class: "ik-card",
-            div { class: "ik-cover-wrap",
-                Cover { url: series.cover_url.clone(), title: series.title.clone() }
+        Link { to: Route::Series { id: series.id.to_string() }, class: cover_card_class(),
+            CoverCardContent {
+                cover: rsx! { Cover { url: series.cover_url.clone(), title: series.title.clone() } },
+                title: series.title.clone(),
                 // Only ever rendered for a reader who opted in, since a card carrying this flag
                 // has already passed the gate. It marks what they chose to see; it does not hide.
-                if series.is_adult {
+                badge: series.is_adult.then(|| rsx! {
                     span { class: "ik-adult-badge", {i18n.t("account.content.badge")} }
-                }
-            }
-            div { class: "ik-card-body",
-                div { class: "ik-card-title", "{series.title}" }
+                }),
                 CardMeta {
                     content_type: series.content_type,
                     status: series.status,

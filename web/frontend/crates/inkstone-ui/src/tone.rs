@@ -187,6 +187,21 @@ mod tests {
                 "a callout has no chrome-free form; it stays a neutral note",
             ),
             (
+                Part::Toast,
+                Tone::Neutral,
+                "the plain toast is the neutral one",
+            ),
+            (
+                Part::Toast,
+                Tone::Ghost,
+                "a toast has no chrome-free form; it stays a neutral note",
+            ),
+            (
+                Part::Toast,
+                Tone::Bare,
+                "a toast has no chrome-free form; it stays a neutral note",
+            ),
+            (
                 Part::MeterFill,
                 Tone::Neutral,
                 "the accent gradient is the default fill",
@@ -228,6 +243,7 @@ mod tests {
             Part::MeterFill,
             Part::StatValue,
             Part::Ring,
+            Part::Toast,
         ];
 
         let css = include_str!("../styles/inkstone.css");

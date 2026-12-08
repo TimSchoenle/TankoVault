@@ -466,15 +466,19 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | `DangerZone`, `DangerRow`, `InlineConfirm`, `TypeToConfirm` | `.ik-danger` and its `.grave`/`.ttl`/`.why`, `.ik-confirm`, `.ik-inline-confirm` | wording as props; the app's wrappers in `components/confirm.rs` supply it from the catalogue |
 | `Timeline`, `TimelineEntry`, `PointStrip` | `.ik-timeline` and its `.val` | vertical log; a horizontal strip of pressed-state points with end labels |
 
-**Tier 3: shell and composites**
+**Tier 3: shipped**
 
-- `AppShell` slots (rail, top bar, bottom tabs, content) so a second app gets the frame without
-  copying `.ik-app`/`.ik-rail`/`.ik-topbar`.
-- `CoverCard` once its image loading is a prop rather than the app's asset pipeline.
-- `Tooltip` and `Toast`, both of which need a portal the kit does not have yet.
-- `AlphaIndex` (an A–Z jump bar with section dividers), from the mp-stats game index.
+| Part | Replaced | Shape |
+| --- | --- | --- |
+| `AppShell` | `.ik-app`, `.ik-main`, `.ik-content`, `.ik-skip` and the frame markup in `Shell` | rail, top, footer and bottom slots around the content landmark; geometry from `--ik-rail-w`, `--ik-gutter`, `--ik-chrome-h`. The rail, top bar and tab bar stay the app's own components |
+| `CoverArt`, `CoverCardContent`, `cover_card_class` | the app's `Cover` internals, `.ik-cover*`, `.ik-card-title` | the image source is a prop and a failed load swaps in the fallback; the outer element is the host's (a router link) |
+| `Tooltip`, `Toast`, `ToastDismiss`, `ToastRegion` | nothing; new | no portal: the tooltip is positioned against its trigger, shown on hover and focus, hoverable, and hidden by `Escape` while focus is in the trigger; the toast region is fixed and a polite live region, and keeps no timer |
+| `AlphaIndex`, `AlphaDivider` | nothing; new (the mp-stats game index) | fragment links to the dividers, absent letters shown but inert |
+
+- A document-level `Escape` for `Tooltip`, so a bubble shown by hover alone can be dismissed
+  while focus is elsewhere. It needs a primitive that works on the desktop build, which has no
+  `web-sys`; so does the next item.
 - Wrap-around for `Sheet` and `Modal`: their `Tab` sentinels return focus to the panel, not to
-  the first or last control, so Shift+Tab from the top does not reach the last control. Finding
-  those needs a primitive that works on the desktop build, which has no `web-sys`.
+  the first or last control, so Shift+Tab from the top does not reach the last control.
 - Charts stay out of the kit: a sparkline or bar chart takes its colours from the tokens but its
   drawing belongs to a charting crate.

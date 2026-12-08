@@ -370,10 +370,10 @@ fn Composites(theme: String) -> Element {
                         Toast {
                             key: "{id}",
                             tone: if id % 2 == 0 { Tone::Positive } else { Tone::Danger },
-                            dismiss: ToastDismiss {
-                                label: "Dismiss".to_owned(),
-                                on_dismiss: EventHandler::new(move |()| toasts.write().retain(|&kept| kept != id)),
-                            },
+                            dismiss: ToastDismiss::new(
+                                "Dismiss",
+                                EventHandler::new(move |()| toasts.write().retain(|&kept| kept != id)),
+                            ),
                             dismiss_icon: rsx! { "×" },
                             if id % 2 == 0 { "Saved." } else { "Could not reach the server." }
                         }

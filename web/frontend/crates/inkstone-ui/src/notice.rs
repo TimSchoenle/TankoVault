@@ -59,10 +59,23 @@ pub fn ToastRegion(
 /// A [`Toast`]'s dismiss button: the handler and its accessible name, which cannot be given apart.
 #[derive(Clone, PartialEq)]
 pub struct ToastDismiss {
-    /// The button's accessible name: "Dismiss".
-    pub label: String,
-    /// Called when the button is pressed; removing the toast is the host's job.
-    pub on_dismiss: EventHandler<()>,
+    label: String,
+    on_dismiss: EventHandler<()>,
+}
+
+impl ToastDismiss {
+    /// A dismiss button named `label` ("Dismiss") that calls `on_dismiss`; removing the toast is
+    /// the host's job. `None` when `label` is blank, since the button would have no name.
+    #[must_use]
+    pub fn new(label: impl Into<String>, on_dismiss: EventHandler<()>) -> Option<Self> {
+        usable_label(&label.into()).map(|label| Self { label, on_dismiss })
+    }
+}
+
+/// `label` trimmed, or `None` when nothing is left to name a control with.
+fn usable_label(label: &str) -> Option<String> {
+    let trimmed = label.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// One toast in a [`ToastRegion`]. The kit keeps no timer: how long a toast stays is the host's
@@ -93,5 +106,18 @@ pub fn Toast(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::usable_label;
+
+    /// A blank label once drew a dismiss button with no accessible name.
+    #[test]
+    fn blank_dismiss_label_is_refused() {
+        assert_eq!(usable_label(""), None);
+        assert_eq!(usable_label("  \t"), None);
+        assert_eq!(usable_label(" Dismiss ").as_deref(), Some("Dismiss"));
     }
 }

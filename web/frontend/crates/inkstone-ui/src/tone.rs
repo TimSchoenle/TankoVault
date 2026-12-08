@@ -336,11 +336,42 @@ mod tests {
 
         for (index, _) in css.match_indices("var(--ik-") {
             let rest = &css[index + "var(".len()..];
-            let name = &rest[..rest.find(')').expect("unclosed var()")];
+            let end = rest.find([')', ',']).expect("unclosed var()");
+            let name = &rest[..end];
+            // A token read with a fallback (`var(--ik-font-btn, var(--ik-size-body))`) is
+            // deliberately undeclared; the fallback is its own `var(` and is checked in turn.
+            if rest[end..].starts_with(',') {
+                continue;
+            }
             assert!(
                 defined.contains(&name),
                 "`{name}` is read by a rule but has no default in the `:root` block"
             );
+        }
+    }
+
+    /// No `--ik-*` default is declared as another token.
+    ///
+    /// The bug this pins: `--ik-font-btn: var(--ik-size-body)` on `:root` resolved there, so a
+    /// container that set `--ik-size-body: 18px` still drew its buttons at 14px, contradicting the
+    /// documented scoped restyle. A per-control token is read at the use site with its step as
+    /// the fallback instead.
+    #[test]
+    fn no_default_is_an_alias() {
+        let css = include_str!("../styles/inkstone.css");
+        let root = css
+            .split_once(":root {")
+            .and_then(|(_, rest)| rest.split_once('}'))
+            .expect("the stylesheet must declare its token defaults in a `:root` block")
+            .0;
+        for line in root.lines() {
+            let line = line.trim();
+            if line.starts_with("--ik-") {
+                assert!(
+                    !line.contains("var(--ik-"),
+                    "`{line}` resolves on `:root`; read it at the use site with a fallback"
+                );
+            }
         }
     }
 }

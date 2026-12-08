@@ -148,6 +148,18 @@
    * becomes a real utility. */
 }
 
+/* The aliases again, on any element that carries an appearance attribute. A custom property
+ * that reads another resolves where it is declared, so on `:root` alone `--acc-ink` and `--ring`
+ * froze at the vermilion values whenever `[data-accent]` sat on a descendant: the desktop build
+ * puts it on `.ik-desktop-root`, and its focus rings and accent text ignored the reader's
+ * accent. Before the light block, which overrides them at equal specificity. */
+[data-theme], [data-accent] {
+  --acc-ink: var(--acc3);
+  --star-ink: var(--star);
+  --jade-ink: var(--jade-bright);
+  --ring: var(--acc);
+}
+
 /* Warm Paper light mode. */
 [data-theme="light"] {
   /* Pairs with the `color-scheme: dark` on `:root` — see the note there. */
@@ -182,7 +194,7 @@
  * Persisted to localStorage and re-applied on boot (see components.rs / account.rs).
  * The defaults (vermilion / standard / ink) live in :root above, so an unset knob is a
  * no-op. Accent values are read verbatim from the mockup's `_accents()` map. */
-[data-accent="amber"]    { --acc: #d98a2b; --acc2: #eaa74f; --acc3: #f0c88f; --acc-dk: #a5651a; --acc-fill: #a9681b; }
+[data-accent="amber"]    { --acc: #d98a2b; --acc2: #eaa74f; --acc3: #f0c88f; --acc-dk: #a5651a; --acc-fill: #a7671b; }
 [data-accent="jade"]     { --acc: #2e9b7f; --acc2: #4bbf9f; --acc3: #a6ddce; --acc-dk: #1e6350; --acc-fill: #28856c; }
 [data-accent="azure"]    { --acc: #3e86c9; --acc2: #66a4e0; --acc3: #aacdec; --acc-dk: #255c8f; --acc-fill: #377ab9; }
 [data-accent="amethyst"] { --acc: #8b5cf6; --acc2: #a985f8; --acc3: #cebafb; --acc-dk: #6334c9; --acc-fill: #8657f1; }
@@ -211,7 +223,11 @@ body {
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
-a { color: inherit; text-decoration: none; }
+/* In `base`, below the kit's `components` layer: unlayered, it outranked every kit rule and a
+ * link drawn as `.ik-btn.primary` took its parent's text colour on the accent fill. */
+@layer base {
+  a { color: inherit; text-decoration: none; }
+}
 ::selection { background: color-mix(in srgb, var(--acc) 35%, transparent); }
 
 /* --- Keyframes (§5) --- */
@@ -1295,7 +1311,7 @@ a { color: inherit; text-decoration: none; }
 
 .ik-split.filled { box-shadow: 0 6px 18px color-mix(in srgb, var(--acc) 28%, transparent); }
 .ik-split.filled > .main { background: var(--acc-fill); color: var(--on-acc); }
-.ik-split.filled > .main:hover:not(:disabled) { filter: brightness(1.07); }
+.ik-split.filled > .main:hover:not(:disabled) { background: color-mix(in srgb, var(--acc-fill), var(--acc-dk)); }
 .ik-split.filled > .caret { background: var(--acc-dk); color: #fff; border-left: 1px solid rgba(255,255,255,.2); }
 .ik-split.filled > .caret:hover:not(:disabled) { background: var(--acc); }
 

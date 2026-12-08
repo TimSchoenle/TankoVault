@@ -97,8 +97,11 @@
   --ik-gap-lg: 16px;
 
   /* --- Type scale ---
-   * The only font sizes a rule may name. The per-control tokens below alias a step, so a style
-   * can retune one control or the whole ladder. */
+   * The only font sizes a rule may name. A per-control size (`--ik-font-btn`, `--ik-font-chip`, …)
+   * is not declared here: each rule reads it with its step as the fallback,
+   * `var(--ik-font-btn, var(--ik-size-body))`. Declared on `:root` as `var(--ik-size-body)` it
+   * would resolve there, once, and a container that retuned the ladder would not reach it. Set
+   * either one on any selector to retune one control or the whole ladder. */
   --ik-size-micro: 11px;
   --ik-size-caption: 11.5px;
   --ik-size-small: 12px;
@@ -110,19 +113,6 @@
   --ik-size-heading: 17px;
 
   /* --- Type --- */
-  --ik-font-btn: var(--ik-size-body);
-  --ik-font-btn-sm: var(--ik-size-small);
-  --ik-font-btn-xs: var(--ik-size-caption);
-  --ik-font-input: var(--ik-size-body);
-  --ik-font-select: var(--ik-size-ui);
-  --ik-font-pill: var(--ik-size-micro);
-  --ik-font-chip: var(--ik-size-ui);
-  --ik-font-chip-xs: var(--ik-size-caption);
-  --ik-font-tab-count: var(--ik-size-micro);
-  --ik-font-label: var(--ik-size-ui);
-  --ik-font-cell: var(--ik-size-body);
-  --ik-font-cell-compact: var(--ik-size-ui);
-  --ik-font-search: var(--ik-size-meta);
   --ik-weight-btn: 600;
   --ik-weight-btn-xs: 500;
   --ik-weight-btn-bare: 400;
@@ -167,27 +157,29 @@
 
 .ik-input {
   width: 100%; background: var(--surface); border: var(--ik-border) solid var(--border-ctl); color: var(--text);
-  border-radius: var(--ik-radius-input); padding: var(--ik-pad-input); font: inherit; font-size: var(--ik-font-input); outline: none;
+  border-radius: var(--ik-radius-input); padding: var(--ik-pad-input); font: inherit; font-size: var(--ik-font-input, var(--ik-size-body)); outline: none;
 }
 .ik-input::placeholder { color: var(--faint); }
 .ik-input:focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) var(--ik-focus-glow), transparent); }
 
 .ik-chips { display: flex; flex-wrap: wrap; gap: var(--ik-gap-sm); margin-bottom: var(--ik-gap-lg); }
-.ik-chip { border: var(--ik-border) solid var(--border-ctl); background: var(--surface); color: var(--muted); padding: var(--ik-pad-chip); border-radius: var(--ik-radius-chip); font-size: var(--ik-font-chip); cursor: pointer; user-select: none; }
+.ik-chip { border: var(--ik-border) solid var(--border-ctl); background: var(--surface); color: var(--muted); padding: var(--ik-pad-chip); border-radius: var(--ik-radius-chip); font-size: var(--ik-font-chip, var(--ik-size-ui)); cursor: pointer; user-select: none; }
 .ik-chip.active { color: var(--acc-ink); border-color: var(--acc); background: color-mix(in srgb, var(--acc) var(--ik-tint-chip), transparent); }
-.ik-chip.xs { font-size: var(--ik-font-chip-xs); padding: var(--ik-pad-chip-xs); }
+.ik-chip.xs { font-size: var(--ik-font-chip-xs, var(--ik-size-caption)); padding: var(--ik-pad-chip-xs); }
 
-.ik-pill { font-family: var(--font-mono); font-size: var(--ik-font-pill); padding: var(--ik-pad-pill); border-radius: var(--ik-radius-pill); border: var(--ik-border) solid var(--border-ctl); text-transform: uppercase; letter-spacing: .05em; }
+.ik-pill { font-family: var(--font-mono); font-size: var(--ik-font-pill, var(--ik-size-micro)); padding: var(--ik-pad-pill); border-radius: var(--ik-radius-pill); border: var(--ik-border) solid var(--border-ctl); text-transform: uppercase; letter-spacing: .05em; }
 .ik-pill.jade { color: var(--jade-ink); border-color: color-mix(in srgb, var(--jade) var(--ik-edge-strong), transparent); background: color-mix(in srgb, var(--jade) var(--ik-tint-pill), transparent); }
 .ik-pill.acc { color: var(--acc-ink); border-color: color-mix(in srgb, var(--acc) var(--ik-edge-strong), transparent); background: color-mix(in srgb, var(--acc) var(--ik-tint-pill), transparent); }
 .ik-pill.run { color: var(--jade-ink); border-color: color-mix(in srgb, var(--jade) var(--ik-edge-strong), transparent); }
 /* Amber: needs attention but is not a failure — a suspended account, a degraded provider. */
 .ik-pill.amber { color: var(--star-ink); border-color: color-mix(in srgb, var(--star) var(--ik-edge-caution), transparent); background: color-mix(in srgb, var(--star) var(--ik-tint-pill-caution), transparent); }
 
-.ik-btn { font: inherit; font-weight: var(--ik-weight-btn); font-size: var(--ik-font-btn); border-radius: var(--ik-radius-btn); padding: var(--ik-pad-btn); border: var(--ik-border) solid var(--border-ctl); background: var(--surface); color: var(--text-3); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.ik-btn { font: inherit; font-weight: var(--ik-weight-btn); font-size: var(--ik-font-btn, var(--ik-size-body)); border-radius: var(--ik-radius-btn); padding: var(--ik-pad-btn); border: var(--ik-border) solid var(--border-ctl); background: var(--surface); color: var(--text-3); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
 .ik-btn:hover { border-color: var(--acc); color: var(--text); }
 .ik-btn.primary { background: var(--acc-fill); border-color: var(--acc-fill); color: var(--on-acc); }
-.ik-btn.primary:hover { filter: brightness(1.06); }
+/* Darker on hover, never brighter: the fill is tuned to clear 4.5:1 under white, and a
+ * brightness filter took it under. */
+.ik-btn.primary:hover { background: color-mix(in srgb, var(--acc-fill), var(--acc-dk)); border-color: color-mix(in srgb, var(--acc-fill), var(--acc-dk)); }
 .ik-btn:disabled { opacity: .5; cursor: not-allowed; }
 .ik-btn.block { width: 100%; justify-content: center; }
 
@@ -202,14 +194,14 @@
  * same treatment on purpose — a strip that carries counts, or is too long to wrap, must not be
  * a reason to grow a second tab idiom somewhere else. */
 .ik-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-end; border-bottom: var(--ik-border) solid var(--border); margin-bottom: 18px; }
-.ik-tab { font: inherit; font-size: var(--ik-font-chip); color: var(--muted); background: transparent; border: var(--ik-border) solid transparent; border-radius: var(--ik-radius-tab); padding: var(--ik-pad-tab); margin-bottom: calc(-1 * var(--ik-border)); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.ik-tab { font: inherit; font-size: var(--ik-font-chip, var(--ik-size-ui)); color: var(--muted); background: transparent; border: var(--ik-border) solid transparent; border-radius: var(--ik-radius-tab); padding: var(--ik-pad-tab); margin-bottom: calc(-1 * var(--ik-border)); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
 .ik-tab:hover { color: var(--text); }
 .ik-tab.active { color: var(--acc-ink); border-color: var(--acc); border-bottom-color: transparent; background: color-mix(in srgb, var(--acc) var(--ik-tint-tab), transparent); }
 /* Set off from the tabs before it — an entry that is a different kind of choice from its
  * neighbours, such as an "All" beside a set of shelves. */
 .ik-tab.apart { margin-left: auto; }
 
-.ik-tab-count { font-family: var(--font-mono); font-size: var(--ik-font-tab-count); padding: var(--ik-pad-tab-count); border-radius: var(--ik-radius-pill); background: var(--surface-2); color: var(--muted); }
+.ik-tab-count { font-family: var(--font-mono); font-size: var(--ik-font-tab-count, var(--ik-size-micro)); padding: var(--ik-pad-tab-count); border-radius: var(--ik-radius-pill); background: var(--surface-2); color: var(--muted); }
 .ik-tab.active .ik-tab-count { background: color-mix(in srgb, var(--acc) var(--ik-tint-tab-count), transparent); color: var(--acc-ink); }
 
 /* One row that scrolls, for strips too long to wrap gracefully. The fade marks that there is
@@ -236,7 +228,7 @@
 .ik-range { width: 100%; accent-color: var(--acc); }
 .ik-range-row { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: var(--ik-size-small); color: var(--muted); }
 
-.ik-select { background: var(--surface); border: var(--ik-border) solid var(--border-ctl); color: var(--text); border-radius: var(--ik-radius-select); padding: var(--ik-pad-select); font: inherit; font-size: var(--ik-font-select); cursor: pointer; }
+.ik-select { background: var(--surface); border: var(--ik-border) solid var(--border-ctl); color: var(--text); border-radius: var(--ik-radius-select); padding: var(--ik-pad-select); font: inherit; font-size: var(--ik-font-select, var(--ik-size-ui)); cursor: pointer; }
 
 .ik-panel h4 { font-family: var(--font-display); font-size: var(--ik-size-title); margin: 0 0 12px; }
 
@@ -290,12 +282,12 @@
 .ik-callout.positive .ik-callout-title { color: var(--jade-ink); }
 
 .ik-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-.ik-field label { font-size: var(--ik-font-label); color: var(--muted); }
+.ik-field label { font-size: var(--ik-font-label, var(--ik-size-ui)); color: var(--muted); }
 
 .ik-tile { background: var(--surface); border: var(--ik-border) solid var(--border); border-radius: var(--radius); padding: var(--ik-pad-tile); }
 
 table.ik-table { width: 100%; border-collapse: collapse; }
-.ik-table th, .ik-table td { text-align: left; padding: var(--ik-pad-cell); border-bottom: var(--ik-border) solid var(--border-row); font-size: var(--ik-font-cell); }
+.ik-table th, .ik-table td { text-align: left; padding: var(--ik-pad-cell); border-bottom: var(--ik-border) solid var(--border-row); font-size: var(--ik-font-cell, var(--ik-size-body)); }
 /* The header row is sticky, and three things about that are load-bearing:
  *
  * - it needs an opaque fill, or fifty rows of dense mono scroll through it;
@@ -319,7 +311,7 @@ table.ik-table { width: 100%; border-collapse: collapse; }
  * attributes on cells rather than utilities: converting them silently regresses every cell,
  * and the only fixes are a tripled selector or `!important`. Giving `ik-*` a real utility tier
  * (`@layer`) is the actual answer, and it is a design-system decision, not a sweep. */
-.ik-table-compact th, .ik-table-compact td { padding: var(--ik-pad-cell-compact); font-size: var(--ik-font-cell-compact); vertical-align: middle; }
+.ik-table-compact th, .ik-table-compact td { padding: var(--ik-pad-cell-compact); font-size: var(--ik-font-cell-compact, var(--ik-size-ui)); vertical-align: middle; }
 .ik-table-compact th { font-size: var(--ik-size-micro); text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
 
 /* A selectable table row. `.ik-cons-row` is the list-pane affordance and sets `display: block`,
@@ -338,8 +330,8 @@ table.ik-table { width: 100%; border-collapse: collapse; }
 .ik-brush { height: 8px; margin: 8px 0 20px; background: linear-gradient(90deg, var(--acc), transparent 72%); opacity: .8; border-radius: 4px; }
 
 /* Button size modifiers used by the console's dense inspector rows. */
-.ik-btn.sm { font-size: var(--ik-font-btn-sm); font-weight: var(--ik-weight-btn); padding: var(--ik-pad-btn-sm); border-radius: var(--ik-radius-btn-sm); }
-.ik-btn.xs { font-size: var(--ik-font-btn-xs); font-weight: var(--ik-weight-btn-xs); padding: var(--ik-pad-btn-xs); border-radius: var(--ik-radius-btn-xs); }
+.ik-btn.sm { font-size: var(--ik-font-btn-sm, var(--ik-size-small)); font-weight: var(--ik-weight-btn); padding: var(--ik-pad-btn-sm); border-radius: var(--ik-radius-btn-sm); }
+.ik-btn.xs { font-size: var(--ik-font-btn-xs, var(--ik-size-caption)); font-weight: var(--ik-weight-btn-xs); padding: var(--ik-pad-btn-xs); border-radius: var(--ik-radius-btn-xs); }
 .ik-btn.acc { color: var(--acc-ink); background: color-mix(in srgb, var(--acc) var(--ik-tint-btn), transparent); border-color: color-mix(in srgb, var(--acc) var(--ik-edge), transparent); }
 .ik-btn.acc:hover { background: color-mix(in srgb, var(--acc) var(--ik-tint-btn-hover), transparent); color: var(--acc-ink); }
 /* A text-only action (no chrome until hover) — the third, least-committal choice in a row. */
@@ -370,7 +362,7 @@ table.ik-table { width: 100%; border-collapse: collapse; }
 
 /* Segmented control — a small closed set, one choice lit. */
 .ik-seg { display: flex; gap: 5px; width: fit-content; background: var(--surface); border: var(--ik-border) solid var(--border-ctl); border-radius: var(--ik-radius-seg); padding: 3px; }
-.ik-seg button { font: inherit; font-size: var(--ik-font-btn-sm); color: var(--muted); background: none; border: none; border-radius: var(--ik-radius-seg-item); padding: 6px 10px; cursor: pointer; }
+.ik-seg button { font: inherit; font-size: var(--ik-font-btn-sm, var(--ik-size-small)); color: var(--muted); background: none; border: none; border-radius: var(--ik-radius-seg-item); padding: 6px 10px; cursor: pointer; }
 .ik-seg button:hover { color: var(--text); }
 .ik-seg button.on { color: var(--text); font-weight: 500; background: var(--border-ctl); }
 .ik-seg button:focus-visible { outline: var(--ik-focus-ring) solid var(--ring); outline-offset: 1px; }
@@ -485,7 +477,7 @@ table.ik-table { width: 100%; border-collapse: collapse; }
 .ik-searchfield-icon { display: flex; color: var(--faint); flex: none; }
 .ik-searchfield-input {
   flex: 1; min-width: 0; background: none; border: none; outline: none;
-  color: var(--text); font: inherit; font-size: var(--ik-font-search);
+  color: var(--text); font: inherit; font-size: var(--ik-font-search, var(--ik-size-meta));
 }
 /* A hit count is read, unlike the icon above it, so it takes `--muted` rather than `--faint`. */
 .ik-searchfield-hits { font-size: var(--ik-size-micro); color: var(--muted); flex: none; }

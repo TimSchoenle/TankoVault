@@ -134,7 +134,8 @@ fallback glyph. In production this is the placeholder behind a lazy-loaded `cove
 **Component type scale.** `inkstone.css` names every size its rules use, and no rule writes a
 literal: `--ik-size-micro` 11 · `-caption` 11.5 · `-small` 12 · `-meta` 12.5 · `-ui` 13 ·
 `-label` 13.5 · `-body` 14 · `-title` 15 · `-heading` 17. The per-control tokens (`--ik-font-btn`
-and so on) alias a step.
+and so on) are undeclared by default and read with their step as the fallback, so overriding
+either one on any element reaches the controls inside it.
 
 **App type scale (px):**
 
@@ -359,7 +360,7 @@ Centered `400px` card: wordmark, "Sign in to sync your library", email/username 
 
 Accent palettes: vermilion `#E4572E`, amber `#D98A2B`, jade `#2E9B7F`, azure `#3E86C9`,
 amethyst `#8B5CF6`. Each `[data-accent]` block carries `--acc`, `--acc2`, `--acc3`, `--acc-dk` and
-`--acc-fill` (vermilion `#cf4923`, amber `#a9681b`, jade `#28856c`, azure `#377ab9`, amethyst
+`--acc-fill` (vermilion `#cf4923`, amber `#a7671b`, jade `#28856c`, azure `#377ab9`, amethyst
 `#8657f1`: each the accent stepped toward its dark stop until white clears 4.5:1).
 
 ---

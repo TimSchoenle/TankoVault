@@ -87,7 +87,8 @@ Swapping these is a new colour scheme; the app this came from flips them per `[d
 
 **Style**: shape, density, type and fill. The `--ik-*` block at the head of
 `styles/inkstone.css`: radii, paddings, a named type scale (`--ik-size-micro` … `--ik-size-heading`)
-and the per-control sizes that alias it, weights, border width, the focus ring, and a tint scale
+and per-control sizes (`--ik-font-btn`, …) that rules read with their step as the fallback, so a
+scoped override of either reaches the control, weights, border width, the focus ring, and a tint scale
 that decides how *filled* a tone-tinted control is. Every rule reads these; none of them names a
 literal font size, and `tone::tests::font_sizes_come_from_the_scale` keeps it that way.
 

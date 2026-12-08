@@ -504,7 +504,7 @@ fn DeleteAccountCard() -> Element {
                 OutcomeLine { outcome: outcome.read().clone() }
                 div { class: "ik-flex", style: "margin-top:12px;",
                     Button {
-                        style: "color:var(--vermilion);",
+                        style: "color:var(--acc-ink);",
                         disabled: busy.is_busy() || !matches_username,
                         on_click: delete,
                         {i18n.t("account.privacy.delete.confirmCta")}
@@ -519,7 +519,7 @@ fn DeleteAccountCard() -> Element {
                 }
             } else {
                 Button {
-                    style: "margin-top:12px;color:var(--vermilion);",
+                    style: "margin-top:12px;color:var(--acc-ink);",
                     on_click: move |_| armed.set(true),
                     {i18n.t("account.privacy.delete.cta")}
                 }

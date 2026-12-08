@@ -404,7 +404,7 @@ impl Inkstone {
     fn tone(part: Part, tone: Tone) -> &'static str {
         match part {
             Part::Callout => match tone {
-                Tone::Danger | Tone::Accent => "danger",
+                Tone::Primary | Tone::Accent | Tone::Danger => "danger",
                 Tone::Caution => "caution",
                 Tone::Positive => "positive",
                 Tone::Custom(modifier) => modifier,
@@ -615,6 +615,190 @@ mod tests {
         assert_eq!(skin.class(Part::SegItem, &[]), "");
     }
 
+    /// Every part, for tests that must cover the whole surface.
+    const EVERY_PART: &[Part] = &[
+        Part::Button,
+        Part::IconButton,
+        Part::Input,
+        Part::Select,
+        Part::Range,
+        Part::Checkbox,
+        Part::Field,
+        Part::FieldLabel,
+        Part::FieldHint,
+        Part::FieldError,
+        Part::Seg,
+        Part::SegItem,
+        Part::SliderRow,
+        Part::SliderLabel,
+        Part::SliderValue,
+        Part::SearchField,
+        Part::SearchIcon,
+        Part::SearchInput,
+        Part::SearchHits,
+        Part::Pill,
+        Part::Chip,
+        Part::StatusDot,
+        Part::Row,
+        Part::Stack,
+        Part::Tile,
+        Part::Panel,
+        Part::PanelHead,
+        Part::PanelHeadEnd,
+        Part::Section,
+        Part::SectionHead,
+        Part::SectionHeadEnd,
+        Part::SectionLabel,
+        Part::DefinitionList,
+        Part::DefinitionKey,
+        Part::Divider,
+        Part::TableWrap,
+        Part::Table,
+        Part::NumericCell,
+        Part::VisuallyHidden,
+        Part::Skeleton,
+        Part::SkeletonRow,
+        Part::SkeletonGrid,
+        Part::SkeletonCard,
+        Part::SkeletonCover,
+        Part::SkeletonCardBody,
+        Part::Empty,
+        Part::Error,
+        Part::ErrorLine,
+        Part::Outcome,
+        Part::Callout,
+        Part::CalloutBody,
+        Part::CalloutTitle,
+        Part::CalloutActions,
+        Part::CalloutDismiss,
+        Part::Hint,
+        Part::ModalScrim,
+        Part::Modal,
+        Part::ModalHead,
+        Part::ModalIntro,
+        Part::ModalBody,
+        Part::ModalFoot,
+        Part::Tabs,
+        Part::TabsScroll,
+        Part::Tab,
+        Part::TabCount,
+        Part::Mono,
+    ];
+
+    /// Fails to compile when a `Part` is added without a place in [`EVERY_PART`].
+    #[expect(
+        dead_code,
+        reason = "exists only so the match is checked for exhaustiveness"
+    )]
+    fn every_part_is_listed(part: Part) {
+        match part {
+            Part::Button
+            | Part::IconButton
+            | Part::Input
+            | Part::Select
+            | Part::Range
+            | Part::Checkbox
+            | Part::Field
+            | Part::FieldLabel
+            | Part::FieldHint
+            | Part::FieldError
+            | Part::Seg
+            | Part::SegItem
+            | Part::SliderRow
+            | Part::SliderLabel
+            | Part::SliderValue
+            | Part::SearchField
+            | Part::SearchIcon
+            | Part::SearchInput
+            | Part::SearchHits
+            | Part::Pill
+            | Part::Chip
+            | Part::StatusDot
+            | Part::Row
+            | Part::Stack
+            | Part::Tile
+            | Part::Panel
+            | Part::PanelHead
+            | Part::PanelHeadEnd
+            | Part::Section
+            | Part::SectionHead
+            | Part::SectionHeadEnd
+            | Part::SectionLabel
+            | Part::DefinitionList
+            | Part::DefinitionKey
+            | Part::Divider
+            | Part::TableWrap
+            | Part::Table
+            | Part::NumericCell
+            | Part::VisuallyHidden
+            | Part::Skeleton
+            | Part::SkeletonRow
+            | Part::SkeletonGrid
+            | Part::SkeletonCard
+            | Part::SkeletonCover
+            | Part::SkeletonCardBody
+            | Part::Empty
+            | Part::Error
+            | Part::ErrorLine
+            | Part::Outcome
+            | Part::Callout
+            | Part::CalloutBody
+            | Part::CalloutTitle
+            | Part::CalloutActions
+            | Part::CalloutDismiss
+            | Part::Hint
+            | Part::ModalScrim
+            | Part::Modal
+            | Part::ModalHead
+            | Part::ModalIntro
+            | Part::ModalBody
+            | Part::ModalFoot
+            | Part::Tabs
+            | Part::TabsScroll
+            | Part::Tab
+            | Part::TabCount
+            | Part::Mono => {}
+        }
+    }
+
+    /// Every class the default skin gives a part is defined in `styles/inkstone.css`.
+    ///
+    /// The bug this pins: `SkeletonGrid` and `SkeletonCard` emitted `ik-grid`, `ik-card` and
+    /// `ik-card-body`, which only the app's own stylesheet defined, so on any other host the
+    /// loading state rendered as unstyled blocks. The stylesheet promises every class the crate
+    /// emits; this is what holds it to that.
+    #[test]
+    fn every_part_class_is_defined() {
+        /// Classes that are a hook for the host and carry no styling of their own, with why.
+        const UNSTYLED: &[(&str, &str)] = &[(
+            "ik-modal-body",
+            "the modal body is the caller's content; it is named so a host can reach it",
+        )];
+        assert_eq!(EVERY_PART.len(), 66, "EVERY_PART has drifted from the enum");
+        let css = include_str!("../styles/inkstone.css");
+        let skin = Inkstone;
+        for part in EVERY_PART {
+            for class in skin.part(part).split_whitespace() {
+                if UNSTYLED.iter().any(|(name, _)| *name == class) {
+                    continue;
+                }
+                let selector = format!(".{class}");
+                let found = css.match_indices(&selector).any(|(index, _)| {
+                    css[index + selector.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(|next| {
+                            !next.is_ascii_alphanumeric() && next != '-' && next != '_'
+                        })
+                });
+                assert!(
+                    found,
+                    "{part:?} renders `{class}`, which `inkstone.css` does not define"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_callout_takes_its_tone_from_the_kit_palette() {
         let skin = SkinHandle::default();
@@ -629,6 +813,10 @@ mod tests {
         assert_eq!(
             skin.class(Part::Callout, &[Variant::Tone(Tone::Positive)]),
             "ik-callout positive"
+        );
+        assert_eq!(
+            skin.class(Part::Callout, &[Variant::Tone(Tone::Primary)]),
+            "ik-callout danger"
         );
         assert_eq!(
             skin.class(Part::Callout, &[Variant::Tone(Tone::Neutral)]),

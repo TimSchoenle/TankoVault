@@ -144,6 +144,11 @@ mod tests {
                 "the bordered surface button is the neutral one",
             ),
             (
+                Part::IconButton,
+                Tone::Neutral,
+                "the bordered surface button is the neutral one",
+            ),
+            (
                 Part::Pill,
                 Tone::Neutral,
                 "the bordered pill is the neutral one",
@@ -154,11 +159,51 @@ mod tests {
                 "a pill is already chrome-light; `Bare` distinguishes a button from its border, \
                  and a pill has nothing further to give up",
             ),
+            (
+                Part::StatusDot,
+                Tone::Neutral,
+                "the muted dot is the neutral one",
+            ),
+            (
+                Part::StatusDot,
+                Tone::Bare,
+                "a dot has no chrome to give up",
+            ),
+            (
+                Part::Callout,
+                Tone::Neutral,
+                "the plain callout is the neutral one",
+            ),
+            (
+                Part::Callout,
+                Tone::Ghost,
+                "a callout has no chrome-free form; it stays a neutral note",
+            ),
+            (
+                Part::Callout,
+                Tone::Bare,
+                "a callout has no chrome-free form; it stays a neutral note",
+            ),
+        ];
+        /// Parts that take a size, and those that take a tone.
+        const SIZED: &[Part] = &[Part::Button, Part::IconButton, Part::Chip, Part::Hint];
+        const TONED: &[Part] = &[
+            Part::Button,
+            Part::IconButton,
+            Part::Pill,
+            Part::StatusDot,
+            Part::Callout,
         ];
 
         let css = include_str!("../styles/inkstone.css");
         let skin = Inkstone;
-        for part in [Part::Button, Part::Pill] {
+        // A part's base can be several classes (`ik-btn ik-iconbtn`); a rule on any of them counts.
+        let defined = |part: Part, modifier: &str| {
+            skin.part(&part)
+                .split_whitespace()
+                .any(|base| css.contains(&format!(".{base}.{modifier}")))
+        };
+        for &part in TONED {
             let base = skin.part(&part);
             for &tone in Tone::BUILT_IN {
                 let modifier = skin.modifier(&part, &Variant::Tone(tone));
@@ -172,17 +217,87 @@ mod tests {
                      reason that is intended"
                 );
                 assert!(
-                    modifier.is_empty() || css.contains(&format!(".{base}.{modifier}")),
+                    modifier.is_empty() || defined(part, modifier),
                     "{tone:?} renders `{base} {modifier}`, which no rule defines"
                 );
             }
+        }
+        for &part in SIZED {
             for &size in Size::BUILT_IN {
                 let modifier = skin.modifier(&part, &Variant::Size(size));
                 assert!(
-                    modifier.is_empty() || css.contains(&format!(".{base}.{modifier}")),
+                    modifier.is_empty() || defined(part, modifier),
                     "{size:?} on {part:?} renders a class no rule defines"
                 );
             }
+        }
+    }
+
+    /// `StatusDot` takes a tone like a pill does, and each tone draws a different dot.
+    ///
+    /// The bug this pins: the skin mapped the dot's tones to `acc`, `jade` and `amber`, but the
+    /// stylesheet had no rule for any of them, so every dot was jade whatever it meant. The test
+    /// above only covered buttons and pills at the time.
+    #[test]
+    fn status_dot_tones_are_distinct() {
+        let css = include_str!("../styles/inkstone.css");
+        let skin = Inkstone;
+        let mut seen = Vec::new();
+        for tone in [
+            Tone::Neutral,
+            Tone::Positive,
+            Tone::Danger,
+            Tone::Caution,
+            Tone::Ghost,
+        ] {
+            let modifier = skin.modifier(&Part::StatusDot, &Variant::Tone(tone));
+            assert!(
+                !seen.contains(&modifier),
+                "{tone:?} draws the same dot as another tone"
+            );
+            assert!(
+                modifier.is_empty() || css.contains(&format!(".ik-status-dot.{modifier} {{")),
+                "{tone:?} renders `ik-status-dot {modifier}`, which no rule defines"
+            );
+            seen.push(modifier);
+        }
+    }
+
+    /// Kit rules set no text in the raw tone colours; text takes the matching `*-ink`.
+    ///
+    /// The bug this pins: tinted controls set their label in `--acc3` and `--jade-bright`, which
+    /// read at 9:1 on the dark ground and at 1.7:1 and 2.6:1 on Warm Paper, so the active chip,
+    /// the active tab, the accent and positive pills and the field error were unreadable in the
+    /// light theme while looking right in the dark one they were designed in.
+    #[test]
+    fn text_takes_an_ink_token() {
+        let css = include_str!("../styles/inkstone.css");
+        for raw in ["--acc)", "--acc3)", "--jade)", "--jade-bright)", "--star)"] {
+            for (index, _) in css.match_indices(&format!("color: var({raw}")) {
+                let before = &css[..index];
+                assert!(
+                    before.ends_with('-'),
+                    "a rule sets text in `var({raw}`; use the matching `*-ink` token"
+                );
+            }
+        }
+        assert!(!css.contains("#fff"), "a literal white bypasses `--on-acc`");
+    }
+
+    /// Every rule's font size is a step of the `--ik-size-*` scale, through a token.
+    ///
+    /// Before the scale, about ten literal sizes between 11px and 15px were scattered across the
+    /// rules with no name, so no style could retune them and two controls meant to match drifted.
+    #[test]
+    fn font_sizes_come_from_the_scale() {
+        let css = include_str!("../styles/inkstone.css");
+        for (index, _) in css.match_indices("font-size: ") {
+            let value = &css[index + "font-size: ".len()..];
+            assert!(
+                value.starts_with("var(--ik-"),
+                "a rule sets a literal font size: `{}`",
+                &value[..value.find(';').unwrap_or(value.len()).min(24)]
+            );
         }
     }
 
@@ -221,11 +336,42 @@ mod tests {
 
         for (index, _) in css.match_indices("var(--ik-") {
             let rest = &css[index + "var(".len()..];
-            let name = &rest[..rest.find(')').expect("unclosed var()")];
+            let end = rest.find([')', ',']).expect("unclosed var()");
+            let name = &rest[..end];
+            // A token read with a fallback (`var(--ik-font-btn, var(--ik-size-body))`) is
+            // deliberately undeclared; the fallback is its own `var(` and is checked in turn.
+            if rest[end..].starts_with(',') {
+                continue;
+            }
             assert!(
                 defined.contains(&name),
                 "`{name}` is read by a rule but has no default in the `:root` block"
             );
+        }
+    }
+
+    /// No `--ik-*` default is declared as another token.
+    ///
+    /// The bug this pins: `--ik-font-btn: var(--ik-size-body)` on `:root` resolved there, so a
+    /// container that set `--ik-size-body: 18px` still drew its buttons at 14px, contradicting the
+    /// documented scoped restyle. A per-control token is read at the use site with its step as
+    /// the fallback instead.
+    #[test]
+    fn no_default_is_an_alias() {
+        let css = include_str!("../styles/inkstone.css");
+        let root = css
+            .split_once(":root {")
+            .and_then(|(_, rest)| rest.split_once('}'))
+            .expect("the stylesheet must declare its token defaults in a `:root` block")
+            .0;
+        for line in root.lines() {
+            let line = line.trim();
+            if line.starts_with("--ik-") {
+                assert!(
+                    !line.contains("var(--ik-"),
+                    "`{line}` resolves on `:root`; read it at the use site with a fallback"
+                );
+            }
         }
     }
 }

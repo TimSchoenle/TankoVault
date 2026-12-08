@@ -278,7 +278,7 @@ fn UserFooter() -> Element {
             div { class: "who",
                 div { class: "name", "{name}" }
                 div { class: "sub",
-                    span { class: "ik-status-dot" }
+                    span { class: "ik-status-dot jade" }
                     "{tier}"
                 }
             }

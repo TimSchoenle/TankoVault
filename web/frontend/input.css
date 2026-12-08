@@ -20,12 +20,15 @@
 
 /* The component kit. `crates/inkstone-ui` owns every `ik-*` control class — button, pill, chip,
  * input, field, table, modal, the layout primitives — and this file owns the app's chrome and
- * the custom properties the kit reads (see the contract at the head of that stylesheet). It is
- * imported here, before any rule below, so an app rule of equal specificity still wins.
+ * the custom properties the kit reads (see the contract at the head of that stylesheet).
+ *
+ * It is imported into Tailwind's `components` layer, so utilities and every unlayered rule
+ * below beat it whatever their specificity. Unlayered, its two-class selectors outranked any
+ * utility, which is why the console's compact tables had to carry inline `style:` on cells.
  *
  * The `@source` is not optional: the scanner only walks paths it is given, and the kit's `rsx!`
  * lives outside this crate's `src/`. */
-@import "./crates/inkstone-ui/styles/inkstone.css";
+@import "./crates/inkstone-ui/styles/inkstone.css" layer(components);
 @source "./crates/inkstone-ui/src/**/*.rs";
 
 /* Warm Paper is the opt-in theme, selected by `<html data-theme="light">` (written by the
@@ -82,6 +85,11 @@
   --acc2: #f07a56;
   --acc3: #f2a993;
   --acc-dk: #b83a17;
+  /* A solid accent fill and its label. White on `--acc` is 3.7:1, under AA for a 14px label, so
+   * a filled control takes `--acc-fill`: the accent stepped toward `--acc-dk` until white clears
+   * 4.5:1. Each `[data-accent]` block carries its own. */
+  --acc-fill: #cf4923;
+  --on-acc: #fff;
 
   /* Semantic roles — §2.5 */
   --jade: #2e8b78;
@@ -100,10 +108,14 @@
   --star-ink: var(--star);
   --jade-ink: var(--jade-bright);
 
-  /* Back-compat aliases (older screens / inline styles). */
-  --vermilion: var(--acc);
-  --ink-700: var(--border-ctl);
-  --sumi: var(--text);
+  /* Focus ring and focused control edge: 3:1 on every surface. `--acc` clears it on the dark
+   * ground; Warm Paper repoints it at the ink below, because the amber accent measures 2.3:1 on
+   * paper. */
+  --ring: var(--acc);
+
+  /* Backdrops behind a modal (`--scrim`) and behind the step-up prompt, which sits above one. */
+  --scrim: rgb(0 0 0 / .55);
+  --scrim-strong: rgb(0 0 0 / .62);
 
   /* Metrics — §4 */
   --radius: 14px;
@@ -136,6 +148,18 @@
    * becomes a real utility. */
 }
 
+/* The aliases again, on any element that carries an appearance attribute. A custom property
+ * that reads another resolves where it is declared, so on `:root` alone `--acc-ink` and `--ring`
+ * froze at the vermilion values whenever `[data-accent]` sat on a descendant: the desktop build
+ * puts it on `.ik-desktop-root`, and its focus rings and accent text ignored the reader's
+ * accent. Before the light block, which overrides them at equal specificity. */
+[data-theme], [data-accent] {
+  --acc-ink: var(--acc3);
+  --star-ink: var(--star);
+  --jade-ink: var(--jade-bright);
+  --ring: var(--acc);
+}
+
 /* Warm Paper light mode. */
 [data-theme="light"] {
   /* Pairs with the `color-scheme: dark` on `:root` — see the note there. */
@@ -163,16 +187,17 @@
   --acc-ink: color-mix(in srgb, var(--acc-dk) 84%, #000);
   --star-ink: #7a5c0c;
   --jade-ink: #1f6b5b;
+  --ring: var(--acc-ink);
 }
 
 /* ---- Appearance knobs (`docs/DESIGN_SYSTEM.md` §8) — CSS-variable swaps on <html>[data-*] ----
  * Persisted to localStorage and re-applied on boot (see components.rs / account.rs).
  * The defaults (vermilion / standard / ink) live in :root above, so an unset knob is a
  * no-op. Accent values are read verbatim from the mockup's `_accents()` map. */
-[data-accent="amber"]    { --acc: #d98a2b; --acc2: #eaa74f; --acc3: #f0c88f; --acc-dk: #a5651a; }
-[data-accent="jade"]     { --acc: #2e9b7f; --acc2: #4bbf9f; --acc3: #a6ddce; --acc-dk: #1e6350; }
-[data-accent="azure"]    { --acc: #3e86c9; --acc2: #66a4e0; --acc3: #aacdec; --acc-dk: #255c8f; }
-[data-accent="amethyst"] { --acc: #8b5cf6; --acc2: #a985f8; --acc3: #cebafb; --acc-dk: #6334c9; }
+[data-accent="amber"]    { --acc: #d98a2b; --acc2: #eaa74f; --acc3: #f0c88f; --acc-dk: #a5651a; --acc-fill: #a7671b; }
+[data-accent="jade"]     { --acc: #2e9b7f; --acc2: #4bbf9f; --acc3: #a6ddce; --acc-dk: #1e6350; --acc-fill: #28856c; }
+[data-accent="azure"]    { --acc: #3e86c9; --acc2: #66a4e0; --acc3: #aacdec; --acc-dk: #255c8f; --acc-fill: #377ab9; }
+[data-accent="amethyst"] { --acc: #8b5cf6; --acc2: #a985f8; --acc3: #cebafb; --acc-dk: #6334c9; --acc-fill: #8657f1; }
 
 [data-density="cozy"]    { --card: 232px; --gap: 22px; }
 [data-density="compact"] { --card: 150px; --gap: 12px; }
@@ -198,7 +223,11 @@ body {
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
-a { color: inherit; text-decoration: none; }
+/* In `base`, below the kit's `components` layer: unlayered, it outranked every kit rule and a
+ * link drawn as `.ik-btn.primary` took its parent's text colour on the accent fill. */
+@layer base {
+  a { color: inherit; text-decoration: none; }
+}
 ::selection { background: color-mix(in srgb, var(--acc) 35%, transparent); }
 
 /* --- Keyframes (§5) --- */
@@ -296,7 +325,7 @@ a { color: inherit; text-decoration: none; }
 .ik-prefs-scrim {
   position: fixed; inset: 0; z-index: 60;
   display: grid; place-items: center; padding: 24px;
-  background: color-mix(in srgb, #000 55%, transparent);
+  background: var(--scrim);
 }
 .ik-prefs {
   width: min(520px, 100%); max-height: 100%; overflow: auto;
@@ -337,7 +366,7 @@ a { color: inherit; text-decoration: none; }
 .ik-stepup-scrim {
   position: fixed; inset: 0; z-index: 70;
   display: grid; place-items: center; padding: 20px;
-  background: color-mix(in srgb, #000 62%, transparent);
+  background: var(--scrim-strong);
 }
 .ik-stepup {
   width: min(430px, 100%); max-height: 100%; overflow-y: auto;
@@ -448,8 +477,8 @@ a { color: inherit; text-decoration: none; }
 }
 .ik-nav-link .label { flex: 1; min-width: 0; }
 .ik-nav-badge {
-  margin-left: auto; flex: none; font-family: var(--font-mono); font-size: 11px; color: #fff;
-  background: var(--acc); border-radius: 999px; padding: 1px 7px; line-height: 1.5;
+  margin-left: auto; flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--on-acc);
+  background: var(--acc-fill); border-radius: 999px; padding: 1px 7px; line-height: 1.5;
   max-width: 46px; overflow: hidden;
 }
 
@@ -510,7 +539,7 @@ a { color: inherit; text-decoration: none; }
  * the bell's corner, and before the count was compacted a four-figure inbox grew it wider than
  * the 40px button and pushed the top bar's actions out of line. The formatter bounds the string
  * (`util::compact_count`); these bound what happens if one ever gets past it. */
-.ik-bell .dot { position: absolute; top: 3px; right: 2px; min-width: 16px; max-width: 34px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--acc); color: #fff; font-family: var(--font-mono); font-size: 10px; line-height: 1; display: grid; place-items: center; overflow: hidden; pointer-events: none; }
+.ik-bell .dot { position: absolute; top: 3px; right: 2px; min-width: 16px; max-width: 34px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--acc-fill); color: var(--on-acc); font-family: var(--font-mono); font-size: 10px; line-height: 1; display: grid; place-items: center; overflow: hidden; pointer-events: none; }
 
 /* No `max-width` here: the cap belongs to the `.ik-measure` row inside, so the content band
  * spans the window and only its inner column is measured. Left-pinning this block is what
@@ -566,7 +595,7 @@ a { color: inherit; text-decoration: none; }
 .ik-tab-item.active svg { color: var(--acc); }
 .ik-tab-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .ik-tab-label { font-size: 10.5px; font-weight: 500; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ik-tab-badge { position: absolute; top: 4px; left: 52%; min-width: 15px; max-width: 32px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--acc); color: #fff; font-family: var(--font-mono); font-size: 9.5px; line-height: 1; display: grid; place-items: center; overflow: hidden; }
+.ik-tab-badge { position: absolute; top: 4px; left: 52%; min-width: 15px; max-width: 32px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--acc-fill); color: var(--on-acc); font-family: var(--font-mono); font-size: 9.5px; line-height: 1; display: grid; place-items: center; overflow: hidden; }
 
 /* The `More` sheet: everything the fixed five tabs cannot carry. */
 .ik-sheet-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.5); border: none; padding: 0; }
@@ -769,8 +798,8 @@ a { color: inherit; text-decoration: none; }
 /* ============================================================================
  * Cards, grids, tiles
  * ========================================================================== */
-.ik-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card), 1fr)); gap: var(--gap); }
-
+/* `.ik-grid`, `.ik-card` and `.ik-card-body` are the kit's (its skeletons render them); the
+ * rules here only add the app's behaviour on top. */
 /* The layout probe behind `components/grid.rs`. A page of covers is sized in Rust from the same
  * two lengths `auto-fill` uses, and Rust cannot read a custom property — `getComputedStyle` is
  * browser-only and `eval` is banned — so they are rendered here as the widths of two hidden
@@ -791,7 +820,7 @@ a { color: inherit; text-decoration: none; }
 .ik-fit-probe > .width { width: 100%; }
 .ik-fit-probe > .card { width: var(--fit-card); }
 .ik-fit-probe > .gap { width: var(--fit-gap); }
-.ik-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; transition: transform 120ms ease, border-color 120ms ease; }
+.ik-card { transition: transform 120ms ease, border-color 120ms ease; }
 .ik-card:hover { transform: translateY(-2px); border-color: var(--acc); }
 /* `aspect-ratio` reserves the box before the bytes arrive, and `min-height: 0` keeps it from
  * being floored by the alt text of an image that never does. `Cover` swaps a failed <img> for
@@ -872,7 +901,7 @@ a { color: inherit; text-decoration: none; }
  * failed is the most misleading thing the scan panel could draw, so the failed share is its own
  * segment in its own colour rather than part of the fill. */
 .ik-progress.split { display: flex; }
-.ik-progress.split > span.fail { background: var(--vermilion); }
+.ik-progress.split > span.fail { background: var(--color-health-bad); }
 
 /* The scan console's live tail: one line per settled task. Scrolls rather than growing, because
  * it is pushed every few seconds and a list that lengthens under the reader moves the rest of
@@ -1101,7 +1130,7 @@ a { color: inherit; text-decoration: none; }
 .ik-wl-tile { min-width: 0; }
 .ik-wl-tile.selected { box-shadow: 0 0 0 2px var(--acc); border-radius: 10px; }
 .ik-wl-tile-art { position: relative; display: block; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
-.ik-wl-tile-badge { position: absolute; top: 6px; right: 6px; font-family: var(--font-mono); font-size: 11px; color: #fff; background: var(--acc); border-radius: 20px; padding: 1px 7px; }
+.ik-wl-tile-badge { position: absolute; top: 6px; right: 6px; font-family: var(--font-mono); font-size: 11px; color: var(--on-acc); background: var(--acc-fill); border-radius: 20px; padding: 1px 7px; }
 .ik-wl-tile-warn { position: absolute; top: 6px; left: 6px; color: var(--star); background: rgba(0,0,0,.6); border-radius: 6px; padding: 3px; display: grid; place-items: center; }
 .ik-wl-tile-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.5); }
 .ik-wl-tile-bar > span { display: block; height: 100%; background: var(--acc); }
@@ -1281,8 +1310,8 @@ a { color: inherit; text-decoration: none; }
 .ik-split > :focus-visible { outline: 2px solid var(--acc); outline-offset: -3px; }
 
 .ik-split.filled { box-shadow: 0 6px 18px color-mix(in srgb, var(--acc) 28%, transparent); }
-.ik-split.filled > .main { background: var(--acc); color: #fff; }
-.ik-split.filled > .main:hover:not(:disabled) { filter: brightness(1.07); }
+.ik-split.filled > .main { background: var(--acc-fill); color: var(--on-acc); }
+.ik-split.filled > .main:hover:not(:disabled) { background: color-mix(in srgb, var(--acc-fill), var(--acc-dk)); }
 .ik-split.filled > .caret { background: var(--acc-dk); color: #fff; border-left: 1px solid rgba(255,255,255,.2); }
 .ik-split.filled > .caret:hover:not(:disabled) { background: var(--acc); }
 
@@ -1546,7 +1575,7 @@ a { color: inherit; text-decoration: none; }
 .ik-confirm input { flex: 1; min-width: 130px; background: var(--bg); border: 1px solid var(--border-ctl); border-radius: 8px; padding: 7px 9px; color: var(--text); font-family: var(--font-mono); font-size: 12.5px; outline: none; }
 .ik-confirm input:focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 20%, transparent); }
 /* Disabled-until-typed: still a real `disabled` button, so it is also unreachable by keyboard. */
-.ik-confirm .go { background: var(--acc); border: none; border-radius: 8px; padding: 8px 11px; color: #fff; font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer; }
+.ik-confirm .go { background: var(--acc-fill); border: none; border-radius: 8px; padding: 8px 11px; color: var(--on-acc); font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer; }
 .ik-confirm .go:disabled { opacity: .45; cursor: not-allowed; }
 /* An inline "are you sure" strip for reversible actions — no typing, just a second click. */
 .ik-inline-confirm { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--acc) 6%, transparent); flex-wrap: wrap; }
@@ -1685,7 +1714,8 @@ a { color: inherit; text-decoration: none; }
  *
  * Two blocks, deliberately:
  *
- *  - `@theme` for *static* tokens (fonts, radii, shadows, keyframes/animations). Tailwind
+ *  - `@theme` for *static* tokens (fonts, shadows, keyframes/animations; radii are the kit's
+ *    `--ik-radius-*` and `--radius`, not a second scale here). Tailwind
  *    emits these as `:root` custom properties, so the `ik-*` rules above can keep using
  *    `var(--font-display)` etc. — one definition, two consumers.
  *
@@ -1699,11 +1729,6 @@ a { color: inherit; text-decoration: none; }
   --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
   --font-body: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", monospace;
-
-  --radius-pill: 20px;
-  --radius-card: 14px;
-  --radius-ctl: 10px;
-  --radius-chip: 8px;
 
   --shadow-cover: 0 8px 22px rgb(0 0 0 / 0.35);
   --shadow-hero: 0 20px 50px rgb(0 0 0 / 0.55);

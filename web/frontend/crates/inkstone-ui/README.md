@@ -25,11 +25,15 @@ Two enums cut across all of them: `Tone` (what a control *means*: `Primary`, `Da
 
 1. Copy `crates/inkstone-ui/` into the consumer and add it as a path dependency.
 2. Serve `styles/inkstone.css`, or `@import` it from whatever stylesheet the app already builds.
+   Import it into a cascade layer below your own rules (with Tailwind,
+   `@import "…/inkstone.css" layer(components);`), so utilities and app rules override the kit
+   without fighting its specificity.
    If that build scans source files for class names (Tailwind does), point the scanner at this
    crate's `src/**/*.rs` as well: the markup lives here, not in the consumer.
-3. Define the colour custom properties listed at the head of `styles/inkstone.css`. Everything
-   else (shape, density, type, fill) already has a default and is overridable; see
-   *Restyling* below.
+3. Define the custom properties listed at the head of `styles/inkstone.css`: the palette, the
+   `*-ink` text tokens, `--acc-fill`/`--on-acc`, `--ring`, `--scrim`, `--radius`, `--card`/`--gap`
+   and the fonts. Everything else (shape, density, type, fill) already has a default and is
+   overridable; see *Restyling* below.
 
 Nothing else is required. There is no provider to mount, no context to install, no global state.
 
@@ -82,9 +86,11 @@ Swapping these is a new colour scheme; the app this came from flips them per `[d
 `[data-accent]` at runtime.
 
 **Style**: shape, density, type and fill. The `--ik-*` block at the head of
-`styles/inkstone.css`: radii, paddings, font sizes and weights, border width, the focus ring,
-and a tint scale that decides how *filled* a tone-tinted control is. Every rule reads these;
-none of them names a literal.
+`styles/inkstone.css`: radii, paddings, a named type scale (`--ik-size-micro` … `--ik-size-heading`)
+and per-control sizes (`--ik-font-btn`, …) that rules read with their step as the fallback, so a
+scoped override of either reaches the control, weights, border width, the focus ring, and a tint scale
+that decides how *filled* a tone-tinted control is. Every rule reads these; none of them names a
+literal font size, and `tone::tests::font_sizes_come_from_the_scale` keeps it that way.
 
 So a whole new style is an override block on a selector you choose:
 
@@ -119,12 +125,21 @@ difference between a variant that works and one that silently renders as the bas
 behind any of them: five buttons, one of them a queue drain, rendering as ordinary neutral
 controls. The built-in `Tone`s and `Size`s resolve to a closed set, and
 `tone::tests::every_variant_has_a_rule` reads `styles/inkstone.css` to prove each one is
-defined, including the rule that no tone collapses onto the bare base class without a stated reason,
+defined, for every part that takes a tone or a size, including the rule that no tone collapses onto the
+bare base class without a stated reason,
 which is how `Positive` and `Caution` buttons were briefly indistinguishable from neutral ones.
 
 **Controls are controlled.** Every input takes its value and returns edits; none holds state.
 The consumer's state usually lives in a URL or a shared signal, and a control keeping a second
 copy is how the two drift apart.
+
+**Text is legible in every theme.** No rule sets text in a raw tone colour (`--acc`, `--jade`,
+`--star` and their bright stops): text takes the matching `*-ink`, and a label on a solid accent
+sits on `--acc-fill` in `--on-acc`. `tone::tests::text_takes_an_ink_token` holds the stylesheet to
+it; the host's job is to give each ink 4.5:1 in each of its themes.
+
+**Every class the kit emits is defined by the kit.** `skin::tests::every_part_class_is_defined`
+walks every `Part`; the skeletons' cover grid and card shell live here for that reason.
 
 **Accessibility is not a prop you can forget.** `IconButton` requires a `label`, `Table`
 requires a `caption`, `TabBar` implements roving tabindex and arrow-key navigation, `Modal`

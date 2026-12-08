@@ -45,7 +45,7 @@ pub(super) fn ExplainPanel(run_id: ScanRunId) -> Element {
                     Hint { size: Size::Sm, {i18n.t("common.loading")} }
                 },
                 Some(Err(message)) => rsx! {
-                    p { style: "margin:0;font-size:12px;color:var(--vermilion);", "{message}" }
+                    p { style: "margin:0;font-size:12px;color:var(--acc-ink);", "{message}" }
                 },
                 Some(Ok(detail)) => rsx! { Breakdown { detail: detail.clone() } },
             }
@@ -157,7 +157,7 @@ fn TaskRow(task: ScanTaskDetail) -> Element {
                 }
             }
             if let Some(error) = task.error.as_deref() {
-                span { style: "font-size:11.5px;color:var(--vermilion);", "{error}" }
+                span { style: "font-size:11.5px;color:var(--acc-ink);", "{error}" }
             }
         }
     }

@@ -139,7 +139,7 @@ fn RunHistoryRow(run: ScanRun) -> Element {
                     span { class: "ik-mono", style: "font-size:12px;min-width:82px;",
                         "{run.done_tasks}/{run.total_tasks}"
                         if run.failed_tasks > 0 {
-                            span { style: "color:var(--vermilion);", " ·{run.failed_tasks}✗" }
+                            span { style: "color:var(--acc-ink);", " ·{run.failed_tasks}✗" }
                         }
                     }
                     div { class: "ik-progress split", style: "flex:1;min-width:60px;",

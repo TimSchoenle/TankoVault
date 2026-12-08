@@ -452,7 +452,7 @@ fn UserEditor(
                         h2 { class: "ik-insp-title", "{user.username}" }
                         if owner {
                             Pill {
-                                class: "star",
+                                tone: Tone::Caution,
                                 {i18n.t("console.users.role.owner")}
                             }
                         } else {

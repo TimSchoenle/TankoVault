@@ -236,7 +236,7 @@ fn GroupedFailures(groups: Vec<FailureGroup>, on_clear: EventHandler<Option<Stri
                     }
                     p {
                         class: "ik-mono",
-                        style: "margin:6px 0 0;font-size:12px;color:var(--vermilion);word-break:break-word;",
+                        style: "margin:6px 0 0;font-size:12px;color:var(--acc-ink);word-break:break-word;",
                         {
                             group
                                 .error
@@ -300,7 +300,7 @@ fn FailuresPanel(failures: Vec<FailedTask>) -> Element {
                             "{crate::util::rel_time(i18n, failure.finished_at.as_deref())}"
                         }
                     }
-                    p { class: "ik-mono", style: "margin:6px 0 0;font-size:12px;color:var(--vermilion);word-break:break-word;",
+                    p { class: "ik-mono", style: "margin:6px 0 0;font-size:12px;color:var(--acc-ink);word-break:break-word;",
                         {failure.error.clone().unwrap_or_else(|| i18n.t("console.scans.noErrorMessage"))}
                     }
                 }

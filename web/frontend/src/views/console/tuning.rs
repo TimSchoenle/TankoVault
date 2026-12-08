@@ -175,7 +175,7 @@ pub(super) fn KnobRow(row: Knob, can_write: bool, reload: Reload, gate: StepUpGa
                     }
                     if row.privacy_floor {
                         Pill {
-                            class: "star",
+                            tone: Tone::Caution,
                             title: i18n.t("console.recsys.privacyFloorHint"),
                             {i18n.t("console.recsys.privacyFloor")}
                         }
@@ -316,7 +316,7 @@ fn AppliesPill(applies: Applies) -> Element {
     let (class, key) = match applies {
         Applies::Immediately => ("ik-pill jade", "console.recsys.applies.immediately"),
         Applies::NextBuild => ("ik-pill", "console.recsys.applies.nextBuild"),
-        Applies::NextFullBuild => ("ik-pill star", "console.recsys.applies.nextFullBuild"),
+        Applies::NextFullBuild => ("ik-pill amber", "console.recsys.applies.nextFullBuild"),
         Applies::NextSweep => ("ik-pill", "console.recsys.applies.nextSweep"),
     };
     rsx! {

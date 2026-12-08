@@ -58,7 +58,7 @@ Themes: Inkstone Dark (default), Warm Paper (`data-theme="light"`), and Ink Cont
 | `--border-ctl` | `#232A33` | Control borders (inputs, buttons, chips) |
 | `--border-row` | `#161C24` | Row dividers inside lists/tables |
 | `--border-soft` | `#1E262F` | Progress-bar track, subtle card borders |
-| `--danger-edge` | `--danger` at 55% / Ink Contrast opaque `--danger` | Danger button border (3:1 in Ink Contrast) |
+| `--danger-edge-floor` | `0%` / Ink Contrast `100%` | Least `--danger` in a danger button border; the edge mixes `max(--ik-edge-strong, floor)`, so Ink Contrast draws it opaque (5.4:1) |
 
 ### 2.3 Text ramp
 

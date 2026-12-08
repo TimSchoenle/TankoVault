@@ -456,15 +456,15 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | `RunRing` | `.ik-ring` and `run_state_ring`'s class strings | health tone, `settled`; the host maps tones onto its health scale with `--ik-health-*` |
 | `CodeBlock`, `CodeEditor` | `.ik-jsonblock` as a `<pre>` and a `<textarea>` | `wrap`, an action slot; `invalid` on the editor |
 
-**Tier 2b: next**
+**Tier 2b: shipped**
 
-| Part | Replaces or serves | Notes |
+| Part | Replaced | Shape |
 | --- | --- | --- |
-| `Breadcrumbs` | mp-stats crumbs; console inspector paths | `nav` + `aria-current` |
-| `Menu` | `.ik-wl-menu`, `.ik-menu-backdrop` | anchored list, roving focus, danger item |
-| `Sheet` | `SettingsSheet`, `.ik-prefs*`, `.ik-sheet*` | side or centred, shares the modal's focus trap |
-| `Confirm` | `InlineConfirm`, `TypeToConfirm`, `.ik-danger` zone | danger tokens throughout |
-| `Timeline` | `.ik-timeline`; mp-stats snapshot strip | points, a selected point, labels at the ends |
+| `Breadcrumbs`, `Crumb` | nothing; new (mp-stats crumbs, console paths) | `nav` + `ol`, `aria-current="page"`; links are the host's, so the kit stays router-free |
+| `Menu`, `MenuCatch` | `.ik-wl-menu*`, `.ik-langmenu`'s look, `.ik-menu-backdrop` | anchored list, roving focus, danger and separated entries, `menuitemradio` when `checked` |
+| `Sheet` | `SettingsSheet`'s chrome (`.ik-prefs-scrim`, `-head`, `-close`), `.ik-sheet-backdrop`, `.ik-sheet`, `.ik-sheet-grip` | bottom or centred; focus on mount, kept inside by `Tab` sentinels, `Escape` and scrim close; the host restores focus to its opener in `on_close` |
+| `DangerZone`, `DangerRow`, `InlineConfirm`, `TypeToConfirm` | `.ik-danger` and its `.grave`/`.ttl`/`.why`, `.ik-confirm`, `.ik-inline-confirm` | wording as props; the app's wrappers in `components/confirm.rs` supply it from the catalogue |
+| `Timeline`, `TimelineEntry`, `PointStrip` | `.ik-timeline` and its `.val` | vertical log; a horizontal strip of pressed-state points with end labels |
 
 **Tier 3: shell and composites**
 
@@ -473,5 +473,8 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 - `CoverCard` once its image loading is a prop rather than the app's asset pipeline.
 - `Tooltip` and `Toast`, both of which need a portal the kit does not have yet.
 - `AlphaIndex` (an A–Z jump bar with section dividers), from the mp-stats game index.
+- Wrap-around for `Sheet` and `Modal`: their `Tab` sentinels return focus to the panel, not to
+  the first or last control, so Shift+Tab from the top does not reach the last control. Finding
+  those needs a primitive that works on the desktop build, which has no `web-sys`.
 - Charts stay out of the kit: a sparkline or bar chart takes its colours from the tokens but its
   drawing belongs to a charting crate.

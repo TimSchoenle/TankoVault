@@ -23,7 +23,7 @@ use crate::i18n::use_i18n;
 use crate::icons::{Ic, Icon};
 use crate::update::{self, Notes, Policy, Status, UpdateState};
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Callout, Gap, Hint, Meter, Size, Tone};
+use inkstone_ui::{Button, Callout, Gap, Hint, Meter, Sheet, SheetPlacement, Size, Tone};
 /// One group of settings. See the module note on why this is a division instead of a fold.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
@@ -71,48 +71,27 @@ pub(crate) fn SettingsSheet(on_close: EventHandler<()>) -> Element {
     };
 
     rsx! {
-        div {
-            class: "ik-prefs-scrim",
-            // Click-outside to dismiss, and `Escape` on the sheet itself below. The scrim is a
-            // presentational element, so it carries no role: the dismiss it offers is a
-            // convenience duplicated by a real button.
-            onclick: move |_| close(()),
-            div {
-                class: "ik-prefs",
-                role: "dialog",
-                "aria-modal": "true",
-                "aria-label": i18n.t("settings.title"),
-                // Or a click on the sheet would bubble to the scrim and close it.
-                onclick: move |event| event.stop_propagation(),
-                onkeydown: move |event| {
-                    if event.key() == Key::Escape {
-                        close(());
-                    }
-                },
-                div { class: "ik-prefs-head",
-                    Ic { icon: Icon::Settings, size: 17 }
-                    strong { {i18n.t("settings.title")} }
-                    button {
-                        class: "ik-prefs-close",
-                        r#type: "button",
-                        "aria-label": i18n.t("common.close"),
-                        onclick: move |_| close(()),
-                        Ic { icon: Icon::Close, size: 15 }
-                    }
-                }
+        Sheet {
+            label: i18n.t("settings.title"),
+            title: i18n.t("settings.title"),
+            icon: rsx! { Ic { icon: Icon::Settings, size: 17 } },
+            close_label: i18n.t("common.close"),
+            close_icon: rsx! { Ic { icon: Icon::Close, size: 15 } },
+            placement: SheetPlacement::Center,
+            class: "ik-prefs",
+            on_close: close,
 
-                TabBar {
-                    selected: category(),
-                    on_select: move |next| category.set(next),
-                }
+            TabBar {
+                selected: category(),
+                on_select: move |next| category.set(next),
+            }
 
-                match category() {
-                    Category::Server => rsx! { ServerSection {} },
-                    Category::Window => rsx! { WindowSection {} },
-                    Category::Notifications => rsx! { NotificationSection {} },
-                    Category::Updates => rsx! { UpdateSection {} },
-                    Category::About => rsx! { AboutSection {} },
-                }
+            match category() {
+                Category::Server => rsx! { ServerSection {} },
+                Category::Window => rsx! { WindowSection {} },
+                Category::Notifications => rsx! { NotificationSection {} },
+                Category::Updates => rsx! { UpdateSection {} },
+                Category::About => rsx! { AboutSection {} },
             }
         }
     }

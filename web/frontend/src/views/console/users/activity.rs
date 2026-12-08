@@ -8,7 +8,7 @@ use crate::state::capabilities::use_capabilities;
 use crate::util::rel_time;
 use crate::wire::types::Permission;
 use dioxus::prelude::*;
-use inkstone_ui::{Hint, Size};
+use inkstone_ui::{Hint, Size, Timeline, TimelineEntry};
 use progenitor_client::ResponseValue;
 
 /// How many of this account's actions the panel shows.
@@ -61,10 +61,9 @@ pub(super) fn RecentActions(user_id: String) -> Element {
                             };
                         }
                         rsx! {
-                            div { class: "ik-timeline",
+                            Timeline {
                                 for entry in page.items.clone() {
-                                    div { key: "{entry.id}",
-                                        span { class: "val", "{entry.action}" }
+                                    TimelineEntry { key: "{entry.id}", what: entry.action.clone(),
                                         if let Some(target) = entry.target.clone() {
                                             " · {target}"
                                         }

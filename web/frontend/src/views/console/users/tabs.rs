@@ -1,7 +1,7 @@
 //! Owns the inspector's tab bodies, one per tab.
 
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Gap, Hint, Size, StatGrid, StatTile};
+use inkstone_ui::{Button, DangerZone, Gap, Hint, Size, StatGrid, StatTile};
 
 use super::editor::{Editor, Rights};
 use super::grants::PermissionGrants;
@@ -253,7 +253,7 @@ pub(super) fn privacy(
                                 oninput: move |e| erase_reason.set(e.value()),
                             }
                         }
-                        div { class: "ik-danger",
+                        DangerZone {
                             TypeToConfirm {
                                 title: i18n.t("console.users.delete"),
                                 body: i18n.args(

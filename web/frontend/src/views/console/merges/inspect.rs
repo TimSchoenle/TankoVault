@@ -14,7 +14,10 @@ use crate::views::console::decisions::{percent, pretty, reason_label, signed};
 use crate::views::console::{signal_label, use_console_nav, RefreshTick};
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::{button_class, Align, Gap, Hint, Pill, Row, Size, Table, TableColumn, Tone};
+use inkstone_ui::{
+    button_class, Align, Gap, Hint, Pill, Row, Size, Table, TableColumn, Timeline, TimelineEntry,
+    Tone,
+};
 
 /// The inspector's tab strip.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -408,9 +411,8 @@ fn AuditTrail(decision: MergeDecision) -> Element {
     let i18n = use_i18n();
 
     rsx! {
-        div { class: "ik-timeline",
-            div {
-                span { class: "val", {i18n.t("console.merges.trail.decided")} }
+        Timeline {
+            TimelineEntry { what: i18n.t("console.merges.trail.decided"),
                 " · "
                 {rel_time(i18n, Some(decision.decided_at.as_str()))}
                 " · "
@@ -421,14 +423,12 @@ fn AuditTrail(decision: MergeDecision) -> Element {
                 })}
             }
             if let Some(sweep) = decision.sweep_id {
-                div {
-                    span { class: "val", {i18n.t("console.merges.trail.sweep")} }
+                TimelineEntry { what: i18n.t("console.merges.trail.sweep"),
                     " · {sweep}"
                 }
             }
             if let Some(at) = decision.flagged_at.clone() {
-                div {
-                    span { class: "val", {i18n.t("console.merges.trail.flagged")} }
+                TimelineEntry { what: i18n.t("console.merges.trail.flagged"),
                     " · "
                     {rel_time(i18n, Some(at.as_str()))}
                     if let Some(reason) = decision.flag_reason.clone() {
@@ -437,8 +437,7 @@ fn AuditTrail(decision: MergeDecision) -> Element {
                 }
             }
             if let Some(at) = decision.reverted_at.clone() {
-                div {
-                    span { class: "val", {i18n.t("console.merges.trail.reverted")} }
+                TimelineEntry { what: i18n.t("console.merges.trail.reverted"),
                     " · "
                     {rel_time(i18n, Some(at.as_str()))}
                     if let Some(reason) = decision.revert_reason.clone() {

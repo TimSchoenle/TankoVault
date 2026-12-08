@@ -7,9 +7,11 @@
 
 use dioxus::prelude::*;
 use inkstone_ui::{
-    Avatar, Badge, Button, Callout, Checkbox, Chip, CodeBlock, EmptyBox, Hint, Live, LiveDot,
-    Meter, MeterSegment, PageTitle, Pager, PagerLabels, Pill, Row, RunRing, SegControl, Size,
-    Skeleton, Stack, StatGrid, StatTile, StatusDot, Switch, TextInput, Tone,
+    Avatar, Badge, Breadcrumbs, Button, Callout, Checkbox, Chip, CodeBlock, Crumb, DangerRow,
+    DangerZone, EmptyBox, Hint, InlineConfirm, Live, LiveDot, Menu, MenuEntry, Meter, MeterSegment,
+    PageTitle, Pager, PagerLabels, Pill, PointStrip, Row, RunRing, SegControl, Sheet,
+    SheetPlacement, Size, Skeleton, Stack, StatGrid, StatTile, StatusDot, Switch, TextInput,
+    Timeline, TimelineEntry, Tone, TypeToConfirm,
 };
 
 /// The themes the token sheet declares, as `(data-theme, name)`.
@@ -75,6 +77,11 @@ fn Gallery() -> Element {
     let mut checked = use_signal(|| true);
     let mut text = use_signal(String::new);
     let mut page = use_signal(|| 4_usize);
+    let mut menu_open = use_signal(|| false);
+    let mut sheet_open = use_signal(|| false);
+    let mut sheet_opener = use_signal(|| None::<std::rc::Rc<MountedData>>);
+    let mut armed = use_signal(|| false);
+    let mut point = use_signal(|| Some(5_usize));
     rsx! {
         Stack {
             Group { title: "Button: tone × size",
@@ -209,6 +216,98 @@ fn Gallery() -> Element {
             }
             Group { title: "Code",
                 CodeBlock { text: "{\n  \"base_url\": \"https://example.org\"\n}".to_owned(), wrap: true }
+            }
+            Group { title: "Breadcrumbs",
+                Breadcrumbs { label: "Breadcrumb".to_owned(),
+                    Crumb { a { href: "#", "Console" } }
+                    Crumb { a { href: "#", "Providers" } }
+                    Crumb { current: true, "mangadex" }
+                }
+            }
+            Group { title: "Menu and sheet",
+                Row { wrap: true,
+                    div { class: "ik-kit-anchor",
+                        Button { expanded: menu_open(), on_click: move |_| menu_open.toggle(), "Open menu" }
+                        if menu_open() {
+                            Menu {
+                                label: "Row actions".to_owned(),
+                                entries: vec![
+                                    MenuEntry::new("Move to Reading"),
+                                    MenuEntry::new("Mark all read"),
+                                    MenuEntry { danger: true, separated: true, ..MenuEntry::new("Remove") },
+                                ],
+                                on_select: move |_| menu_open.set(false),
+                                on_close: move |()| menu_open.set(false),
+                            }
+                        }
+                    }
+                    Button {
+                        on_mounted: move |event: MountedEvent| sheet_opener.set(Some(event.data())),
+                        on_click: move |_| sheet_open.set(true),
+                        "Open sheet"
+                    }
+                }
+                if sheet_open() {
+                    Sheet {
+                        label: "Settings".to_owned(),
+                        title: "Settings".to_owned(),
+                        close_label: "Close".to_owned(),
+                        close_icon: rsx! { "×" },
+                        placement: SheetPlacement::Center,
+                        on_close: move |()| {
+                            sheet_open.set(false);
+                            if let Some(opener) = sheet_opener.peek().clone() {
+                                spawn(async move {
+                                    let _ = opener.set_focus(true).await;
+                                });
+                            }
+                        },
+                        Hint { "A sheet holds a set of controls rather than asking one question." }
+                    }
+                }
+            }
+            Group { title: "Danger zone",
+                DangerZone {
+                    if armed() {
+                        InlineConfirm {
+                            title: "Blocklist".to_owned(),
+                            body: "Stops every scan of this source until it is lifted.".to_owned(),
+                            cta: "Blocklist".to_owned(),
+                            cancel_label: "Cancel".to_owned(),
+                            on_cancel: move |()| armed.set(false),
+                            on_confirm: move |()| armed.set(false),
+                        }
+                    } else {
+                        DangerRow {
+                            title: "Blocklist".to_owned(),
+                            body: "Stops every scan of this source until it is lifted.".to_owned(),
+                            Button { size: Size::Xs, on_click: move |_| armed.set(true), "Blocklist" }
+                        }
+                    }
+                    TypeToConfirm {
+                        title: "Delete".to_owned(),
+                        body: "Removes 1,204 series and 88,310 chapters.".to_owned(),
+                        expect: "mangadex".to_owned(),
+                        cta: "Delete".to_owned(),
+                        prompt: "Type".to_owned(),
+                        input_label: "Type mangadex to confirm".to_owned(),
+                        on_confirm: move |()| {},
+                    }
+                }
+            }
+            Group { title: "Timeline",
+                Timeline {
+                    TimelineEntry { what: "merged".to_owned(), " · 2 h ago · operator" }
+                    TimelineEntry { what: "flagged".to_owned(), " · yesterday · title mismatch" }
+                }
+                PointStrip {
+                    label: "Snapshots".to_owned(),
+                    points: (1..=9).map(|day| format!("1 Mar + {day}d")).collect::<Vec<_>>(),
+                    selected: point(),
+                    start_label: "1 Mar".to_owned(),
+                    end_label: "10 Mar".to_owned(),
+                    on_select: move |index| point.set(Some(index)),
+                }
             }
             Group { title: "Empty and loading",
                 EmptyBox { message: "Nothing here yet.".to_owned(), compact: true }

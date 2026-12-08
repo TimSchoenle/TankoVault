@@ -30,7 +30,8 @@ use crate::models::*;
 use crate::util::{monogram, rel_time};
 use dioxus::prelude::*;
 use inkstone_ui::{
-    button_class, Align, Button, Gap, Hint, Pill, Row, Size, Switch, ToggleButton, Tone,
+    button_class, Align, Button, Gap, Hint, Pill, Row, Size, Switch, Timeline, TimelineEntry,
+    ToggleButton, Tone,
 };
 use progenitor_client::ResponseValue;
 /// The conflict resolution that adopts the local value, as the sync service spells it.
@@ -294,10 +295,9 @@ pub(super) fn TrackingCard(
                         Hint { {i18n.t("series.track.historyEmpty")} }
                     },
                     Some(rows) => rsx! {
-                        div { class: "ik-timeline",
+                        Timeline {
                             for row in rows.iter().take(6) {
-                                div { key: "{row.id}",
-                                    span { class: "val", "{row.action}" }
+                                TimelineEntry { key: "{row.id}", what: row.action.clone(),
                                     " · "
                                     {rel_time(i18n, Some(&row.created_at))}
                                     " · {row.provider}"

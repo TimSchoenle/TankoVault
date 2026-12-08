@@ -21,7 +21,9 @@ use crate::util::thousands;
 use crate::views::console::{use_console_nav, ConsoleQuery};
 use crate::wire::types::{BulkDeleteSeries, HealthFilter, Permission, SeriesId};
 use dioxus::prelude::*;
-use inkstone_ui::{Button, EmptyBox, Gap, Row, Size, StatGrid, StatTile, Table, TableColumn, Tone};
+use inkstone_ui::{
+    Button, DangerZone, EmptyBox, Gap, Row, Size, StatGrid, StatTile, Table, TableColumn, Tone,
+};
 use progenitor_client::ResponseValue;
 use purge::PurgePanel;
 use row::CatalogueTableRow;
@@ -400,7 +402,7 @@ fn BulkBar(picked: Signal<HashSet<SeriesId>>, reload: crate::hooks::Reload) -> E
             }
         }
         if *confirming.read() {
-            div { class: "ik-danger ik-mb-5",
+            DangerZone { class: "ik-mb-5",
                 InlineConfirm {
                     title: i18n.t("console.catalogue.bulk.delete"),
                     body: i18n.plural("console.catalogue.deleteRadius", count, &[]),

@@ -538,3 +538,68 @@ table.ik-table { width: 100%; border-collapse: collapse; }
 .ik-codeblock.wrap { max-height: 340px; white-space: pre-wrap; word-break: break-word; }
 .ik-codeblock-wrap { position: relative; }
 .ik-codeblock-action { position: absolute; top: var(--ik-space-4); right: var(--ik-space-4); }
+
+/* ============================================================================
+ * Overlays and navigation
+ * ========================================================================== */
+
+/* Menu. The catch layer is a full-viewport click target, not a scrim: it must not dim the page,
+ * only take the click that closes the menu. The host anchors the menu with a positioned parent. */
+.ik-menu-catch { position: fixed; inset: 0; z-index: 20; }
+.ik-menu { position: absolute; top: calc(100% + var(--ik-space-2)); right: 0; z-index: 21; min-width: 208px; background: var(--surface-2); border: var(--ik-border) solid var(--border); border-radius: var(--ik-radius-input); padding: 5px; box-shadow: 0 16px 40px rgb(0 0 0 / .5); }
+.ik-menu-item { display: flex; align-items: center; gap: var(--ik-space-4); width: 100%; text-align: left; font: inherit; font-size: var(--ik-size-ui); color: var(--text-3); background: none; border: none; border-radius: 7px; padding: 7px var(--ik-space-5); cursor: pointer; }
+.ik-menu-item:hover, .ik-menu-item:focus-visible { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); outline: none; }
+.ik-menu-item > :last-child:not(:first-child) { margin-left: auto; }
+.ik-menu-item.danger { color: var(--danger-ink); }
+.ik-menu-group.sep { border-top: var(--ik-border) solid var(--border); margin-top: 5px; padding-top: 5px; }
+
+/* Sheet: along the bottom edge by default, centred with `center`. Above the modal's layer is not
+ * needed: a sheet never opens over a modal. */
+.ik-sheet-scrim { position: fixed; inset: 0; z-index: 60; display: grid; align-items: end; background: var(--scrim); }
+.ik-sheet-scrim.center { place-items: center; padding: var(--ik-space-12); }
+.ik-sheet { max-height: 78vh; overflow-y: auto; outline: none; background: var(--surface); color: var(--text); border-top: var(--ik-border) solid var(--border); border-radius: 16px 16px 0 0; padding: var(--ik-space-4) var(--ik-space-7) calc(var(--ik-space-7) + env(safe-area-inset-bottom, 0px)); }
+.ik-sheet.center { width: min(520px, 100%); max-height: 100%; border: var(--ik-border) solid var(--border); border-radius: var(--radius); padding: var(--ik-space-10); box-shadow: 0 18px 50px rgb(0 0 0 / .45); }
+.ik-sheet-grip { width: 38px; height: 4px; border-radius: var(--ik-radius-chip); background: var(--border-ctl); margin: var(--ik-space-3) auto var(--ik-space-5); }
+.ik-sheet-bar { display: flex; align-items: center; gap: 9px; }
+.ik-sheet-bar strong { font-size: var(--ik-size-title); }
+.ik-sheet-close { margin-left: auto; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--ik-radius-btn-xs); background: none; border: var(--ik-border) solid var(--border-ctl); color: var(--text-3); cursor: pointer; }
+.ik-sheet-close:hover { border-color: var(--acc); color: var(--text); }
+
+/* Danger zone: reversible actions on the plain ground, irreversible ones on the tinted one. */
+.ik-danger { border: var(--ik-border) solid color-mix(in srgb, var(--danger) 40%, transparent); border-radius: 11px; overflow: hidden; }
+.ik-danger > * { border-bottom: var(--ik-border) solid var(--border-row); }
+.ik-danger > *:last-child { border-bottom: none; }
+.ik-danger-row { display: flex; align-items: center; gap: var(--ik-space-5); padding: var(--ik-space-5) var(--ik-space-6); flex-wrap: wrap; }
+.ik-danger-text { min-width: 0; flex: 1 1 auto; }
+.ik-danger-grave { padding: 11px var(--ik-space-6); background: color-mix(in srgb, var(--danger) 7%, transparent); }
+.ik-inline-confirm { display: flex; align-items: center; gap: var(--ik-space-5); padding: var(--ik-space-5) var(--ik-space-6); background: color-mix(in srgb, var(--acc) 6%, transparent); flex-wrap: wrap; }
+.ik-confirm-title { font-weight: 600; font-size: var(--ik-size-meta); }
+.ik-confirm-body { font-size: var(--ik-size-meta); line-height: 1.5; color: var(--muted); margin-top: var(--ik-space-1); }
+.ik-confirm { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: var(--ik-space-4); }
+.ik-confirm-prompt { font-family: var(--font-mono); font-size: var(--ik-size-caption); color: var(--muted); }
+.ik-confirm-expect { font-family: var(--font-mono); font-weight: 500; font-size: var(--ik-size-meta); color: var(--acc-ink); }
+.ik-confirm-input { flex: 1; min-width: 130px; background: var(--bg); border: var(--ik-border) solid var(--border-ctl); border-radius: var(--ik-radius-btn-xs); padding: 7px 9px; color: var(--text); font-family: var(--font-mono); font-size: var(--ik-size-meta); outline: none; }
+.ik-confirm-input:focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 20%, transparent); }
+
+/* Breadcrumbs. The separator is drawn, not text, so it is not read out. */
+.ik-crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ik-space-3); margin: 0; padding: 0; list-style: none; font-size: var(--ik-size-meta); color: var(--muted); }
+.ik-crumb { display: inline-flex; align-items: center; gap: var(--ik-space-3); min-width: 0; }
+.ik-crumb + .ik-crumb::before { content: ""; width: 5px; height: 5px; border-top: 1.5px solid var(--faint); border-right: 1.5px solid var(--faint); transform: rotate(45deg); }
+.ik-crumb a { color: var(--text-3); text-decoration: none; }
+.ik-crumb a:hover { color: var(--text); text-decoration: underline; }
+.ik-crumb [aria-current="page"] { color: var(--text); font-weight: 500; }
+
+/* Timeline: the vertical log. */
+.ik-timeline { border-left: var(--ik-border) solid var(--border-ctl); padding-left: var(--ik-space-6); }
+.ik-timeline-entry { padding: 5px 0; font-family: var(--font-mono); font-size: var(--ik-size-caption); line-height: 1.5; color: var(--muted); }
+.ik-timeline-what { color: var(--text); }
+
+/* Point strip: the horizontal snapshot picker. */
+.ik-points { display: flex; flex-direction: column; gap: var(--ik-space-3); }
+.ik-points-track { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 22px; }
+.ik-points-track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2px; transform: translateY(-50%); background: var(--border-ctl); }
+.ik-point { position: relative; width: 12px; height: 12px; padding: 0; border-radius: var(--ik-radius-chip); border: 2px solid var(--border-ctl); background: var(--surface); cursor: pointer; }
+.ik-point:hover { border-color: var(--acc); }
+.ik-point:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.ik-point.on { width: 16px; height: 16px; border-color: var(--acc); background: var(--acc-fill); }
+.ik-points-ends { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: var(--ik-size-micro); color: var(--muted); }

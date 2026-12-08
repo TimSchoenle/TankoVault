@@ -15,19 +15,25 @@
 //! host's stylesheet, which this crate cannot check.
 
 mod button;
+mod confirm;
+mod crumbs;
 mod display;
 mod feedback;
 mod field;
 mod layout;
+mod menu;
 mod overlay;
 mod pager;
 mod pill;
 pub mod skin;
 mod table;
 mod tabs;
+mod timeline;
 mod tone;
 
 pub use button::{button_class, Button, ButtonType, IconButton, Switch, ToggleButton};
+pub use confirm::{DangerRow, DangerZone, InlineConfirm, TypeToConfirm};
+pub use crumbs::{Breadcrumbs, Crumb};
 pub use display::{
     CodeBlock, CodeEditor, Live, LiveDot, Meter, MeterSegment, PageHead, PageTitle, RunRing,
     StatGrid, StatTile,
@@ -41,10 +47,12 @@ pub use field::{
     SliderRow, TextArea, TextInput,
 };
 pub use layout::{Brush, Card, Kv, KvRow, Row, Section, Stack, Tile};
-pub use overlay::{Modal, ModalSize};
+pub use menu::{Menu, MenuCatch, MenuEntry};
+pub use overlay::{Modal, ModalSize, Sheet, SheetPlacement};
 pub use pager::{page_window, Pager, PagerLabels};
 pub use pill::{initial, Avatar, Badge, Chip, Pill, StatusDot};
 pub use skin::{use_skin, Flag, Inkstone, Part, Skin, SkinHandle, SkinProvider, Variant};
 pub use table::{Table, TableColumn};
 pub use tabs::{TabBar, TabItem};
+pub use timeline::{PointStrip, Timeline, TimelineEntry};
 pub use tone::{Align, Gap, Justify, Size, Tone};

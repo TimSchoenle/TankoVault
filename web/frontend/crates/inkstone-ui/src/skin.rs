@@ -217,6 +217,65 @@ pub enum Part {
     CodeBlockWrap,
     /// The action above a [`Part::CodeBlock`].
     CodeBlockAction,
+    // Overlays and navigation
+    /// An anchored popover list of actions.
+    Menu,
+    /// One action in a [`Part::Menu`].
+    MenuItem,
+    /// The wrapper that draws a rule above a [`Part::MenuItem`].
+    MenuGroup,
+    /// The transparent layer that closes a popover on an outside click.
+    MenuCatch,
+    /// The dimmed layer under a [`Part::Sheet`].
+    SheetScrim,
+    /// A panel of controls over the page.
+    Sheet,
+    /// The drag-handle mark atop a bottom [`Part::Sheet`].
+    SheetGrip,
+    /// The title row of a [`Part::Sheet`].
+    SheetBar,
+    /// The close button in a [`Part::SheetBar`].
+    SheetClose,
+    /// The frame around a screen's destructive actions.
+    DangerZone,
+    /// One unarmed action in a [`Part::DangerZone`].
+    DangerRow,
+    /// The text block of a [`Part::DangerRow`] or [`Part::InlineConfirm`].
+    DangerRowText,
+    /// An irreversible action, on the tinted ground.
+    DangerGrave,
+    /// An armed reversible action.
+    InlineConfirm,
+    /// A destructive action's name.
+    ConfirmTitle,
+    /// A destructive action's consequence.
+    ConfirmBody,
+    /// The type-to-confirm line.
+    ConfirmRow,
+    /// The words before the identifier to type.
+    ConfirmPrompt,
+    /// The identifier to type.
+    ConfirmExpect,
+    /// The box the identifier is typed into.
+    ConfirmInput,
+    /// A breadcrumb trail.
+    Breadcrumbs,
+    /// One step of a [`Part::Breadcrumbs`] trail.
+    Crumb,
+    /// A vertical event log.
+    Timeline,
+    /// One event in a [`Part::Timeline`].
+    TimelineEntry,
+    /// What happened, in a [`Part::TimelineEntry`].
+    TimelineWhat,
+    /// A horizontal strip of selectable points.
+    PointStrip,
+    /// The line the points of a [`Part::PointStrip`] sit on.
+    PointTrack,
+    /// One point of a [`Part::PointStrip`].
+    Point,
+    /// The labels under the ends of a [`Part::PointStrip`].
+    PointEnds,
     // Typography
     /// Text in the monospace face.
     Mono,
@@ -262,6 +321,8 @@ pub enum Flag {
     Busy,
     /// Finished: no longer moving.
     Settled,
+    /// Centred over the page instead of along an edge.
+    Centered,
 }
 
 /// One axis of variation on a [`Part`].
@@ -432,6 +493,35 @@ impl Skin for Inkstone {
             Part::CodeBlock => "ik-codeblock",
             Part::CodeBlockWrap => "ik-codeblock-wrap",
             Part::CodeBlockAction => "ik-codeblock-action",
+            Part::Menu => "ik-menu",
+            Part::MenuItem => "ik-menu-item",
+            Part::MenuGroup => "ik-menu-group",
+            Part::MenuCatch => "ik-menu-catch",
+            Part::SheetScrim => "ik-sheet-scrim",
+            Part::Sheet => "ik-sheet",
+            Part::SheetGrip => "ik-sheet-grip",
+            Part::SheetBar => "ik-sheet-bar",
+            Part::SheetClose => "ik-sheet-close",
+            Part::DangerZone => "ik-danger",
+            Part::DangerRow => "ik-danger-row",
+            Part::DangerRowText => "ik-danger-text",
+            Part::DangerGrave => "ik-danger-grave",
+            Part::InlineConfirm => "ik-inline-confirm",
+            Part::ConfirmTitle => "ik-confirm-title",
+            Part::ConfirmBody => "ik-confirm-body",
+            Part::ConfirmRow => "ik-confirm",
+            Part::ConfirmPrompt => "ik-confirm-prompt",
+            Part::ConfirmExpect => "ik-confirm-expect",
+            Part::ConfirmInput => "ik-confirm-input",
+            Part::Breadcrumbs => "ik-crumbs",
+            Part::Crumb => "ik-crumb",
+            Part::Timeline => "ik-timeline",
+            Part::TimelineEntry => "ik-timeline-entry",
+            Part::TimelineWhat => "ik-timeline-what",
+            Part::PointStrip => "ik-points",
+            Part::PointTrack => "ik-points-track",
+            Part::Point => "ik-point",
+            Part::PointEnds => "ik-points-ends",
         }
     }
 
@@ -521,6 +611,11 @@ impl Inkstone {
                 Tone::Ghost => "ghost",
                 Tone::Custom(modifier) => modifier,
             },
+            Part::MenuItem => match tone {
+                Tone::Danger => "danger",
+                Tone::Custom(modifier) => modifier,
+                _ => "",
+            },
             Part::Ring => match tone {
                 Tone::Neutral | Tone::Ghost | Tone::Bare => "inert",
                 Tone::Primary | Tone::Accent => "acc",
@@ -586,10 +681,13 @@ impl Inkstone {
             // layout primitives': `.ik-range.grow` sets `width: auto` as well as `flex: 1`.
             (Part::Range, Flag::Grow) => "grow",
             (Part::Chip | Part::Tab | Part::PagerPage, Flag::Active) => "active",
-            (Part::Switch | Part::Live, Flag::Active) | (Part::SegItem, Flag::Selected) => "on",
+            (Part::Switch | Part::Live, Flag::Active)
+            | (Part::SegItem | Part::Point, Flag::Selected) => "on",
             (Part::Avatar, Flag::Muted) => "muted",
             (Part::Meter, Flag::Busy) => "indeterminate",
             (Part::Ring, Flag::Settled) => "settled",
+            (Part::MenuGroup, Flag::Apart) => "sep",
+            (Part::Sheet | Part::SheetScrim, Flag::Centered) => "center",
             (Part::CodeBlock, Flag::Wrap) => "wrap",
             (Part::CodeBlock, Flag::Err) => "bad",
             (Part::Chip, Flag::Warn) => "warn",
@@ -831,6 +929,35 @@ mod tests {
         Part::CodeBlock,
         Part::CodeBlockWrap,
         Part::CodeBlockAction,
+        Part::Menu,
+        Part::MenuItem,
+        Part::MenuGroup,
+        Part::MenuCatch,
+        Part::SheetScrim,
+        Part::Sheet,
+        Part::SheetGrip,
+        Part::SheetBar,
+        Part::SheetClose,
+        Part::DangerZone,
+        Part::DangerRow,
+        Part::DangerRowText,
+        Part::DangerGrave,
+        Part::InlineConfirm,
+        Part::ConfirmTitle,
+        Part::ConfirmBody,
+        Part::ConfirmRow,
+        Part::ConfirmPrompt,
+        Part::ConfirmExpect,
+        Part::ConfirmInput,
+        Part::Breadcrumbs,
+        Part::Crumb,
+        Part::Timeline,
+        Part::TimelineEntry,
+        Part::TimelineWhat,
+        Part::PointStrip,
+        Part::PointTrack,
+        Part::Point,
+        Part::PointEnds,
     ];
 
     /// Fails to compile when a `Part` is added without a place in [`EVERY_PART`].
@@ -929,7 +1056,36 @@ mod tests {
             | Part::Ring
             | Part::CodeBlock
             | Part::CodeBlockWrap
-            | Part::CodeBlockAction => {}
+            | Part::CodeBlockAction
+            | Part::Menu
+            | Part::MenuItem
+            | Part::MenuGroup
+            | Part::MenuCatch
+            | Part::SheetScrim
+            | Part::Sheet
+            | Part::SheetGrip
+            | Part::SheetBar
+            | Part::SheetClose
+            | Part::DangerZone
+            | Part::DangerRow
+            | Part::DangerRowText
+            | Part::DangerGrave
+            | Part::InlineConfirm
+            | Part::ConfirmTitle
+            | Part::ConfirmBody
+            | Part::ConfirmRow
+            | Part::ConfirmPrompt
+            | Part::ConfirmExpect
+            | Part::ConfirmInput
+            | Part::Breadcrumbs
+            | Part::Crumb
+            | Part::Timeline
+            | Part::TimelineEntry
+            | Part::TimelineWhat
+            | Part::PointStrip
+            | Part::PointTrack
+            | Part::Point
+            | Part::PointEnds => {}
         }
     }
 
@@ -946,7 +1102,11 @@ mod tests {
             "ik-modal-body",
             "the modal body is the caller's content; it is named so a host can reach it",
         )];
-        assert_eq!(EVERY_PART.len(), 90, "EVERY_PART has drifted from the enum");
+        assert_eq!(
+            EVERY_PART.len(),
+            119,
+            "EVERY_PART has drifted from the enum"
+        );
         let css = include_str!("../styles/inkstone.css");
         let skin = Inkstone;
         for part in EVERY_PART {

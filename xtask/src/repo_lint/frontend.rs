@@ -94,7 +94,7 @@ pub(super) fn no_dangerous_inner_html(root: &Path) -> Vec<Finding> {
 /// `ik-*` utilities. What is left is dynamic (a computed width) or off every scale, and the
 /// ceiling is that count: a new one fails here, so a value on a scale goes in as a class.
 pub(super) fn inline_styles_stay_under_the_ceiling(root: &Path) -> Vec<Finding> {
-    const CEILING: usize = 216;
+    const CEILING: usize = 215;
 
     let src = root.join("web/frontend/src");
     let mut total = 0;

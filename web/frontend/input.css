@@ -901,7 +901,7 @@ body {
  * failed is the most misleading thing the scan panel could draw, so the failed share is its own
  * segment in its own colour rather than part of the fill. */
 .ik-progress.split { display: flex; }
-.ik-progress.split > span.fail { background: var(--vermilion); }
+.ik-progress.split > span.fail { background: var(--color-health-bad); }
 
 /* The scan console's live tail: one line per settled task. Scrolls rather than growing, because
  * it is pushed every few seconds and a list that lengthens under the reader moves the rest of

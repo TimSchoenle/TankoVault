@@ -633,6 +633,31 @@ mod tests {
         assert_eq!(seen, 18, "a role token was added or dropped without review");
     }
 
+    /// Every custom property the app stylesheet reads is declared there or in the kit's.
+    ///
+    /// The bug this pins: removing the `--vermilion` alias left `.ik-progress.split > span.fail`
+    /// reading it with no fallback, so failed segments in the scan activity and history bars
+    /// rendered transparent. An undefined `var()` fails silently in a browser; it fails here.
+    #[test]
+    fn every_custom_property_read_is_declared() {
+        const SHEET: &str = include_str!("../input.css");
+        const KIT: &str = include_str!("../crates/inkstone-ui/styles/inkstone.css");
+        let is_name = |c: char| c.is_ascii_alphanumeric() || c == '-';
+        let declared = |name: &str| {
+            [SHEET, KIT].iter().any(|sheet| {
+                sheet.match_indices(name).any(|(index, _)| {
+                    sheet[index + name.len()..].trim_start().starts_with(':')
+                        && !sheet[..index].ends_with(is_name)
+                })
+            })
+        };
+        for (index, _) in SHEET.match_indices("var(--") {
+            let rest = &SHEET[index + "var(".len()..];
+            let name = &rest[..rest.find(|c: char| !is_name(c)).unwrap_or(rest.len())];
+            assert!(declared(name), "`{name}` is read but declared nowhere");
+        }
+    }
+
     /// Content types are told apart by their mark, not by a hue, so two sharing one mark would
     /// make them indistinguishable, not merely hard to tell apart.
     #[test]

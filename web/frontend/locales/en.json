@@ -25,6 +25,7 @@
             "language": "Language",
             "theme": "Theme",
             "themeOption": {
+                "contrast": "Ink Contrast",
                 "dark": "Inkstone Dark",
                 "light": "Warm Paper"
             },

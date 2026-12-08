@@ -8,6 +8,7 @@ mod ci;
 mod config_contract;
 mod config_docs;
 mod coverage;
+mod design_tokens;
 #[cfg(feature = "full")]
 mod dpop;
 #[cfg(feature = "full")]
@@ -76,6 +77,11 @@ fn main() -> anyhow::Result<()> {
         return config_contract::run(workspace_root());
     }
 
+    // Writes the kit's token stylesheet from `tokens.json`; `repo-lint` is the check.
+    if cmd == "design-tokens" {
+        return design_tokens::run(workspace_root());
+    }
+
     if cmd == "config-docs" {
         let check = std::env::args().nth(2).as_deref() == Some("--check");
         return config_docs::run(workspace_root(), check);
@@ -105,7 +111,7 @@ fn main() -> anyhow::Result<()> {
         eprintln!(
             "unknown command {cmd:?} in a --no-default-features build; usage: xtask \
              <repo-lint|install-hooks|coverage-ratchet [--integration] [report.json]|\
-             config-contract|config-docs [--check]|notices [--check|--json <path>]|\
+             config-contract|config-docs [--check]|design-tokens|notices [--check|--json <path>]|\
              release-plan <bases.json>|--all>\n\
              ci, migrate, reset, seed, prune-chapters, repair-series, matching-replay, openapi and \
              sqlx-prepare \

@@ -404,7 +404,8 @@ impl Inkstone {
     fn tone(part: Part, tone: Tone) -> &'static str {
         match part {
             Part::Callout => match tone {
-                Tone::Primary | Tone::Accent | Tone::Danger => "danger",
+                Tone::Primary | Tone::Accent => "acc",
+                Tone::Danger => "danger",
                 Tone::Caution => "caution",
                 Tone::Positive => "positive",
                 Tone::Custom(modifier) => modifier,
@@ -423,7 +424,8 @@ impl Inkstone {
             },
             Part::Pill | Part::StatusDot => match tone {
                 Tone::Neutral | Tone::Bare => "",
-                Tone::Primary | Tone::Accent | Tone::Danger => "acc",
+                Tone::Primary | Tone::Accent => "acc",
+                Tone::Danger => "danger",
                 Tone::Positive => "jade",
                 Tone::Caution => "amber",
                 Tone::Ghost => "ghost",
@@ -816,7 +818,7 @@ mod tests {
         );
         assert_eq!(
             skin.class(Part::Callout, &[Variant::Tone(Tone::Primary)]),
-            "ik-callout danger"
+            "ik-callout acc"
         );
         assert_eq!(
             skin.class(Part::Callout, &[Variant::Tone(Tone::Neutral)]),

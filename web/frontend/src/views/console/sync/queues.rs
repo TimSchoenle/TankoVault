@@ -550,7 +550,7 @@ pub(super) fn CandidateMatchRow(
         } else if s >= 0.6 {
             "ik-pill"
         } else {
-            "ik-pill acc"
+            "ik-pill danger"
         };
         (cls, pct)
     });

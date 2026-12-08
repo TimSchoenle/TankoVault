@@ -25,6 +25,7 @@
             "language": "Sprache",
             "theme": "Farbschema",
             "themeOption": {
+                "contrast": "Tinte Kontrast",
                 "dark": "Inkstone Dunkel",
                 "light": "Warmes Papier"
             },

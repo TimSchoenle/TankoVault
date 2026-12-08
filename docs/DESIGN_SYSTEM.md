@@ -30,6 +30,15 @@ philosophy, richer surface.
 
 ## 2. Color tokens
 
+The palette, all three themes and all five accents are generated: the source is
+`web/frontend/crates/inkstone-ui/styles/tokens.json`, rendered into `inkstone-tokens.css` beside
+it by `cargo run -p xtask -- design-tokens`. `xtask repo-lint` checks that the CSS is current and
+that every declared contrast pair clears its floor in every theme and accent. The tables below
+describe the dark theme; the JSON is the authority.
+
+Themes: Inkstone Dark (default), Warm Paper (`data-theme="light"`), and Ink Contrast
+(`data-theme="contrast"`): a black ground with text at 7:1 or better and control edges at 3:1.
+
 ### 2.1 Ground & surface (dark, default)
 
 | Token | Hex | Role |
@@ -49,6 +58,7 @@ philosophy, richer surface.
 | `--border-ctl` | `#232A33` | Control borders (inputs, buttons, chips) |
 | `--border-row` | `#161C24` | Row dividers inside lists/tables |
 | `--border-soft` | `#1E262F` | Progress-bar track, subtle card borders |
+| `--danger-edge-floor` | `0%` / Ink Contrast `100%` | Least `--danger` in a danger button border; the edge mixes `max(--ik-edge-strong, floor)`, so Ink Contrast draws it opaque (5.4:1) |
 
 ### 2.3 Text ramp
 
@@ -105,9 +115,14 @@ says which. Do not give a role token a hue of its own to tell rows apart.
 | Rating star / caution ink | `#CBA43C` / `--star-ink` |
 | Exclude-tag | border/text `#a94436` |
 
+**Danger** is its own role: `--danger` `#E4572E` (tint and edge), `--danger-ink` (text),
+`--danger-fill` `#CF4923` with `--on-danger` (a solid destructive control). It is fixed, not an
+alias of the accent, so destructive and failed states stay red whichever accent is chosen.
+`Tone::Danger` draws from it on buttons, pills, dots and callouts.
+
 Pill recipe (state chips): tint `--ik-tint-pill` (13%), edge `--ik-edge-strong` (55%), text the
 tone's `*-ink`; mono, uppercase, `letter-spacing:.05em`, `--ik-radius-pill` (20px), `--ik-pad-pill`
-(3px 9px). The tones are `acc`, `jade`, `amber`, `ghost` and `run`.
+(4px 10px). The tones are `acc`, `danger`, `jade`, `amber`, `ghost` and `run`.
 
 ### 2.6 Cover gradient recipe (placeholder art)
 
@@ -156,6 +171,12 @@ Line-height: `1.05` on hero titles, `1.3` on card titles, `1.55–1.7` on body/s
 
 ## 4. Spacing, radius, elevation
 
+- **Space scale:** `--ik-space-1` 2 · `-2` 4 · `-3` 6 · `-4` 8 · `-5` 10 · `-6` 12 · `-7` 14 ·
+  `-8` 16 · `-10` 20 · `-12` 24 · `-20` 40 (px; the step is the value divided by two). Kit rules read
+  a per-control padding or gap with its steps as the fallback
+  (`var(--ik-pad-btn, var(--ik-space-5) var(--ik-space-8))`), so overriding the control token or
+  a step on any element reaches the controls inside it. Odd paddings were rounded up onto the scale, so buttons,
+  pills and chips are 2px taller than before it.
 - **Radius:** one scale, the kit's: regions `--radius` 14px · list box 11 · controls
   `--ik-radius-btn` 10 · small controls 9 · xs controls and skeletons 8 · segments 7 · pills
   `--ik-radius-pill` 20 · chips and dots `--ik-radius-chip` 999px. There is no Tailwind radius
@@ -173,6 +194,11 @@ Line-height: `1.05` on hero titles, `1.3` on card titles, `1.55–1.7` on body/s
 ---
 
 ## 5. Motion
+
+Transitions name their timing: `--ik-dur-fast` 120ms (hovers, colour and border changes; the
+140ms and 150ms ones folded into it), `--ik-dur-base` 160ms, `--ik-dur-slow` 250ms (the active
+bar), `--ik-dur-enter` 350ms (view mount), with `--ik-ease` and `--ik-ease-out`. Loops keep their
+own periods.
 
 | Keyframe | Effect | Applied to |
 | --- | --- | --- |
@@ -355,6 +381,7 @@ Centered `400px` card: wordmark, "Sign in to sync your library", email/username 
 | Knob | Options (default **bold**) | Effect |
 | --- | --- | --- |
 | `accent` | **vermilion** / amber / jade / azure / amethyst | Swaps `--acc*` set |
+| `theme` | **dark** / light / contrast | Swaps the palette (§2) |
 | `density` | cozy / **standard** / compact | Swaps `--card` / `--gap` |
 | `coverStyle` | **ink** / duotone / vivid | Swaps cover gradient recipe |
 
@@ -377,7 +404,8 @@ Carried from `docs/ARCHITECTURE.md` §17.3: the redesign must not regress:
 - **Optimistic** watchlist/progress/notify toggles with rollback on failure.
 - **WCAG AA** contrast for all text/bg pairs **in both themes**: text takes an `*-ink` token,
   never a raw tone colour; a label on a solid accent sits on `--acc-fill`; focus uses `--ring`.
-  `crates/inkstone-ui` tests hold the kit's stylesheet to the first two.
+  `xtask repo-lint` measures every token pair in every theme and accent; the `inkstone-ui` tests
+  and `models::tests::app_text_takes_an_ink_token` hold both stylesheets to the first rule.
 - Copy is plain and action-named ("Add to watchlist" → toast "Added to watchlist").
 
 ---
@@ -385,6 +413,7 @@ Carried from `docs/ARCHITECTURE.md` §17.3: the redesign must not regress:
 ## 10. Source-of-truth notes for implementers
 
 - Every hex/px above was read from the original mockup, not guessed, and the shipped
-  values live in `web/frontend/input.css`: check there before trusting a number here.
+  values live in `tokens.json` (palette and kit tokens) and `web/frontend/input.css` (app
+  chrome): check there before trusting a number here.
 - The mockup's data (series, providers, runs, users, sessions) was generated client-side for
   preview only: it defines *shape and states to support*, not real content.

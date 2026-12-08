@@ -263,6 +263,32 @@ mod tests {
         }
     }
 
+    /// A destructive tone is drawn from the `--danger` tokens on every part that draws it, never
+    /// from the accent.
+    ///
+    /// The bug this pins: `Tone::Danger` rendered through `--acc`, so under the azure or amethyst
+    /// accent a delete button, a failed pill and an error callout turned blue or purple.
+    #[test]
+    fn danger_does_not_follow_the_accent() {
+        let css = include_str!("../styles/inkstone.css");
+        let skin = Inkstone;
+        for part in [Part::Button, Part::Pill, Part::StatusDot, Part::Callout] {
+            let danger = skin.modifier(&part, &Variant::Tone(Tone::Danger));
+            let accent = skin.modifier(&part, &Variant::Tone(Tone::Accent));
+            assert_ne!(danger, accent, "{part:?} draws Danger as Accent");
+            let base = skin.part(&part);
+            let selector = format!(".{base}.{danger}");
+            for (index, _) in css.match_indices(&selector) {
+                let rule = &css[index..];
+                let rule = &rule[..rule.find('}').unwrap_or(rule.len())];
+                assert!(
+                    !rule.contains("var(--acc"),
+                    "`{selector}` reads an accent token: {rule}"
+                );
+            }
+        }
+    }
+
     /// Kit rules set no text in the raw tone colours; text takes the matching `*-ink`.
     ///
     /// The bug this pins: tinted controls set their label in `--acc3` and `--jade-bright`, which
@@ -272,7 +298,14 @@ mod tests {
     #[test]
     fn text_takes_an_ink_token() {
         let css = include_str!("../styles/inkstone.css");
-        for raw in ["--acc)", "--acc3)", "--jade)", "--jade-bright)", "--star)"] {
+        for raw in [
+            "--acc)",
+            "--acc3)",
+            "--jade)",
+            "--jade-bright)",
+            "--star)",
+            "--danger)",
+        ] {
             for (index, _) in css.match_indices(&format!("color: var({raw}")) {
                 let before = &css[..index];
                 assert!(
@@ -301,51 +334,45 @@ mod tests {
         }
     }
 
-    /// Every `--ik-*` a rule reads is defined in the stylesheet's own `:root` block.
+    /// Every custom property a rule reads has a default in the generated token sheet, so the kit
+    /// renders with no host tokens at all. The faces are the one exception: a font is the host's
+    /// to ship.
     ///
     /// A `var(--ik-typo)` with no default and no host override resolves to nothing, and the
     /// declaration is dropped: a button silently loses its padding, or its border, with no error
-    /// anywhere. The defaults exist so the kit renders correctly on a host that sets none of
-    /// them, which is exactly the case no consumer will think to test.
+    /// anywhere. Before the token sheet the palette had no defaults at all, so a host that missed
+    /// one of the 27 colour properties got illegible controls.
     #[test]
     fn every_token_has_a_default() {
         let css = include_str!("../styles/inkstone.css");
-        let root = css
-            .split_once(":root {")
-            .and_then(|(_, rest)| rest.split_once('}'))
-            .expect("the stylesheet must declare its token defaults in a `:root` block")
-            .0;
-
-        // Comments are stripped first: a declaration that follows one shares its `;`-delimited
-        // chunk, and naive splitting drops every token that happens to open a group.
-        let mut plain = String::with_capacity(root.len());
-        let mut rest = root;
-        while let Some((before, after)) = rest.split_once("/*") {
-            plain.push_str(before);
-            rest = after.split_once("*/").map_or("", |(_, tail)| tail);
-        }
-        plain.push_str(rest);
-
-        let defined: Vec<&str> = plain
-            .split(';')
-            .filter_map(|declaration| declaration.split_once(':'))
-            .map(|(name, _)| name.trim())
-            .filter(|name| name.starts_with("--ik-"))
+        let tokens = include_str!("../styles/inkstone-tokens.css");
+        let defined: Vec<&str> = tokens
+            .match_indices("--")
+            .filter_map(|(index, _)| {
+                let rest = &tokens[index..];
+                let end = rest.find(':')?;
+                let name = &rest[..end];
+                name.chars()
+                    .skip(2)
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    .then_some(name)
+            })
             .collect();
-        assert!(defined.len() > 20, "the token block looks truncated");
+        assert!(defined.len() > 100, "the token sheet looks truncated");
 
-        for (index, _) in css.match_indices("var(--ik-") {
+        for (index, _) in css.match_indices("var(--") {
             let rest = &css[index + "var(".len()..];
             let end = rest.find([')', ',']).expect("unclosed var()");
             let name = &rest[..end];
             // A token read with a fallback (`var(--ik-font-btn, var(--ik-size-body))`) is
-            // deliberately undeclared; the fallback is its own `var(` and is checked in turn.
-            if rest[end..].starts_with(',') {
+            // deliberately undeclared; the fallback is its own `var(` and is checked in turn. The
+            // faces are the host's to ship.
+            if rest[end..].starts_with(',') || name.starts_with("--font-") {
                 continue;
             }
             assert!(
                 defined.contains(&name),
-                "`{name}` is read by a rule but has no default in the `:root` block"
+                "`{name}` is read by a rule but has no default in `inkstone-tokens.css`"
             );
         }
     }
@@ -358,13 +385,8 @@ mod tests {
     /// the fallback instead.
     #[test]
     fn no_default_is_an_alias() {
-        let css = include_str!("../styles/inkstone.css");
-        let root = css
-            .split_once(":root {")
-            .and_then(|(_, rest)| rest.split_once('}'))
-            .expect("the stylesheet must declare its token defaults in a `:root` block")
-            .0;
-        for line in root.lines() {
+        let tokens = include_str!("../styles/inkstone-tokens.css");
+        for line in tokens.lines() {
             let line = line.trim();
             if line.starts_with("--ik-") {
                 assert!(

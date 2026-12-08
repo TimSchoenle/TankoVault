@@ -428,6 +428,35 @@ fn client_binding<'a>(lines: &[&'a str], index: usize, window: usize) -> Option<
         .copied()
 }
 
+/// The kit's generated token stylesheet must be what `tokens.json` renders to, and every
+/// contrast pair the JSON declares must clear its floor in every theme and accent. Hand-editing
+/// the CSS, or adding an accent nobody measured, is what this catches.
+pub(super) fn design_tokens_are_current(root: &Path) -> anyhow::Result<Vec<Finding>> {
+    let tokens = crate::design_tokens::load(root)?;
+    let source = root.join(crate::design_tokens::SOURCE);
+    let output = root.join(crate::design_tokens::OUTPUT);
+    let mut findings: Vec<Finding> = crate::design_tokens::contrast(&tokens)?
+        .into_iter()
+        .map(|shortfall| Finding {
+            rule: "design-tokens-meet-contrast",
+            file: source.clone(),
+            line: 1,
+            detail: shortfall.detail,
+        })
+        .collect();
+    let committed = std::fs::read_to_string(&output).unwrap_or_default();
+    // Line endings are the checkout's business, not the generator's.
+    if committed.replace("\r\n", "\n") != crate::design_tokens::render(&tokens) {
+        findings.push(Finding {
+            rule: "design-tokens-are-current",
+            file: output,
+            line: 1,
+            detail: "stale or hand-edited; run `cargo run -p xtask -- design-tokens`".to_owned(),
+        });
+    }
+    Ok(findings)
+}
+
 pub(super) fn the_window_ceiling_matches_the_layout(root: &Path) -> anyhow::Result<Vec<Finding>> {
     let css = root.join("web/frontend/input.css");
     let shell = root.join("web/frontend/src/components/shell.rs");

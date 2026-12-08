@@ -246,7 +246,7 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
             div { class: "grow",
                 Row { gap: Gap::Sm,
                     span {
-                        class: if row.overdue { "ik-pill acc" } else { "ik-pill" },
+                        class: if row.overdue { "ik-pill danger" } else { "ik-pill" },
                         {i18n.t(row.request.status.label_key())}
                     }
                     strong { style: "font-size:13px;", {i18n.t(row.request.kind.label_key())} }

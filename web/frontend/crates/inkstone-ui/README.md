@@ -24,16 +24,17 @@ Two enums cut across all of them: `Tone` (what a control *means*: `Primary`, `Da
 ## Using it in another project
 
 1. Copy `crates/inkstone-ui/` into the consumer and add it as a path dependency.
-2. Serve `styles/inkstone.css`, or `@import` it from whatever stylesheet the app already builds.
+2. Serve `styles/inkstone-tokens.css` and then `styles/inkstone.css`, or `@import` both from
+   whatever stylesheet the app already builds. The token sheet is the default palette (three
+   themes, five accents) and the `--ik-*` style surface; import it unlayered, ahead of your own
+   overrides.
    Import it into a cascade layer below your own rules (with Tailwind,
    `@import "…/inkstone.css" layer(components);`), so utilities and app rules override the kit
    without fighting its specificity.
    If that build scans source files for class names (Tailwind does), point the scanner at this
    crate's `src/**/*.rs` as well: the markup lives here, not in the consumer.
-3. Define the custom properties listed at the head of `styles/inkstone.css`: the palette, the
-   `*-ink` text tokens, `--acc-fill`/`--on-acc`, `--ring`, `--scrim`, `--radius`, `--card`/`--gap`
-   and the fonts. Everything else (shape, density, type, fill) already has a default and is
-   overridable; see *Restyling* below.
+3. Define `--font-mono` and `--font-display`. Every other custom property the kit reads has a
+   default in the token sheet; override any of them to re-theme or restyle (see below).
 
 Nothing else is required. There is no provider to mount, no context to install, no global state.
 
@@ -78,6 +79,18 @@ subscribe to. Runtime restyling is axes 1 and 2 below, which need no re-render a
 
 ## Axes 1 and 2: theme and style, both custom properties
 
+### The token source
+
+`styles/tokens.json` is the one source for both axes. `cargo run -p xtask -- design-tokens`
+renders it into `styles/inkstone-tokens.css`; never edit the CSS. `xtask repo-lint` fails when
+the two disagree, and measures every pair the JSON's `contrast` list declares in every theme and
+accent: text tokens at 4.5:1 (7:1 in the contrast theme), fill labels at 4.5:1, the focus ring
+at 3:1, and control edges at 3:1 in the contrast theme. A new accent or theme that misses one
+fails there, not in a reader's light-mode screenshot.
+
+Destructive and failed states read `--danger`, `--danger-ink`, `--danger-fill` and `--on-danger`,
+which do not follow `[data-accent]`: a delete stays red under the azure or amethyst accent.
+
 Nothing visual is hard-coded in Rust, and after the token pass nothing is hard-coded in the
 rules either. There are two independent axes, and they compose:
 
@@ -85,11 +98,16 @@ rules either. There are two independent axes, and they compose:
 Swapping these is a new colour scheme; the app this came from flips them per `[data-theme]` and
 `[data-accent]` at runtime.
 
-**Style**: shape, density, type and fill. The `--ik-*` block at the head of
-`styles/inkstone.css`: radii, paddings, a named type scale (`--ik-size-micro` … `--ik-size-heading`)
-and per-control sizes (`--ik-font-btn`, …) that rules read with their step as the fallback, so a
-scoped override of either reaches the control, weights, border width, the focus ring, and a tint scale
-that decides how *filled* a tone-tinted control is. Every rule reads these; none of them names a
+**Style**: shape, density, type, fill and motion. The `--ik-*` block in
+`styles/inkstone-tokens.css`: radii, a space scale (`--ik-space-1` … `--ik-space-20`, the step
+being the value in px divided by two), a named type scale (`--ik-size-micro` …
+`--ik-size-heading`), weights, border width, the focus ring, a tint scale that decides how
+*filled* a tone-tinted control is, and the transition durations and easings (`--ik-dur-fast`
+120ms, `--ik-dur-base` 160ms, `--ik-dur-slow` 250ms, `--ik-dur-enter` 350ms, `--ik-ease`,
+`--ik-ease-out`). Per-control paddings, gaps and sizes (`--ik-pad-btn`, `--ik-gap-sm`,
+`--ik-font-btn`, …) are not declared: each rule reads one with its scale step as the fallback,
+so a scoped override of either the control token or the step reaches the control. Every rule
+reads these; none of them names a
 literal font size, and `tone::tests::font_sizes_come_from_the_scale` keeps it that way.
 
 So a whole new style is an override block on a selector you choose:
@@ -106,8 +124,9 @@ That is the entire change: square corners, solid fills, chunky controls, heavier
 edited, no component touched, and the reader's theme and accent still apply on top. Because
 custom properties inherit, the same block scoped to a container restyles one region, not the page.
 
-`tone::tests::every_token_has_a_default` holds every `var(--ik-*)` a rule reads to a default in
-that block, so the kit still renders correctly on a host that overrides none of them. A
+`tone::tests::every_token_has_a_default` holds every `var(--…)` a rule reads, palette included,
+to a default in the token sheet, so the kit renders correctly on a host that defines none of
+them. A
 typo'd token, which would otherwise silently drop a control's padding, fails the build instead.
 
 ### Adding a tone or a size

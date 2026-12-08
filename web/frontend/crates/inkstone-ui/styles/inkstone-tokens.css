@@ -1,0 +1,236 @@
+/*
+ * Inkstone's tokens: the default palette and the style surface.
+ *
+ * GENERATED from tokens.json by `cargo run -p xtask -- design-tokens`. Edit the JSON, not
+ * this file; `xtask repo-lint` fails when the two disagree.
+ */
+
+/* Inkstone Dark */
+:root {
+  color-scheme: dark;
+  /* The page ground. */
+  --bg: #0b0e13;
+  --rail: #0c1016;
+  --surface: #12171e;
+  --surface-2: #0e131a;
+  --surface-feed: #0f141a;
+  --surface-unread: #101720;
+  --border: #1a212a;
+  --border-ctl: #232a33;
+  --border-row: #161c24;
+  --border-soft: #1e262f;
+  --text: #f2efe9;
+  --text-2: #c9cfd6;
+  --text-3: #b8c0ca;
+  --muted: #8a94a0;
+  /* Hairlines, inert glyphs and placeholders, never text: ~3.2:1 in the two standard themes, so
+   * small text in it fails AA. Small text takes --muted. */
+  --faint: #5c6672;
+  --faint-2: #4d5763;
+  --icon-off: #7c8794;
+  /* The label on --acc-fill. White on --acc is 3.7:1, so a filled control takes --acc-fill: the
+   * accent stepped toward --acc-dk until white clears 4.5:1. */
+  --on-acc: #ffffff;
+  --jade: #2e8b78;
+  --jade-bright: #3da88f;
+  --star: #cba43c;
+  /* Accent text on the ground. --acc3 measures 1.5:1 on paper, so Warm Paper darkens --acc-dk
+   * instead; that resolves per accent without a per-accent override. */
+  --acc-ink: var(--acc3);
+  --star-ink: var(--star);
+  --jade-ink: var(--jade-bright);
+  /* Destructive and failed. Fixed rather than following [data-accent], so a delete stays red
+   * under the azure or amethyst accent. */
+  --danger: #e4572e;
+  --danger-ink: #f2a993;
+  --danger-fill: #cf4923;
+  /* The least --danger a danger button's border mixes in, whatever --ik-edge-strong says. A
+   * literal and not a colour, so the button can still read --ik-edge-strong where it is drawn.
+   * Ink Contrast draws the edge opaque: the 55% mix over the button's own tint measures 2.6:1 on
+   * --surface-2 there, under the 3:1 control-edge floor, and opaque --danger measures 5.4:1. */
+  --danger-edge-floor: 0%;
+  --on-danger: #ffffff;
+  /* The focus ring and focused control edge: 3:1 on every surface. The amber accent measures
+   * 2.3:1 on paper, so Warm Paper takes the ink. */
+  --ring: var(--acc);
+  --scrim: rgb(0 0 0 / .55);
+  --scrim-strong: rgb(0 0 0 / .62);
+  --acc: #e4572e;
+  --acc-dk: #b83a17;
+  --acc-fill: #cf4923;
+  --acc2: #f07a56;
+  --acc3: #f2a993;
+}
+
+/* The base theme's aliases again, so they resolve against the accent of whichever
+ * element carries the appearance attributes. */
+[data-theme], [data-accent] {
+  --acc-ink: var(--acc3);
+  --star-ink: var(--star);
+  --jade-ink: var(--jade-bright);
+  --ring: var(--acc);
+}
+
+/* Warm Paper */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #efe9dc;
+  --rail: #e9e2d2;
+  --surface: #f7f2e7;
+  --surface-2: #f2ecdf;
+  --surface-feed: #f4eee2;
+  --surface-unread: #f6efe0;
+  --border: #d9cfba;
+  --border-ctl: #cdc2a9;
+  --border-row: #e0d7c4;
+  --border-soft: #d3c8b2;
+  --text: #1c1a15;
+  --text-2: #3a362d;
+  --text-3: #4a4438;
+  --muted: #6b6355;
+  --faint: #8a8072;
+  --faint-2: #7a6f5d;
+  --icon-off: #7d735f;
+  --acc-ink: color-mix(in srgb, var(--acc-dk) 84%, #000);
+  --star-ink: #7a5c0c;
+  --jade-ink: #1f6b5b;
+  --danger-ink: color-mix(in srgb, #b83a17 84%, #000);
+  --ring: var(--acc-ink);
+}
+
+/* Ink Contrast */
+[data-theme="contrast"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --rail: #050608;
+  --surface: #0d0f12;
+  --surface-2: #08090b;
+  --surface-feed: #0d0f12;
+  --surface-unread: #14171c;
+  --border: #80868e;
+  --border-ctl: #a3a9b1;
+  --border-row: #3d4249;
+  --border-soft: #5b6169;
+  --text: #ffffff;
+  --text-2: #f0f0f0;
+  --text-3: #e4e6e9;
+  --muted: #c3c8cf;
+  --faint: #8e949c;
+  --faint-2: #7d838b;
+  --icon-off: #b0b6be;
+  --star-ink: #e3c05a;
+  --jade-ink: #5fd3b6;
+  --danger-edge-floor: 100%;
+  --scrim: rgb(0 0 0 / .75);
+  --scrim-strong: rgb(0 0 0 / .8);
+}
+
+/* Accents: [data-accent] on the root re-tints every theme. */
+[data-accent="amber"] { --acc: #d98a2b; --acc-dk: #a5651a; --acc-fill: #a7671b; --acc2: #eaa74f; --acc3: #f0c88f; }
+[data-accent="jade"] { --acc: #2e9b7f; --acc-dk: #1e6350; --acc-fill: #28856c; --acc2: #4bbf9f; --acc3: #a6ddce; }
+[data-accent="azure"] { --acc: #3e86c9; --acc-dk: #255c8f; --acc-fill: #377ab9; --acc2: #66a4e0; --acc3: #aacdec; }
+[data-accent="amethyst"] { --acc: #8b5cf6; --acc-dk: #6334c9; --acc-fill: #8657f1; --acc2: #a985f8; --acc3: #cebafb; }
+
+/* The style surface: shape, density, type, tint and motion. */
+:root {
+  /* --- Layout contract --- */
+  /* The region radius and the cover grid's minimum column and gutter. The host's density knob
+   * overrides --card and --gap. */
+  --radius: 14px;
+  --card: 190px;
+  --gap: 18px;
+
+  /* --- Space scale --- */
+  /* The only lengths a padding or gap may name. The step is the value in px divided by two. */
+  --ik-space-1: 2px;
+  --ik-space-2: 4px;
+  --ik-space-3: 6px;
+  --ik-space-4: 8px;
+  --ik-space-5: 10px;
+  --ik-space-6: 12px;
+  --ik-space-7: 14px;
+  --ik-space-8: 16px;
+  --ik-space-10: 20px;
+  --ik-space-12: 24px;
+  --ik-space-20: 40px;
+
+  /* --- Shape --- */
+  --ik-radius-btn: 10px;
+  --ik-radius-btn-sm: 9px;
+  --ik-radius-btn-xs: 8px;
+  --ik-radius-input: 10px;
+  --ik-radius-select: 10px;
+  --ik-radius-pill: 20px;
+  --ik-radius-chip: 999px;
+  --ik-radius-tab: 8px 8px 0 0;
+  --ik-radius-seg: 9px;
+  --ik-radius-seg-item: 7px;
+  --ik-radius-row: 10px;
+  --ik-radius-listbox: 11px;
+  --ik-radius-skeleton: 8px;
+  --ik-radius-search: 9px;
+
+  /* --- Density --- */
+  /* Per-control paddings and gaps are not declared here: each kit rule reads one with its space
+   * steps as the fallback, `var(--ik-pad-btn, var(--ik-space-5) var(--ik-space-8))`, so a scoped
+   * override of either the control token or a step reaches the control. A default declared as
+   * `var(--ik-space-5)` would resolve on :root and stop there. */
+  --ik-table-max-h: 60vh;
+
+  /* --- Row and Stack gaps --- */
+  --ik-gap-0: 0;
+
+  /* --- Type scale --- */
+  /* The only font sizes a rule may name. The per-control tokens below alias a step. */
+  --ik-size-micro: 11px;
+  --ik-size-caption: 11.5px;
+  --ik-size-small: 12px;
+  --ik-size-meta: 12.5px;
+  --ik-size-ui: 13px;
+  --ik-size-label: 13.5px;
+  --ik-size-body: 14px;
+  --ik-size-title: 15px;
+  --ik-size-heading: 17px;
+
+  /* --- Type --- */
+  /* Per-control sizes (`--ik-font-btn`, ...) are read at the use site with their step as the
+   * fallback, for the reason the Density note gives. */
+  --ik-weight-btn: 600;
+  --ik-weight-btn-xs: 500;
+  --ik-weight-btn-bare: 400;
+
+  /* --- Line and focus --- */
+  --ik-border: 1px;
+  --ik-focus-ring: 2px;
+  --ik-focus-offset: 2px;
+  --ik-focus-glow: 25%;
+
+  /* --- Tint scale --- */
+  /* How filled a tone-tinted control is and how strong its edge. Raising these as a group turns
+   * the soft, outlined style into a solid one. */
+  --ik-tint-btn: 10%;
+  --ik-tint-btn-hover: 20%;
+  --ik-tint-btn-danger: 12%;
+  --ik-tint-pill: 13%;
+  --ik-tint-pill-caution: 12%;
+  --ik-tint-chip: 16%;
+  --ik-tint-chip-warn: 14%;
+  --ik-tint-tab: 12%;
+  --ik-tint-tab-count: 22%;
+  --ik-tint-row: 8%;
+  --ik-edge: 45%;
+  --ik-edge-strong: 55%;
+  --ik-edge-caution: 50%;
+  --ik-edge-hover: 60%;
+  --ik-shimmer: 6%;
+
+  /* --- Motion --- */
+  /* Transition durations and easings. Looping animations keep their own periods;
+   * prefers-reduced-motion stops them. */
+  --ik-dur-fast: 120ms;
+  --ik-dur-base: 160ms;
+  --ik-dur-slow: 250ms;
+  --ik-dur-enter: 350ms;
+  --ik-ease: ease;
+  --ik-ease-out: ease-out;
+}

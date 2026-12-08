@@ -731,7 +731,7 @@ pub(super) fn run_state_pill(state: RunState) -> &'static str {
         RunState::Completed => "ik-pill jade",
         RunState::Running => "ik-pill run",
         RunState::Queued | RunState::Cancelled => "ik-pill",
-        RunState::Failed => "ik-pill acc",
+        RunState::Failed => "ik-pill danger",
     }
 }
 

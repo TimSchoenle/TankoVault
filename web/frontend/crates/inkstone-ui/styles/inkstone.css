@@ -286,7 +286,8 @@ table.ik-table { width: 100%; border-collapse: collapse; }
  * ========================================================================== */
 .ik-btn.danger {
   color: var(--danger-ink);
-  border-color: var(--danger-edge);
+  /* Mixed here rather than in a token, so a scoped --ik-edge-strong still reaches it. */
+  border-color: color-mix(in srgb, var(--danger) max(var(--ik-edge-strong), var(--danger-edge-floor)), transparent);
   background: color-mix(in srgb, var(--danger) var(--ik-tint-btn-danger), transparent);
 }
 .ik-btn.danger:hover { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger); }

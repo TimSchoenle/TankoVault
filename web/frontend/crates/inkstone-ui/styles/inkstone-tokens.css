@@ -44,9 +44,11 @@
   --danger: #e4572e;
   --danger-ink: #f2a993;
   --danger-fill: #cf4923;
-  /* A danger button's border. Ink Contrast draws it opaque: the 55% mix over the button's own
-   * tint measures 2.6:1 on --surface-2 there, under the 3:1 control-edge floor. */
-  --danger-edge: color-mix(in srgb, var(--danger) 55%, transparent);
+  /* The least --danger a danger button's border mixes in, whatever --ik-edge-strong says. A
+   * literal and not a colour, so the button can still read --ik-edge-strong where it is drawn.
+   * Ink Contrast draws the edge opaque: the 55% mix over the button's own tint measures 2.6:1 on
+   * --surface-2 there, under the 3:1 control-edge floor, and opaque --danger measures 5.4:1. */
+  --danger-edge-floor: 0%;
   --on-danger: #ffffff;
   /* The focus ring and focused control edge: 3:1 on every surface. The amber accent measures
    * 2.3:1 on paper, so Warm Paper takes the ink. */
@@ -66,7 +68,6 @@
   --acc-ink: var(--acc3);
   --star-ink: var(--star);
   --jade-ink: var(--jade-bright);
-  --danger-edge: color-mix(in srgb, var(--danger) 55%, transparent);
   --ring: var(--acc);
 }
 
@@ -119,7 +120,7 @@
   --icon-off: #b0b6be;
   --star-ink: #e3c05a;
   --jade-ink: #5fd3b6;
-  --danger-edge: var(--danger);
+  --danger-edge-floor: 100%;
   --scrim: rgb(0 0 0 / .75);
   --scrim-strong: rgb(0 0 0 / .8);
 }

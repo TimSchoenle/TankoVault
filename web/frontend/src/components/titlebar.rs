@@ -21,6 +21,7 @@
 use crate::i18n::use_i18n;
 use crate::icons::{Ic, Icon};
 use dioxus::prelude::*;
+use std::rc::Rc;
 
 /// The window header: drag area, title, settings, and the window controls.
 ///
@@ -28,8 +29,13 @@ use dioxus::prelude::*;
 /// bar renders above the router and outside the sign-in gate, and the one thing it must never do
 /// is take a dependency that is missing there; see the `use_route` note below.
 #[component]
-pub(crate) fn TitleBar(on_settings: EventHandler<()>, update_waiting: bool) -> Element {
+pub(crate) fn TitleBar(
+    /// Called with the settings button, so the host can give it focus back when the sheet closes.
+    on_settings: EventHandler<Option<Rc<MountedData>>>,
+    update_waiting: bool,
+) -> Element {
     let i18n = use_i18n();
+    let mut settings_button = use_signal(|| None::<Rc<MountedData>>);
     // Not `use_route`: this bar renders *above* the router, so there is no route context to ask;
     // calling it here aborted the process on boot. `crate::title` publishes the screen's name
     // instead; before the first routed screen mounts (the connection screen) it is empty, and
@@ -72,7 +78,8 @@ pub(crate) fn TitleBar(on_settings: EventHandler<()>, update_waiting: bool) -> E
                 // Drives the dot in `input.css`; absent instead of `false` so the rule is a
                 // presence selector and there is nothing to style away in the common case.
                 "data-update": if update_waiting { Some("waiting") } else { None },
-                onclick: move |_| on_settings.call(()),
+                onmounted: move |event| settings_button.set(Some(event.data())),
+                onclick: move |_| on_settings.call(settings_button.peek().clone()),
                 // Sliders, not the gear the rest of the app uses for settings. The gear's path
                 // is a ring of arcs, and at the 15px a title-bar control gets they collapse into
                 // a smudge; three strokes and three dots survive the size.

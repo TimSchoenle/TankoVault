@@ -228,6 +228,7 @@ fn Gallery(theme: String) -> Element {
 fn Composites(theme: String) -> Element {
     let mut menu_open = use_signal(|| false);
     let mut sheet_open = use_signal(|| false);
+    let mut sheet_opener = use_signal(|| None::<std::rc::Rc<MountedData>>);
     let mut armed = use_signal(|| false);
     let mut point = use_signal(|| Some(5_usize));
     let mut toasts = use_signal(|| 1_usize);
@@ -257,7 +258,11 @@ fn Composites(theme: String) -> Element {
                             }
                         }
                     }
-                    Button { on_click: move |_| sheet_open.set(true), "Open sheet" }
+                    Button {
+                        on_mounted: move |event: MountedEvent| sheet_opener.set(Some(event.data())),
+                        on_click: move |_| sheet_open.set(true),
+                        "Open sheet"
+                    }
                 }
                 if sheet_open() {
                     Sheet {
@@ -266,7 +271,14 @@ fn Composites(theme: String) -> Element {
                         close_label: "Close".to_owned(),
                         close_icon: rsx! { "×" },
                         placement: SheetPlacement::Center,
-                        on_close: move |()| sheet_open.set(false),
+                        on_close: move |()| {
+                            sheet_open.set(false);
+                            if let Some(opener) = sheet_opener.peek().clone() {
+                                spawn(async move {
+                                    let _ = opener.set_focus(true).await;
+                                });
+                            }
+                        },
                         Hint { "A sheet holds a set of controls rather than asking one question." }
                     }
                 }

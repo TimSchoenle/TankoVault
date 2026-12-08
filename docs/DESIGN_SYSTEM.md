@@ -58,6 +58,7 @@ Themes: Inkstone Dark (default), Warm Paper (`data-theme="light"`), and Ink Cont
 | `--border-ctl` | `#232A33` | Control borders (inputs, buttons, chips) |
 | `--border-row` | `#161C24` | Row dividers inside lists/tables |
 | `--border-soft` | `#1E262F` | Progress-bar track, subtle card borders |
+| `--danger-edge` | `--danger` at 55% / Ink Contrast opaque `--danger` | Danger button border (3:1 in Ink Contrast) |
 
 ### 2.3 Text ramp
 
@@ -461,7 +462,7 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | --- | --- | --- |
 | `Breadcrumbs`, `Crumb` | nothing; new (mp-stats crumbs, console paths) | `nav` + `ol`, `aria-current="page"`; links are the host's, so the kit stays router-free |
 | `Menu`, `MenuCatch` | `.ik-wl-menu*`, `.ik-langmenu`'s look, `.ik-menu-backdrop` | anchored list, roving focus, danger and separated entries, `menuitemradio` when `checked` |
-| `Sheet` | `SettingsSheet`'s chrome (`.ik-prefs-scrim`, `-head`, `-close`), `.ik-sheet-backdrop`, `.ik-sheet`, `.ik-sheet-grip` | bottom or centred; focus on mount, `Escape` and scrim close |
+| `Sheet` | `SettingsSheet`'s chrome (`.ik-prefs-scrim`, `-head`, `-close`), `.ik-sheet-backdrop`, `.ik-sheet`, `.ik-sheet-grip` | bottom or centred; focus on mount, `Escape` and scrim close; the host restores focus to its opener in `on_close` |
 | `DangerZone`, `DangerRow`, `InlineConfirm`, `TypeToConfirm` | `.ik-danger` and its `.grave`/`.ttl`/`.why`, `.ik-confirm`, `.ik-inline-confirm` | wording as props; the app's wrappers in `components/confirm.rs` supply it from the catalogue |
 | `Timeline`, `TimelineEntry`, `PointStrip` | `.ik-timeline` and its `.val` | vertical log; a horizontal strip of pressed-state points with end labels |
 
@@ -474,5 +475,8 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | `Tooltip`, `Toast`, `ToastRegion` | nothing; new | no portal: the tooltip is positioned against its trigger, shown on hover and focus and hidden by `Escape`; the toast region is fixed and a polite live region, and keeps no timer |
 | `AlphaIndex`, `AlphaDivider` | nothing; new (the mp-stats game index) | fragment links to the dividers, absent letters shown but inert |
 
+- Focus containment for `Sheet` and `Modal`: Tab and Shift+Tab still reach the page behind
+  an open sheet, and `Escape` stops working once focus is out. It needs a primitive that works
+  on the desktop build, which has no `web-sys`.
 - Charts stay out of the kit: a sparkline or bar chart takes its colours from the tokens but its
   drawing belongs to a charting crate.

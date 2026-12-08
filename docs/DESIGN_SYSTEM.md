@@ -455,15 +455,15 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | `RunRing` | `.ik-ring` and `run_state_ring`'s class strings | health tone, `settled`; the host maps tones onto its health scale with `--ik-health-*` |
 | `CodeBlock`, `CodeEditor` | `.ik-jsonblock` as a `<pre>` and a `<textarea>` | `wrap`, an action slot; `invalid` on the editor |
 
-**Tier 2b: next**
+**Tier 2b: shipped**
 
-| Part | Replaces or serves | Notes |
+| Part | Replaced | Shape |
 | --- | --- | --- |
-| `Breadcrumbs` | mp-stats crumbs; console inspector paths | `nav` + `aria-current` |
-| `Menu` | `.ik-wl-menu`, `.ik-menu-backdrop` | anchored list, roving focus, danger item |
-| `Sheet` | `SettingsSheet`, `.ik-prefs*`, `.ik-sheet*` | side or centred, shares the modal's focus trap |
-| `Confirm` | `InlineConfirm`, `TypeToConfirm`, `.ik-danger` zone | danger tokens throughout |
-| `Timeline` | `.ik-timeline`; mp-stats snapshot strip | points, a selected point, labels at the ends |
+| `Breadcrumbs`, `Crumb` | nothing; new (mp-stats crumbs, console paths) | `nav` + `ol`, `aria-current="page"`; links are the host's, so the kit stays router-free |
+| `Menu`, `MenuCatch` | `.ik-wl-menu*`, `.ik-langmenu`'s look, `.ik-menu-backdrop` | anchored list, roving focus, danger and separated entries, `menuitemradio` when `checked` |
+| `Sheet` | `SettingsSheet`'s chrome (`.ik-prefs-scrim`, `-head`, `-close`), `.ik-sheet-backdrop`, `.ik-sheet`, `.ik-sheet-grip` | bottom or centred; focus on mount, `Escape` and scrim close |
+| `DangerZone`, `DangerRow`, `InlineConfirm`, `TypeToConfirm` | `.ik-danger` and its `.grave`/`.ttl`/`.why`, `.ik-confirm`, `.ik-inline-confirm` | wording as props; the app's wrappers in `components/confirm.rs` supply it from the catalogue |
+| `Timeline`, `TimelineEntry`, `PointStrip` | `.ik-timeline` and its `.val` | vertical log; a horizontal strip of pressed-state points with end labels |
 
 **Tier 3: shell and composites**
 

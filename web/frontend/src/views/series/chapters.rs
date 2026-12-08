@@ -15,7 +15,7 @@ use crate::icons::{Ic, Icon};
 use crate::models::{ChapterRead, SeriesId, SeriesSourceId};
 use crate::util::{chapter_number, is_fresh, monogram, rel_time};
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Chip, Gap, Meter, Row, Size, Tone};
+use inkstone_ui::{Button, Chip, Gap, MenuCatch, Meter, Row, Size, Tone};
 /// How many chapter groups the list shows before the "load more" footer.
 const PAGE: usize = 25;
 
@@ -518,12 +518,7 @@ pub(super) fn OpenControl(
 
     rsx! {
         if is_open {
-            button {
-                class: "ik-menu-backdrop",
-                "aria-hidden": "true",
-                tabindex: "-1",
-                onclick: move |_| open_menu.set(None),
-            }
+            MenuCatch { on_close: move |()| open_menu.set(None) }
         }
         // The wrapper is what the menu is positioned against: see `.ik-openctl`.
         div { class: "{anchor}",

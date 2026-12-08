@@ -13,9 +13,8 @@ use crate::models::*;
 use crate::util::{chapter_number, rel_time, thousands};
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::{Pill, Tone};
+use inkstone_ui::{Menu, MenuEntry, Pill, Tone};
 use std::collections::HashSet;
-use std::rc::Rc;
 
 /// The handles every row and menu needs, provided once by the view instead of threaded through
 /// six props per component.
@@ -584,7 +583,7 @@ fn act(
     }
 }
 
-/// The row overflow menu: a popover, focus-managed, `Esc` closes, arrows move.
+/// The row overflow menu: the kit's focus-managed popover over this row's actions.
 #[component]
 fn RowMenu(
     item: WatchlistItem,
@@ -593,24 +592,10 @@ fn RowMenu(
 ) -> Element {
     let i18n = use_i18n();
     let ctx = use_context::<RowCtx>();
-    let mut cursor = use_signal(|| 0usize);
-    let mut handles = use_signal(Vec::<Option<Rc<MountedData>>>::new);
-    let entries: Vec<MenuItem> = MenuItem::all()
+    let actions: Vec<MenuItem> = MenuItem::all()
         .into_iter()
         .chain(std::iter::once(MenuItem::destructive()))
         .collect();
-    let count = entries.len();
-
-    let mut move_cursor = move |to: usize| {
-        cursor.set(to);
-        if let Some(Some(handle)) = handles.read().get(to).cloned() {
-            spawn(async move {
-                // Best-effort: a refused focus call (detached node mid-close) isn't worth
-                // surfacing.
-                let _ = handle.set_focus(true).await;
-            });
-        }
-    };
 
     let series_id = item.series_id;
     let muted = !item.notify;
@@ -628,72 +613,28 @@ fn RowMenu(
         MenuItem::ChangeSource => i18n.t("watchlist.changeSource"),
         MenuItem::Remove => i18n.t("watchlist.removeFromWatchlist"),
     };
+    let entries = actions
+        .iter()
+        .map(|&entry| MenuEntry {
+            danger: entry == MenuItem::Remove,
+            separated: entry == MenuItem::Remove,
+            ..MenuEntry::new(label(entry))
+        })
+        .collect();
 
     rsx! {
-        // Transparent backdrop, not a document-level listener: closes on outside click without
-        // reaching outside this subtree, and stops the click reaching the row underneath.
-        div {
-            class: "ik-wl-backdrop",
-            onclick: move |event| {
-                event.stop_propagation();
+        Menu {
+            entries,
+            class: "ik-wl-menu",
+            on_close: move |()| {
                 let mut menu_for = menu_for;
                 menu_for.set(None);
             },
-        }
-        div {
-            class: "ik-wl-menu",
-            role: "menu",
-            onclick: move |event| event.stop_propagation(),
-            onkeydown: move |event| {
-                match event.key() {
-                    Key::ArrowDown => {
-                        event.prevent_default();
-                        move_cursor((*cursor.peek() + 1) % count);
-                    }
-                    Key::ArrowUp => {
-                        event.prevent_default();
-                        move_cursor((*cursor.peek() + count - 1) % count);
-                    }
-                    Key::Escape => {
-                        event.prevent_default();
-                        let mut menu_for = menu_for;
-                        menu_for.set(None);
-                    }
-                    _ => {}
+            on_select: move |index: usize| {
+                if let Some(&entry) = actions.get(index) {
+                    act(entry, series_id, board, ctx, menu_for);
                 }
             },
-            // Separator is emitted by the item that follows it, not as a loop sibling: `rsx!`
-            // only allows a `key` on a block's first node, so a conditional divider ahead of it
-            // would leave the button unkeyed and the menu re-created wholesale every render.
-            for (index , entry) in entries.into_iter().enumerate() {
-                div {
-                    key: "{index}",
-                    class: if entry == MenuItem::Remove { "ik-wl-menu-group sep" } else { "ik-wl-menu-group" },
-                button {
-                    class: if entry == MenuItem::Remove { "ik-wl-menu-item danger" } else { "ik-wl-menu-item" },
-                    r#type: "button",
-                    role: "menuitem",
-                    tabindex: if index == *cursor.read() { "0" } else { "-1" },
-                    onmounted: move |event| {
-                        let mut handles = handles.write();
-                        if handles.len() <= index {
-                            handles.resize(index + 1, None);
-                        }
-                        handles[index] = Some(event.data());
-                        // First entry takes focus on open, so `S` then arrow keys is one
-                        // continuous gesture.
-                        if index == 0 {
-                            let handle = event.data();
-                            spawn(async move {
-                                let _ = handle.set_focus(true).await;
-                            });
-                        }
-                    },
-                    onclick: move |_| act(entry, series_id, board, ctx, menu_for),
-                    {label(entry)}
-                }
-                }
-            }
         }
     }
 }

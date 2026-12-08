@@ -15,7 +15,11 @@ unchanged for a WASM SPA and for a desktop webview.
 | `layout`   | `Row`, `Stack`, `Card`, `Tile`, `Section`, `Kv`, `KvRow`, `Brush`        |
 | `table`    | `Table`, `TableColumn`                                                   |
 | `feedback` | `Skeleton`, `SkeletonRows`, `SkeletonGrid`, `EmptyBox`, `ErrorBox`, `ErrorLine`, `OutcomeLine`, `async_view`, `async_list` |
-| `overlay`  | `Modal`                                                                  |
+| `overlay`  | `Modal`, `ModalSize`, `Sheet`, `SheetPlacement`                          |
+| `menu`     | `Menu`, `MenuEntry`, `MenuCatch`                                         |
+| `confirm`  | `DangerZone`, `DangerRow`, `InlineConfirm`, `TypeToConfirm`              |
+| `crumbs`   | `Breadcrumbs`, `Crumb`                                                   |
+| `timeline` | `Timeline`, `TimelineEntry`, `PointStrip`                                |
 | `tabs`     | `TabBar`, `TabItem`                                                      |
 | `pager`    | `Pager`, `PagerLabels`, `page_window`                                    |
 | `display`  | `Meter`, `MeterSegment`, `StatGrid`, `StatTile`, `PageHead`, `PageTitle`, `Live`, `LiveDot`, `RunRing`, `CodeBlock`, `CodeEditor` |

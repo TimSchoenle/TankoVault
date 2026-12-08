@@ -13,7 +13,7 @@ use crate::wire::types::{
     CataloguePurgeStatus, CataloguePurgeStop, CatalogueSummary, PurgeRequest, PurgeScope,
 };
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Hint, Row, Size, Tone};
+use inkstone_ui::{Button, DangerZone, Hint, Row, Size, Tone};
 use progenitor_client::ResponseValue;
 
 /// How often the panel re-reads a running purge.
@@ -132,7 +132,7 @@ pub(super) fn PurgePanel(totals: Option<CatalogueSummary>, reload: Reload) -> El
 
     rsx! {
         Section { label: i18n.t("console.catalogue.danger"),
-            div { class: "ik-danger",
+            DangerZone {
                 TypeToConfirm {
                     title: i18n.t("console.catalogue.purgeChapters"),
                     body: i18n.args(

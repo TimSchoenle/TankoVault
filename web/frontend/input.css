@@ -203,27 +203,8 @@ body {
 /* ---------------------------------------------------------------------------------------------
  * The settings sheet (desktop only; `components::SettingsSheet`).
  * ------------------------------------------------------------------------------------------ */
-.ik-prefs-scrim {
-  position: fixed; inset: 0; z-index: 60;
-  display: grid; place-items: center; padding: 24px;
-  background: var(--scrim);
-}
-.ik-prefs {
-  width: min(520px, 100%); max-height: 100%; overflow: auto;
-  display: flex; flex-direction: column; gap: 18px;
-  padding: 20px;
-  background: var(--surface); color: var(--text);
-  border: 1px solid var(--border); border-radius: var(--radius);
-  box-shadow: 0 18px 50px rgb(0 0 0 / .45);
-}
-.ik-prefs-head { display: flex; align-items: center; gap: 9px; }
-.ik-prefs-head strong { font-size: 15px; }
-.ik-prefs-close {
-  margin-left: auto; display: grid; place-items: center;
-  width: 30px; height: 30px; border-radius: 8px;
-  background: none; border: 1px solid var(--border-ctl); color: var(--text-3);
-}
-.ik-prefs-close:hover { border-color: var(--acc); color: var(--text); }
+/* The chrome is the kit's centred `Sheet`; this is the gapped column inside it. */
+.ik-prefs { display: flex; flex-direction: column; gap: 18px; }
 .ik-prefs-section h3 { font-size: 13px; margin: 0 0 6px; }
 .ik-prefs-section + .ik-prefs-section { margin-top: 18px; }
 .ik-prefs-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -241,7 +222,7 @@ body {
  * A modal, and the one place in the app that takes the screen: the question is the only thing
  * standing between the reader and an action they have already asked for, and the inline version
  * it replaces was routinely missed — the button appeared to do nothing while the prompt sat in
- * the panel, sometimes below the fold. Above `.ik-prefs-scrim`, because the desktop settings
+ * the panel, sometimes below the fold. Above the kit's `.ik-sheet-scrim`, because the desktop settings
  * sheet has surfaces of its own that can demand an elevation.
  * ------------------------------------------------------------------------------------------ */
 .ik-stepup-scrim {
@@ -471,14 +452,7 @@ body {
 /* Placement and the bottom bar's smaller geometry; the look is the kit's `.ik-badge`. */
 .ik-tab-badge { position: absolute; top: 4px; left: 52%; min-width: 15px; max-width: 32px; height: 15px; padding: 0 4px; font-size: 9.5px; line-height: 1; display: grid; place-items: center; }
 
-/* The `More` sheet: everything the fixed five tabs cannot carry. */
-.ik-sheet-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.5); border: none; padding: 0; }
-.ik-sheet {
-  position: fixed; inset: auto 0 0 0; z-index: 41; max-height: 78vh; overflow-y: auto;
-  background: var(--surface); border-top: 1px solid var(--border); border-radius: 16px 16px 0 0;
-  padding: 8px 14px calc(14px + env(safe-area-inset-bottom, 0px));
-}
-.ik-sheet-grip { width: 38px; height: 4px; border-radius: 999px; background: var(--border-ctl); margin: 6px auto 10px; }
+/* The `More` sheet's rows: everything the fixed five tabs cannot carry. The sheet is the kit's. */
 .ik-sheet-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 10px 6px; border: none; border-bottom: 1px solid var(--border-row); background: none; font: inherit; font-size: 14px; color: var(--text-2); text-align: left; cursor: pointer; }
 .ik-sheet-row:last-child { border-bottom: none; }
 .ik-sheet-row svg { color: var(--icon-off); flex: none; }
@@ -492,7 +466,7 @@ body {
 .ik-langbtn:hover { border-color: var(--acc); color: var(--text); }
 .ik-langbtn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 .ik-langbtn .code { font-family: var(--font-mono); font-weight: 500; letter-spacing: .06em; }
-.ik-langmenu { position: absolute; z-index: 21; top: calc(100% + 6px); right: 0; min-width: 170px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 5px; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+.ik-langmenu { top: calc(100% + 6px); min-width: 170px; }
 .ik-langwrap { position: relative; display: inline-flex; }
 
 /* ============================================================================
@@ -941,16 +915,8 @@ body {
 .ik-wl-more { background: none; border: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; padding: 5px; border-radius: 7px; }
 .ik-wl-more:hover { background: rgba(255,255,255,.06); color: var(--text); }
 
-/* Row menu. The backdrop is a full-viewport click target, not a scrim — it must
-   not dim the page, only catch the click that closes the menu. */
-.ik-wl-backdrop { position: fixed; inset: 0; z-index: 20; }
-.ik-wl-menu { position: absolute; top: calc(100% - 6px); right: 0; z-index: 21; min-width: 208px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 5px; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
-.ik-wl-menu-item { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--text-3); background: none; border: none; border-radius: 7px; padding: 7px 10px; cursor: pointer; }
-.ik-wl-menu-item:hover, .ik-wl-menu-item:focus-visible { background: rgba(255,255,255,.06); color: var(--text); outline: none; }
-.ik-wl-menu-item.danger { color: var(--danger-ink); }
-/* The divider is drawn by the group wrapping the item below it, so the keyed
-   node stays first in its block (see `RowMenu`). */
-.ik-wl-menu-group.sep { border-top: 1px solid var(--border); margin-top: 5px; padding-top: 5px; }
+/* The row menu hangs over the foot of its button; the look is the kit's `.ik-menu`. */
+.ik-wl-menu { top: calc(100% - 6px); }
 
 .ik-wl-sentinel { height: 1px; }
 /* Where the rows the window released used to be. Its height is theirs, so sliding the window
@@ -1190,8 +1156,6 @@ body {
  * button in the action cell — a 16px dot is both an unreadable affordance and too small a
  * target to be a fair one. */
 .ik-chrow .mark { display: grid; place-items: center; color: var(--jade-ink); }
-/* Click-away target for an open popover; behind the menu, above everything else. */
-.ik-menu-backdrop { position: fixed; inset: 0; z-index: 15; background: none; border: none; padding: 0; cursor: default; }
 .ik-chrow .num { font-family: var(--font-mono); font-weight: 500; font-size: 13.5px; color: var(--text-3); }
 .ik-chrow.next .num { color: var(--acc-ink); }
 .ik-chrow .cell { min-width: 0; }
@@ -1222,7 +1186,8 @@ body {
 
 /* Per-chapter source menu, anchored to the caret half of the split control. */
 .ik-srcmenu {
-  position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: 290px;
+  /* One above the kit's `.ik-menu-catch`, which it shares a stacking context with. */
+  position: absolute; z-index: 21; top: calc(100% + 4px); right: 0; width: 290px;
   background: var(--surface); border: 1px solid var(--border-ctl); border-radius: 12px;
   box-shadow: 0 18px 44px rgba(0,0,0,.6); overflow: hidden; text-align: left;
 }
@@ -1281,9 +1246,6 @@ body {
 .ik-pickrow .cnt { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--faint); flex: none; }
 
 /* Left-ruled event timeline (progress history, audit trail). */
-.ik-timeline { border-left: 1px solid var(--border-ctl); padding-left: 12px; }
-.ik-timeline > div { padding: 5px 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--muted); }
-.ik-timeline .val { color: var(--text); }
 
 /* ============================================================================
  * Operator console — master–detail shell (rail → list → inspector)
@@ -1373,23 +1335,6 @@ body {
 
 
 /* Adapter config editor. */
-
-/* Danger zone: reversible actions on the plain ground, irreversible on the tinted one. */
-.ik-danger { border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); border-radius: 11px; overflow: hidden; }
-.ik-danger > * { border-bottom: 1px solid var(--border-row); }
-.ik-danger > *:last-child { border-bottom: none; }
-.ik-danger .grave { padding: 11px 12px; background: color-mix(in srgb, var(--danger) 7%, transparent); }
-.ik-danger .ttl { font-weight: 600; font-size: 12.5px; }
-.ik-danger .why { font-size: 12.5px; line-height: 1.5; color: var(--muted); margin-top: 2px; }
-.ik-confirm { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 8px; }
-.ik-confirm .slug { font-family: var(--font-mono); font-weight: 500; font-size: 12.5px; color: var(--acc-ink); }
-.ik-confirm input { flex: 1; min-width: 130px; background: var(--bg); border: 1px solid var(--border-ctl); border-radius: 8px; padding: 7px 9px; color: var(--text); font-family: var(--font-mono); font-size: 12.5px; outline: none; }
-.ik-confirm input:focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 20%, transparent); }
-/* Disabled-until-typed: still a real `disabled` button, so it is also unreachable by keyboard. */
-.ik-confirm .go { background: var(--acc-fill); border: none; border-radius: 8px; padding: 8px 11px; color: var(--on-acc); font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer; }
-.ik-confirm .go:disabled { opacity: .45; cursor: not-allowed; }
-/* An inline "are you sure" strip for reversible actions — no typing, just a second click. */
-.ik-inline-confirm { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--acc) 6%, transparent); flex-wrap: wrap; }
 
 /* Custom checkbox that keeps the native input (and therefore its keyboard and a11y behaviour). */
 .ik-cbx { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; flex: none; margin: 0; border-radius: 4px; border: 1px solid var(--border-ctl); background: var(--surface); cursor: pointer; display: grid; place-items: center; }
@@ -1524,6 +1469,9 @@ body {
 .ik-kit-title { font-family: var(--font-display); font-size: 17px; margin: 0 0 14px; }
 .ik-kit-group { border-top: 1px solid var(--border-row); padding-top: 12px; }
 .ik-kit-label { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; font-weight: 500; }
+/* The gallery's menu hangs rightward from a button at the start of its row. */
+.ik-kit-anchor { position: relative; }
+.ik-kit-anchor .ik-menu { left: 0; right: auto; }
 
 /* ============================================================================
  * Utilities: what an inline `style:` used to say, as a class.

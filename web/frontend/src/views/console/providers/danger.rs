@@ -10,7 +10,7 @@ use crate::i18n::use_i18n;
 use crate::models::{Provider, ProviderStat, ProviderState, SetProviderStateBody};
 use crate::util::thousands;
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Size};
+use inkstone_ui::{Button, DangerRow, DangerZone, Size};
 /// Two tiers, as designed: blocklisting is reversible and acts inline; deleting is not and is
 /// gated on typing the slug.
 #[component]
@@ -106,7 +106,7 @@ pub(super) fn DangerTab(
 
     rsx! {
         Section { label: i18n.t("console.providers.tab.danger"),
-            div { class: "ik-danger",
+            DangerZone {
                 if can_change_state {
                     if *confirming_block.read() {
                         InlineConfirm {
@@ -118,14 +118,12 @@ pub(super) fn DangerTab(
                             on_confirm: move |()| gate.attempt(move || set_blocked.call(ProviderState::Blocked)),
                         }
                     } else {
-                        div { class: "ik-flex ik-py-5 ik-px-6 ik-gap-5",
-                            div { class: "ik-min-w-0",
-                                div { class: "ttl", {i18n.t("console.providers.blocklist")} }
-                                div { class: "why", {i18n.t("console.providers.blocklistWhy")} }
-                            }
+                        DangerRow {
+                            title: i18n.t("console.providers.blocklist"),
+                            body: i18n.t("console.providers.blocklistWhy"),
                             Button {
                                 size: Size::Xs,
-                                class: "ik-ml-auto ik-flex-none",
+                                class: "ik-flex-none",
                                 disabled: busy.is_busy(),
                                 on_click: move |_| {
                                     if blocked {
@@ -135,9 +133,9 @@ pub(super) fn DangerTab(
                                     }
                                 },
                                 if blocked {
-                                {i18n.t("console.providers.unblock")}
+                                    {i18n.t("console.providers.unblock")}
                                 } else {
-                                {i18n.t("console.providers.blocklistCta")}
+                                    {i18n.t("console.providers.blocklistCta")}
                                 }
                             }
                         }

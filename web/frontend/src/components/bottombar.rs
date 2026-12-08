@@ -18,7 +18,7 @@ use crate::views::AccountPanel;
 use crate::wire::types::Feature;
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::Badge;
+use inkstone_ui::{Badge, Sheet};
 use std::rc::Rc;
 
 #[component]
@@ -117,32 +117,10 @@ fn MoreSheet(on_close: EventHandler<()>) -> Element {
     let personal = reader_destinations_visible(session.is_authenticated(), session.is_settled());
 
     rsx! {
-        button {
-            class: "ik-sheet-backdrop",
-            "aria-label": i18n.t("common.close"),
-            onclick: move |_| on_close.call(()),
-        }
-        div {
-            class: "ik-sheet",
-            role: "dialog",
-            "aria-modal": "true",
-            "aria-label": i18n.t("nav.more"),
-            // Focusable so `Escape` reaches the sheet with nothing else focused, and so the
-            // first `Tab` lands on the first row, not back in the page behind: the
-            // step-up dialog's treatment, which `aria-modal` promises.
-            tabindex: "-1",
-            onmounted: move |event| {
-                let element = event.data();
-                spawn(async move {
-                    let _ = element.set_focus(true).await;
-                });
-            },
-            onkeydown: move |event| {
-                if event.key() == Key::Escape {
-                    on_close.call(());
-                }
-            },
-            div { class: "ik-sheet-grip" }
+        Sheet {
+            label: i18n.t("nav.more"),
+            close_label: i18n.t("common.close"),
+            on_close,
 
             if caps.has_feature(Feature::CatalogueSearch) {
                 {sheet_link(Route::Search { query: crate::views::SearchQuery::default() }, Icon::Search, &i18n.t("nav.search"))}

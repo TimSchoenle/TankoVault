@@ -1,12 +1,12 @@
 //! Owns the top command bar: instant search, the language control and the notifications bell.
 
 use crate::components::{use_focus_targets, UnreadBadge};
-use crate::i18n::{use_i18n, Translator, LOCALES};
+use crate::i18n::{use_i18n, LOCALES};
 use crate::icons::{Ic, Icon};
 use crate::state::use_session;
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::Badge;
+use inkstone_ui::{Badge, Menu, MenuEntry};
 
 #[component]
 pub(crate) fn TopBar() -> Element {
@@ -130,41 +130,35 @@ fn LanguageButton() -> Element {
                 Ic { icon: Icon::ChevronDown, size: 13 }
             }
             if *open.read() {
-                // Catches the click that closes the menu without dimming the page.
-                button {
-                    class: "ik-menu-backdrop",
-                    "aria-label": i18n.t("common.close"),
-                    onclick: move |_| open.set(false),
-                }
-                div { class: "ik-langmenu", role: "menu",
-                    {locale_rows(i18n, &current, open)}
+                Menu {
+                    entries: locale_entries(&current),
+                    label: i18n.t("nav.language"),
+                    class: "ik-langmenu",
+                    on_close: move |()| open.set(false),
+                    on_select: move |index: usize| {
+                        if let Some(locale) = LOCALES.get(index) {
+                            i18n.set_language(locale.code);
+                        }
+                        open.set(false);
+                    },
                 }
             }
         }
     }
 }
 
-/// One row per shipped catalogue, named in its own language: a reader looking for theirs
+/// One entry per shipped catalogue, named in its own language: a reader looking for theirs
 /// recognises "Deutsch", not "German".
-fn locale_rows(i18n: Translator, current: &str, mut open: Signal<bool>) -> Element {
-    let current = current.to_owned();
-    rsx! {
-        for locale in LOCALES.iter() {
-            button {
-                key: "{locale.code}",
-                class: "ik-wl-menu-item",
-                r#type: "button",
-                role: "menuitemradio",
-                "aria-checked": if locale.code == current { "true" } else { "false" },
-                onclick: move |_| {
-                    i18n.set_language(locale.code);
-                    open.set(false);
-                },
-                "{locale.endonym}"
-                if locale.code == current {
-                    span { class: "ik-ml-auto", Ic { icon: Icon::Check, size: 14 } }
-                }
+fn locale_entries(current: &str) -> Vec<MenuEntry> {
+    LOCALES
+        .iter()
+        .map(|locale| {
+            let chosen = locale.code == current;
+            MenuEntry {
+                checked: Some(chosen),
+                trailing: chosen.then(|| rsx! { Ic { icon: Icon::Check, size: 14 } }),
+                ..MenuEntry::new(locale.endonym)
             }
-        }
-    }
+        })
+        .collect()
 }

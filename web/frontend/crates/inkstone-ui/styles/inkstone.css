@@ -286,7 +286,7 @@ table.ik-table { width: 100%; border-collapse: collapse; }
  * ========================================================================== */
 .ik-btn.danger {
   color: var(--danger-ink);
-  border-color: color-mix(in srgb, var(--danger) var(--ik-edge-strong), transparent);
+  border-color: var(--danger-edge);
   background: color-mix(in srgb, var(--danger) var(--ik-tint-btn-danger), transparent);
 }
 .ik-btn.danger:hover { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger); }

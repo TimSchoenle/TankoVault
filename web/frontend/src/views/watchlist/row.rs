@@ -625,6 +625,7 @@ fn RowMenu(
     rsx! {
         Menu {
             entries,
+            label: i18n.args("watchlist.rowMenu", &[("title", &item.series_title)]),
             class: "ik-wl-menu",
             on_close: move |()| {
                 let mut menu_for = menu_for;

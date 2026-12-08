@@ -209,6 +209,7 @@ fn Connected() -> Element {
 fn AppRoot(children: Element) -> Element {
     let attributes = crate::platform::ROOT_ATTRIBUTES.read().clone();
     let mut settings_open = use_signal(|| false);
+    let mut settings_opener = use_signal(|| None::<std::rc::Rc<MountedData>>);
 
     // Provided here instead of in `App` because it is desktop-only, and read by two things that
     // both live at this level: the title bar's dot and the settings sheet. The loop it feeds waits
@@ -273,7 +274,10 @@ fn AppRoot(children: Element) -> Element {
             "data-density": attributes.get("data-density"),
             "data-cover": attributes.get("data-cover"),
             TitleBar {
-                on_settings: move |()| settings_open.set(true),
+                on_settings: move |opener| {
+                    settings_opener.set(opener);
+                    settings_open.set(true);
+                },
                 update_waiting: update.wants_attention(),
             }
             // Renders nothing; it owns the tray icon's lifetime and the close button's meaning.
@@ -282,7 +286,17 @@ fn AppRoot(children: Element) -> Element {
             // either way, so the frame is never a bare rectangle.
             div { class: "ik-desktop-body", if fitted() { {children} } }
             if settings_open() {
-                SettingsSheet { on_close: move |()| settings_open.set(false) }
+                SettingsSheet {
+                    on_close: move |()| {
+                        settings_open.set(false);
+                        // The sheet took the focus on open and is about to stop existing.
+                        if let Some(opener) = settings_opener.peek().clone() {
+                            spawn(async move {
+                                let _ = opener.set_focus(true).await;
+                            });
+                        }
+                    },
+                }
             }
             // After the sheet, so the panel the sheet can open renders above it. Both are inline
             // scrims sharing one stacking context, so the order here is the z-order.

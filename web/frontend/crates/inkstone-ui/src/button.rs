@@ -87,6 +87,9 @@ pub fn Button(
     class: String,
     #[props(default)] style: Option<String>,
     #[props(default)] on_click: Option<EventHandler<MouseEvent>>,
+    /// Hands the host the mounted node, so it can return focus here when what this opened closes.
+    #[props(default)]
+    on_mounted: Option<EventHandler<MountedEvent>>,
     children: Element,
 ) -> Element {
     let class = use_skin().class_with(
@@ -111,6 +114,11 @@ pub fn Button(
             "aria-label": aria_label.clone().unwrap_or_default(),
             onclick: move |event| {
                 if let Some(handler) = &on_click {
+                    handler.call(event);
+                }
+            },
+            onmounted: move |event| {
+                if let Some(handler) = &on_mounted {
                     handler.call(event);
                 }
             },

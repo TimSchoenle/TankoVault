@@ -113,6 +113,9 @@ pub enum SheetPlacement {
 /// `dismiss_on_backdrop`: a sheet only presents, so a stray click loses nothing. With a `title`
 /// it draws a head with `icon` and a close button; without one, the close button is still there
 /// for a screen reader, visually hidden.
+///
+/// The host returns focus to the opener in `on_close`: the kit cannot read the previously focused
+/// element on the desktop build, which has no `web-sys`.
 #[component]
 pub fn Sheet(
     /// The accessible name.

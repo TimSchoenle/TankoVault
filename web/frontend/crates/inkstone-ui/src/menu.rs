@@ -86,7 +86,7 @@ pub fn Menu(
         div {
             class: skin.class_with(Part::Menu, &[], &class),
             role: "menu",
-            "aria-label": label.unwrap_or_default(),
+            "aria-label": label,
             onclick: move |event| event.stop_propagation(),
             onkeydown: move |event| {
                 if count == 0 {

@@ -25,7 +25,7 @@ use crate::Route;
 use active::ActiveFilters;
 use dioxus::prelude::*;
 use filters::FilterPanel;
-use inkstone_ui::{Button, Gap, Hint};
+use inkstone_ui::{Button, Gap, Hint, PageTitle};
 use query::DiscoverFilters;
 pub(crate) use query::{DiscoverQuery, Sort, Tracking};
 use std::collections::{BTreeSet, HashMap};
@@ -403,7 +403,7 @@ fn results_head(
             },
             Ic { icon: Icon::Tune, size: 18 }
         }
-        h1 { class: "ik-page-title", {i18n.t("nav.discover")} }
+        PageTitle { {i18n.t("nav.discover")} }
         span { class: "ik-rail-spacer ik-flex-1" }
         label { class: "ik-muted ik-fs-ui", {i18n.t("discover.sortLabel")} }
         select {

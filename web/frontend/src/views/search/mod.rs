@@ -26,7 +26,7 @@ use crate::state::use_session;
 use crate::views::discover::{Sort, Tracking};
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::{Button, FilterSelect, Gap, Hint, Size, Tone};
+use inkstone_ui::{Button, FilterSelect, Gap, Hint, PageTitle, Size, Tone};
 use progenitor_client::ResponseValue;
 
 /// Search screen: trigram-backed query passed straight to the API (§7.6).
@@ -126,7 +126,7 @@ pub(crate) fn Search(query: SearchQuery) -> Element {
 
     rsx! {
         div { class: "ik-page-head",
-            h1 { class: "ik-page-title", style: "font-size:34px;margin:0;",
+            PageTitle { style: "font-size:34px;margin:0;",
                 {i18n.args("search.title", &[("query", query.q.trim())])}
             }
         }
@@ -162,7 +162,7 @@ fn SearchLanding(query: SearchQuery, on_search: EventHandler<SearchQuery>) -> El
     rsx! {
         div { class: "ik-search-landing",
             div { class: "ik-search-mark", Ic { icon: Icon::Search, size: 26 } }
-            h1 { class: "ik-page-title ik-mt-7 ik-mb-3 ik-mx-0", {i18n.t("nav.search")} }
+            PageTitle { class: "ik-mt-7 ik-mb-3 ik-mx-0", {i18n.t("nav.search")} }
             Hint { below: Gap::Lg, measure: true, {i18n.t("search.landing.hint")} }
             SearchField {
                 term: query.q.clone(),

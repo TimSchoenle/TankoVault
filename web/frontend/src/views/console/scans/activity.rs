@@ -7,7 +7,9 @@
 
 use super::explain::ExplainPanel;
 use super::stages::stage_label;
-use super::{age_seconds, duration_label, elapsed_seconds, percent, run_state_ring, scope_label};
+use super::{
+    age_seconds, duration_label, elapsed_seconds, percent, scope_label, split_segments, StateRing,
+};
 use crate::api;
 use crate::components::use_step_up_gate;
 use crate::i18n::use_i18n;
@@ -18,7 +20,7 @@ use crate::models::{
 use crate::util::rel_time;
 use crate::views::console::{run_state_pill, RefreshTick};
 use dioxus::prelude::*;
-use inkstone_ui::{Align, Button, Gap, Hint, Justify, Row, Tone};
+use inkstone_ui::{Align, Button, Gap, Hint, Justify, Meter, Row, Tone};
 /// How long a single claim may sit before the card says so. Deliberately generous: a full
 /// catalogue page against a slow provider legitimately takes minutes, and crying wolf at one
 /// would train an operator to ignore the one that matters.
@@ -194,7 +196,7 @@ fn RunCard(run: ScanRun, activity: Option<RunActivity>, tick: RefreshTick) -> El
         div { class: "ik-tile ik-p-6",
             Row { gap: Gap::Md, align: Align::Stretch, justify: Justify::Between, wrap: true,
                 Row { gap: Gap::Sm, wrap: true,
-                    span { class: run_state_ring(run.state) }
+                    StateRing { state: run.state }
                     span { class: run_state_pill(run.state), {i18n.t(run.state.label_key())} }
                     span { class: "ik-mono ik-fs-small", "{run.mode:?}" }
                     span { class: "ik-mono ik-muted ik-fs-small",
@@ -246,10 +248,7 @@ fn RunCard(run: ScanRun, activity: Option<RunActivity>, tick: RefreshTick) -> El
             StageLine { doing }
             // Two segments, not one: a bar that fills to 100% on a run where every task failed
             // is the single most misleading thing this panel could draw.
-            div { class: "ik-progress split ik-mt-4",
-                span { style: "width:{done_pct}%;" }
-                span { class: "fail", style: "width:{failed_pct}%;" }
-            }
+            Meter { class: "ik-mt-4", segments: split_segments(done_pct, failed_pct) }
             div { class: "ik-flex ik-gap-7 ik-flex-wrap ik-mt-4",
                 Figure { label: i18n.t("console.scan.live.inFlight"), value: in_flight.to_string() }
                 Figure { label: i18n.t("console.scan.live.queued"), value: queued.to_string() }

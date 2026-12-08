@@ -472,3 +472,68 @@ table.ik-table { width: 100%; border-collapse: collapse; }
 .ik-pager-jump input { width: 56px; height: 32px; padding: 0 var(--ik-space-4); border-radius: var(--ik-radius-btn-xs); border: var(--ik-border) solid var(--border-ctl); background: var(--surface); color: var(--text); font: inherit; font-size: var(--ik-size-ui); text-align: center; }
 .ik-pager-jump input:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) var(--ik-focus-glow), transparent); }
 .ik-pager-jump input::-webkit-outer-spin-button, .ik-pager-jump input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* --- Data display ------------------------------------------------------------------------ */
+
+/* Meter. A flex track, so a split meter's segments sit side by side and a single fill is the
+ * one-segment case of the same rule. */
+.ik-meter { display: flex; height: 8px; background: var(--border-soft); border-radius: var(--ik-radius-chip); overflow: hidden; }
+.ik-meter.thin { height: 6px; }
+.ik-meter-fill { display: block; height: 100%; background: linear-gradient(90deg, var(--acc), var(--acc2)); }
+.ik-meter-fill.acc { background: var(--acc); }
+.ik-meter-fill.danger { background: var(--danger); }
+.ik-meter-fill.jade { background: var(--jade); }
+.ik-meter-fill.amber { background: var(--star); }
+.ik-meter-fill.ghost { background: var(--faint); }
+/* Work that cannot be measured without doing it twice. A bar sitting at zero would read as a
+ * stall, so a fill slides across instead. */
+.ik-meter.indeterminate > .ik-meter-fill { width: 40%; animation: ik-meter-slide 1.4s ease-in-out infinite; }
+@keyframes ik-meter-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .ik-meter.indeterminate > .ik-meter-fill { animation: none; width: 100%; opacity: .45; } }
+
+/* Stat tiles. */
+.ik-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--ik-space-6); }
+.ik-kpi { background: var(--surface); border: var(--ik-border) solid var(--border); border-radius: var(--radius); padding: var(--ik-space-7) var(--ik-space-8); }
+.ik-kpi-label { color: var(--muted); font-family: var(--font-mono); font-size: var(--ik-size-micro); text-transform: uppercase; letter-spacing: .08em; }
+.ik-kpi-value { font-family: var(--font-display); font-size: var(--ik-size-stat); line-height: 1.1; margin-top: var(--ik-space-3); font-variant-numeric: tabular-nums; }
+.ik-kpi-value.sm { font-size: var(--ik-size-stat-sm); }
+.ik-kpi-value.acc { color: var(--acc-ink); }
+.ik-kpi-value.danger { color: var(--danger-ink); }
+.ik-kpi-value.jade { color: var(--jade-ink); }
+.ik-kpi-value.amber { color: var(--star-ink); }
+.ik-kpi-value.ghost { color: var(--muted); }
+.ik-kpi-sub { color: var(--muted); font-size: var(--ik-size-small); margin-top: var(--ik-space-2); }
+
+/* Page heading. The head wraps on a narrow viewport so the actions drop below the title rather
+ * than squeezing it. */
+.ik-page-title { font-family: var(--font-display); font-size: var(--ik-size-page); font-weight: 700; letter-spacing: -.01em; margin: var(--ik-space-2) 0 18px; }
+.ik-kicker { font-family: var(--font-mono); font-size: var(--ik-size-micro); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.ik-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--ik-space-6); flex-wrap: wrap; }
+.ik-page-head-text { min-width: 0; }
+.ik-page-head-text > .ik-page-title:not(:last-child) { margin-bottom: var(--ik-space-1); }
+
+/* Live pill and dot. */
+.ik-live { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: var(--ik-size-small); color: var(--muted); padding: var(--ik-space-2) var(--ik-space-5); border: var(--ik-border) solid var(--border-ctl); border-radius: var(--ik-radius-chip); }
+.ik-live-dot { width: 8px; height: 8px; flex: none; border-radius: var(--ik-radius-chip); background: var(--muted); }
+.ik-live-dot.sm { width: 6px; height: 6px; background: currentColor; }
+.ik-live.on { color: var(--jade-ink); border-color: color-mix(in srgb, var(--jade) 45%, transparent); }
+.ik-live.on .ik-live-dot { background: var(--jade-bright); animation: ik-pulse 1.6s ease-in-out infinite; }
+@keyframes ik-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+
+/* Run-state ring: hollow while a run is in flight, filled once it has settled. A host maps the
+ * tones onto its own health scale through --ik-health-*; the fallbacks are the palette's. */
+.ik-ring { width: 9px; height: 9px; flex: none; box-sizing: border-box; border-radius: var(--ik-radius-chip); border: 2px solid var(--ik-ring, var(--muted)); display: inline-block; }
+.ik-ring.settled { background: var(--ik-ring, var(--muted)); }
+.ik-ring.ok { --ik-ring: var(--ik-health-ok, var(--jade)); }
+.ik-ring.warn { --ik-ring: var(--ik-health-warn, var(--star)); }
+.ik-ring.bad { --ik-ring: var(--ik-health-bad, var(--danger)); }
+.ik-ring.inert { --ik-ring: var(--ik-health-inert, var(--faint)); }
+.ik-ring.acc { --ik-ring: var(--acc); }
+
+/* Code block: a <pre> or an editable <textarea> in the monospace face. */
+.ik-codeblock { width: 100%; min-height: 168px; margin: 0; resize: vertical; background: var(--bg); border: var(--ik-border) solid var(--border-ctl); border-radius: var(--ik-radius-input); padding: 11px var(--ik-space-6); color: var(--text-2); font-family: var(--font-mono); font-size: var(--ik-size-meta); line-height: 1.65; outline: none; white-space: pre; overflow: auto; }
+.ik-codeblock:focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 20%, transparent); }
+.ik-codeblock.bad { border-color: var(--star); }
+.ik-codeblock.wrap { max-height: 340px; white-space: pre-wrap; word-break: break-word; }
+.ik-codeblock-wrap { position: relative; }
+.ik-codeblock-action { position: absolute; top: var(--ik-space-4); right: var(--ik-space-4); }

@@ -1,14 +1,14 @@
 //! Owns the inspector's tab bodies, one per tab.
 
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Gap, Hint, Size};
+use inkstone_ui::{Button, Gap, Hint, Size, StatGrid, StatTile};
 
 use super::editor::{Editor, Rights};
 use super::grants::PermissionGrants;
 use super::is_super_user;
 use super::sync::ExternalSync;
 use super::verify::VerifyEmailAction;
-use crate::components::{Kpi, Section, SegControl, TypeToConfirm};
+use crate::components::{Section, SegControl, TypeToConfirm};
 use crate::i18n::Translator;
 use crate::icons::{Ic, Icon};
 use crate::models::AccountStatusExt as _;
@@ -191,21 +191,21 @@ pub(super) fn library(i18n: Translator, user: &UserDetail) -> Element {
     rsx! {
         div { class: "ik-cons-inspbody",
             div { class: "ik-cons-col",
-                div { class: "ik-kpis",
-                    Kpi {
+                StatGrid {
+                    StatTile {
                         label: i18n.t("console.users.stat.tracked"),
                         value: thousands(user.tracked_count),
-                        large: true,
+                        size: Size::Sm,
                     }
-                    Kpi {
+                    StatTile {
                         label: i18n.t("console.users.stat.linked"),
                         value: thousands(user.linked_accounts),
-                        large: true,
+                        size: Size::Sm,
                     }
-                    Kpi {
+                    StatTile {
                         label: i18n.t("console.users.stat.sessions"),
                         value: thousands(user.active_sessions),
-                        large: true,
+                        size: Size::Sm,
                     }
                 }
             }

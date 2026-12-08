@@ -23,7 +23,7 @@ use crate::views::{DiscoverQuery, SearchQuery};
 use crate::wire::types::{Feature, MeStats};
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::{button_class, Button, Gap, Hint, Pill, Size, Tone};
+use inkstone_ui::{button_class, Button, Gap, Hint, PageTitle, Pill, Size, Tone};
 use progenitor_client::ResponseValue;
 #[component]
 pub(crate) fn Home() -> Element {
@@ -119,7 +119,7 @@ pub(crate) fn Home() -> Element {
         div { class: "ik-home-head",
             div {
                 div { class: "ik-kicker", {i18n.t(greeting_key())} }
-                h1 { class: "ik-page-title ik-mt-3 ik-mb-0 ik-mx-0",
+                PageTitle { class: "ik-mt-3 ik-mb-0 ik-mx-0",
                     {i18n.args("home.welcome", &[("name", &name)])}
                 }
             }

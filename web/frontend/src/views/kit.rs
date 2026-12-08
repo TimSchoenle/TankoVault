@@ -7,8 +7,9 @@
 
 use dioxus::prelude::*;
 use inkstone_ui::{
-    Avatar, Badge, Button, Callout, Checkbox, Chip, EmptyBox, Hint, Pager, PagerLabels, Pill, Row,
-    SegControl, Size, Skeleton, Stack, StatusDot, Switch, TextInput, Tone,
+    Avatar, Badge, Button, Callout, Checkbox, Chip, CodeBlock, EmptyBox, Hint, Live, LiveDot,
+    Meter, MeterSegment, PageTitle, Pager, PagerLabels, Pill, Row, RunRing, SegControl, Size,
+    Skeleton, Stack, StatGrid, StatTile, StatusDot, Switch, TextInput, Tone,
 };
 
 /// The themes the token sheet declares, as `(data-theme, name)`.
@@ -41,7 +42,7 @@ pub(crate) fn KitGallery() -> Element {
     }
     let mut accent = use_signal(|| ACCENTS[0].to_owned());
     rsx! {
-        h1 { class: "ik-page-title", "Inkstone components" }
+        PageTitle { "Inkstone components" }
         Hint { below: inkstone_ui::Gap::Md,
             "Every part, tone and size through the default skin, in each theme. Pick an accent to re-tint all three."
         }
@@ -174,6 +175,40 @@ fn Gallery() -> Element {
                     jump_id: "kit-pager",
                     on_page: move |next| page.set(next),
                 }
+            }
+            Group { title: "Meter",
+                Meter { percent: 62.0, label: "Downloaded".to_owned() }
+                Meter { percent: 30.0, tone: Tone::Positive, size: Size::Sm }
+                Meter {
+                    segments: vec![
+                        MeterSegment { percent: 55.0, tone: Tone::Neutral },
+                        MeterSegment { percent: 20.0, tone: Tone::Danger },
+                    ],
+                }
+                Meter { label: "Working".to_owned() }
+            }
+            Group { title: "Stat tiles",
+                StatGrid {
+                    StatTile { label: "Series".to_owned(), value: "12,480".to_owned(), sub: "+31 this week".to_owned() }
+                    StatTile { label: "Healthy".to_owned(), value: "98%".to_owned(), tone: Tone::Positive }
+                    StatTile { label: "Pending".to_owned(), value: "7".to_owned(), tone: Tone::Accent, size: Size::Sm }
+                }
+            }
+            Group { title: "Live and run state",
+                Row { wrap: true,
+                    Live { on: true, label: "Live".to_owned() }
+                    Live { on: false, label: "Paused".to_owned() }
+                    span { LiveDot {} " 42" }
+                }
+                Row { wrap: true,
+                    RunRing { tone: Tone::Neutral, label: "Queued".to_owned() }
+                    RunRing { tone: Tone::Positive, label: "Running".to_owned() }
+                    RunRing { tone: Tone::Positive, settled: true, label: "Done".to_owned() }
+                    RunRing { tone: Tone::Danger, settled: true, label: "Failed".to_owned() }
+                }
+            }
+            Group { title: "Code",
+                CodeBlock { text: "{\n  \"base_url\": \"https://example.org\"\n}".to_owned(), wrap: true }
             }
             Group { title: "Empty and loading",
                 EmptyBox { message: "Nothing here yet.".to_owned(), compact: true }

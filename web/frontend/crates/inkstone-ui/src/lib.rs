@@ -15,6 +15,7 @@
 //! host's stylesheet, which this crate cannot check.
 
 mod button;
+mod display;
 mod feedback;
 mod field;
 mod layout;
@@ -27,6 +28,10 @@ mod tabs;
 mod tone;
 
 pub use button::{button_class, Button, ButtonType, IconButton, Switch, ToggleButton};
+pub use display::{
+    CodeBlock, CodeEditor, Live, LiveDot, Meter, MeterSegment, PageHead, PageTitle, RunRing,
+    StatGrid, StatTile,
+};
 pub use feedback::{
     async_list, async_view, Callout, EmptyBox, ErrorBox, ErrorLine, Hint, Outcome, OutcomeLine,
     Skeleton, SkeletonGrid, SkeletonRows,

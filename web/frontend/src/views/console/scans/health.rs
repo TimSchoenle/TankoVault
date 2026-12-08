@@ -10,7 +10,7 @@ use crate::models::{ProviderScanHealthView, ScanSummary};
 use crate::util::{rel_time, thousands};
 use crate::views::console::{use_console_nav, ConsoleQuery};
 use dioxus::prelude::*;
-use inkstone_ui::{Align, Gap, Hint, Row, Table, TableColumn};
+use inkstone_ui::{Align, Gap, Hint, Meter, Row, Size, Table, TableColumn, Tone};
 
 /// A failure rate at or above this is called out, not merely printed. Not a threshold the
 /// system acts on: an operator's eye needs somewhere to land on a table of twenty providers.
@@ -223,8 +223,11 @@ fn ProviderHealthRow(
                     span { class: "ik-mono", style: "font-size:12px;min-width:4ch;{tone}",
                         if failure.is_some() { "{failure_pct}%" } else { "—" }
                     }
-                    div { class: "ik-progress thin", style: "flex:1;min-width:48px;",
-                        span { style: "width:{failure_pct}%;background:var(--acc);" }
+                    Meter {
+                        style: "flex:1;min-width:48px;",
+                        size: Size::Sm,
+                        tone: Tone::Accent,
+                        percent: f64::from(failure_pct),
                     }
                 }
             }

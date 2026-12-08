@@ -9,13 +9,13 @@
 //! identical.
 
 use crate::api;
-use crate::components::{async_view, ErrorLine, Kpi, SkeletonBlock};
+use crate::components::{async_view, ErrorLine, SkeletonBlock};
 use crate::hooks::use_reload;
 use crate::i18n::use_i18n;
 use crate::util::{rel_time, thousands};
 use crate::wire::types::EnrichmentSweepView;
 use dioxus::prelude::*;
-use inkstone_ui::{Gap, Row};
+use inkstone_ui::{Gap, Row, StatGrid, StatTile, Tone};
 use progenitor_client::ResponseValue;
 
 /// How often the panel re-reads itself while a sweep is in flight.
@@ -74,13 +74,16 @@ fn SweepBody(view: EnrichmentSweepView) -> Element {
     // The one number that says whether the sweep is making progress at all. Everything else is a
     // snapshot of the last run; this is the backlog it is working through, and a figure that
     // does not fall between two visits is the signal that nothing is running.
-    let backlog_accent = if view.never_checked > 0 { "warn" } else { "" }.to_owned();
-    let unresolved_accent = if view.unresolved > view.enriched {
-        "warn"
+    let backlog_accent = if view.never_checked > 0 {
+        Tone::Accent
     } else {
-        ""
-    }
-    .to_owned();
+        Tone::Neutral
+    };
+    let unresolved_accent = if view.unresolved > view.enriched {
+        Tone::Accent
+    } else {
+        Tone::Neutral
+    };
 
     let when = if view.running {
         i18n.args(
@@ -114,33 +117,33 @@ fn SweepBody(view: EnrichmentSweepView) -> Element {
             ErrorLine { message: i18n.args("console.sync.enrich.lastError", &[("message", &error)]) }
         }
 
-        div { class: "ik-kpis",
-            Kpi {
+        StatGrid {
+            StatTile {
                 label: i18n.t("console.sync.enrich.kpi.scanned"),
                 value: thousands(i64::from(view.scanned)),
                 sub: i18n.t("console.sync.enrich.kpi.scannedSub"),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.sync.enrich.kpi.enriched"),
                 value: thousands(i64::from(view.enriched)),
                 sub: i18n.t("console.sync.enrich.kpi.enrichedSub"),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.sync.enrich.kpi.unresolved"),
                 value: thousands(i64::from(view.unresolved)),
                 sub: i18n.t("console.sync.enrich.kpi.unresolvedSub"),
-                accent: unresolved_accent,
+                tone: unresolved_accent,
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.sync.enrich.kpi.backlog"),
                 value: thousands(view.never_checked),
                 sub: i18n.args(
                     "console.sync.enrich.kpi.backlogSub",
                     &[("total", &thousands(view.series_total))],
                 ),
-                accent: backlog_accent,
+                tone: backlog_accent,
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.sync.enrich.kpi.lastDay"),
                 value: thousands(view.checked_last_day),
                 sub: i18n.t("console.sync.enrich.kpi.lastDaySub"),

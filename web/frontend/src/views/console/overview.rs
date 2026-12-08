@@ -1,12 +1,13 @@
 //! Owns the system overview: the at-a-glance health of the whole system as a grid of KPI tiles.
 
 use crate::api;
-use crate::components::{async_block, Kpi};
+use crate::components::async_block;
 use crate::i18n::use_i18n;
 use crate::models::*;
 use crate::util::thousands;
 use crate::views::console::RefreshTick;
 use dioxus::prelude::*;
+use inkstone_ui::{StatGrid, StatTile, Tone};
 use progenitor_client::ResponseValue;
 
 /// System-wide KPI header: the at-a-glance health of the whole system.
@@ -51,12 +52,24 @@ pub(super) fn SystemOverview(tick: RefreshTick) -> Element {
 pub(super) fn KpiGrid(stats: Signal<SystemStats>) -> Element {
     let i18n = use_i18n();
     let s = stats.read();
-    let runs_accent = (if s.runs_active > 0 { "good" } else { "" }).to_owned();
-    let fail_accent = (if s.tasks_failed_24h > 0 { "warn" } else { "" }).to_owned();
-    let merge_accent = (if s.pending_merges > 0 { "warn" } else { "" }).to_owned();
+    let runs_accent = if s.runs_active > 0 {
+        Tone::Positive
+    } else {
+        Tone::Neutral
+    };
+    let fail_accent = if s.tasks_failed_24h > 0 {
+        Tone::Accent
+    } else {
+        Tone::Neutral
+    };
+    let merge_accent = if s.pending_merges > 0 {
+        Tone::Accent
+    } else {
+        Tone::Neutral
+    };
     rsx! {
-        div { class: "ik-kpis",
-            Kpi {
+        StatGrid {
+            StatTile {
                 label: i18n.t("console.kpi.providers"),
                 value: thousands(s.providers_total),
                 sub: i18n.args(
@@ -68,45 +81,45 @@ pub(super) fn KpiGrid(stats: Signal<SystemStats>) -> Element {
                     ],
                 ),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.kpi.series"),
                 value: thousands(s.series_total),
                 sub: i18n.args("console.kpi.seriesSub", &[("count", &thousands(s.sources_total))]),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.kpi.chapters"),
                 value: thousands(s.chapters_total),
                 sub: i18n.args("console.kpi.chaptersSub", &[("count", &thousands(s.chapters_7d))]),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.kpi.new24h"),
                 value: thousands(s.chapters_24h),
                 sub: i18n.args("console.kpi.new24hSub", &[("count", &thousands(s.chapters_1h))]),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.kpi.activeScans"),
                 value: thousands(s.runs_active),
                 sub: i18n.args("console.kpi.activeScansSub", &[("count", &thousands(s.runs_running))]),
-                accent: runs_accent,
+                tone: runs_accent,
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.kpi.queueDepth"),
                 value: thousands(s.tasks_queued),
                 sub: i18n.args("console.kpi.queueDepthSub", &[("count", &thousands(s.tasks_running))]),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.kpi.failures24h"),
                 value: thousands(s.tasks_failed_24h),
                 sub: i18n.t("console.kpi.failures24hSub"),
-                accent: fail_accent,
+                tone: fail_accent,
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.kpi.mergeQueue"),
                 value: thousands(s.pending_merges),
                 sub: i18n.t("console.kpi.mergeQueueSub"),
-                accent: merge_accent,
+                tone: merge_accent,
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.kpi.users"),
                 value: thousands(s.users_total),
                 sub: i18n.t("console.kpi.usersSub"),

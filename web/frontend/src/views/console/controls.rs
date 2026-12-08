@@ -8,7 +8,7 @@ use crate::i18n::use_i18n;
 use crate::views::console::live::LiveState;
 use crate::views::console::RefreshTick;
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Row};
+use inkstone_ui::{Button, Live, Row};
 /// Live-stream status pill and detach/attach and manual-refresh controls.
 #[component]
 pub(super) fn LiveControls(
@@ -19,21 +19,11 @@ pub(super) fn LiveControls(
     let i18n = use_i18n();
     let is_auto = *auto.read();
     let connection = *state.read();
-    let pill_class = if connection.is_current() {
-        "ik-live on"
-    } else {
-        "ik-live"
-    };
     rsx! {
         Row {
-            span {
-                class: "{pill_class}",
-                // The one place the console reports its own staleness, so it is announced,
-                // not left to the colour of a dot.
-                "aria-live": "polite",
-                span { class: "ik-live-dot" }
-                {i18n.t(connection.label_key())}
-            }
+            // The one place the console reports its own staleness: `Live` announces it, so it is
+            // not left to the colour of a dot.
+            Live { on: connection.is_current(), label: i18n.t(connection.label_key()) }
             Button {
                 on_click: move |_| {
                     let mut a = auto;

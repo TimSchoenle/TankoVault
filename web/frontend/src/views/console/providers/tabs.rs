@@ -1,7 +1,7 @@
 //! Owns the inspector's editing tab bodies: the adapter config and the politeness budget.
 
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Gap, Hint, Size};
+use inkstone_ui::{Button, CodeEditor, Gap, Hint, Size};
 
 use super::config::DryRunResult;
 use super::inspector::{Inspector, Rights};
@@ -130,14 +130,13 @@ pub(super) fn config(
                             }
                         }
                     },
-                    textarea {
-                        class: if config_valid { "ik-jsonblock" } else { "ik-jsonblock bad" },
-                        spellcheck: "false",
+                    CodeEditor {
+                        value: config.read().clone(),
+                        invalid: !config_valid,
                         disabled: !rights.edit_owned,
-                        "aria-label": i18n.t("console.providers.adapterConfig"),
-                        value: "{config}",
-                        oninput: move |e| {
-                            config.set(e.value());
+                        label: i18n.t("console.providers.adapterConfig"),
+                        on_input: move |value| {
+                            config.set(value);
                             dry_run_passed.set(false);
                         },
                     }

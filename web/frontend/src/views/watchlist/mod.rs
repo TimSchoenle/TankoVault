@@ -25,7 +25,7 @@ use crate::Route;
 use bulk::BulkBar;
 use dioxus::prelude::*;
 use grid::CoverGrid;
-use inkstone_ui::{button_class, Button, Gap, Hint, Pill, Row, Size, Tone};
+use inkstone_ui::{button_class, Button, Gap, Hint, PageHead, Pill, Row, Size, Tone};
 pub(crate) use query::WatchlistQuery;
 use query::{Order, Released, Sort, View};
 use row::{GroupHeader, RowCtx, WatchRow};
@@ -539,24 +539,24 @@ fn page_head(
     on_sync: impl FnMut(MouseEvent) + 'static,
 ) -> Element {
     rsx! {
-        div { class: "ik-page-head",
-            div {
-                h1 { class: "ik-page-title ik-mb-1", {i18n.t("nav.watchlist")} }
-                Hint { "{headline}" }
-            }
-            Row { gap: Gap::Md,
-                {sync_chip(i18n, sync_status)}
-                Button {
-                    disabled: syncing.is_busy(),
-                    on_click: on_sync,
-                    Ic { icon: Icon::CloudSync, size: 16 }
-                    if syncing.is_busy() {
-                    {i18n.t("watchlist.syncing")}
-                    } else {
-                    {i18n.t("watchlist.sync")}
+        PageHead {
+            title: i18n.t("nav.watchlist"),
+            actions: rsx! {
+                Row { gap: Gap::Md,
+                    {sync_chip(i18n, sync_status)}
+                    Button {
+                        disabled: syncing.is_busy(),
+                        on_click: on_sync,
+                        Ic { icon: Icon::CloudSync, size: 16 }
+                        if syncing.is_busy() {
+                        {i18n.t("watchlist.syncing")}
+                        } else {
+                        {i18n.t("watchlist.sync")}
+                        }
                     }
                 }
-            }
+            },
+            Hint { "{headline}" }
         }
     }
 }

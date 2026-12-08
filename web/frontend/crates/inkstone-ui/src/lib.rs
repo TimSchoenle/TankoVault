@@ -54,7 +54,7 @@ pub use field::{
 };
 pub use layout::{Brush, Card, Kv, KvRow, Row, Section, Stack, Tile};
 pub use menu::{Menu, MenuCatch, MenuEntry};
-pub use notice::{Toast, ToastRegion, Tooltip};
+pub use notice::{Toast, ToastDismiss, ToastRegion, Tooltip};
 pub use overlay::{Modal, ModalSize, Sheet, SheetPlacement};
 pub use pager::{page_window, Pager, PagerLabels};
 pub use pill::{initial, Avatar, Badge, Chip, Pill, StatusDot};

@@ -36,7 +36,14 @@ pub fn CoverArt(
             }
         },
         _ => rsx! {
-            div { class: skin.class(Part::CoverFallback, &[]), "aria-hidden": "true", "{fallback}" }
+            // Named like the image it stands in for: in a link that holds only the artwork, this is
+            // the link's whole accessible name.
+            div {
+                class: skin.class(Part::CoverFallback, &[]),
+                role: "img",
+                "aria-label": "{alt}",
+                "{fallback}"
+            }
         },
     }
 }

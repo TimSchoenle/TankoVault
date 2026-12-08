@@ -22,7 +22,7 @@ unchanged for a WASM SPA and for a desktop webview.
 | `timeline` | `Timeline`, `TimelineEntry`, `PointStrip`                                |
 | `shell`    | `AppShell`                                                               |
 | `cover`    | `CoverArt`, `CoverCardContent`, `cover_card_class`                       |
-| `notice`   | `Tooltip`, `Toast`, `ToastRegion`                                        |
+| `notice`   | `Tooltip`, `Toast`, `ToastDismiss`, `ToastRegion`                        |
 | `alpha`    | `AlphaIndex`, `AlphaLetter`, `AlphaDivider`                              |
 | `tabs`     | `TabBar`, `TabItem`                                                      |
 | `pager`    | `Pager`, `PagerLabels`, `page_window`                                    |

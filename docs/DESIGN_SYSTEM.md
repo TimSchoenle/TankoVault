@@ -472,9 +472,11 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | --- | --- | --- |
 | `AppShell` | `.ik-app`, `.ik-main`, `.ik-content`, `.ik-skip` and the frame markup in `Shell` | rail, top, footer and bottom slots around the content landmark; geometry from `--ik-rail-w`, `--ik-gutter`, `--ik-chrome-h`. The rail, top bar and tab bar stay the app's own components |
 | `CoverArt`, `CoverCardContent`, `cover_card_class` | the app's `Cover` internals, `.ik-cover*`, `.ik-card-title` | the image source is a prop and a failed load swaps in the fallback; the outer element is the host's (a router link) |
-| `Tooltip`, `Toast`, `ToastRegion` | nothing; new | no portal: the tooltip is positioned against its trigger, shown on hover and focus and hidden by `Escape`; the toast region is fixed and a polite live region, and keeps no timer |
+| `Tooltip`, `Toast`, `ToastDismiss`, `ToastRegion` | nothing; new | no portal: the tooltip is positioned against its trigger, shown on hover and focus, hoverable, and hidden by `Escape` while focus is in the trigger; the toast region is fixed and a polite live region, and keeps no timer |
 | `AlphaIndex`, `AlphaDivider` | nothing; new (the mp-stats game index) | fragment links to the dividers, absent letters shown but inert |
 
+- A document-level `Escape` for `Tooltip`, so a bubble shown by hover alone can be dismissed
+  while focus is elsewhere; the same primitive as the focus containment below.
 - Focus containment for `Sheet` and `Modal`: Tab and Shift+Tab still reach the page behind
   an open sheet, and `Escape` stops working once focus is out. It needs a primitive that works
   on the desktop build, which has no `web-sys`.

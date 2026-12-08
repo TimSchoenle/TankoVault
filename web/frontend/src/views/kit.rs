@@ -12,7 +12,7 @@ use inkstone_ui::{
     DangerRow, DangerZone, EmptyBox, Hint, InlineConfirm, Live, LiveDot, Menu, MenuEntry, Meter,
     MeterSegment, PageTitle, Pager, PagerLabels, Pill, PointStrip, Row, RunRing, SegControl, Sheet,
     SheetPlacement, Size, Skeleton, Stack, StatGrid, StatTile, StatusDot, Switch, TextInput,
-    Timeline, TimelineEntry, Toast, ToastRegion, Tone, Tooltip, TypeToConfirm,
+    Timeline, TimelineEntry, Toast, ToastDismiss, ToastRegion, Tone, Tooltip, TypeToConfirm,
 };
 
 /// The themes the token sheet declares, as `(data-theme, name)`.
@@ -231,7 +231,9 @@ fn Composites(theme: String) -> Element {
     let mut sheet_opener = use_signal(|| None::<std::rc::Rc<MountedData>>);
     let mut armed = use_signal(|| false);
     let mut point = use_signal(|| Some(5_usize));
-    let mut toasts = use_signal(|| 1_usize);
+    // Ids, not a count: a dismiss has to remove its own toast, not the last one.
+    let mut toasts = use_signal(|| vec![0_usize]);
+    let mut next_toast = use_signal(|| 1_usize);
     rsx! {
         Stack {
             Group { title: "Breadcrumbs",
@@ -354,17 +356,26 @@ fn Composites(theme: String) -> Element {
                             "Copy"
                         }
                     }
-                    Button { on_click: move |_| toasts += 1, "Add toast" }
+                    Button {
+                        on_click: move |_| {
+                            let id = next_toast();
+                            next_toast += 1;
+                            toasts.write().push(id);
+                        },
+                        "Add toast"
+                    }
                 }
                 ToastRegion { label: "Notifications".to_owned(), class: "ik-kit-toasts",
-                    for index in 0..toasts() {
+                    for id in toasts() {
                         Toast {
-                            key: "{index}",
-                            tone: if index % 2 == 0 { Tone::Positive } else { Tone::Danger },
-                            on_dismiss: move |()| toasts -= 1,
-                            dismiss_label: "Dismiss".to_owned(),
+                            key: "{id}",
+                            tone: if id % 2 == 0 { Tone::Positive } else { Tone::Danger },
+                            dismiss: ToastDismiss {
+                                label: "Dismiss".to_owned(),
+                                on_dismiss: EventHandler::new(move |()| toasts.write().retain(|&kept| kept != id)),
+                            },
                             dismiss_icon: rsx! { "×" },
-                            if index % 2 == 0 { "Saved." } else { "Could not reach the server." }
+                            if id % 2 == 0 { "Saved." } else { "Could not reach the server." }
                         }
                     }
                 }
@@ -376,14 +387,24 @@ fn Composites(theme: String) -> Element {
                     current: "B".to_owned(),
                     letters: ["#", "A", "B", "C", "D", "E"]
                         .iter()
-                        .map(|letter| AlphaLetter { letter: (*letter).to_owned(), present: *letter != "D" })
+                        .map(|letter| AlphaLetter {
+                            letter: (*letter).to_owned(),
+                            present: ALPHA_PRESENT.contains(letter),
+                        })
                         .collect::<Vec<_>>(),
                 }
-                AlphaDivider { letter: "B".to_owned(), id_prefix: "kit-alpha-".to_owned() }
+                // One divider per present letter, under the index's own prefix, so every link
+                // has a target and the three theme columns do not share ids.
+                for letter in ALPHA_PRESENT {
+                    AlphaDivider { key: "{letter}", letter: letter.to_owned(), id_prefix: format!("kit-alpha-{theme}-") }
+                }
             }
         }
     }
 }
+
+/// The gallery index's letters that have a divider to jump to.
+const ALPHA_PRESENT: [&str; 3] = ["A", "B", "C"];
 
 /// A titled group of examples.
 #[component]

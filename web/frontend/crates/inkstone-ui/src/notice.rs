@@ -11,8 +11,10 @@ use dioxus::prelude::*;
 /// A short description shown above its trigger on hover and on keyboard focus.
 ///
 /// The trigger is the children; give its focusable element `aria-describedby` set to `id`, so
-/// the text is read out and not only seen. `Escape` hides it until the pointer or focus leaves,
-/// as WCAG 1.4.13 asks of content that appears on hover.
+/// the text is read out and not only seen. The bubble stays up while the pointer moves onto it,
+/// and `Escape` hides it until the pointer or focus leaves (WCAG 1.4.13). `Escape` only reaches
+/// it while focus is inside the trigger: a tooltip shown by hover alone, with focus elsewhere,
+/// needs a document-level key listener the kit does not have.
 #[component]
 pub fn Tooltip(
     text: String,
@@ -54,15 +56,23 @@ pub fn ToastRegion(
     }
 }
 
+/// A [`Toast`]'s dismiss button: the handler and its accessible name, which cannot be given apart.
+#[derive(Clone, PartialEq)]
+pub struct ToastDismiss {
+    /// The button's accessible name: "Dismiss".
+    pub label: String,
+    /// Called when the button is pressed; removing the toast is the host's job.
+    pub on_dismiss: EventHandler<()>,
+}
+
 /// One toast in a [`ToastRegion`]. The kit keeps no timer: how long a toast stays is the host's
 /// call, and a toast that carries an action should stay until it is dismissed.
 #[component]
 pub fn Toast(
     #[props(default)] tone: Tone,
-    /// With it, a dismiss button named `dismiss_label` is drawn.
+    /// With it, a dismiss button is drawn.
     #[props(default)]
-    on_dismiss: Option<EventHandler<()>>,
-    #[props(default)] dismiss_label: String,
+    dismiss: Option<ToastDismiss>,
     /// The dismiss button's glyph: the kit has no icon set.
     #[props(default)]
     dismiss_icon: Option<Element>,
@@ -73,11 +83,11 @@ pub fn Toast(
     rsx! {
         div { class: skin.class_with(Part::Toast, &[Variant::Tone(tone)], &class),
             div { class: skin.class(Part::ToastBody, &[]), {children} }
-            if let Some(on_dismiss) = on_dismiss {
+            if let Some(ToastDismiss { label, on_dismiss }) = dismiss {
                 button {
                     class: skin.class(Part::ToastDismiss, &[]),
                     r#type: "button",
-                    "aria-label": "{dismiss_label}",
+                    "aria-label": "{label}",
                     onclick: move |_| on_dismiss.call(()),
                     {dismiss_icon}
                 }

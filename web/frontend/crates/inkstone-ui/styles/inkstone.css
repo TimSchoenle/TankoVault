@@ -635,7 +635,10 @@ table.ik-table { width: 100%; border-collapse: collapse; }
 /* Tooltip: shown on hover and keyboard focus, hidden by Escape (`hush`) until both leave. */
 .ik-tip { position: relative; display: inline-flex; }
 .ik-tip-bubble { position: absolute; bottom: calc(100% + var(--ik-space-3)); left: 50%; transform: translateX(-50%); z-index: 30; width: max-content; max-width: 260px; padding: var(--ik-space-3) var(--ik-space-5); border-radius: var(--ik-radius-btn-xs); background: var(--surface-2); border: var(--ik-border) solid var(--border); color: var(--text); font-size: var(--ik-size-small); line-height: 1.4; box-shadow: 0 8px 24px rgb(0 0 0 / .4); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity var(--ik-dur-fast) var(--ik-ease); }
-.ik-tip:hover > .ik-tip-bubble, .ik-tip:focus-within > .ik-tip-bubble { opacity: 1; visibility: visible; }
+.ik-tip:hover > .ik-tip-bubble, .ik-tip:focus-within > .ik-tip-bubble { opacity: 1; visibility: visible; pointer-events: auto; }
+/* Spans the gap to the trigger, so the pointer can cross onto the bubble without losing
+ * `:hover` (WCAG 1.4.13, hoverable). */
+.ik-tip-bubble::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: calc(var(--ik-space-3) + var(--ik-border)); }
 .ik-tip.hush > .ik-tip-bubble { opacity: 0; visibility: hidden; }
 
 /* Toasts: a fixed stack at the bottom trailing corner. */

@@ -199,3 +199,39 @@ pub fn IconButton(
         }
     }
 }
+
+/// An on/off switch.
+///
+/// `role="switch"` with `aria-checked`, so a screen reader announces "on" or "off" rather than
+/// the "pressed" a toggle button gets. `label` is its accessible name: a switch has no text of
+/// its own.
+#[component]
+pub fn Switch(
+    on: bool,
+    label: String,
+    on_toggle: EventHandler<bool>,
+    /// `Size::Sm` (or `Xs`) for a dense list row.
+    #[props(default)]
+    size: Size,
+    #[props(default = false)] disabled: bool,
+    #[props(default)] class: String,
+    #[props(default)] style: Option<String>,
+) -> Element {
+    let class = use_skin().class_with(
+        Part::Switch,
+        &[Variant::flag(on, Flag::Active), Variant::Size(size)],
+        &class,
+    );
+    rsx! {
+        button {
+            class,
+            style: style.unwrap_or_default(),
+            r#type: "button",
+            role: "switch",
+            "aria-checked": if on { "true" } else { "false" },
+            "aria-label": "{label}",
+            disabled,
+            onclick: move |_| on_toggle.call(!on),
+        }
+    }
+}

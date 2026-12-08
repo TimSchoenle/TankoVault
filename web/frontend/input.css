@@ -357,21 +357,13 @@ body {
   border-radius: 3px; background: var(--acc); transform-origin: left; animation: ikbar var(--ik-dur-slow) var(--ik-ease);
 }
 .ik-nav-link .label { flex: 1; min-width: 0; }
-.ik-nav-badge {
-  margin-left: auto; flex: none; font-family: var(--font-mono); font-size: 11px; color: var(--on-acc);
-  background: var(--acc-fill); border-radius: 999px; padding: 1px 7px; line-height: 1.5;
-  max-width: 46px; overflow: hidden;
-}
+/* Placement only; the look is the kit's `.ik-badge`. */
+.ik-nav-badge { margin-left: auto; max-width: 46px; }
 
 .ik-rail-spacer { flex: 1; }
 
 /* User footer block. */
 .ik-userbox { display: flex; align-items: center; gap: 10px; padding: 10px; border-top: 1px solid var(--border); margin-top: 8px; }
-.ik-avatar {
-  width: 34px; height: 34px; border-radius: 999px; flex: none;
-  display: grid; place-items: center; font-family: var(--font-display); font-weight: 700; color: #fff;
-  background: linear-gradient(150deg, var(--jade-bright), var(--jade));
-}
 .ik-userbox .who { flex: 1; min-width: 0; }
 .ik-userbox .name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ik-userbox .sub { font-family: var(--font-mono); font-size: 10px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
@@ -420,7 +412,7 @@ body {
  * the bell's corner, and before the count was compacted a four-figure inbox grew it wider than
  * the 40px button and pushed the top bar's actions out of line. The formatter bounds the string
  * (`util::compact_count`); these bound what happens if one ever gets past it. */
-.ik-bell .dot { position: absolute; top: 3px; right: 2px; min-width: 16px; max-width: 34px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--acc-fill); color: var(--on-acc); font-family: var(--font-mono); font-size: 10px; line-height: 1; display: grid; place-items: center; overflow: hidden; pointer-events: none; }
+.ik-bell-dot { position: absolute; top: 3px; right: 2px; min-width: 16px; max-width: 34px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 1; display: grid; place-items: center; pointer-events: none; }
 
 /* No `max-width` here: the cap belongs to the `.ik-measure` row inside, so the content band
  * spans the window and only its inner column is measured. Left-pinning this block is what
@@ -476,7 +468,8 @@ body {
 .ik-tab-item.active svg { color: var(--acc-ink); }
 .ik-tab-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .ik-tab-label { font-size: 10.5px; font-weight: 500; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ik-tab-badge { position: absolute; top: 4px; left: 52%; min-width: 15px; max-width: 32px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--acc-fill); color: var(--on-acc); font-family: var(--font-mono); font-size: 9.5px; line-height: 1; display: grid; place-items: center; overflow: hidden; }
+/* Placement and the bottom bar's smaller geometry; the look is the kit's `.ik-badge`. */
+.ik-tab-badge { position: absolute; top: 4px; left: 52%; min-width: 15px; max-width: 32px; height: 15px; padding: 0 4px; font-size: 9.5px; line-height: 1; display: grid; place-items: center; }
 
 /* The `More` sheet: everything the fixed five tabs cannot carry. */
 .ik-sheet-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.5); border: none; padding: 0; }
@@ -768,12 +761,6 @@ body {
 .ik-icon-link:hover { color: var(--acc-ink); }
 
 
-/* Toggle switch. */
-.ik-switch { width: 40px; height: 22px; border-radius: 999px; background: var(--border-ctl); position: relative; cursor: pointer; border: none; flex: none; transition: background var(--ik-dur-fast) var(--ik-ease); }
-.ik-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 999px; background: #fff; transition: transform var(--ik-dur-fast) var(--ik-ease); }
-.ik-switch.on { background: var(--acc); }
-.ik-switch.on::after { transform: translateX(18px); }
-
 /* Progress bar. */
 .ik-progress { height: 8px; background: var(--border-soft); border-radius: 999px; overflow: hidden; }
 .ik-progress > span { display: block; height: 100%; background: linear-gradient(90deg, var(--acc), var(--acc2)); }
@@ -1011,7 +998,7 @@ body {
 .ik-wl-tile { min-width: 0; }
 .ik-wl-tile.selected { box-shadow: 0 0 0 2px var(--acc); border-radius: 10px; }
 .ik-wl-tile-art { position: relative; display: block; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
-.ik-wl-tile-badge { position: absolute; top: 6px; right: 6px; font-family: var(--font-mono); font-size: 11px; color: var(--on-acc); background: var(--acc-fill); border-radius: 20px; padding: 1px 7px; }
+.ik-wl-tile-badge { position: absolute; top: 6px; right: 6px; }
 /* Fixed rather than --star-ink: it sits on cover art in every theme, and Warm Paper's dark ink
  * fell to 2:1 there. At this backing it clears 6.6:1 even over a white cover. */
 .ik-wl-tile-warn { position: absolute; top: 6px; left: 6px; color: #ffd76a; background: rgba(0,0,0,.72); border-radius: 6px; padding: 3px; display: grid; place-items: center; }
@@ -1092,16 +1079,6 @@ body {
 .ik-panel-toggle { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--border-ctl); background: var(--surface); color: var(--text-3); cursor: pointer; flex: none; }
 .ik-panel-toggle:hover { border-color: var(--acc); color: var(--text); }
 
-.ik-pagination { display: flex; align-items: center; gap: 8px; margin-top: 22px; flex-wrap: wrap; }
-.ik-pagination .page { min-width: 32px; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border-ctl); background: var(--surface); color: var(--muted); font-family: var(--font-mono); font-size: 13px; cursor: pointer; }
-.ik-pagination .page.active { color: var(--acc-ink); border-color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); }
-.ik-pagination .page:disabled { opacity: .4; cursor: not-allowed; }
-.ik-pagination .cursor { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
-.ik-pagination .ellipsis { min-width: 20px; text-align: center; color: var(--faint); font-family: var(--font-mono); font-size: 13px; user-select: none; }
-.ik-page-jump { display: flex; align-items: center; gap: 6px; margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
-.ik-page-jump input { width: 56px; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border-ctl); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; text-align: center; }
-.ik-page-jump input:focus { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 25%, transparent); }
-.ik-page-jump input::-webkit-outer-spin-button, .ik-page-jump input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 
 /* Series hero blurred backdrop (§7.3). */
 /* Bleeds out of the measured column into the content gutter on both sides, so the blurred
@@ -1333,9 +1310,6 @@ body {
 .ik-grouphead { padding: 8px 12px; background: var(--rail); border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-weight: 500; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 
 .ik-alertrow { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 12.5px; color: var(--text-2); }
-.ik-switch.sm { width: 38px; height: 21px; }
-.ik-switch.sm::after { width: 15px; height: 15px; }
-.ik-switch.sm.on::after { transform: translateX(17px); }
 
 /* The pickers the tracking card opens into (shelf, source). One row shape for both: the rule on
  * the chosen row is an inset shadow rather than a border so choosing does not reflow the text. */
@@ -1474,9 +1448,6 @@ body {
 .ik-bar > span { display: block; height: 100%; background: var(--jade); }
 .ik-bar > span.warn { background: var(--star); }
 
-.ik-avatar.sm { width: 30px; height: 30px; font-size: 12px; }
-.ik-avatar.lg { width: 48px; height: 48px; font-size: 19px; }
-.ik-avatar.neutral { background: var(--surface); border: 1px solid var(--border-ctl); color: var(--muted); }
 
 /* ============================================================================
  * Responsive (§9): rail collapses, grids reflow, sidebars stack
@@ -1591,6 +1562,14 @@ body {
 @media (max-width: 400px) {
   .ik-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* The component gallery (`/kit`, debug builds). Each column re-themes itself through its own
+ * `data-theme`, so it paints its own ground. */
+.ik-kit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; margin-top: 18px; }
+.ik-kit-theme { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
+.ik-kit-title { font-family: var(--font-display); font-size: 17px; margin: 0 0 14px; }
+.ik-kit-group { border-top: 1px solid var(--border-row); padding-top: 12px; }
+.ik-kit-label { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; font-weight: 500; }
 
 /* ============================================================================
  * Tailwind v4 theme (replaces the old tailwind.config.js `theme.extend`)

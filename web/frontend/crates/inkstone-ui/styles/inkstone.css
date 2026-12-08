@@ -436,3 +436,40 @@ table.ik-table { width: 100%; border-collapse: collapse; }
 @media (prefers-reduced-motion: reduce) {
   .ik-skeleton { animation: none; }
 }
+
+/* ============================================================================
+ * Switch, badge, avatar and pager.
+ * ========================================================================== */
+
+/* An on/off control. The thumb is a mark on the track, so it takes the fill's label colour. */
+.ik-switch { width: 40px; height: 22px; border-radius: var(--ik-radius-chip); background: var(--border-ctl); position: relative; cursor: pointer; border: none; flex: none; padding: 0; transition: background var(--ik-dur-fast) var(--ik-ease); }
+.ik-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: var(--ik-radius-chip); background: var(--on-acc); transition: transform var(--ik-dur-fast) var(--ik-ease); }
+.ik-switch.on { background: var(--acc-fill); }
+.ik-switch.on::after { transform: translateX(18px); }
+.ik-switch.sm { width: 38px; height: 21px; }
+.ik-switch.sm::after { width: 15px; height: 15px; }
+.ik-switch.sm.on::after { transform: translateX(17px); }
+.ik-switch:disabled { opacity: .5; cursor: not-allowed; }
+.ik-switch:focus-visible { outline: var(--ik-focus-ring) solid var(--ring); outline-offset: var(--ik-focus-offset); }
+
+/* A count on a solid accent fill. Where it sits (inline, or pinned to a corner) is the host's. */
+.ik-badge { display: inline-block; flex: none; font-family: var(--font-mono); font-size: var(--ik-font-badge, var(--ik-size-micro)); line-height: 1.5; padding: var(--ik-pad-badge, var(--ik-space-1) var(--ik-space-4)); border-radius: var(--ik-radius-chip); background: var(--acc-fill); color: var(--on-acc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* A person's initial, or their picture, in a disc. */
+.ik-avatar { width: 34px; height: 34px; border-radius: var(--ik-radius-chip); flex: none; display: grid; place-items: center; overflow: hidden; font-family: var(--font-display); font-weight: 700; font-size: var(--ik-font-avatar, var(--ik-size-body)); color: var(--on-acc); background: linear-gradient(150deg, var(--jade-bright), var(--jade)); }
+.ik-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.ik-avatar.sm { width: 30px; height: 30px; font-size: var(--ik-font-avatar-sm, var(--ik-size-small)); }
+.ik-avatar.lg { width: 48px; height: 48px; font-size: var(--ik-font-avatar-lg, var(--ik-size-lead)); }
+.ik-avatar.muted { background: var(--surface); border: var(--ik-border) solid var(--border-ctl); color: var(--muted); }
+
+/* Page navigation: prev and next, a collapsed window of page numbers, and a jump box. */
+.ik-pager { display: flex; align-items: center; gap: var(--ik-gap-pager, var(--ik-space-4)); margin-top: var(--ik-space-10); flex-wrap: wrap; }
+.ik-pager-page { min-width: 32px; height: 32px; padding: var(--ik-pad-pager, 0 var(--ik-space-4)); border-radius: var(--ik-radius-btn-xs); border: var(--ik-border) solid var(--border-ctl); background: var(--surface); color: var(--muted); font-family: var(--font-mono); font-size: var(--ik-font-pager, var(--ik-size-ui)); cursor: pointer; }
+.ik-pager-page.active { color: var(--acc-ink); border-color: var(--acc); background: color-mix(in srgb, var(--acc) var(--ik-tint-chip), transparent); }
+.ik-pager-page:disabled { opacity: .4; cursor: not-allowed; }
+.ik-pager-page:focus-visible { outline: var(--ik-focus-ring) solid var(--ring); outline-offset: var(--ik-focus-offset); }
+.ik-pager-gap { min-width: 20px; text-align: center; color: var(--muted); font-family: var(--font-mono); font-size: var(--ik-font-pager, var(--ik-size-ui)); user-select: none; }
+.ik-pager-jump { display: flex; align-items: center; gap: var(--ik-space-3); margin-left: auto; font-family: var(--font-mono); font-size: var(--ik-size-small); color: var(--muted); }
+.ik-pager-jump input { width: 56px; height: 32px; padding: 0 var(--ik-space-4); border-radius: var(--ik-radius-btn-xs); border: var(--ik-border) solid var(--border-ctl); background: var(--surface); color: var(--text); font: inherit; font-size: var(--ik-size-ui); text-align: center; }
+.ik-pager-jump input:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) var(--ik-focus-glow), transparent); }
+.ik-pager-jump input::-webkit-outer-spin-button, .ik-pager-jump input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }

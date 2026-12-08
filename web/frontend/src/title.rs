@@ -108,7 +108,9 @@ pub(crate) fn page_name(route: &Route, i18n: Translator) -> String {
         Route::Legal { .. } => i18n.t("title.legal"),
         Route::Licenses {} => i18n.t("licenses.title"),
         Route::ErasureInProgress {} => i18n.t("erasure.title"),
-        Route::NotFound { .. } => i18n.t("notFound.title"),
+        // A debug-only developer fixture; release builds render it as the 404.
+        Route::KitGallery {} if cfg!(debug_assertions) => "Inkstone components".to_owned(),
+        Route::NotFound { .. } | Route::KitGallery {} => i18n.t("notFound.title"),
     }
 }
 

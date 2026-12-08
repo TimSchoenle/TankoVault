@@ -166,6 +166,22 @@ pub enum Part {
     Tab,
     /// The count beside a tab's label.
     TabCount,
+    /// A row of page numbers with previous and next.
+    Pager,
+    /// One page number, or previous or next, in a [`Part::Pager`].
+    PagerPage,
+    /// The ellipsis standing for skipped pages in a [`Part::Pager`].
+    PagerGap,
+    /// The jump-to-page box at the end of a [`Part::Pager`].
+    PagerJump,
+    // Controls, continued
+    /// An on/off switch.
+    Switch,
+    // Status, continued
+    /// A count on a solid fill.
+    Badge,
+    /// A person's initial or picture in a disc.
+    Avatar,
     // Typography
     /// Text in the monospace face.
     Mono,
@@ -205,6 +221,8 @@ pub enum Flag {
     Ok,
     /// Reports failure.
     Err,
+    /// Quieter than the default.
+    Muted,
 }
 
 /// One axis of variation on a [`Part`].
@@ -351,6 +369,13 @@ impl Skin for Inkstone {
             Part::Tab => "ik-tab",
             Part::TabCount => "ik-tab-count",
             Part::Mono => "ik-mono",
+            Part::Pager => "ik-pager",
+            Part::PagerPage => "ik-pager-page",
+            Part::PagerGap => "ik-pager-gap",
+            Part::PagerJump => "ik-pager-jump",
+            Part::Switch => "ik-switch",
+            Part::Badge => "ik-badge",
+            Part::Avatar => "ik-avatar",
         }
     }
 
@@ -445,13 +470,24 @@ impl Inkstone {
             Part::Button | Part::IconButton | Part::Hint => match size {
                 Size::Xs => "xs",
                 Size::Sm => "sm",
-                Size::Md => "",
+                Size::Md | Size::Lg => "",
                 Size::Custom(modifier) => modifier,
             },
             Part::Chip => match size {
                 Size::Xs => "xs",
                 Size::Custom(modifier) => modifier,
                 _ => "",
+            },
+            Part::Switch => match size {
+                Size::Xs | Size::Sm => "sm",
+                Size::Custom(modifier) => modifier,
+                _ => "",
+            },
+            Part::Avatar => match size {
+                Size::Xs | Size::Sm => "sm",
+                Size::Lg => "lg",
+                Size::Custom(modifier) => modifier,
+                Size::Md => "",
             },
             _ => match size {
                 Size::Custom(modifier) => modifier,
@@ -468,9 +504,10 @@ impl Inkstone {
             // The range input grows inside its slider row, which is a different rule from the
             // layout primitives': `.ik-range.grow` sets `width: auto` as well as `flex: 1`.
             (Part::Range, Flag::Grow) => "grow",
-            (Part::Chip | Part::Tab, Flag::Active) => "active",
+            (Part::Chip | Part::Tab | Part::PagerPage, Flag::Active) => "active",
+            (Part::Switch, Flag::Active) | (Part::SegItem, Flag::Selected) => "on",
+            (Part::Avatar, Flag::Muted) => "muted",
             (Part::Chip, Flag::Warn) => "warn",
-            (Part::SegItem, Flag::Selected) => "on",
             (Part::Tabs, Flag::Flush) => "flush",
             (Part::Tab, Flag::Apart) => "apart",
             (Part::Table, Flag::Compact) => "ik-table-compact",
@@ -685,6 +722,13 @@ mod tests {
         Part::Tab,
         Part::TabCount,
         Part::Mono,
+        Part::Switch,
+        Part::Badge,
+        Part::Avatar,
+        Part::Pager,
+        Part::PagerPage,
+        Part::PagerGap,
+        Part::PagerJump,
     ];
 
     /// Fails to compile when a `Part` is added without a place in [`EVERY_PART`].
@@ -759,7 +803,14 @@ mod tests {
             | Part::TabsScroll
             | Part::Tab
             | Part::TabCount
-            | Part::Mono => {}
+            | Part::Mono
+            | Part::Switch
+            | Part::Badge
+            | Part::Avatar
+            | Part::Pager
+            | Part::PagerPage
+            | Part::PagerGap
+            | Part::PagerJump => {}
         }
     }
 
@@ -776,7 +827,7 @@ mod tests {
             "ik-modal-body",
             "the modal body is the caller's content; it is named so a host can reach it",
         )];
-        assert_eq!(EVERY_PART.len(), 66, "EVERY_PART has drifted from the enum");
+        assert_eq!(EVERY_PART.len(), 73, "EVERY_PART has drifted from the enum");
         let css = include_str!("../styles/inkstone.css");
         let skin = Inkstone;
         for part in EVERY_PART {

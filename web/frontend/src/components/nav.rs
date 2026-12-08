@@ -6,12 +6,11 @@ use crate::icons::{Ic, Icon};
 use crate::state::branding::use_branding;
 use crate::state::capabilities::{use_capabilities, CapabilitySet};
 use crate::state::use_session;
-use crate::util::initial;
 use crate::views::{DiscoverQuery, NotificationsQuery, WatchlistQuery};
 use crate::wire::types::Feature;
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::{button_class, Size, Tone};
+use inkstone_ui::{button_class, Avatar, Badge, Size, Tone};
 /// The line under the rail's lockup: the operator's own tagline, or the catalogue's.
 ///
 /// Same rule as the footer's (see `components::footer`), and the same one string, because two
@@ -221,7 +220,7 @@ fn NavLink(
                 // Compacted, not raw: the badge is a fixed pill and a four-figure inbox would
                 // widen it past the label it sits beside. `title` keeps the exact number
                 // reachable for anyone who wants it.
-                span { class: "ik-nav-badge", title: "{badge}", {crate::util::compact_count(badge)} }
+                Badge { class: "ik-nav-badge", label: badge.to_string(), {crate::util::compact_count(badge)} }
             }
         }
     }
@@ -274,7 +273,7 @@ fn UserFooter() -> Element {
     let tier = i18n.t(caps.label_key());
     rsx! {
         div { class: "ik-userbox",
-            div { class: "ik-avatar", "{initial(&name)}" }
+            Avatar { name: name.clone(), decorative: true }
             div { class: "who",
                 div { class: "name", "{name}" }
                 div { class: "sub",

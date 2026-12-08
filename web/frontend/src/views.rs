@@ -11,6 +11,7 @@ mod console;
 mod discover;
 mod erasure;
 mod home;
+mod kit;
 mod legal;
 mod licenses;
 // `pub(crate)` for one function: `crate::live` reuses this screen's payload-to-sentence logic
@@ -30,6 +31,7 @@ pub(crate) use console::{Console, ConsoleEntity, ConsoleQuery, ConsoleSection};
 pub(crate) use discover::{Discover, DiscoverQuery};
 pub(crate) use erasure::ErasureInProgress;
 pub(crate) use home::Home;
+pub(crate) use kit::KitGallery;
 pub(crate) use legal::Legal;
 pub(crate) use licenses::Licenses;
 pub(crate) use notifications::{Notifications, NotificationsQuery};

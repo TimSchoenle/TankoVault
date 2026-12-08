@@ -18,6 +18,7 @@ use crate::views::AccountPanel;
 use crate::wire::types::Feature;
 use crate::Route;
 use dioxus::prelude::*;
+use inkstone_ui::Badge;
 use std::rc::Rc;
 
 #[component]
@@ -97,7 +98,7 @@ fn tab_link(tab: &Destination, current: &Route) -> Element {
             "aria-current": if active { "page" } else { "false" },
             Ic { icon: tab.icon, size: 21 }
             if badge > 0 {
-                span { class: "ik-tab-badge", "aria-hidden": "true", {crate::util::compact_count(badge)} }
+                Badge { class: "ik-tab-badge", decorative: true, {crate::util::compact_count(badge)} }
             }
             span { class: "ik-tab-label", "{tab.short}" }
         }

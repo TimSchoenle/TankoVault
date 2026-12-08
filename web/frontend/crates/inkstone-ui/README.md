@@ -9,17 +9,21 @@ unchanged for a WASM SPA and for a desktop webview.
 
 | Module     | Components                                                              |
 | ---------- | ----------------------------------------------------------------------- |
-| `button`   | `Button`, `ToggleButton`, `IconButton`, `button_class`                   |
+| `button`   | `Button`, `ToggleButton`, `IconButton`, `Switch`, `button_class`         |
 | `field`    | `TextInput`, `TextArea`, `SelectField`, `Checkbox`, `SegControl`, `SliderRow`, `SearchField`, `Field`, `FieldShell` |
-| `pill`     | `Pill`, `Chip`, `StatusDot`                                              |
+| `pill`     | `Pill`, `Chip`, `StatusDot`, `Badge`, `Avatar`, `initial`                |
 | `layout`   | `Row`, `Stack`, `Card`, `Tile`, `Section`, `Kv`, `KvRow`, `Brush`        |
 | `table`    | `Table`, `TableColumn`                                                   |
 | `feedback` | `Skeleton`, `SkeletonRows`, `SkeletonGrid`, `EmptyBox`, `ErrorBox`, `ErrorLine`, `OutcomeLine`, `async_view`, `async_list` |
 | `overlay`  | `Modal`                                                                  |
 | `tabs`     | `TabBar`, `TabItem`                                                      |
+| `pager`    | `Pager`, `PagerLabels`, `page_window`                                    |
 
 Two enums cut across all of them: `Tone` (what a control *means*: `Primary`, `Danger`,
-`Positive`, …) and `Size` (`Xs`, `Sm`, `Md`).
+`Positive`, …) and `Size` (`Xs`, `Sm`, `Md`, `Lg`).
+
+A debug build of the app this came from draws every part, tone and size in each theme at
+`/kit`.
 
 ## Using it in another project
 

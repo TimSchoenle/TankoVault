@@ -6,9 +6,8 @@ use crate::hooks::{use_busy, use_outcome};
 use crate::i18n::use_i18n;
 use crate::models::ProfileUpdate;
 use crate::state::use_session;
-use crate::util::initial;
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Hint, Size, Tone};
+use inkstone_ui::{Avatar, Button, Hint, Size, Tone};
 #[component]
 pub(crate) fn ProfilePanel(name: String, tier: String) -> Element {
     let session = use_session();
@@ -77,8 +76,11 @@ pub(crate) fn ProfilePanel(name: String, tier: String) -> Element {
     rsx! {
         div { class: "ik-panel", style: "max-width:560px;",
             div { class: "ik-flex", style: "margin-bottom:16px;",
-                div { class: "ik-avatar", style: "width:56px;height:56px;font-size:22px;",
-                    "{initial(&current_name)}"
+                Avatar {
+                    name: current_name.clone(),
+                    size: Size::Lg,
+                    decorative: true,
+                    style: "width:56px;height:56px;font-size:22px;",
                 }
                 div {
                     div { style: "font-family:var(--font-display);font-size:20px;font-weight:700;",

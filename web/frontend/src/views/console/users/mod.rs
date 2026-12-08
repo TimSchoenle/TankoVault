@@ -23,13 +23,13 @@ use crate::hooks::{use_reload, Reload};
 use crate::i18n::use_i18n;
 use crate::icons::{Ic, Icon};
 use crate::models::AccountStatusExt as _;
-use crate::util::{initial, iso_date, rel_time, thousands};
+use crate::util::{iso_date, rel_time, thousands};
 use crate::views::console::{landing_selection, use_console_nav, ConsoleQuery};
 use crate::wire::types::{AccountStatus, DirectoryRow, GrantRow, Permission, UserDetailResponse};
 use activity::RecentActions;
 use dioxus::prelude::*;
 use editor::{Editor, Rights};
-use inkstone_ui::{Align, Button, Chip, EmptyBox, Gap, Hint, Pill, Row, Size, Tone};
+use inkstone_ui::{Align, Avatar, Button, Chip, EmptyBox, Gap, Hint, Pill, Row, Size, Tone};
 use progenitor_client::ResponseValue;
 use row::UserRow;
 use std::collections::BTreeSet;
@@ -444,8 +444,11 @@ fn UserEditor(
     rsx! {
         div { class: "ik-cons-insphead",
             Row { align: Align::Start, gap: Gap::Lg,
-                span { class: if staff { "ik-avatar lg" } else { "ik-avatar lg neutral" },
-                    {initial(&user.username)}
+                Avatar {
+                    name: user.username.clone(),
+                    size: Size::Lg,
+                    muted: !staff,
+                    decorative: true,
                 }
                 div { style: "min-width:0;flex:1;",
                     Row { wrap: true,

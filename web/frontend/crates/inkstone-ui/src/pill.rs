@@ -75,3 +75,94 @@ pub fn StatusDot(label: String, #[props(default)] tone: Tone) -> Element {
         span { class, role: "img", "aria-label": "{label}", title: "{label}" }
     }
 }
+
+/// A count on a solid accent fill: unread items, pending reviews.
+///
+/// The look is the kit's; where it sits is the caller's, through `class` (a nav link pins it to
+/// the trailing edge, a tab or a cover tile to a corner). `label` is the full value for the
+/// tooltip when `children` is an abbreviation such as "1.2k".
+#[component]
+pub fn Badge(
+    #[props(default)] label: Option<String>,
+    /// Hidden from assistive technology when the count is repeated in an accessible label
+    /// nearby, as a bottom-bar tab does.
+    #[props(default = false)]
+    decorative: bool,
+    /// A polite live region, for a count pushed while the reader is elsewhere on the page.
+    #[props(default = false)]
+    announce: bool,
+    #[props(default)] class: String,
+    children: Element,
+) -> Element {
+    let class = use_skin().class_with(Part::Badge, &[], &class);
+    rsx! {
+        span {
+            class,
+            title: label.unwrap_or_default(),
+            "aria-hidden": if decorative { "true" } else { "false" },
+            "aria-live": if announce { "polite" } else { "off" },
+            {children}
+        }
+    }
+}
+
+/// A person's initial, or their picture, in a disc.
+///
+/// `name` is the accessible label. With no `src` the first letter of `name` is drawn; the disc
+/// is jade, or the surface colour when `muted` (a non-staff account in the console).
+#[component]
+pub fn Avatar(
+    name: String,
+    #[props(default)] src: Option<String>,
+    /// `Size::Sm` for a table row, `Size::Lg` for an inspector or profile header.
+    #[props(default)]
+    size: Size,
+    #[props(default = false)] muted: bool,
+    /// Hidden from assistive technology when the name is written beside it.
+    #[props(default = false)]
+    decorative: bool,
+    #[props(default)] class: String,
+    #[props(default)] style: Option<String>,
+) -> Element {
+    let class = use_skin().class_with(
+        Part::Avatar,
+        &[Variant::Size(size), Variant::flag(muted, Flag::Muted)],
+        &class,
+    );
+    let initial = initial(&name);
+    rsx! {
+        span {
+            class,
+            style: style.unwrap_or_default(),
+            role: if decorative { "presentation" } else { "img" },
+            "aria-label": if decorative { String::new() } else { name.clone() },
+            "aria-hidden": if decorative { "true" } else { "false" },
+            if let Some(src) = src {
+                img { src, alt: "" }
+            } else {
+                "{initial}"
+            }
+        }
+    }
+}
+
+/// The upper-cased first letter of `name`, or `?` for an empty one.
+#[must_use]
+pub fn initial(name: &str) -> String {
+    name.trim()
+        .chars()
+        .next()
+        .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::initial;
+
+    #[test]
+    fn the_initial_is_the_first_letter_upper_cased() {
+        assert_eq!(initial("  ada"), "A");
+        assert_eq!(initial("ß"), "SS");
+        assert_eq!(initial(""), "?");
+    }
+}

@@ -18,9 +18,9 @@ use crate::state::Session;
 use crate::title::PageTitle;
 use crate::views::{
     Account, AccountPanel, AccountSection, AnilistCallback, Console, ConsoleEntity, ConsoleQuery,
-    ConsoleSection, Discover, DiscoverQuery, ErasureInProgress, ForgotPassword, Home, Legal,
-    Licenses, Login, NotFound, Notifications, NotificationsQuery, Recommendations, ResetPassword,
-    Search, SearchQuery, Series, VerifyEmail, Watchlist, WatchlistQuery,
+    ConsoleSection, Discover, DiscoverQuery, ErasureInProgress, ForgotPassword, Home, KitGallery,
+    Legal, Licenses, Login, NotFound, Notifications, NotificationsQuery, Recommendations,
+    ResetPassword, Search, SearchQuery, Series, VerifyEmail, Watchlist, WatchlistQuery,
 };
 use dioxus::prelude::*;
 
@@ -104,6 +104,9 @@ pub(crate) enum Route {
         // document `services/frontend` publishes; this is the screen that reads it.
         #[route("/licenses")]
         Licenses {},
+        // The kit's component gallery. Debug builds only: a release build renders it as a 404.
+        #[route("/kit")]
+        KitGallery {},
         #[route("/:..segments")]
         NotFound { segments: Vec<String> },
 }

@@ -1,11 +1,12 @@
-//! Owns the offset pagination: the arithmetic, and the two chromes built on it.
+//! Owns the offset pagination: the server-window arithmetic, and the pagers built on it. The
+//! page-number window itself is the kit's (`inkstone_ui::page_window`).
 //!
 //! [`Window`] is the shared arithmetic; its failure mode is invisible until someone notices a
 //! page they cannot reach.
 
 use crate::i18n::use_i18n;
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Size};
+use inkstone_ui::{Button, Pager, PagerLabels, Size};
 /// One page of an offset-paginated list, as the three counts the arithmetic needs.
 ///
 /// `page_len` is what the **server** returned for this window. It is deliberately not "the
@@ -47,114 +48,27 @@ impl Window {
     }
 }
 
-/// Collapsed sequence of page indices to render around `cur` (0-based). Always keeps the
-/// first and last page reachable and fills single-page gaps directly instead of spending an
-/// ellipsis on them, so long result sets don't spam a button per page (`None` = ellipsis).
-fn page_window(cur: usize, pages: usize) -> Vec<Option<usize>> {
-    if pages == 0 {
-        return Vec::new();
-    }
-    if pages <= 7 {
-        return (0..pages).map(Some).collect();
-    }
-    let last = pages - 1;
-    let mut keep = vec![0, last, cur];
-    if cur > 0 {
-        keep.push(cur - 1);
-    }
-    if cur < last {
-        keep.push(cur + 1);
-    }
-    keep.sort_unstable();
-    keep.dedup();
-
-    let mut out = Vec::with_capacity(keep.len() + 2);
-    let mut prev: Option<usize> = None;
-    for p in keep {
-        match prev {
-            Some(pv) if p == pv + 2 => out.push(Some(pv + 1)),
-            Some(pv) if p > pv + 1 => out.push(None),
-            _ => {}
-        }
-        out.push(Some(p));
-        prev = Some(p);
-    }
-    out
-}
-
-/// Jump-box handler: parses the typed page number (1-based) and moves there, clamped to range.
-fn jump_to_page(mut jump: Signal<String>, mut page: Signal<usize>, pages: usize) {
-    if let Ok(n) = jump.read().trim().parse::<usize>() {
-        if n >= 1 {
-            page.set((n - 1).min(pages.saturating_sub(1)));
-        }
-    }
-    jump.set(String::new());
-}
-
-/// The full pager: prev/next, a collapsed page-number window, and a jump box.
+/// The full pager: the kit's [`inkstone_ui::Pager`] with this app's words.
 #[component]
 pub(crate) fn Pagination(page: Signal<usize>, pages: usize, has_next: bool) -> Element {
     let i18n = use_i18n();
-    let cur = *page.read();
-    let mut jump = use_signal(String::new);
-
+    let mut page = page;
+    let labels = PagerLabels {
+        nav: i18n.t("discover.page.label"),
+        prev: i18n.t("discover.page.prev"),
+        next: i18n.t("discover.page.next"),
+        jump: Some(i18n.t("discover.page.goTo")),
+        of_total: i18n.args("discover.page.ofTotal", &[("pages", &pages.to_string())]),
+        go: i18n.t("discover.page.go"),
+    };
     rsx! {
-        nav { class: "ik-pagination", "aria-label": i18n.t("discover.page.label"),
-            button {
-                class: "page",
-                r#type: "button",
-                disabled: cur == 0,
-                onclick: move |_| { if cur > 0 { page.set(cur - 1); } },
-                {i18n.t("discover.page.prev")}
-            }
-            for p in page_window(cur, pages) {
-                match p {
-                    Some(idx) => rsx! {
-                        button {
-                            class: if idx == cur { "page active" } else { "page" },
-                            r#type: "button",
-                            "aria-current": if idx == cur { "page" } else { "false" },
-                            onclick: move |_| page.set(idx),
-                            "{idx + 1}"
-                        }
-                    },
-                    None => rsx! { span { class: "ellipsis", "…" } },
-                }
-            }
-            button {
-                class: "page",
-                r#type: "button",
-                disabled: !has_next && cur + 1 >= pages,
-                onclick: move |_| page.set(cur + 1),
-                {i18n.t("discover.page.next")}
-            }
-            if pages > 1 {
-                div { class: "ik-page-jump",
-                    label { r#for: "tv-page-jump", {i18n.t("discover.page.goTo")} }
-                    input {
-                        id: "tv-page-jump",
-                        r#type: "number",
-                        min: "1",
-                        max: "{pages}",
-                        value: "{jump.read()}",
-                        placeholder: "{cur + 1}",
-                        oninput: move |e| jump.set(e.value()),
-                        onkeydown: move |e| {
-                            if e.key() == Key::Enter {
-                                jump_to_page(jump, page, pages);
-                            }
-                        },
-                    }
-                    {i18n.args("discover.page.ofTotal", &[("pages", &pages.to_string())])}
-                    button {
-                        class: "page",
-                        r#type: "button",
-                        onclick: move |_| jump_to_page(jump, page, pages),
-                        {i18n.t("discover.page.go")}
-                    }
-                }
-            }
+        Pager {
+            page: *page.read(),
+            pages,
+            has_next,
+            labels,
+            jump_id: "tv-page-jump",
+            on_page: move |next| page.set(next),
         }
     }
 }
@@ -237,37 +151,6 @@ pub(crate) fn SeekPager(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn short_runs_list_every_page() {
-        assert_eq!(
-            page_window(2, 5),
-            vec![Some(0), Some(1), Some(2), Some(3), Some(4)]
-        );
-    }
-
-    #[test]
-    fn long_runs_collapse_around_the_current_page() {
-        assert_eq!(
-            page_window(10, 30),
-            vec![Some(0), None, Some(9), Some(10), Some(11), None, Some(29)]
-        );
-    }
-
-    /// A one-page gap costs the same width as an ellipsis, so it renders as the page itself:
-    /// an ellipsis hiding a single reachable page is strictly worse than the page.
-    #[test]
-    fn single_page_gaps_render_as_the_page() {
-        assert_eq!(
-            page_window(2, 8),
-            vec![Some(0), Some(1), Some(2), Some(3), None, Some(7)]
-        );
-    }
-
-    #[test]
-    fn no_pages_renders_nothing() {
-        assert_eq!(page_window(0, 0), Vec::<Option<usize>>::new());
-    }
 
     /// The bug this pins: the console directory passed the *filtered* row
     /// count as `page_len`, so switching on a chip that hid rows shrank the left-hand side and

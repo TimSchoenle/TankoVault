@@ -6,6 +6,7 @@ use crate::icons::{Ic, Icon};
 use crate::state::use_session;
 use crate::Route;
 use dioxus::prelude::*;
+use inkstone_ui::Badge;
 
 #[component]
 pub(crate) fn TopBar() -> Element {
@@ -90,7 +91,7 @@ pub(crate) fn TopBar() -> Element {
                                 // literal four-figure count grew it past the icon and pushed the
                                 // bar's actions out of alignment. The `aria-label` above still
                                 // announces the exact number.
-                                span { class: "dot", "aria-live": "polite", {crate::util::compact_count(unread)} }
+                                Badge { class: "ik-bell-dot", announce: true, {crate::util::compact_count(unread)} }
                             }
                         }
                     }

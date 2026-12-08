@@ -18,6 +18,7 @@ unchanged for a WASM SPA and for a desktop webview.
 | `overlay`  | `Modal`                                                                  |
 | `tabs`     | `TabBar`, `TabItem`                                                      |
 | `pager`    | `Pager`, `PagerLabels`, `page_window`                                    |
+| `display`  | `Meter`, `MeterSegment`, `StatGrid`, `StatTile`, `PageHead`, `PageTitle`, `Live`, `LiveDot`, `RunRing`, `CodeBlock`, `CodeEditor` |
 
 Two enums cut across all of them: `Tone` (what a control *means*: `Primary`, `Danger`,
 `Positive`, …) and `Size` (`Xs`, `Sm`, `Md`, `Lg`).
@@ -37,7 +38,9 @@ A debug build of the app this came from draws every part, tone and size in each 
    without fighting its specificity.
    If that build scans source files for class names (Tailwind does), point the scanner at this
    crate's `src/**/*.rs` as well: the markup lives here, not in the consumer.
-3. Define `--font-mono` and `--font-display`. Every other custom property the kit reads has a
+3. Define `--font-mono` and `--font-display`. Optionally map `RunRing`'s tones onto your own
+   health scale with `--ik-health-ok`, `--ik-health-warn`, `--ik-health-bad` and
+   `--ik-health-inert`; without them it uses the palette. Every other custom property the kit reads has a
    default in the token sheet; override any of them to re-theme or restyle (see below).
 
 Nothing else is required. There is no provider to mount, no context to install, no global state.

@@ -37,7 +37,7 @@ mod wordmark;
 pub(crate) use bottombar::BottomTabs;
 pub(crate) use confirm::{InlineConfirm, TypeToConfirm};
 pub(crate) use cover::{CardMeta, Cover, CoverCard};
-pub(crate) use data::{HealthPill, Kpi};
+pub(crate) use data::HealthPill;
 pub(crate) use feedback::{
     async_block, async_block_list, async_list, async_view, AuthRequired, EmptyBox, ErrorBox,
     ErrorLine, OutcomeLine, SkeletonBlock, SkeletonGrid, SkeletonRows,

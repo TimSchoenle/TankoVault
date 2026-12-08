@@ -15,7 +15,7 @@ use crate::icons::{Ic, Icon};
 use crate::models::{ChapterRead, SeriesId, SeriesSourceId};
 use crate::util::{chapter_number, is_fresh, monogram, rel_time};
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Chip, Gap, Row, Size, Tone};
+use inkstone_ui::{Button, Chip, Gap, Meter, Row, Size, Tone};
 /// How many chapter groups the list shows before the "load more" footer.
 const PAGE: usize = 25;
 
@@ -112,8 +112,10 @@ pub(super) fn ChapterSection(
         }
 
         if tracked {
-            div { class: "ik-progress thin ik-mt-6 ik-mb-7 ik-mx-0",
-                span { style: "width:{percent}%;" }
+            Meter {
+                class: "ik-mt-6 ik-mb-7 ik-mx-0",
+                size: Size::Sm,
+                percent,
             }
         }
 

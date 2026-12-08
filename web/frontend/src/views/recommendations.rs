@@ -16,7 +16,7 @@ use crate::state::capabilities::use_capabilities;
 use crate::state::use_session;
 use crate::wire::types::Feature;
 use dioxus::prelude::*;
-use inkstone_ui::{button_class, Gap, Hint, Size, Tone};
+use inkstone_ui::{button_class, Gap, Hint, PageHead, Size, Tone};
 use progenitor_client::ResponseValue;
 
 #[component]
@@ -57,13 +57,9 @@ pub(crate) fn Recommendations() -> Element {
     }
 
     rsx! {
-        div { class: "ik-page-head",
-            div {
-                h1 { class: "ik-page-title ik-mb-1",
-                    {i18n.t("nav.recommendations")}
-                }
-                Hint { measure: true, {i18n.t("recommendations.intro")} }
-            }
+        PageHead {
+            title: i18n.t("nav.recommendations"),
+            Hint { measure: true, {i18n.t("recommendations.intro")} }
         }
 
         if offered {

@@ -445,20 +445,26 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | `Pager` | the app's `Pagination` chrome and its `page_window` | prev/next, collapsed window, jump box; labels as props |
 | Gallery | nothing; new | `/kit`, debug builds only: every part × tone × size in each theme |
 
-**Tier 2: next**
+**Tier 2a: shipped**
+
+| Part | Replaced | Shape |
+| --- | --- | --- |
+| `Meter` | `.ik-progress` (plain, thin, split, indeterminate) | `percent` or `segments`, tone, `Size::Sm`; none of either is indeterminate |
+| `StatTile`, `StatGrid` | the app's `Kpi` and `.ik-kpis` | label, value, sub, tone, `Size::Sm` |
+| `PageHead`, `PageTitle` | `.ik-page-head`, `.ik-page-title`, `.ik-kicker` | kicker, title, supporting line, actions slot |
+| `Live`, `LiveDot` | `.ik-live`, the console's inline live dot | a polite live region |
+| `RunRing` | `.ik-ring` and `run_state_ring`'s class strings | health tone, `settled`; the host maps tones onto its health scale with `--ik-health-*` |
+| `CodeBlock`, `CodeEditor` | `.ik-jsonblock` as a `<pre>` and a `<textarea>` | `wrap`, an action slot; `invalid` on the editor |
+
+**Tier 2b: next**
 
 | Part | Replaces or serves | Notes |
 | --- | --- | --- |
-| `Meter` | `.ik-progress` (plain, split, indeterminate), solve-rate bars; mp-stats "vs. #1" bars | value, max, tone; split segments for health |
-| `StatTile` | `Kpi` and `.ik-kpi*` in the console and account | label, value, sub, tone; a skeleton state |
-| `PageHead` | `.ik-page-head`, `.ik-page-title`, `.ik-kicker`, `.ik-subhead` | kicker, title, actions slot |
 | `Breadcrumbs` | mp-stats crumbs; console inspector paths | `nav` + `aria-current` |
 | `Menu` | `.ik-wl-menu`, `.ik-menu-backdrop` | anchored list, roving focus, danger item |
 | `Sheet` | `SettingsSheet`, `.ik-prefs*`, `.ik-sheet*` | side or centred, shares the modal's focus trap |
 | `Confirm` | `InlineConfirm`, `TypeToConfirm`, `.ik-danger` zone | danger tokens throughout |
-| `LiveDot` / `RunRing` | `.ik-live`, `.ik-ring` | health stops only (§2.5) |
 | `Timeline` | `.ik-timeline`; mp-stats snapshot strip | points, a selected point, labels at the ends |
-| `CodeBlock` | `.ik-jsonblock` | mono, scroll, copy action as a prop |
 
 **Tier 3: shell and composites**
 

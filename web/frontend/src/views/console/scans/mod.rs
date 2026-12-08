@@ -27,6 +27,7 @@ use crate::views::console::query::Window as TimeWindow;
 use crate::views::console::{use_console_nav, ConsoleQuery, RefreshTick};
 use crate::wire::types::RunState as WireRunState;
 use dioxus::prelude::*;
+use inkstone_ui::{MeterSegment, RunRing, Tone};
 use progenitor_client::ResponseValue;
 /// The run states the filter offers, paired with the `?status=` token each sends.
 ///
@@ -41,20 +42,45 @@ const STATE_FILTERS: [(&str, WireRunState); 5] = [
     ("cancelled", WireRunState::Cancelled),
 ];
 
-/// The ring class encoding a run state as *shape*: hollow while the run is in flight, filled
-/// once it has settled.
+/// The ring encoding a run state as *shape*: hollow while the run is in flight, filled once it
+/// has settled. Returns the tone and whether it has settled.
 ///
-/// The colour modifier is the health scale and nothing else. A console row carries several axes
-/// at once, and giving run state hues of its own is what made one blue mean four unrelated
-/// things; see the role-token block in `input.css`.
-pub(super) fn run_state_ring(state: RunState) -> &'static str {
+/// The tone is the health scale and nothing else. A console row carries several axes at once,
+/// and giving run state hues of its own is what made one blue mean four unrelated things; see the
+/// role-token block in `input.css`.
+fn run_state_ring(state: RunState) -> (Tone, bool) {
     match state {
-        RunState::Queued => "ik-ring inert",
-        RunState::Running => "ik-ring ok",
-        RunState::Completed => "ik-ring settled ok",
-        RunState::Failed => "ik-ring settled bad",
-        RunState::Cancelled => "ik-ring settled inert",
+        RunState::Queued => (Tone::Neutral, false),
+        RunState::Running => (Tone::Positive, false),
+        RunState::Completed => (Tone::Positive, true),
+        RunState::Failed => (Tone::Danger, true),
+        RunState::Cancelled => (Tone::Neutral, true),
     }
+}
+
+/// A run's state as a [`RunRing`].
+#[component]
+pub(super) fn StateRing(state: RunState) -> Element {
+    let (tone, settled) = run_state_ring(state);
+    rsx! {
+        RunRing { tone, settled }
+    }
+}
+
+/// A run's done and failed shares as the two segments of a split meter. Two, not one: a bar that
+/// fills to 100% on a run where every task failed is the most misleading thing a scan panel could
+/// draw.
+fn split_segments(done_pct: i32, failed_pct: i32) -> Vec<MeterSegment> {
+    vec![
+        MeterSegment {
+            percent: f64::from(done_pct),
+            tone: Tone::Neutral,
+        },
+        MeterSegment {
+            percent: f64::from(failed_pct),
+            tone: Tone::Custom("fail"),
+        },
+    ]
 }
 
 /// Parses a `?status=` token into the run state it names.

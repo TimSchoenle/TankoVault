@@ -186,6 +186,26 @@ mod tests {
                 Tone::Bare,
                 "a callout has no chrome-free form; it stays a neutral note",
             ),
+            (
+                Part::MeterFill,
+                Tone::Neutral,
+                "the accent gradient is the default fill",
+            ),
+            (
+                Part::MeterFill,
+                Tone::Bare,
+                "a fill has no chrome to give up",
+            ),
+            (
+                Part::StatValue,
+                Tone::Neutral,
+                "a figure in the text colour is the neutral one",
+            ),
+            (
+                Part::StatValue,
+                Tone::Bare,
+                "a figure has no chrome to give up",
+            ),
         ];
         /// Parts that take a size, and those that take a tone.
         const SIZED: &[Part] = &[
@@ -195,6 +215,9 @@ mod tests {
             Part::Hint,
             Part::Switch,
             Part::Avatar,
+            Part::Meter,
+            Part::StatValue,
+            Part::LiveDot,
         ];
         const TONED: &[Part] = &[
             Part::Button,
@@ -202,6 +225,9 @@ mod tests {
             Part::Pill,
             Part::StatusDot,
             Part::Callout,
+            Part::MeterFill,
+            Part::StatValue,
+            Part::Ring,
         ];
 
         let css = include_str!("../styles/inkstone.css");

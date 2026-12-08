@@ -614,18 +614,6 @@ body {
 .ik-update-notes > :first-child { margin-top: 0; }
 .ik-update-notes > :last-child { margin-bottom: 0; }
 
-.ik-page-title { font-family: var(--font-display); font-size: 28px; font-weight: 700; letter-spacing: -.01em; margin: 4px 0 18px; }
-.ik-kicker { font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-
-/* Screen header: a title block on the left, its primary action on the right. Wraps on
- * narrow viewports so the action drops below the title rather than squeezing it. */
-.ik-page-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
 /* Home's header adds the stat tiles on the right, so it needs a little more breathing room
  * below before the first section heading. */
 .ik-home-head {
@@ -760,16 +748,8 @@ body {
 .ik-icon-link { display: inline-flex; color: inherit; transition: color var(--ik-dur-fast) var(--ik-ease); }
 .ik-icon-link:hover { color: var(--acc-ink); }
 
-
-/* Progress bar. */
-.ik-progress { height: 8px; background: var(--border-soft); border-radius: 999px; overflow: hidden; }
-.ik-progress > span { display: block; height: 100%; background: linear-gradient(90deg, var(--acc), var(--acc2)); }
-
-/* A progress bar split by outcome. A single bar filling to 100% on a scan where every task
- * failed is the most misleading thing the scan panel could draw, so the failed share is its own
- * segment in its own colour rather than part of the fill. */
-.ik-progress.split { display: flex; }
-.ik-progress.split > span.fail { background: var(--color-health-bad); }
+/* The failed share of a split `Meter`, on the health scale rather than the kit's danger fill. */
+.ik-meter-fill.fail { background: var(--color-health-bad); }
 
 /* The scan console's live tail: one line per settled task. Scrolls rather than growing, because
  * it is pushed every few seconds and a list that lengthens under the reader moves the rest of
@@ -1117,35 +1097,20 @@ body {
 
 
 
-.ik-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
 /* Above ~1900px the extra width goes into the tiles rather than into four of them stretched
  * across the whole measured column. */
 @media (min-width: 1900px) {
   .ik-kpis { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 }
-.ik-kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
-.ik-kpi-label { color: var(--muted); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
-.ik-kpi-value { font-family: var(--font-display); font-size: 30px; line-height: 1.1; margin-top: 6px; font-variant-numeric: tabular-nums; }
-/* Standalone tiles (a provider's coverage row, a user's library counts) sit at a smaller
-   size than the nine-up system grid; four sites used to override this inline. */
-.ik-kpi-value.lg { font-size: 24px; }
-.ik-kpi-value.good { color: var(--jade-ink); }
-.ik-kpi-value.warn { color: var(--acc-ink); }
-.ik-kpi-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
 
-.ik-live { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); padding: 4px 10px; border: 1px solid var(--border-ctl); border-radius: 999px; }
-.ik-live-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--muted); }
-.ik-live.on { color: var(--jade-ink); border-color: color-mix(in srgb, var(--jade) 45%, transparent); }
-.ik-live.on .ik-live-dot { background: var(--jade-bright); animation: ikpulse 1.6s ease-in-out infinite; }
-
-/* Run state as shape: hollow while a run is in flight, filled once it has settled. The colour
- * modifiers are the health scale and nothing else — see the role-token block at the foot of this
- * file for why run state may not have hues of its own. */
-.ik-ring { width: 9px; height: 9px; flex: none; box-sizing: border-box; border-radius: 999px; border: 2px solid currentColor; display: inline-block; }
-.ik-ring.settled { background: currentColor; }
-.ik-ring.ok { color: var(--color-health-ok); }
-.ik-ring.bad { color: var(--color-health-bad); }
-.ik-ring.inert { color: var(--color-health-inert); }
+/* The kit's `RunRing` reads these, so run state stays on the health scale and nothing else: see
+ * the role-token block at the foot of this file for why run state may not have hues of its own. */
+:root {
+  --ik-health-ok: var(--color-health-ok);
+  --ik-health-warn: var(--color-health-warn);
+  --ik-health-bad: var(--color-health-bad);
+  --ik-health-inert: var(--color-health-inert);
+}
 
 /* Content type as letter: a two-character mono initial, muted, so it never competes with the
  * health scale for an operator's eye. */
@@ -1210,12 +1175,6 @@ body {
 .ik-ch-head h2 { font-family: var(--font-display); font-weight: 600; font-size: 21px; line-height: 1.15; margin: 5px 0 0; }
 /* The resolved open target, right-aligned in the chapter header; anchors the source popover. */
 .ik-opens { margin-left: auto; text-align: right; position: relative; }
-.ik-progress.thin { height: 6px; }
-/* A stage whose size cannot be known without doing the work twice. A bar sitting at zero would
- * read as a stall, which is the one thing this panel exists to rule out. */
-.ik-progress.indeterminate > span { width: 40%; animation: ikslide 1.4s ease-in-out infinite; }
-@keyframes ikslide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
-@media (prefers-reduced-motion: reduce) { .ik-progress.indeterminate > span { animation: none; width: 100%; opacity: .45; } }
 .ik-chnote { font-size: 12px; line-height: 1.5; color: var(--muted); margin-top: 11px; }
 
 .ik-chtable { border: 1px solid var(--border); border-radius: 12px; }
@@ -1416,9 +1375,6 @@ body {
 
 
 /* Adapter config editor. */
-.ik-jsonblock { width: 100%; min-height: 168px; resize: vertical; background: var(--bg); border: 1px solid var(--border-ctl); border-radius: 10px; padding: 11px 12px; color: var(--text-2); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; outline: none; white-space: pre; overflow: auto; }
-.ik-jsonblock:focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 20%, transparent); }
-.ik-jsonblock.bad { border-color: var(--star); }
 
 /* Danger zone: reversible actions on the plain ground, irreversible on the tinted one. */
 .ik-danger { border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); border-radius: 11px; overflow: hidden; }

@@ -20,7 +20,7 @@ use crate::state::use_session;
 use crate::util::{chapter_number, decode_component, rel_time};
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::{button_class, Button, Pill, Size, Tone};
+use inkstone_ui::{button_class, Button, PageHead, Pill, Size, Tone};
 use progenitor_client::ResponseValue;
 use std::fmt;
 /// Filter tabs (`docs/DESIGN_SYSTEM.md` §7.5). Applied server-side: filtering the one loaded page
@@ -303,17 +303,17 @@ pub(crate) fn Notifications(query: NotificationsQuery) -> Element {
         .max(1);
 
     rsx! {
-        div { class: "ik-page-head",
-            div {
-                h1 { class: "ik-page-title ik-mb-1", {i18n.t("nav.notifications")} }
-                div { class: "ik-mono ik-muted ik-fs-small",
-                    {i18n.args("notifications.summary", &[("count", &unread.to_string())])}
+        PageHead {
+            title: i18n.t("nav.notifications"),
+            actions: rsx! {
+                Button {
+                    disabled: unread == 0,
+                    on_click: mark_all,
+                    {i18n.t("notifications.markAllRead")}
                 }
-            }
-            Button {
-                disabled: unread == 0,
-                on_click: mark_all,
-                {i18n.t("notifications.markAllRead")}
+            },
+            div { class: "ik-mono ik-muted ik-fs-small",
+                {i18n.args("notifications.summary", &[("count", &unread.to_string())])}
             }
         }
         TabBar {

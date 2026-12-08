@@ -3,7 +3,7 @@
 use crate::components::{ErrorLine, Section};
 use crate::i18n::use_i18n;
 use dioxus::prelude::*;
-use inkstone_ui::{Hint, Pill, Size, Tone};
+use inkstone_ui::{CodeBlock, Hint, Pill, Size, Tone};
 
 /// The dry-run panel: what the adapter parsed, and the raw sample behind the claim.
 #[component]
@@ -44,11 +44,7 @@ pub(super) fn DryRunResult(result: Option<Result<serde_json::Value, String>>) ->
                             }
                         }
                     },
-                    pre {
-                        class: "ik-jsonblock",
-                        style: "max-height:340px;white-space:pre-wrap;word-break:break-word;",
-                        "{text}"
-                    }
+                    CodeBlock { text: text.clone(), wrap: true }
                 }
             }
         }

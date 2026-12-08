@@ -182,6 +182,41 @@ pub enum Part {
     Badge,
     /// A person's initial or picture in a disc.
     Avatar,
+    // Data display
+    /// A progress or proportion track.
+    Meter,
+    /// One filled run inside a [`Part::Meter`].
+    MeterFill,
+    /// The grid that lays out [`Part::StatTile`]s.
+    StatGrid,
+    /// A headline number with its label.
+    StatTile,
+    /// The label above a [`Part::StatValue`].
+    StatLabel,
+    /// The number in a [`Part::StatTile`].
+    StatValue,
+    /// The supporting line under a [`Part::StatValue`].
+    StatSub,
+    /// A screen's header row.
+    PageHead,
+    /// The title block in a [`Part::PageHead`].
+    PageHeadText,
+    /// A screen's `h1`.
+    PageTitle,
+    /// The small uppercase line above a title.
+    Kicker,
+    /// A connection or freshness pill.
+    Live,
+    /// The dot in a [`Part::Live`] pill.
+    LiveDot,
+    /// A run-state ring.
+    Ring,
+    /// Preformatted or editable monospace text.
+    CodeBlock,
+    /// The frame holding a [`Part::CodeBlock`] and its action.
+    CodeBlockWrap,
+    /// The action above a [`Part::CodeBlock`].
+    CodeBlockAction,
     // Typography
     /// Text in the monospace face.
     Mono,
@@ -223,6 +258,10 @@ pub enum Flag {
     Err,
     /// Quieter than the default.
     Muted,
+    /// Working, with no measurable progress.
+    Busy,
+    /// Finished: no longer moving.
+    Settled,
 }
 
 /// One axis of variation on a [`Part`].
@@ -376,6 +415,23 @@ impl Skin for Inkstone {
             Part::Switch => "ik-switch",
             Part::Badge => "ik-badge",
             Part::Avatar => "ik-avatar",
+            Part::Meter => "ik-meter",
+            Part::MeterFill => "ik-meter-fill",
+            Part::StatGrid => "ik-kpis",
+            Part::StatTile => "ik-kpi",
+            Part::StatLabel => "ik-kpi-label",
+            Part::StatValue => "ik-kpi-value",
+            Part::StatSub => "ik-kpi-sub",
+            Part::PageHead => "ik-page-head",
+            Part::PageHeadText => "ik-page-head-text",
+            Part::PageTitle => "ik-page-title",
+            Part::Kicker => "ik-kicker",
+            Part::Live => "ik-live",
+            Part::LiveDot => "ik-live-dot",
+            Part::Ring => "ik-ring",
+            Part::CodeBlock => "ik-codeblock",
+            Part::CodeBlockWrap => "ik-codeblock-wrap",
+            Part::CodeBlockAction => "ik-codeblock-action",
         }
     }
 
@@ -456,8 +512,25 @@ impl Inkstone {
                 Tone::Ghost => "ghost",
                 Tone::Custom(modifier) => modifier,
             },
+            Part::MeterFill | Part::StatValue => match tone {
+                Tone::Neutral | Tone::Bare => "",
+                Tone::Primary | Tone::Accent => "acc",
+                Tone::Danger => "danger",
+                Tone::Positive => "jade",
+                Tone::Caution => "amber",
+                Tone::Ghost => "ghost",
+                Tone::Custom(modifier) => modifier,
+            },
+            Part::Ring => match tone {
+                Tone::Neutral | Tone::Ghost | Tone::Bare => "inert",
+                Tone::Primary | Tone::Accent => "acc",
+                Tone::Danger => "bad",
+                Tone::Positive => "ok",
+                Tone::Caution => "warn",
+                Tone::Custom(modifier) => modifier,
+            },
             // A custom tone is the caller's own class and is honoured on any part; the built-in
-            // tones are not drawn outside the two families above.
+            // tones are not drawn outside the families above.
             _ => match tone {
                 Tone::Custom(modifier) => modifier,
                 _ => "",
@@ -483,6 +556,14 @@ impl Inkstone {
                 Size::Custom(modifier) => modifier,
                 _ => "",
             },
+            Part::Meter | Part::StatValue | Part::LiveDot => match size {
+                Size::Xs | Size::Sm => match part {
+                    Part::Meter => "thin",
+                    _ => "sm",
+                },
+                Size::Custom(modifier) => modifier,
+                _ => "",
+            },
             Part::Avatar => match size {
                 Size::Xs | Size::Sm => "sm",
                 Size::Lg => "lg",
@@ -505,8 +586,12 @@ impl Inkstone {
             // layout primitives': `.ik-range.grow` sets `width: auto` as well as `flex: 1`.
             (Part::Range, Flag::Grow) => "grow",
             (Part::Chip | Part::Tab | Part::PagerPage, Flag::Active) => "active",
-            (Part::Switch, Flag::Active) | (Part::SegItem, Flag::Selected) => "on",
+            (Part::Switch | Part::Live, Flag::Active) | (Part::SegItem, Flag::Selected) => "on",
             (Part::Avatar, Flag::Muted) => "muted",
+            (Part::Meter, Flag::Busy) => "indeterminate",
+            (Part::Ring, Flag::Settled) => "settled",
+            (Part::CodeBlock, Flag::Wrap) => "wrap",
+            (Part::CodeBlock, Flag::Err) => "bad",
             (Part::Chip, Flag::Warn) => "warn",
             (Part::Tabs, Flag::Flush) => "flush",
             (Part::Tab, Flag::Apart) => "apart",
@@ -729,6 +814,23 @@ mod tests {
         Part::PagerPage,
         Part::PagerGap,
         Part::PagerJump,
+        Part::Meter,
+        Part::MeterFill,
+        Part::StatGrid,
+        Part::StatTile,
+        Part::StatLabel,
+        Part::StatValue,
+        Part::StatSub,
+        Part::PageHead,
+        Part::PageHeadText,
+        Part::PageTitle,
+        Part::Kicker,
+        Part::Live,
+        Part::LiveDot,
+        Part::Ring,
+        Part::CodeBlock,
+        Part::CodeBlockWrap,
+        Part::CodeBlockAction,
     ];
 
     /// Fails to compile when a `Part` is added without a place in [`EVERY_PART`].
@@ -810,7 +912,24 @@ mod tests {
             | Part::Pager
             | Part::PagerPage
             | Part::PagerGap
-            | Part::PagerJump => {}
+            | Part::PagerJump
+            | Part::Meter
+            | Part::MeterFill
+            | Part::StatGrid
+            | Part::StatTile
+            | Part::StatLabel
+            | Part::StatValue
+            | Part::StatSub
+            | Part::PageHead
+            | Part::PageHeadText
+            | Part::PageTitle
+            | Part::Kicker
+            | Part::Live
+            | Part::LiveDot
+            | Part::Ring
+            | Part::CodeBlock
+            | Part::CodeBlockWrap
+            | Part::CodeBlockAction => {}
         }
     }
 
@@ -827,7 +946,7 @@ mod tests {
             "ik-modal-body",
             "the modal body is the caller's content; it is named so a host can reach it",
         )];
-        assert_eq!(EVERY_PART.len(), 73, "EVERY_PART has drifted from the enum");
+        assert_eq!(EVERY_PART.len(), 90, "EVERY_PART has drifted from the enum");
         let css = include_str!("../styles/inkstone.css");
         let skin = Inkstone;
         for part in EVERY_PART {

@@ -44,6 +44,7 @@ use crate::util::thousands;
 use crate::wire::types::{Feature, Permission};
 use dioxus::prelude::*;
 use dioxus::router::Navigator;
+use inkstone_ui::{LiveDot, PageTitle};
 use progenitor_client::ResponseValue;
 use std::fmt;
 use std::str::FromStr;
@@ -446,7 +447,7 @@ pub(crate) fn Console() -> Element {
     }
     if caps.is_ready() && landing_entity(&caps).is_none() {
         return rsx! {
-            h1 { class: "ik-page-title", {i18n.t("nav.console")} }
+            PageTitle { {i18n.t("nav.console")} }
             EmptyBox { message: i18n.t("console.operatorsOnly") }
         };
     }
@@ -454,7 +455,7 @@ pub(crate) fn Console() -> Element {
     // Held back until the capability fetch lands: rendering "operators only" first and the
     // console a moment later reads as a permission error to anyone who blinks.
     rsx! {
-        h1 { class: "ik-page-title", {i18n.t("nav.console")} }
+        PageTitle { {i18n.t("nav.console")} }
         crate::components::SkeletonBlock { height: 220 }
     }
 }
@@ -544,7 +545,7 @@ pub(crate) fn ConsoleSection(entity: ConsoleEntity, query: ConsoleQuery) -> Elem
     }
     if !caps.is_ready() {
         return rsx! {
-            h1 { class: "ik-page-title", {i18n.t("nav.console")} }
+            PageTitle { {i18n.t("nav.console")} }
             crate::components::SkeletonBlock { height: 220 }
         };
     }
@@ -552,7 +553,7 @@ pub(crate) fn ConsoleSection(entity: ConsoleEntity, query: ConsoleQuery) -> Elem
     // privileged fetch the reader is not entitled to make.
     if !entity.is_visible(&caps) {
         return rsx! {
-            h1 { class: "ik-page-title", {i18n.t("nav.console")} }
+            PageTitle { {i18n.t("nav.console")} }
             EmptyBox { message: i18n.t("console.operatorsOnly") }
         };
     }
@@ -640,7 +641,7 @@ pub(crate) fn ConsoleSection(entity: ConsoleEntity, query: ConsoleQuery) -> Elem
             // as an application embedded in the application.
             div { class: "ik-cons-bar",
                 div { class: "ik-cons-heading",
-                    h1 { class: "ik-page-title", {i18n.t("console.title")} }
+                    PageTitle { {i18n.t("console.title")} }
                     span { class: "ik-cons-crumb", {i18n.t(current.label_key())} }
                 }
                 div { class: "ik-flex", style: "margin-left:auto;gap:9px;flex-wrap:wrap;",
@@ -713,7 +714,7 @@ fn RailCount(entity: ConsoleEntity, counts: Option<SystemStats>) -> Element {
     rsx! {
         span { class: "{class}",
             if tone == CountTone::Live {
-                span { class: "ik-live-dot", style: "width:6px;height:6px;background:currentColor;" }
+                LiveDot {}
             }
             "{thousands(value)}"
         }

@@ -30,7 +30,7 @@ use crate::state::capabilities::{use_capabilities, CapabilitySet};
 use crate::state::use_session;
 use crate::wire::types::Feature;
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Callout, Tone};
+use inkstone_ui::{Button, Callout, PageHead, PageTitle, Tone};
 use std::fmt;
 use std::str::FromStr;
 
@@ -205,7 +205,7 @@ pub(crate) fn Account() -> Element {
     // Held back until the capability fetch lands: which panels exist depends on it, and opening
     // Profile only to swap it out a moment later reads as a glitch.
     rsx! {
-        h1 { class: "ik-page-title", {i18n.t("nav.account")} }
+        PageTitle { {i18n.t("nav.account")} }
         SkeletonBlock { height: 220 }
     }
 }
@@ -270,12 +270,14 @@ pub(crate) fn AccountSection(panel: AccountPanel) -> Element {
     };
 
     rsx! {
-        div { class: "ik-page-head",
-            h1 { class: "ik-page-title", {i18n.t("nav.account")} }
-            Button {
-                on_click: sign_out,
-                {i18n.t("account.signOut")}
-            }
+        PageHead {
+            title: i18n.t("nav.account"),
+            actions: rsx! {
+                Button {
+                    on_click: sign_out,
+                    {i18n.t("account.signOut")}
+                }
+            },
         }
         if *sign_out_failed.read() {
             Callout { tone: Tone::Danger, {i18n.t("account.signOutFailed")} }

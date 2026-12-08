@@ -7,7 +7,7 @@ use crate::i18n::use_i18n;
 use crate::models::*;
 use crate::views::console::{adapter_label_key, ADAPTER_KINDS};
 use dioxus::prelude::*;
-use inkstone_ui::{Align, Button, Gap, Row, Size, Stack, Tone};
+use inkstone_ui::{Align, Button, CodeEditor, Gap, Row, Size, Stack, Tone};
 /// Why the form would not submit, as the operator has to be told.
 enum Rejected {
     /// The catalogue key of a self-contained message.
@@ -216,12 +216,10 @@ pub(super) fn CreateProviderForm(
                     div { class: "ik-sec-lbl ik-mb-4",
                         {i18n.t("console.providers.adapterConfig")}
                     }
-                    textarea {
-                        class: "ik-jsonblock",
-                        spellcheck: "false",
-                        "aria-label": i18n.t("console.providers.adapterConfig"),
-                        value: "{config}",
-                        oninput: move |e| config.set(e.value()),
+                    CodeEditor {
+                        value: config.read().clone(),
+                        label: i18n.t("console.providers.adapterConfig"),
+                        on_input: move |value| config.set(value),
                     }
                 }
                 StepUpGuard { gate, intro: Some(i18n.t("console.stepUp.intro")) }

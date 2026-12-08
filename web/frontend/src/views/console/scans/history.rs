@@ -1,6 +1,6 @@
 //! Owns the run history table and the drawer one row opens.
 
-use super::{duration_label, elapsed_seconds, percent, run_state_ring, scope_label};
+use super::{duration_label, elapsed_seconds, percent, scope_label, split_segments, StateRing};
 use crate::api;
 use crate::components::{CompactPager, Window};
 use crate::hooks::use_reload;
@@ -11,7 +11,7 @@ use crate::views::console::run_state_pill;
 use crate::views::console::{use_console_nav, ConsoleQuery};
 use crate::wire::types::ScanRunId;
 use dioxus::prelude::*;
-use inkstone_ui::{Align, Button, Gap, Hint, Justify, Row, Size, Table, TableColumn};
+use inkstone_ui::{Align, Button, Gap, Hint, Justify, Meter, Row, Size, Table, TableColumn};
 /// Recent runs under the current filter, with the drawer for the selected one and a pager.
 ///
 /// Paged, not capped: a capped panel shows whichever page the server's default hands it and
@@ -128,7 +128,7 @@ fn RunHistoryRow(run: ScanRun) -> Element {
             },
             td {
                 div { class: "ik-flex", style: "gap:7px;align-items:center;",
-                    span { class: run_state_ring(run.state) }
+                    StateRing { state: run.state }
                     span { class: run_state_pill(run.state), {i18n.t(run.state.label_key())} }
                 }
             }
@@ -142,9 +142,9 @@ fn RunHistoryRow(run: ScanRun) -> Element {
                             span { class: "ik-c-acc-ink", " ·{run.failed_tasks}✗" }
                         }
                     }
-                    div { class: "ik-progress split", style: "flex:1;min-width:60px;",
-                        span { style: "width:{done_pct}%;" }
-                        span { class: "fail", style: "width:{failed_pct}%;" }
+                    Meter {
+                        style: "flex:1;min-width:60px;",
+                        segments: split_segments(done_pct, failed_pct),
                     }
                 }
             }
@@ -213,7 +213,7 @@ fn RunDrawer() -> Element {
         div { class: "ik-tile ik-mt-6",
             Row { gap: Gap::Md, justify: Justify::Between,
                 Row { gap: Gap::Sm, wrap: true,
-                    span { class: run_state_ring(run.state) }
+                    StateRing { state: run.state }
                     span { class: run_state_pill(run.state), {i18n.t(run.state.label_key())} }
                     span { class: "ik-mono ik-fs-small", "{run.mode:?}" }
                     span { class: "ik-mono ik-muted ik-fs-small",

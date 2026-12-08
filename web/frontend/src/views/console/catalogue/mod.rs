@@ -10,7 +10,7 @@ mod row;
 
 use crate::api;
 use crate::components::{
-    async_view, use_step_up_gate, CompactPager, ConsolePanel, InlineConfirm, Kpi, ListSearch,
+    async_view, use_step_up_gate, CompactPager, ConsolePanel, InlineConfirm, ListSearch,
     OutcomeLine, SegControl, SkeletonRows, StepUpGuard, Window,
 };
 use crate::hooks::{use_busy, use_outcome, use_reload};
@@ -21,7 +21,7 @@ use crate::util::thousands;
 use crate::views::console::{use_console_nav, ConsoleQuery};
 use crate::wire::types::{BulkDeleteSeries, HealthFilter, Permission, SeriesId};
 use dioxus::prelude::*;
-use inkstone_ui::{Button, EmptyBox, Gap, Row, Size, Table, TableColumn};
+use inkstone_ui::{Button, EmptyBox, Gap, Row, Size, StatGrid, StatTile, Table, TableColumn, Tone};
 use progenitor_client::ResponseValue;
 use purge::PurgePanel;
 use row::CatalogueTableRow;
@@ -142,33 +142,33 @@ pub(super) fn CatalogueEntity() -> Element {
                 intro: i18n.t("console.catalogue.intro"),
                 match &*summary.read() {
                     Some(Ok(totals)) => rsx! {
-                        div { class: "ik-kpis ik-mb-7",
-                            Kpi {
+                        StatGrid { class: "ik-mb-7",
+                            StatTile {
                                 label: i18n.t("console.catalogue.stat.series"),
                                 value: thousands(totals.series_total),
-                                large: true,
+                                size: Size::Sm,
                             }
-                            Kpi {
+                            StatTile {
                                 label: i18n.t("console.catalogue.stat.sources"),
                                 value: thousands(totals.sources_total),
-                                large: true,
+                                size: Size::Sm,
                             }
-                            Kpi {
+                            StatTile {
                                 label: i18n.t("console.catalogue.stat.chapters"),
                                 value: thousands(totals.chapters_total),
-                                large: true,
+                                size: Size::Sm,
                             }
-                            Kpi {
+                            StatTile {
                                 label: i18n.t("console.catalogue.stat.orphaned"),
                                 value: thousands(totals.orphaned_series),
-                                accent: if totals.orphaned_series > 0 { "warn".to_owned() } else { String::new() },
-                                large: true,
+                                tone: if totals.orphaned_series > 0 { Tone::Accent } else { Tone::Neutral },
+                                size: Size::Sm,
                             }
-                            Kpi {
+                            StatTile {
                                 label: i18n.t("console.catalogue.stat.empty"),
                                 value: thousands(totals.empty_series),
-                                accent: if totals.empty_series > 0 { "warn".to_owned() } else { String::new() },
-                                large: true,
+                                tone: if totals.empty_series > 0 { Tone::Accent } else { Tone::Neutral },
+                                size: Size::Sm,
                             }
                         }
                     },

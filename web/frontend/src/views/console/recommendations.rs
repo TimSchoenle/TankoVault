@@ -10,7 +10,7 @@
 
 use crate::api;
 use crate::components::{
-    async_view, use_step_up_gate, ConsolePanel, Kpi, SkeletonBlock, StepUpGate, StepUpGuard,
+    async_view, use_step_up_gate, ConsolePanel, SkeletonBlock, StepUpGate, StepUpGuard,
 };
 use crate::hooks::{use_busy, use_reload, Reload};
 use crate::i18n::use_i18n;
@@ -22,7 +22,7 @@ use crate::wire::types::{
     ModelHealthView, Permission, RebuildRequest, RecsysBuildMode, TunableGroup,
 };
 use dioxus::prelude::*;
-use inkstone_ui::{Align, Button, Gap, Hint, Row, Size};
+use inkstone_ui::{Align, Button, Gap, Hint, Meter, Row, Size, StatGrid, StatTile, Tone};
 use progenitor_client::ResponseValue;
 /// How often the health panel re-reads itself while a build holds the claim.
 ///
@@ -181,8 +181,16 @@ fn HealthBody(view: ModelHealthView, can_write: bool, reload: Reload, gate: Step
     // explains a thin shelf, so it is stated, not left to be subtracted by eye.
     let excluded = view.series_with_embedding - view.series_recommendable;
     let repairing = view.repair_queue_depth > 0;
-    let coverage_accent = if excluded > 0 { "warn" } else { "" }.to_owned();
-    let repair_accent = if repairing { "warn" } else { "" }.to_owned();
+    let coverage_accent = if excluded > 0 {
+        Tone::Accent
+    } else {
+        Tone::Neutral
+    };
+    let repair_accent = if repairing {
+        Tone::Accent
+    } else {
+        Tone::Neutral
+    };
 
     rsx! {
         Row { gap: Gap::Sm, wrap: true, class: "ik-mb-md",
@@ -247,17 +255,17 @@ fn HealthBody(view: ModelHealthView, can_write: bool, reload: Reload, gate: Step
             }
         }
 
-        div { class: "ik-kpis",
-            Kpi {
+        StatGrid {
+            StatTile {
                 label: i18n.t("console.recsys.kpi.recommendable"),
                 value: thousands(view.series_recommendable),
                 sub: i18n.args(
                     "console.recsys.kpi.recommendableSub",
                     &[("excluded", &thousands(excluded))],
                 ),
-                accent: coverage_accent,
+                tone: coverage_accent,
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.recsys.kpi.embedded"),
                 value: thousands(view.series_with_embedding),
                 sub: i18n.args(
@@ -265,12 +273,12 @@ fn HealthBody(view: ModelHealthView, can_write: bool, reload: Reload, gate: Step
                     &[("features", &thousands(view.series_with_features))],
                 ),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.recsys.kpi.catalogue"),
                 value: thousands(view.series_total),
                 sub: i18n.t("console.recsys.kpi.catalogueSub"),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.recsys.kpi.vocabulary"),
                 value: thousands(i64::from(view.vocabulary)),
                 sub: i18n.args(
@@ -278,13 +286,13 @@ fn HealthBody(view: ModelHealthView, can_write: bool, reload: Reload, gate: Step
                     &[("dims", &view.dense_dims.to_string())],
                 ),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.recsys.kpi.repairQueue"),
                 value: thousands(view.repair_queue_depth),
                 sub: i18n.t("console.recsys.kpi.repairQueueSub"),
-                accent: repair_accent,
+                tone: repair_accent,
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.recsys.kpi.lastRun"),
                 value: thousands(i64::from(view.series_built)),
                 sub: i18n.t("console.recsys.kpi.lastRunSub"),
@@ -325,7 +333,7 @@ fn BuildProgress(stage: String, done: i32, total: i32, started_at: Option<String
     // Integer percent, clamped: `stage_total` is read once at the top of a stage and `done`
     // counts up against it, so a catalogue that grew mid-run can overshoot it.
     let percent = if total > 0 {
-        Some((i64::from(done) * 100 / i64::from(total)).clamp(0, 100))
+        Some(u8::try_from((i64::from(done) * 100 / i64::from(total)).clamp(0, 100)).unwrap_or(100))
     } else {
         None
     };
@@ -360,17 +368,11 @@ fn BuildProgress(stage: String, done: i32, total: i32, started_at: Option<String
                 }
             }
             if let Some(percent) = percent {
-                div { class: "ik-progress",
-                    role: "progressbar",
-                    "aria-valuenow": "{percent}",
-                    "aria-valuemin": "0",
-                    "aria-valuemax": "100",
-                    span { style: "width:{percent}%;" }
-                }
+                Meter { percent: f64::from(percent) }
             } else {
                 // Indeterminate: the stage is doing work this panel cannot measure. Striped,
                 // not empty, so it does not read as a bar stuck at zero.
-                div { class: "ik-progress indeterminate", span {} }
+                Meter {}
             }
         }
     }

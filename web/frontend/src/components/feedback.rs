@@ -7,7 +7,7 @@
 use crate::hooks::Reload;
 use crate::i18n::use_i18n;
 use dioxus::prelude::*;
-use inkstone_ui::{button_class, Size, Tone};
+use inkstone_ui::{button_class, PageTitle, Size, Tone};
 pub(crate) use inkstone_ui::{
     EmptyBox, ErrorLine, OutcomeLine, Skeleton as SkeletonBlock, SkeletonGrid, SkeletonRows,
 };
@@ -63,7 +63,7 @@ pub(crate) fn SignInGate() -> Element {
 #[component]
 pub(crate) fn AuthRequired(title: String) -> Element {
     rsx! {
-        h1 { class: "ik-page-title", "{title}" }
+        PageTitle { "{title}" }
         SignInGate {}
     }
 }

@@ -23,7 +23,7 @@ use crate::i18n::use_i18n;
 use crate::icons::{Ic, Icon};
 use crate::update::{self, Notes, Policy, Status, UpdateState};
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Callout, Gap, Hint, Size, Tone};
+use inkstone_ui::{Button, Callout, Gap, Hint, Meter, Size, Tone};
 /// One group of settings. See the module note on why this is a division instead of a fold.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
@@ -440,14 +440,10 @@ fn UpdateSection() -> Element {
                 // miss on a long download, and this is the whole of the feedback an automatic
                 // update gives before it goes quiet again.
                 if let Status::Downloading { percent } = status {
-                    div {
-                        class: "ik-progress ik-mt-4",
-                        role: "progressbar",
-                        "aria-valuenow": "{percent}",
-                        "aria-valuemin": "0",
-                        "aria-valuemax": "100",
-                        "aria-label": i18n.t("settings.update.title"),
-                        span { style: "width:{percent}%;" }
+                    Meter {
+                        class: "ik-mt-4",
+                        percent: f64::from(percent),
+                        label: i18n.t("settings.update.title"),
                     }
                 }
                 UpdateActions { state, status: status.clone(), busy, on_check: check }

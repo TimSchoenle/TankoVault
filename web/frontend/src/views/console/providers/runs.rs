@@ -7,7 +7,7 @@ use crate::i18n::use_i18n;
 use crate::models::{ProviderId, RunStateExt as _, ScanRun};
 use crate::util::rel_time;
 use crate::views::console::run_state_pill;
-use crate::views::console::scans::run_state_ring;
+use crate::views::console::scans::StateRing;
 use dioxus::prelude::*;
 use progenitor_client::ResponseValue;
 
@@ -51,7 +51,7 @@ pub(super) fn RunsTab(provider_id: ProviderId) -> Element {
                 div { class: "ik-listbox",
                     for run in mine.into_iter().take(12) {
                         div { key: "{run.id}", class: "ik-listrow",
-                            span { class: run_state_ring(run.state) }
+                            StateRing { state: run.state }
                             span { class: run_state_pill(run.state),
                                 {i18n.t(run.state.label_key())}
                             }

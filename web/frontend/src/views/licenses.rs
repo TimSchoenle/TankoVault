@@ -17,7 +17,7 @@
 //! plain-text document out of the served bundle; see `FrontendConfig::notices_json_path`.
 
 use dioxus::prelude::*;
-use inkstone_ui::Callout;
+use inkstone_ui::{Callout, PageTitle};
 use serde::Deserialize;
 
 use crate::components::{async_view, SkeletonBlock};
@@ -128,7 +128,7 @@ pub(crate) fn Licenses() -> Element {
                 Ic { icon: Icon::Gavel, size: 18 }
                 span { class: "ik-kicker", {i18n.t("footer.openSource")} }
             }
-            h1 { class: "ik-page-title ik-mb-3", {i18n.t("licenses.title")} }
+            PageTitle { class: "ik-mb-3", {i18n.t("licenses.title")} }
             p { class: "ik-licences-intro", {i18n.t("licenses.intro")} }
             p { class: "ik-licences-note", {i18n.t("licenses.note")} }
             a {

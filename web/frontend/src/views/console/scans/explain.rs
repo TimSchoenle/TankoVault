@@ -12,7 +12,7 @@ use crate::api;
 use crate::i18n::use_i18n;
 use crate::models::{ScanRunDetail, ScanRunId, ScanTaskDetail};
 use dioxus::prelude::*;
-use inkstone_ui::{Gap, Hint, Row, Size};
+use inkstone_ui::{Gap, Hint, Meter, Row, Size};
 use progenitor_client::ResponseValue;
 
 /// How many task rows the panel lists. The API already caps and orders costliest-first, so this
@@ -106,12 +106,9 @@ fn Breakdown(detail: ScanRunDetail) -> Element {
                         }
                         // The bar is the point: a stage list without one is eight numbers an
                         // operator has to divide in their head to read at all.
-                        div {
-                            class: "ik-progress",
+                        Meter {
                             style: "flex:1;min-width:80px;",
-                            span {
-                                style: "width:{percent_of(total.millis, telemetry.busy_ms)}%;",
-                            }
+                            percent: f64::from(percent_of(total.millis, telemetry.busy_ms)),
                         }
                         span { class: "ik-mono ik-muted", style: "font-size:11.5px;min-width:7ch;",
                             {duration_label(i18n, millis_to_seconds(total.millis))}

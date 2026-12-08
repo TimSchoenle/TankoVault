@@ -5,14 +5,14 @@
 
 use super::use_sync_gate;
 use crate::api;
-use crate::components::{async_view, ErrorLine, Kpi, SkeletonBlock};
+use crate::components::{async_view, ErrorLine, SkeletonBlock};
 use crate::hooks::{use_reload, Reload};
 use crate::i18n::{use_i18n, Translator};
 use crate::state::capabilities::use_capabilities;
 use crate::util::{rel_time, thousands};
 use crate::wire::types::{MappingReverifyReason, MappingReverifyView, Permission};
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Gap, Hint, Row, Size, Table, TableColumn, Tone};
+use inkstone_ui::{Button, Gap, Hint, Row, Size, StatGrid, StatTile, Table, TableColumn, Tone};
 use progenitor_client::ResponseValue;
 
 /// How often the panel re-reads itself while a run holds the claim. The run publishes its
@@ -130,7 +130,11 @@ fn ReverifyBody(view: MappingReverifyView, reload: Reload) -> Element {
     } else {
         "console.sync.reverify.modeReal"
     });
-    let failed_accent = if view.failed > 0 { "warn" } else { "" }.to_owned();
+    let failed_accent = if view.failed > 0 {
+        Tone::Accent
+    } else {
+        Tone::Neutral
+    };
     let listed = view.failures.len().min(LISTED);
 
     rsx! {
@@ -153,24 +157,24 @@ fn ReverifyBody(view: MappingReverifyView, reload: Reload) -> Element {
             ErrorLine { message: i18n.args("console.sync.reverify.lastError", &[("message", &error)]) }
         }
 
-        div { class: "ik-kpis",
-            Kpi {
+        StatGrid {
+            StatTile {
                 label: i18n.t("console.sync.reverify.kpi.checked"),
                 value: thousands(i64::from(view.checked)),
                 sub: i18n.t("console.sync.reverify.kpi.checkedSub"),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.sync.reverify.kpi.failed"),
                 value: thousands(i64::from(view.failed)),
                 sub: i18n.t("console.sync.reverify.kpi.failedSub"),
-                accent: failed_accent,
+                tone: failed_accent,
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.sync.reverify.kpi.removed"),
                 value: thousands(i64::from(view.removed)),
                 sub: i18n.t("console.sync.reverify.kpi.removedSub"),
             }
-            Kpi {
+            StatTile {
                 label: i18n.t("console.sync.reverify.kpi.unreachable"),
                 value: thousands(i64::from(view.unreachable)),
                 sub: i18n.t("console.sync.reverify.kpi.unreachableSub"),

@@ -18,6 +18,13 @@
 @import "tailwindcss";
 @source "./src/**/*.rs";
 
+/* The kit's tokens: the palette for every theme and accent, and the `--ik-*` style surface,
+ * generated from `crates/inkstone-ui/styles/tokens.json` (`cargo run -p xtask -- design-tokens`).
+ * Unlayered, as the palette always was, so the knob blocks below still override `--card` and
+ * `--gap`. Each theme declares its `color-scheme`, which is what paints the UA's scrollbars in
+ * the reader's theme rather than the OS's. */
+@import "./crates/inkstone-ui/styles/inkstone-tokens.css";
+
 /* The component kit. `crates/inkstone-ui` owns every `ik-*` control class — button, pill, chip,
  * input, field, table, modal, the layout primitives — and this file owns the app's chrome and
  * the custom properties the kit reads (see the contract at the head of that stylesheet).
@@ -36,94 +43,14 @@
 @custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
 
 :root {
-  /* The UA's own widgets — scrollbars first and foremost — take their palette from this, not
-   * from our custom properties. Without it the webview falls back to the `<meta name=
-   * "color-scheme">` hint, which resolves against the *OS* preference: a reader on a light
-   * Windows with the app in dark mode got a plain white scrollbar down the right of the window.
-   *
-   * It is declared here and overridden in `[data-theme="light"]` below rather than bound to a
-   * media query, because the theme is the reader's choice and the OS is not consulted once they
-   * have made one. `color-scheme` inherits, which is what makes it reach the desktop build: its
-   * `data-theme` sits on `.ik-desktop-root` (Rust cannot address `<html>` in a wry webview), and
-   * the element that actually scrolls, `.ik-desktop-body`, is inside it. */
-  color-scheme: dark;
-
   /* Height of any app-drawn window chrome above the layout. Zero in a browser, where the
    * window's own caption is outside the page; the desktop build's title bar sets it (§4.4 of the
    * engineering guide). Every `100vh` below subtracts it, because a viewport height is the wrong
    * answer the moment something else occupies part of the viewport. */
   --chrome-h: 0px;
 
-  /* Ground & surface (dark, default) — §2.1 */
-  --bg: #0b0e13;
-  --rail: #0c1016;
-  --surface: #12171e;
-  --surface-2: #0e131a;
-  --surface-feed: #0f141a;
-  --surface-unread: #101720;
-
-  /* Borders & hairlines — §2.2 */
-  --border: #1a212a;
-  --border-ctl: #232a33;
-  --border-row: #161c24;
-  --border-soft: #1e262f;
-
-  /* Text ramp — §2.3 */
-  --text: #f2efe9;
-  --text-2: #c9cfd6;
-  --text-3: #b8c0ca;
-  --muted: #8a94a0;
-  /* `--faint` and `--faint-2` are hairline-and-glyph tokens, not text tokens: both measure
-   * ~3.2:1 in either theme, so any *text* under 13px set in them fails AA. Small text goes to
-   * `--muted`; borders, inert icons, separator glyphs and placeholders stay here. */
-  --faint: #5c6672;
-  --faint-2: #4d5763;
-  --icon-off: #7c8794;
-
-  /* Accent (vermilion) — §2.4 */
-  --acc: #e4572e;
-  --acc2: #f07a56;
-  --acc3: #f2a993;
-  --acc-dk: #b83a17;
-  /* A solid accent fill and its label. White on `--acc` is 3.7:1, under AA for a 14px label, so
-   * a filled control takes `--acc-fill`: the accent stepped toward `--acc-dk` until white clears
-   * 4.5:1. Each `[data-accent]` block carries its own. */
-  --acc-fill: #cf4923;
-  --on-acc: #fff;
-
-  /* Semantic roles — §2.5 */
-  --jade: #2e8b78;
-  --jade-bright: #3da88f;
-  --star: #cba43c;
-
-  /* Ink variants of the accent and the amber role: the same meaning, at a weight that is
-   * legible as *text on the ground* rather than as a fill or as text on a tint.
-   *
-   * In dark mode they are the tokens they alias and nothing changes. Warm Paper is where they
-   * earn their keep — `--acc3` measures 1.50:1 and `--star` 1.95:1 against the paper ground,
-   * so any new surface that put either on the ground was unreadable in the light theme while
-   * looking correct in the dark one it was designed in. Use these wherever an accent or amber
-   * word sits directly on `--bg`/`--rail`; `--acc3` on a tint stays right and is unchanged. */
-  --acc-ink: var(--acc3);
-  --star-ink: var(--star);
-  --jade-ink: var(--jade-bright);
-
-  /* Focus ring and focused control edge: 3:1 on every surface. `--acc` clears it on the dark
-   * ground; Warm Paper repoints it at the ink below, because the amber accent measures 2.3:1 on
-   * paper. */
-  --ring: var(--acc);
-
-  /* Backdrops behind a modal (`--scrim`) and behind the step-up prompt, which sits above one. */
-  --scrim: rgb(0 0 0 / .55);
-  --scrim-strong: rgb(0 0 0 / .62);
-
-  /* Metrics — §4 */
-  --radius: 14px;
+  /* Metrics — §4. `--radius`, `--card` and `--gap` are the kit's (`inkstone-tokens.css`). */
   --rail-w: 280px;
-  /* Cover width. Raised from 158px: at that size a two-line title and the meta rows below it
-   * competed with the artwork for a card barely wider than a thumbnail. */
-  --card: 190px;
-  --gap: 18px;
   /* The watchlist's cover tile. Smaller than a catalogue card and unaffected by the density
    * knob: that grid is a reader's own shelf, sized to show a lot of it at once. */
   --tile: 172px;
@@ -148,56 +75,10 @@
    * becomes a real utility. */
 }
 
-/* The aliases again, on any element that carries an appearance attribute. A custom property
- * that reads another resolves where it is declared, so on `:root` alone `--acc-ink` and `--ring`
- * froze at the vermilion values whenever `[data-accent]` sat on a descendant: the desktop build
- * puts it on `.ik-desktop-root`, and its focus rings and accent text ignored the reader's
- * accent. Before the light block, which overrides them at equal specificity. */
-[data-theme], [data-accent] {
-  --acc-ink: var(--acc3);
-  --star-ink: var(--star);
-  --jade-ink: var(--jade-bright);
-  --ring: var(--acc);
-}
-
-/* Warm Paper light mode. */
-[data-theme="light"] {
-  /* Pairs with the `color-scheme: dark` on `:root` — see the note there. */
-  color-scheme: light;
-  --bg: #efe9dc;
-  --rail: #e9e2d2;
-  --surface: #f7f2e7;
-  --surface-2: #f2ecdf;
-  --surface-feed: #f4eee2;
-  --surface-unread: #f6efe0;
-  --border: #d9cfba;
-  --border-ctl: #cdc2a9;
-  --border-row: #e0d7c4;
-  --border-soft: #d3c8b2;
-  --text: #1c1a15;
-  --text-2: #3a362d;
-  --text-3: #4a4438;
-  --muted: #6b6355;
-  --faint: #8a8072;
-  /* Sub-tints the first light pass left as dark-mode blue-greys on warm paper. */
-  --faint-2: #7a6f5d;
-  --icon-off: #7d735f;
-  /* See `--acc-ink` above: `--acc-dk` is the accent's dark stop and every `[data-accent]`
-   * block defines it, so this resolves per accent without being re-declared per accent. */
-  --acc-ink: color-mix(in srgb, var(--acc-dk) 84%, #000);
-  --star-ink: #7a5c0c;
-  --jade-ink: #1f6b5b;
-  --ring: var(--acc-ink);
-}
-
 /* ---- Appearance knobs (`docs/DESIGN_SYSTEM.md` §8) — CSS-variable swaps on <html>[data-*] ----
  * Persisted to localStorage and re-applied on boot (see components.rs / account.rs).
- * The defaults (vermilion / standard / ink) live in :root above, so an unset knob is a
- * no-op. Accent values are read verbatim from the mockup's `_accents()` map. */
-[data-accent="amber"]    { --acc: #d98a2b; --acc2: #eaa74f; --acc3: #f0c88f; --acc-dk: #a5651a; --acc-fill: #a7671b; }
-[data-accent="jade"]     { --acc: #2e9b7f; --acc2: #4bbf9f; --acc3: #a6ddce; --acc-dk: #1e6350; --acc-fill: #28856c; }
-[data-accent="azure"]    { --acc: #3e86c9; --acc2: #66a4e0; --acc3: #aacdec; --acc-dk: #255c8f; --acc-fill: #377ab9; }
-[data-accent="amethyst"] { --acc: #8b5cf6; --acc2: #a985f8; --acc3: #cebafb; --acc-dk: #6334c9; --acc-fill: #8657f1; }
+ * The defaults (vermilion / standard / ink) are the `:root` values, so an unset knob is a
+ * no-op. Theme and accent blocks are generated into the kit's token sheet. */
 
 [data-density="cozy"]    { --card: 232px; --gap: 22px; }
 [data-density="compact"] { --card: 150px; --gap: 12px; }
@@ -374,14 +255,14 @@ body {
   background: var(--surface); color: var(--text);
   border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 24px 60px rgb(0 0 0 / .55);
-  animation: ikfade .16s ease-out;
+  animation: ikfade var(--ik-dur-base) var(--ik-ease-out);
 }
 .ik-stepup-head { display: flex; align-items: center; gap: 11px; margin-bottom: 11px; }
 .ik-stepup-head h2 { font-family: var(--font-display); font-size: 16.5px; font-weight: 700; margin: 0; }
 .ik-stepup-mark {
   display: grid; place-items: center; flex: none;
   width: 34px; height: 34px; border-radius: 10px;
-  background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--acc3);
+  background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--acc-ink);
 }
 .ik-stepup-intro { font-size: 13px; line-height: 1.55; color: var(--text-2); margin: 0 0 15px; }
 .ik-stepup-actions { display: flex; gap: 8px; margin-top: 15px; }
@@ -398,7 +279,7 @@ body {
    Account panel that advertises the desktop client. */
 .ik-bullets { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
 .ik-bullets li { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; color: var(--text-2); }
-.ik-bullets li svg { flex: none; margin-top: 2px; color: var(--acc); }
+.ik-bullets li svg { flex: none; margin-top: 2px; color: var(--acc-ink); }
 
 /* Skip-to-content: off-screen until focused, then pinned over the rail. The rail is ~10
    focusable stops ahead of the content on every route, so this is the difference between one
@@ -448,14 +329,14 @@ body {
   box-shadow: 0 4px 14px color-mix(in srgb, var(--acc) 45%, transparent);
 }
 .ik-wordmark { font-family: var(--font-display); font-weight: 700; font-size: 20px; letter-spacing: .01em; line-height: 1.05; }
-.ik-wordmark .acc { color: var(--acc); }
+.ik-wordmark .acc { color: var(--acc-ink); }
 /* Two lines is the German case, not a fallback: "SOURCE · TRACK · SYNC" is 21 characters and
  * "FINDEN · VERFOLGEN · SYNCHRONISIEREN" is 36, in 9px mono at .18em beside a 38px tile. It
  * breaks at the separators, so the line-height and the balance are what make the wrap look
  * intended rather than like an overflow. */
 .ik-brand-tag { font-family: var(--font-mono); font-size: 9px; line-height: 1.5; letter-spacing: .18em; color: var(--muted); text-transform: uppercase; margin-top: 2px; text-wrap: balance; }
 /* Legacy wordmark dot (older markup). */
-.ik-wordmark .dot { color: var(--acc); }
+.ik-wordmark .dot { color: var(--acc-ink); }
 
 .ik-navgroup { margin-top: 12px; }
 .ik-navgroup-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); padding: 4px 12px; }
@@ -464,16 +345,16 @@ body {
   display: flex; align-items: center; gap: 11px;
   padding: 9px 12px; border-radius: 10px;
   color: var(--muted); font-weight: 500; font-size: 14px;
-  position: relative; transition: background 120ms ease, color 120ms ease;
+  position: relative; transition: background var(--ik-dur-fast) var(--ik-ease), color var(--ik-dur-fast) var(--ik-ease);
 }
 .ik-nav-link svg { color: var(--icon-off); flex: none; }
 .ik-nav-link:hover { background: rgba(255,255,255,.04); color: var(--text); }
 .ik-nav-link:hover svg { color: var(--text-3); }
 .ik-nav-link.active { color: var(--text); background: color-mix(in srgb, var(--acc) 9%, transparent); }
-.ik-nav-link.active svg { color: var(--acc); }
+.ik-nav-link.active svg { color: var(--acc-ink); }
 .ik-nav-link.active::before {
   content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px;
-  border-radius: 3px; background: var(--acc); transform-origin: left; animation: ikbar .25s ease;
+  border-radius: 3px; background: var(--acc); transform-origin: left; animation: ikbar var(--ik-dur-slow) var(--ik-ease);
 }
 .ik-nav-link .label { flex: 1; min-width: 0; }
 .ik-nav-badge {
@@ -544,7 +425,7 @@ body {
 /* No `max-width` here: the cap belongs to the `.ik-measure` row inside, so the content band
  * spans the window and only its inner column is measured. Left-pinning this block is what
  * wasted 1030px on a 2560px monitor. */
-.ik-content { padding: 28px var(--gutter); width: 100%; animation: ikfade .35s ease both; }
+.ik-content { padding: 28px var(--gutter); width: 100%; animation: ikfade var(--ik-dur-enter) var(--ik-ease) both; }
 
 /* ============================================================================
  * Page footer (layout handoff §5)
@@ -559,18 +440,18 @@ body {
 .ik-footer-brand { max-width: 300px; }
 .ik-footer-brand .ik-wordmark { font-size: 17px; font-weight: 600; color: var(--text-3); }
 /* The wordmark recedes here: the footer is a directory, not a second brand moment. */
-.ik-footer-brand .ik-wordmark .acc { color: var(--acc3); }
+.ik-footer-brand .ik-wordmark .acc { color: var(--acc-ink); }
 .ik-footer-desc { color: var(--muted); font-size: 12.5px; line-height: 1.5; margin-top: 6px; }
 .ik-footer-groups { display: flex; gap: 44px; flex-wrap: wrap; margin-left: auto; }
 .ik-footer-col { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .ik-footer-head { font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; white-space: nowrap; }
 .ik-footer-link { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; white-space: nowrap; }
-.ik-footer-link:hover { color: var(--acc3); }
+.ik-footer-link:hover { color: var(--acc-ink); }
 .ik-footer-link:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 4px; }
 .ik-footer-link svg { color: var(--faint-2); flex: none; }
 .ik-footer-meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--border-row); font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 .ik-footer-meta .right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.ik-footer-meta .ok { color: var(--jade-bright); }
+.ik-footer-meta .ok { color: var(--jade-ink); }
 
 /* Compact variant — under the auth card and at the foot of the console, where a five-column
  * directory would outweigh the surface it sits below. */
@@ -592,7 +473,7 @@ body {
 }
 .ik-tab-item svg { color: var(--icon-off); }
 .ik-tab-item.active { color: var(--acc-ink); }
-.ik-tab-item.active svg { color: var(--acc); }
+.ik-tab-item.active svg { color: var(--acc-ink); }
 .ik-tab-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .ik-tab-label { font-size: 10.5px; font-weight: 500; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ik-tab-badge { position: absolute; top: 4px; left: 52%; min-width: 15px; max-width: 32px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--acc-fill); color: var(--on-acc); font-family: var(--font-mono); font-size: 9.5px; line-height: 1; display: grid; place-items: center; overflow: hidden; }
@@ -679,7 +560,7 @@ body {
 .ik-licence-notice > summary {
   display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline;
   padding: 9px 2px; cursor: pointer; list-style: none; font-size: 13.5px;
-  transition: color .15s ease;
+  transition: color var(--ik-dur-fast) var(--ik-ease);
 }
 .ik-licence-notice > summary::-webkit-details-marker { display: none; }
 .ik-licence-notice > summary::before { content: "+"; color: var(--muted); }
@@ -727,7 +608,7 @@ body {
 .ik-prose pre code { font-size: inherit; }
 .ik-prose hr { border: none; border-top: 1px solid var(--border); margin: 26px 0; }
 .ik-prose strong { font-weight: 600; color: var(--text); }
-.ik-prose a { color: var(--acc); text-decoration: none; }
+.ik-prose a { color: var(--acc-ink); text-decoration: none; }
 .ik-prose a:hover { text-decoration: underline; }
 .ik-prose table { width: 100%; border-collapse: collapse; margin: 0 0 16px; font-size: 14px; display: block; overflow-x: auto; }
 .ik-prose :is(th, td) { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
@@ -764,7 +645,7 @@ body {
 }
 
 /* An inline text link that reads as a link (the global `a` rule strips decoration). */
-.ik-link { color: var(--acc); text-decoration: none; font-size: 13px; }
+.ik-link { color: var(--acc-ink); text-decoration: none; font-size: 13px; }
 .ik-link:hover { text-decoration: underline; }
 
 /* A neutral, non-error status note — distinct from `.ik-error` so "check your inbox" never
@@ -783,14 +664,14 @@ body {
 
 /* Section heading with an icon. */
 .ik-section-head { display: flex; align-items: center; gap: 9px; margin: 26px 0 14px; }
-.ik-section-head svg { color: var(--acc); }
+.ik-section-head svg { color: var(--acc-ink); }
 .ik-section-head h2 { font-family: var(--font-display); font-size: 19px; font-weight: 700; margin: 0; }
 .ik-section-head .more { margin-left: auto; font-size: 13px; color: var(--muted); }
-.ik-section-head .more:hover { color: var(--acc); }
+.ik-section-head .more:hover { color: var(--acc-ink); }
 
 /* The pointer that replaced the home recommendations shelf: one full-width row, so it reads as
  * a destination rather than as a section that failed to load. */
-.ik-cta-row { display: flex; align-items: center; gap: 14px; margin-top: 26px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: inherit; transition: border-color 120ms ease; }
+.ik-cta-row { display: flex; align-items: center; gap: 14px; margin-top: 26px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: inherit; transition: border-color var(--ik-dur-fast) var(--ik-ease); }
 .ik-cta-row:hover { border-color: var(--acc); }
 .ik-cta-row > .ik-muted { margin-left: auto; }
 @media (max-width: 560px) { .ik-cta-row > .ik-muted { display: none; } }
@@ -820,7 +701,7 @@ body {
 .ik-fit-probe > .width { width: 100%; }
 .ik-fit-probe > .card { width: var(--fit-card); }
 .ik-fit-probe > .gap { width: var(--fit-gap); }
-.ik-card { transition: transform 120ms ease, border-color 120ms ease; }
+.ik-card { transition: transform var(--ik-dur-fast) var(--ik-ease), border-color var(--ik-dur-fast) var(--ik-ease); }
 .ik-card:hover { transform: translateY(-2px); border-color: var(--acc); }
 /* `aspect-ratio` reserves the box before the bytes arrive, and `min-height: 0` keeps it from
  * being floored by the alt text of an image that never does. `Cover` swaps a failed <img> for
@@ -867,15 +748,15 @@ body {
  * exactly what the number will. */
 .ik-stat .val.skel { height: calc(26px * 1.15); /* the line-height above */ border-radius: 7px; border: 1px solid var(--border); background: linear-gradient(90deg, var(--surface-2) 25%, rgba(255,255,255,.06) 37%, var(--surface-2) 63%); background-size: 400% 100%; animation: ik-shimmer 1.3s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .ik-stat .val.skel { animation: none; } }
-.ik-stat .val.acc { color: var(--acc); }
-.ik-stat .val.jade { color: var(--jade-bright); }
+.ik-stat .val.acc { color: var(--acc-ink); }
+.ik-stat .val.jade { color: var(--jade-ink); }
 
 /* ============================================================================
  * Chips / pills / buttons / controls
  * ========================================================================== */
 
 .ik-tagchip { border: 1px solid var(--border-ctl); background: var(--surface); color: var(--muted); padding: 4px 10px; border-radius: 8px; font-size: 12px; cursor: pointer; user-select: none; }
-.ik-tagchip.inc { color: var(--acc3); border-color: color-mix(in srgb, var(--acc) 40%, transparent); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.ik-tagchip.inc { color: var(--acc-ink); border-color: color-mix(in srgb, var(--acc) 40%, transparent); background: color-mix(in srgb, var(--acc) 12%, transparent); }
 .ik-tagchip.exc { color: #a94436; border-color: color-mix(in srgb, #a94436 55%, transparent); text-decoration: line-through; }
 .ik-tagchip-n { font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-left: 6px; }
 
@@ -883,13 +764,13 @@ body {
 
 /* Inline link that stays the surrounding row's text color at rest, e.g. a label that
  * doubles as a "jump to external entry" link — only the hover state signals interactivity. */
-.ik-icon-link { display: inline-flex; color: inherit; transition: color 120ms ease; }
-.ik-icon-link:hover { color: var(--acc); }
+.ik-icon-link { display: inline-flex; color: inherit; transition: color var(--ik-dur-fast) var(--ik-ease); }
+.ik-icon-link:hover { color: var(--acc-ink); }
 
 
 /* Toggle switch. */
-.ik-switch { width: 40px; height: 22px; border-radius: 999px; background: var(--border-ctl); position: relative; cursor: pointer; border: none; flex: none; transition: background 140ms ease; }
-.ik-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 999px; background: #fff; transition: transform 140ms ease; }
+.ik-switch { width: 40px; height: 22px; border-radius: 999px; background: var(--border-ctl); position: relative; cursor: pointer; border: none; flex: none; transition: background var(--ik-dur-fast) var(--ik-ease); }
+.ik-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 999px; background: #fff; transition: transform var(--ik-dur-fast) var(--ik-ease); }
 .ik-switch.on { background: var(--acc); }
 .ik-switch.on::after { transform: translateX(18px); }
 
@@ -936,7 +817,7 @@ body {
 .ik-similar-row { display: flex; gap: 12px; align-items: flex-start; padding: 9px 0; color: inherit; border-bottom: 1px solid var(--border-soft); }
 .ik-similar-row:last-child { border-bottom: none; }
 .ik-similar-row:hover .ik-similar-art { border-color: var(--acc); }
-.ik-similar-art { width: 56px; height: 84px; flex: none; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); transition: border-color 120ms ease; }
+.ik-similar-art { width: 56px; height: 84px; flex: none; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); transition: border-color var(--ik-dur-fast) var(--ik-ease); }
 .ik-similar-art .ik-cover, .ik-similar-art .ik-cover-fallback { width: 56px; height: 84px; aspect-ratio: auto; font-size: 22px; }
 /* Collapsed-by-default row exposing a full chapter's early part releases. */
 /* A `<button>`, not a `<div>`: the disclosure used to be a click-only div, so the sub-chapter
@@ -960,7 +841,7 @@ body {
 }
 .ik-chapter-toggle:hover { color: var(--text); }
 .ik-chapter-toggle:last-child { border-bottom: none; }
-.ik-chevron { transition: transform 140ms ease; flex: none; }
+.ik-chevron { transition: transform var(--ik-dur-fast) var(--ik-ease); flex: none; }
 .ik-chevron.open { transform: rotate(90deg); }
 
 /* ============================================================================
@@ -1007,7 +888,7 @@ body {
   .ik-wl-sources { display: flex; align-items: center; gap: 4px; }
 }
 .ik-wl-next-ch { font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ik-wl-next-ch .num { font-family: var(--font-mono); color: var(--acc3); margin-right: 6px; }
+.ik-wl-next-ch .num { font-family: var(--font-mono); color: var(--acc-ink); margin-right: 6px; }
 .ik-wl-next-more { font-size: 11px; color: var(--muted); margin-top: 2px; }
 /* A source in any non-`active` state is dimmed rather than recoloured: the row already carries
    one amber warning, and six state colours in a 22px tile is noise, not information. */
@@ -1031,13 +912,13 @@ body {
    vermilion is this app's accent/destructive role. */
 .ik-wl-viewtoggle { display: inline-flex; margin-left: auto; border: 1px solid var(--border-ctl); border-radius: 9px; overflow: hidden; }
 .ik-wl-viewtoggle button { background: var(--surface); border: none; color: var(--muted); padding: 0 11px; height: 34px; cursor: pointer; display: grid; place-items: center; }
-.ik-wl-viewtoggle button.on { background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc3); }
+.ik-wl-viewtoggle button.on { background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc-ink); }
 
 /* Column header + rows share one track list. */
 .ik-wl-head, .ik-wl-row { display: grid; grid-template-columns: var(--wl-cols); gap: 12px; align-items: center; padding: 0 var(--gutter); margin: 0 calc(-1 * var(--gutter)); }
 .ik-wl-head { height: 32px; font-family: var(--font-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--border); }
 .ik-wl-sortcol { background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
-.ik-wl-sortcol.on { color: var(--acc3); }
+.ik-wl-sortcol.on { color: var(--acc-ink); }
 .ik-wl-sortcol[aria-sort="ascending"] svg { transform: rotate(180deg); }
 
 .ik-wl-list { outline: none; }
@@ -1048,7 +929,7 @@ body {
 .ik-wl-band-name { font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-3); }
 .ik-wl-band-stats { font-size: 12px; color: var(--muted); }
 .ik-wl-band-act { margin-left: auto; background: none; border: none; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; }
-.ik-wl-band-act:hover:not(:disabled) { color: var(--acc); }
+.ik-wl-band-act:hover:not(:disabled) { color: var(--acc-ink); }
 .ik-wl-band-act:disabled { opacity: .4; cursor: not-allowed; }
 
 /* The row. 68px is the whole budget: a cover thumb, a title, a progress bar and
@@ -1071,11 +952,11 @@ body {
 .ik-wl-thumb .ik-cover, .ik-wl-thumb .ik-cover-fallback { width: 38px; height: 54px; aspect-ratio: auto; font-size: 17px; }
 .ik-wl-name { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 600; font-size: 13.5px; }
 .ik-wl-name a { color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ik-wl-name a:hover { color: var(--acc3); }
+.ik-wl-name a:hover { color: var(--acc-ink); }
 .ik-wl-name .ik-pill { text-transform: lowercase; flex: none; }
-.ik-wl-warn { color: var(--star); display: inline-flex; flex: none; }
+.ik-wl-warn { color: var(--star-ink); display: inline-flex; flex: none; }
 .ik-wl-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
-.ik-wl-sub.warn { color: var(--star); }
+.ik-wl-sub.warn { color: var(--star-ink); }
 
 .ik-wl-count { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ik-wl-bar { height: 3px; margin-top: 4px; background: var(--border-soft); border-radius: 999px; overflow: hidden; }
@@ -1089,7 +970,7 @@ body {
 
 .ik-wl-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; position: relative; }
 .ik-wl-continue { font: inherit; font-weight: 600; font-size: 12.5px; border-radius: 8px; padding: 6px 12px; border: 1px solid var(--border-ctl); background: var(--surface); color: var(--text-3); cursor: pointer; }
-.ik-wl-continue:hover, .ik-wl-continue.on { border-color: var(--acc); color: var(--acc3); }
+.ik-wl-continue:hover, .ik-wl-continue.on { border-color: var(--acc); color: var(--acc-ink); }
 .ik-wl-more { background: none; border: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; padding: 5px; border-radius: 7px; }
 .ik-wl-more:hover { background: rgba(255,255,255,.06); color: var(--text); }
 
@@ -1099,7 +980,7 @@ body {
 .ik-wl-menu { position: absolute; top: calc(100% - 6px); right: 0; z-index: 21; min-width: 208px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 5px; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
 .ik-wl-menu-item { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--text-3); background: none; border: none; border-radius: 7px; padding: 7px 10px; cursor: pointer; }
 .ik-wl-menu-item:hover, .ik-wl-menu-item:focus-visible { background: rgba(255,255,255,.06); color: var(--text); outline: none; }
-.ik-wl-menu-item.danger { color: var(--acc3); }
+.ik-wl-menu-item.danger { color: var(--danger-ink); }
 /* The divider is drawn by the group wrapping the item below it, so the keyed
    node stays first in its block (see `RowMenu`). */
 .ik-wl-menu-group.sep { border-top: 1px solid var(--border); margin-top: 5px; padding-top: 5px; }
@@ -1112,7 +993,7 @@ body {
 .ik-wl-spacer { position: relative; }
 .ik-wl-lead { position: absolute; left: 0; right: 0; top: 100%; height: 700px; pointer-events: none; }
 .ik-wl-foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 0 4px; font-size: 12px; color: var(--muted); }
-.ik-wl-more-btn { background: none; border: none; font: inherit; font-size: 12px; color: var(--acc3); cursor: pointer; padding: 0; }
+.ik-wl-more-btn { background: none; border: none; font: inherit; font-size: 12px; color: var(--acc-ink); cursor: pointer; padding: 0; }
 .ik-wl-more-btn:hover { text-decoration: underline; }
 .ik-wl-legend { margin-left: auto; font-family: var(--font-mono); font-size: 11px; }
 
@@ -1120,7 +1001,7 @@ body {
    does not reflow the forty rows under the cursor. */
 .ik-wl-bulk { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 9px; padding: 9px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 48px rgba(0,0,0,.55); }
 .ik-wl-bulk .ik-btn, .ik-wl-bulk .ik-select { height: 32px; padding-top: 0; padding-bottom: 0; font-size: 13px; }
-.ik-wl-bulk-count { font-size: 12px; color: var(--acc3); padding-right: 4px; }
+.ik-wl-bulk-count { font-size: 12px; color: var(--acc-ink); padding-right: 4px; }
 .ik-wl-bulk-close { background: none; border: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; padding: 5px; border-radius: 7px; }
 .ik-wl-bulk-close:hover { background: rgba(255,255,255,.06); color: var(--text); }
 
@@ -1131,7 +1012,7 @@ body {
 .ik-wl-tile.selected { box-shadow: 0 0 0 2px var(--acc); border-radius: 10px; }
 .ik-wl-tile-art { position: relative; display: block; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
 .ik-wl-tile-badge { position: absolute; top: 6px; right: 6px; font-family: var(--font-mono); font-size: 11px; color: var(--on-acc); background: var(--acc-fill); border-radius: 20px; padding: 1px 7px; }
-.ik-wl-tile-warn { position: absolute; top: 6px; left: 6px; color: var(--star); background: rgba(0,0,0,.6); border-radius: 6px; padding: 3px; display: grid; place-items: center; }
+.ik-wl-tile-warn { position: absolute; top: 6px; left: 6px; color: var(--star-ink); background: rgba(0,0,0,.6); border-radius: 6px; padding: 3px; display: grid; place-items: center; }
 .ik-wl-tile-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.5); }
 .ik-wl-tile-bar > span { display: block; height: 100%; background: var(--acc); }
 .ik-wl-tile-name { margin-top: 8px; font-weight: 600; font-size: 13.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -1156,11 +1037,11 @@ body {
 .ik-filter-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .ik-filter-head strong { display: flex; align-items: center; gap: 8px; font-family: var(--font-display); font-size: 16px; }
 .ik-filter-head .reset { background: none; border: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
-.ik-filter-head .reset:hover { color: var(--acc); }
+.ik-filter-head .reset:hover { color: var(--acc-ink); }
 .ik-filter-group { margin-top: 16px; }
 .ik-filter-group > .lbl { font-family: var(--font-mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
 .ik-legend { font-size: 11px; color: var(--muted); margin-top: 6px; display: flex; gap: 10px; }
-.ik-legend .inc { color: var(--acc3); }
+.ik-legend .inc { color: var(--acc-ink); }
 .ik-legend .exc { color: #a94436; }
 
 /* Results header + active filters + pagination. */
@@ -1175,9 +1056,9 @@ body {
 .ik-search-options { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
 .ik-search-landing { max-width: 640px; margin: clamp(24px, 9vh, 96px) auto 0; text-align: center; }
 .ik-search-landing .ik-search-form { text-align: left; }
-.ik-search-mark { width: 56px; height: 56px; margin: 0 auto; border-radius: 16px; display: grid; place-items: center; color: var(--acc3); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.ik-search-mark { width: 56px; height: 56px; margin: 0 auto; border-radius: 16px; display: grid; place-items: center; color: var(--acc-ink); background: color-mix(in srgb, var(--acc) 12%, transparent); }
 .ik-active-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.ik-afchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); background: color-mix(in srgb, var(--acc) 12%, transparent); color: var(--acc3); border-radius: 20px; padding: 3px 6px 3px 11px; font-size: 12px; }
+.ik-afchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); background: color-mix(in srgb, var(--acc) 12%, transparent); color: var(--acc-ink); border-radius: 20px; padding: 3px 6px 3px 11px; font-size: 12px; }
 .ik-afchip button { background: none; border: none; color: inherit; cursor: pointer; display: inline-flex; padding: 2px; border-radius: 999px; }
 .ik-afchip button:hover { background: rgba(255,255,255,.1); }
 .ik-count-line { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-bottom: 12px; }
@@ -1204,14 +1085,14 @@ body {
 .ik-scroll-spacer { position: relative; flex: 0 0 auto; }
 .ik-scroll-lead { position: absolute; left: 0; right: 0; top: 100%; height: 700px; pointer-events: none; }
 .ik-scroll-foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 0 4px; font-size: 12px; color: var(--muted); }
-.ik-scroll-more { background: none; border: none; font: inherit; font-size: 12px; color: var(--acc3); cursor: pointer; padding: 0; }
+.ik-scroll-more { background: none; border: none; font: inherit; font-size: 12px; color: var(--acc-ink); cursor: pointer; padding: 0; }
 .ik-scroll-more:hover { text-decoration: underline; }
 .ik-panel-toggle { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--border-ctl); background: var(--surface); color: var(--text-3); cursor: pointer; flex: none; }
 .ik-panel-toggle:hover { border-color: var(--acc); color: var(--text); }
 
 .ik-pagination { display: flex; align-items: center; gap: 8px; margin-top: 22px; flex-wrap: wrap; }
 .ik-pagination .page { min-width: 32px; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border-ctl); background: var(--surface); color: var(--muted); font-family: var(--font-mono); font-size: 13px; cursor: pointer; }
-.ik-pagination .page.active { color: var(--acc3); border-color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+.ik-pagination .page.active { color: var(--acc-ink); border-color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); }
 .ik-pagination .page:disabled { opacity: .4; cursor: not-allowed; }
 .ik-pagination .cursor { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 .ik-pagination .ellipsis { min-width: 20px; text-align: center; color: var(--faint); font-family: var(--font-mono); font-size: 13px; user-select: none; }
@@ -1236,7 +1117,7 @@ body {
 .ik-hero { grid-template-columns: 186px 1fr; }
 .ik-stat-inline { display: flex; gap: 20px; margin: 14px 0; }
 .ik-stat-inline .item { display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 14px; color: var(--text-3); }
-.ik-stat-inline .item .star { color: var(--star); }
+.ik-stat-inline .item .star { color: var(--star-ink); }
 .ik-source-tile { width: 36px; height: 36px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border-ctl); display: grid; place-items: center; font-family: var(--font-display); font-weight: 700; flex: none; }
 
 /* ============================================================================
@@ -1269,13 +1150,13 @@ body {
 /* Standalone tiles (a provider's coverage row, a user's library counts) sit at a smaller
    size than the nine-up system grid; four sites used to override this inline. */
 .ik-kpi-value.lg { font-size: 24px; }
-.ik-kpi-value.good { color: var(--jade-bright); }
-.ik-kpi-value.warn { color: var(--acc); }
+.ik-kpi-value.good { color: var(--jade-ink); }
+.ik-kpi-value.warn { color: var(--acc-ink); }
 .ik-kpi-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
 
 .ik-live { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); padding: 4px 10px; border: 1px solid var(--border-ctl); border-radius: 999px; }
 .ik-live-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--muted); }
-.ik-live.on { color: var(--jade-bright); border-color: color-mix(in srgb, var(--jade) 45%, transparent); }
+.ik-live.on { color: var(--jade-ink); border-color: color-mix(in srgb, var(--jade) 45%, transparent); }
 .ik-live.on .ik-live-dot { background: var(--jade-bright); animation: ikpulse 1.6s ease-in-out infinite; }
 
 /* Run state as shape: hollow while a run is in flight, filled once it has settled. The colour
@@ -1292,7 +1173,7 @@ body {
 .ik-typemark { font-family: var(--font-mono); font-weight: 600; font-size: 11px; letter-spacing: .06em; color: var(--muted); margin-right: 6px; }
 
 .ik-subhead { color: var(--muted); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
-.ik-fail { border: 1px solid color-mix(in srgb, var(--acc) 35%, var(--border)); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--acc) 6%, var(--surface)); }
+.ik-fail { border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border)); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--danger) 6%, var(--surface)); }
 
 
 /* ============================================================================
@@ -1333,12 +1214,12 @@ body {
   display: grid; place-items: center;
   font-family: var(--font-display); font-weight: 700; font-size: 8.5px; color: var(--muted);
 }
-.ik-mono-tile.pref { color: var(--acc3); }
+.ik-mono-tile.pref { color: var(--acc-ink); }
 .ik-mono-tile.more { font-family: var(--font-mono); font-weight: 400; font-size: 9px; color: var(--muted); }
 .ik-mono-tile.md { width: 24px; height: 24px; border-radius: 7px; font-size: 9px; background: var(--surface-2); }
 .ik-mono-tile.lg { width: 28px; height: 28px; border-radius: 8px; font-size: 10px; }
-.ik-mono-tile.xl { width: 44px; height: 44px; border-radius: 11px; font-size: 15px; color: var(--acc3); }
-.ik-mono-tile.jade { background: color-mix(in srgb, var(--jade) 13%, transparent); border-color: color-mix(in srgb, var(--jade) 50%, transparent); color: var(--jade-bright); }
+.ik-mono-tile.xl { width: 44px; height: 44px; border-radius: 11px; font-size: 15px; color: var(--acc-ink); }
+.ik-mono-tile.jade { background: color-mix(in srgb, var(--jade) 13%, transparent); border-color: color-mix(in srgb, var(--jade) 50%, transparent); color: var(--jade-ink); }
 
 /* ============================================================================
  * Series detail — chapter table (the primary surface)
@@ -1372,18 +1253,18 @@ body {
 /* Column one states read/unread; it does not act. The control that changes it is the labelled
  * button in the action cell — a 16px dot is both an unreadable affordance and too small a
  * target to be a fair one. */
-.ik-chrow .mark { display: grid; place-items: center; color: var(--jade-bright); }
+.ik-chrow .mark { display: grid; place-items: center; color: var(--jade-ink); }
 /* Click-away target for an open popover; behind the menu, above everything else. */
 .ik-menu-backdrop { position: fixed; inset: 0; z-index: 15; background: none; border: none; padding: 0; cursor: default; }
 .ik-chrow .num { font-family: var(--font-mono); font-weight: 500; font-size: 13.5px; color: var(--text-3); }
-.ik-chrow.next .num { color: var(--acc); }
+.ik-chrow.next .num { color: var(--acc-ink); }
 .ik-chrow .cell { min-width: 0; }
 .ik-chrow .ttl { font-size: 14px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ik-chrow.next .ttl { font-weight: 600; color: var(--text); }
 .ik-chrow .sub { font-family: var(--font-mono); font-size: 11px; color: var(--muted); margin-top: 2px; }
 .ik-chrow .carriers { display: flex; gap: 4px; }
 .ik-chrow .fresh { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
-.ik-chrow .fresh.new { color: var(--jade-bright); }
+.ik-chrow .fresh.new { color: var(--jade-ink); }
 .ik-chrow .act { display: flex; justify-content: flex-end; align-items: center; gap: 8px; position: relative; }
 /* The read toggle is always visible — it was a bare 16px dot before and nobody found it — but
  * stays borderless so the open control remains the row's one emphasised action. */
@@ -1426,10 +1307,10 @@ body {
 .ik-srcrow.off:hover { background: none; }
 .ik-srcrow .nm { font-weight: 600; font-size: 12.5px; color: var(--text); }
 .ik-srcrow .why { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); margin-top: 1px; }
-.ik-srcrow .why.pref { color: var(--acc3); }
-.ik-srcrow .why.warn { color: var(--star); }
+.ik-srcrow .why.pref { color: var(--acc-ink); }
+.ik-srcrow .why.warn { color: var(--star-ink); }
 .ik-pinbtn { margin-left: auto; width: 24px; height: 24px; border-radius: 6px; flex: none; background: none; border: 1px solid var(--border-ctl); color: var(--faint); display: grid; place-items: center; cursor: pointer; padding: 0; }
-.ik-pinbtn:hover { border-color: var(--acc); color: var(--acc3); }
+.ik-pinbtn:hover { border-color: var(--acc); color: var(--acc-ink); }
 
 /* ============================================================================
  * Series detail — tracking sidebar
@@ -1462,8 +1343,8 @@ body {
 .ik-pickrow.on { background: color-mix(in srgb, var(--acc) 10%, transparent); box-shadow: inset 3px 0 0 var(--acc); }
 .ik-pickrow .nm { font-weight: 600; font-size: 12.5px; color: var(--text); }
 .ik-pickrow .why { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); margin-top: 1px; }
-.ik-pickrow .why.pref { color: var(--acc3); }
-.ik-pickrow .why.warn { color: var(--star); }
+.ik-pickrow .why.pref { color: var(--acc-ink); }
+.ik-pickrow .why.warn { color: var(--star-ink); }
 .ik-pickrow .cnt { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--faint); flex: none; }
 
 /* Left-ruled event timeline (progress history, audit trail). */
@@ -1515,14 +1396,14 @@ body {
 .ik-cons-entry.active svg, .ik-cons-entry:hover svg { color: currentColor; }
 .ik-cons-entry:hover { background: rgba(255,255,255,.04); color: var(--text); }
 .ik-cons-entry.active { background: color-mix(in srgb, var(--acc) 10%, transparent); color: var(--text); }
-.ik-cons-entry.active::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--acc); transform-origin: left; animation: ikbar .25s ease; }
+.ik-cons-entry.active::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--acc); transform-origin: left; animation: ikbar var(--ik-dur-slow) var(--ik-ease); }
 .ik-cons-entry:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 /* The label takes the slack and the count keeps its place: without a basis the label cannot
  * shrink, so a two-line German entry squeezes the count it sits beside instead of wrapping. */
 .ik-cons-entry > span:not(.cnt) { flex: 1; min-width: 0; }
 .ik-cons-entry .cnt { margin-left: auto; flex: none; align-self: center; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
-.ik-cons-entry .cnt.acc { color: var(--acc3); font-weight: 500; }
-.ik-cons-entry .cnt.star { color: var(--star); font-weight: 500; }
+.ik-cons-entry .cnt.acc { color: var(--acc-ink); font-weight: 500; }
+.ik-cons-entry .cnt.star { color: var(--star-ink); font-weight: 500; }
 .ik-cons-entry .cnt.live { color: var(--color-run-running); display: inline-flex; align-items: center; gap: 5px; }
 
 .ik-cons-list { grid-area: list; border-right: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0; }
@@ -1538,7 +1419,7 @@ body {
 /* Selection bar, shown only while rows are ticked. Tinted with the accent because everything
  * it launches is destructive, and it has to read as armed rather than as another filter row. */
 .ik-cons-selbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 11px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); background: color-mix(in srgb, var(--acc) 7%, transparent); }
-.ik-cons-selbar .cnt { font-family: var(--font-mono); font-size: 12.5px; color: var(--acc3); font-weight: 500; }
+.ik-cons-selbar .cnt { font-family: var(--font-mono); font-size: 12.5px; color: var(--acc-ink); font-weight: 500; }
 
 .ik-cons-insp { grid-area: insp; min-width: 0; display: flex; flex-direction: column; }
 .ik-cons-insphead { padding: 18px 22px 0; border-bottom: 1px solid var(--border); }
@@ -1553,7 +1434,7 @@ body {
 .ik-cons-pane { grid-area: insp; min-width: 0; padding: 22px; overflow-x: auto; }
 .ik-insp-title { font-family: var(--font-display); font-weight: 600; font-size: 24px; line-height: 1.15; margin: 0; }
 .ik-meta-line { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 6px; font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); }
-.ik-meta-line .ok { color: var(--jade-bright); }
+.ik-meta-line .ok { color: var(--jade-ink); }
 
 
 
@@ -1564,14 +1445,14 @@ body {
 .ik-jsonblock.bad { border-color: var(--star); }
 
 /* Danger zone: reversible actions on the plain ground, irreversible on the tinted one. */
-.ik-danger { border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); border-radius: 11px; overflow: hidden; }
+.ik-danger { border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); border-radius: 11px; overflow: hidden; }
 .ik-danger > * { border-bottom: 1px solid var(--border-row); }
 .ik-danger > *:last-child { border-bottom: none; }
-.ik-danger .grave { padding: 11px 12px; background: color-mix(in srgb, var(--acc) 7%, transparent); }
+.ik-danger .grave { padding: 11px 12px; background: color-mix(in srgb, var(--danger) 7%, transparent); }
 .ik-danger .ttl { font-weight: 600; font-size: 12.5px; }
 .ik-danger .why { font-size: 12.5px; line-height: 1.5; color: var(--muted); margin-top: 2px; }
 .ik-confirm { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 8px; }
-.ik-confirm .slug { font-family: var(--font-mono); font-weight: 500; font-size: 12.5px; color: var(--acc3); }
+.ik-confirm .slug { font-family: var(--font-mono); font-weight: 500; font-size: 12.5px; color: var(--acc-ink); }
 .ik-confirm input { flex: 1; min-width: 130px; background: var(--bg); border: 1px solid var(--border-ctl); border-radius: 8px; padding: 7px 9px; color: var(--text); font-family: var(--font-mono); font-size: 12.5px; outline: none; }
 .ik-confirm input:focus { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 20%, transparent); }
 /* Disabled-until-typed: still a real `disabled` button, so it is also unreachable by keyboard. */
@@ -1769,11 +1650,16 @@ body {
   --color-acc-2: var(--acc2);
   --color-acc-3: var(--acc3);
   --color-acc-dk: var(--acc-dk);
+  --color-acc-ink: var(--acc-ink);
 
   /* Semantic roles — §2.5 */
   --color-jade: var(--jade);
   --color-jade-bright: var(--jade-bright);
   --color-star: var(--star);
+  --color-jade-ink: var(--jade-ink);
+  --color-star-ink: var(--star-ink);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
 }
 
 @theme {

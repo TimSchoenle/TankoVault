@@ -378,10 +378,10 @@ impl AccountStatusExt for AccountStatus {
     fn pill_class(self) -> &'static str {
         match self {
             Self::Active => "ik-pill jade",
-            // Amber, not vermilion: a suspension is reversible, not a failure.
+            // Amber, not danger: a suspension is reversible, not a failure.
             Self::Suspended => "ik-pill amber",
-            // Vermilion: final, unlike a suspension.
-            Self::Erasing => "ik-pill acc",
+            // Danger: final, unlike a suspension.
+            Self::Erasing => "ik-pill danger",
         }
     }
 }
@@ -633,7 +633,34 @@ mod tests {
         assert_eq!(seen, 18, "a role token was added or dropped without review");
     }
 
-    /// Every custom property the app stylesheet reads is declared there or in the kit's.
+    /// App rules set no text in the raw tone colours either; text takes the matching `*-ink`,
+    /// as the kit's own rules do (`inkstone-ui`'s `text_takes_an_ink_token`).
+    ///
+    /// The bug this pins: 54 app rules set text in `--acc3`, `--acc`, `--jade-bright` or `--star`,
+    /// which pass on the dark ground and measure 1.5:1 to 2.6:1 on Warm Paper, so tab labels,
+    /// links, KPI values and the source chips were illegible in the light theme.
+    #[test]
+    fn app_text_takes_an_ink_token() {
+        const SHEET: &str = include_str!("../input.css");
+        for raw in [
+            "acc",
+            "acc2",
+            "acc3",
+            "jade",
+            "jade-bright",
+            "star",
+            "danger",
+        ] {
+            for (index, _) in SHEET.match_indices(&format!("color: var(--{raw})")) {
+                assert!(
+                    SHEET[..index].ends_with('-'),
+                    "a rule sets text in `var(--{raw})`; use the matching `*-ink` token"
+                );
+            }
+        }
+    }
+
+    /// Every custom property the app stylesheet reads is declared there or in one of the kit's.
     ///
     /// The bug this pins: removing the `--vermilion` alias left `.ik-progress.split > span.fail`
     /// reading it with no fallback, so failed segments in the scan activity and history bars
@@ -642,9 +669,10 @@ mod tests {
     fn every_custom_property_read_is_declared() {
         const SHEET: &str = include_str!("../input.css");
         const KIT: &str = include_str!("../crates/inkstone-ui/styles/inkstone.css");
+        const TOKENS: &str = include_str!("../crates/inkstone-ui/styles/inkstone-tokens.css");
         let is_name = |c: char| c.is_ascii_alphanumeric() || c == '-';
         let declared = |name: &str| {
-            [SHEET, KIT].iter().any(|sheet| {
+            [SHEET, KIT, TOKENS].iter().any(|sheet| {
                 sheet.match_indices(name).any(|(index, _)| {
                     sheet[index + name.len()..].trim_start().starts_with(':')
                         && !sheet[..index].ends_with(is_name)

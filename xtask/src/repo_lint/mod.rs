@@ -56,6 +56,7 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     rule!(frontend::shell_loads_nothing_off_origin(root)?);
     rule!(frontend::autostart_entry_agrees(root)?);
     rule!(frontend::the_window_ceiling_matches_the_layout(root)?);
+    rule!(frontend::design_tokens_are_current(root)?);
     rule!(frontend::resize_probes_are_siblings(root)?);
     rule!(frontend::elevated_calls_carry_the_elevation(root)?);
     rule!(secrets::published_secrets_are_refused(root)?);

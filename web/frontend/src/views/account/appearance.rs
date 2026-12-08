@@ -37,6 +37,7 @@ pub(crate) fn AppearancePanel() -> Element {
                 options: vec![
                     ("dark", i18n.t("account.appearance.themeOption.dark")),
                     ("light", i18n.t("account.appearance.themeOption.light")),
+                    ("contrast", i18n.t("account.appearance.themeOption.contrast")),
                 ],
             }
             KnobGroup {

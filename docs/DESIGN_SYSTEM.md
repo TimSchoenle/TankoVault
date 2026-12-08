@@ -69,25 +69,45 @@ philosophy, richer surface.
 | `--acc` | `#E4572E` | The accent: active nav, CTAs, unread, progress start |
 | `--acc2` | `#f07a56` | Lighter accent: progress end, "manhwa" type |
 | `--acc3` | `#f2a993` | Accent text on tinted surfaces (chips, pills) |
-| `--acc-dk` | `#b83a17` | Gradient dark stop (logo, buttons) |
+| `--acc-dk` | `#b83a17` | Gradient dark stop (logo, brand tile) |
+| `--acc-fill` | `#cf4923` | Solid accent fill under a label (primary button, badges) |
+| `--on-acc` | `#fff` | The label on `--acc-fill` (4.5:1 for every accent) |
+| `--acc-ink` | `--acc3` / Warm Paper `--acc-dk` 84% toward black | Accent **text**, on the ground or on a tint |
+| `--ring` | `--acc` / Warm Paper `--acc-ink` | Focus ring and focused control edge (3:1 on every surface) |
 
-Tinting convention seen throughout: fill = `color-mix(in srgb, var(--acc) 10–18%, transparent)`,
-border = `var(--acc)` or `color-mix(... 40%, transparent)`, text = `var(--acc3)`.
+Tinting convention: fill = `color-mix(in srgb, var(--acc) var(--ik-tint-*), transparent)`, edge
+= `color-mix(… var(--ik-edge*), transparent)`, text = `var(--acc-ink)`. Text never sits in `--acc`,
+`--acc3`, `--jade`, `--jade-bright` or `--star`: each fails AA as text in at least one theme. The
+`*-ink` tokens (`--acc-ink`, `--jade-ink`, `--star-ink`) alias the bright stop in the dark theme and
+a dark one in Warm Paper. White text never sits on `--acc` (3.7:1); a filled control uses
+`--acc-fill`.
 
 ### 2.5 Semantic role colors
 
+Colour encodes **health** and nothing else. Four stops signal, and they do not change with the
+theme because they encode data, not chrome:
+
+| Token | Value | Meaning |
+| --- | --- | --- |
+| `--color-health-ok` | `#3da88f` | active, running, completed |
+| `--color-health-warn` | `#cba43c` | degraded, challenged, solving |
+| `--color-health-bad` | `#db4a2b` | blocked, failed |
+| `--color-health-inert` | `#8a94a0` | disabled, queued |
+
+Every role token points at one of them (`--color-state-*`, `--color-run-*`) or at `--muted`.
+Content type and series status do not signal: they are `--muted`, and a mono `.ik-typemark`
+initial says the type. Running and completed share the ok stop; the hollow or filled `.ik-ring`
+says which. Do not give a role token a hue of its own to tell rows apart.
+
 | Purpose | Value(s) |
 | --- | --- |
-| Jade base / bright | `#2E8B78` / `#3DA88F` (success, synced, "read on" layers icon) |
-| **Content type** | manga `#6FA8DC` · manhwa `var(--acc2)` · manhua `#3DA88F` · webtoon `#CBA43C` |
-| **Series status** | ongoing `#3DA88F` · completed `#6FA8DC` · hiatus `#CBA43C` · cancelled/unknown `#8A94A0` |
-| **Provider state** | active `#3DA88F` · degraded `#CBA43C` · challenged `#DB4A2B` · solving `#6FA8DC` · blocked `#c0392b` · disabled `#8A94A0` |
-| **Run state** | running `#6FA8DC` · completed `#3DA88F` · failed `#DB4A2B` · queued `#8A94A0` |
-| Rating star | `#CBA43C` |
+| Jade base / bright / ink | `#2E8B78` / `#3DA88F` / `--jade-ink` (success, synced) |
+| Rating star / caution ink | `#CBA43C` / `--star-ink` |
 | Exclude-tag | border/text `#a94436` |
 
-Pill recipe (state chips): `background: {color}22; border: 1px solid {color}55; color: {color}`,
-mono, uppercase, `letter-spacing:.05em`, `border-radius:20px`, `padding:3px 9px`.
+Pill recipe (state chips): tint `--ik-tint-pill` (13%), edge `--ik-edge-strong` (55%), text the
+tone's `*-ink`; mono, uppercase, `letter-spacing:.05em`, `--ik-radius-pill` (20px), `--ik-pad-pill`
+(3px 9px). The tones are `acc`, `jade`, `amber`, `ghost` and `run`.
 
 ### 2.6 Cover gradient recipe (placeholder art)
 
@@ -111,7 +131,12 @@ fallback glyph. In production this is the placeholder behind a lazy-loaded `cove
 | Body / UI | **IBM Plex Sans** | 400/500/600/700 | All UI text |
 | Data / labels | **IBM Plex Mono** | 400/500/600 | Chapter numbers, counts, timestamps, IDs, uppercase kicker labels, `⌘K` hint |
 
-**Observed type scale (px):**
+**Component type scale.** `inkstone.css` names every size its rules use, and no rule writes a
+literal: `--ik-size-micro` 11 · `-caption` 11.5 · `-small` 12 · `-meta` 12.5 · `-ui` 13 ·
+`-label` 13.5 · `-body` 14 · `-title` 15 · `-heading` 17. The per-control tokens (`--ik-font-btn`
+and so on) alias a step.
+
+**App type scale (px):**
 
 | px | Usage |
 | --- | --- |
@@ -130,13 +155,19 @@ Line-height: `1.05` on hero titles, `1.3` on card titles, `1.55–1.7` on body/s
 
 ## 4. Spacing, radius, elevation
 
-- **Radius:** pills `20px`/`999px`; cards `12–16px`; controls `8–11px`; small chips `6–8px`.
-- **Grid density knob** drives the discover grid: cozy `card:198px / gap:22px` · standard
-  `158/18` · compact `124/12`. Grid = `repeat(auto-fill, minmax(var(--card), 1fr))`.
+- **Radius:** one scale, the kit's: regions `--radius` 14px · list box 11 · controls
+  `--ik-radius-btn` 10 · small controls 9 · xs controls and skeletons 8 · segments 7 · pills
+  `--ik-radius-pill` 20 · chips and dots `--ik-radius-chip` 999px. There is no Tailwind radius
+  scale beside it.
+- **Grid density knob** drives the cover grid: cozy `card:232px / gap:22px` · standard
+  `190/18` · compact `150/12`. Grid = `repeat(auto-fill, minmax(var(--card), 1fr))` (`.ik-grid`,
+  owned by the kit).
 - **Elevation:** covers `box-shadow: 0 8px 22px rgba(0,0,0,.35)`; hero cover
   `0 20px 50px rgba(0,0,0,.55)`. On this dark ground, elevation = edge and ambient shadow.
-- **Sidebar** `250px` fixed · **filter panel** `298px` · **series sidebar** `340px` ·
-  **settings sub-nav** `236px` · **header** `64px` sticky with `backdrop-filter: blur(14px)`.
+- **Sidebar** `--rail-w` 280px · **filter panel** 298px · **header** 64px sticky with
+  `backdrop-filter: blur(14px)` · **measured column** `--measure` 1600px with `--gutter` 40px.
+- **Scrims:** `--scrim` (55% black) behind a modal or sheet, `--scrim-strong` (62%) behind the
+  step-up prompt.
 
 ---
 
@@ -146,9 +177,9 @@ Line-height: `1.05` on hero titles, `1.3` on card titles, `1.55–1.7` on body/s
 | --- | --- | --- |
 | `ikfade` | opacity 0→1, translateY 8px→0, `.3–.4s` | View mount (each screen root) |
 | `ikbar` | `scaleX(0)→(1)` from left, `.25s` | Active-nav bar |
-| `ikpulse` | opacity `.5↔1`, `1.4–1.6s` loop | Live dots (console, active run) |
+| `ikpulse` | opacity `.3↔1`, `1.6s` loop | Live dots (console, active run) |
 | `ikflow` | background-position shift, `2s` linear loop | Active scan progress bar (barber-pole) |
-| `ikspin` | `rotate(360deg)` | (declared; spinners: avoid on content) |
+| `ik-shimmer` | background-position sweep, `1.3s` loop | Skeleton placeholders |
 
 All decorative motion must degrade under `prefers-reduced-motion: reduce` (quality floor §7).
 
@@ -327,8 +358,9 @@ Centered `400px` card: wordmark, "Sign in to sync your library", email/username 
 | `coverStyle` | **ink** / duotone / vivid | Swaps cover gradient recipe |
 
 Accent palettes: vermilion `#E4572E`, amber `#D98A2B`, jade `#2E9B7F`, azure `#3E86C9`,
-amethyst `#8B5CF6` (each carries `a / lt / tx / dk`). These are low-priority polish; wire them
-as CSS-variable swaps if/when Appearance ships.
+amethyst `#8B5CF6`. Each `[data-accent]` block carries `--acc`, `--acc2`, `--acc3`, `--acc-dk` and
+`--acc-fill` (vermilion `#cf4923`, amber `#a9681b`, jade `#28856c`, azure `#377ab9`, amethyst
+`#8657f1`: each the accent stepped toward its dark stop until white clears 4.5:1).
 
 ---
 
@@ -342,8 +374,9 @@ Carried from `docs/ARCHITECTURE.md` §17.3: the redesign must not regress:
 - Loading = **skeletons**, never spinners on content; errors **name what failed and how to
   retry**; empty states are invitations.
 - **Optimistic** watchlist/progress/notify toggles with rollback on failure.
-- **WCAG AA** contrast for all text/bg pairs; vermilion body-size text uses `--acc3` on tint,
-  not `--acc` on ground.
+- **WCAG AA** contrast for all text/bg pairs **in both themes**: text takes an `*-ink` token,
+  never a raw tone colour; a label on a solid accent sits on `--acc-fill`; focus uses `--ring`.
+  `crates/inkstone-ui` tests hold the kit's stylesheet to the first two.
 - Copy is plain and action-named ("Add to watchlist" → toast "Added to watchlist").
 
 ---

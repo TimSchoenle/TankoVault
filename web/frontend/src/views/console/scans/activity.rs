@@ -42,12 +42,12 @@ pub(super) fn LivePanel(
     );
 
     rsx! {
-        div { style: "margin-top:16px;",
+        div { class: "ik-mt-8",
             div { class: "ik-subhead", {i18n.t("console.scans.active")} }
             if active.is_empty() {
                 Hint { above: Gap::Sm, {i18n.t("console.scans.noneActive")} }
             } else {
-                div { style: "display:grid;gap:10px;margin-top:8px;",
+                div { class: "ik-d-grid ik-gap-5 ik-mt-4",
                     for run in active {
                         RunCard {
                             key: "{run.id}",
@@ -191,18 +191,18 @@ fn RunCard(run: ScanRun, activity: Option<RunActivity>, tick: RefreshTick) -> El
     };
 
     rsx! {
-        div { class: "ik-tile", style: "padding:12px;",
+        div { class: "ik-tile ik-p-6",
             Row { gap: Gap::Md, align: Align::Stretch, justify: Justify::Between, wrap: true,
                 Row { gap: Gap::Sm, wrap: true,
                     span { class: run_state_ring(run.state) }
                     span { class: run_state_pill(run.state), {i18n.t(run.state.label_key())} }
-                    span { class: "ik-mono", style: "font-size:12px;", "{run.mode:?}" }
-                    span { class: "ik-mono ik-muted", style: "font-size:12px;",
+                    span { class: "ik-mono ik-fs-small", "{run.mode:?}" }
+                    span { class: "ik-mono ik-muted ik-fs-small",
                         "{scope_label(i18n, &run)}"
                     }
                 }
                 Row { gap: Gap::Sm,
-                    span { class: "ik-mono", style: "font-size:12px;",
+                    span { class: "ik-mono ik-fs-small",
                         {
                             i18n.args(
                                 "console.scans.progress",
@@ -216,7 +216,7 @@ fn RunCard(run: ScanRun, activity: Option<RunActivity>, tick: RefreshTick) -> El
                     }
                     Button {
                         tone: Tone::Ghost,
-                        style: "font-size:11.5px;padding:2px 8px;",
+                        class: "ik-fs-caption ik-py-1 ik-px-4",
                         on_click: move |_| {
                             let open = *explaining.read();
                             explaining.set(!open);
@@ -233,7 +233,7 @@ fn RunCard(run: ScanRun, activity: Option<RunActivity>, tick: RefreshTick) -> El
                     }
                     Button {
                         tone: Tone::Danger,
-                        style: "font-size:11.5px;padding:2px 8px;",
+                        class: "ik-fs-caption ik-py-1 ik-px-4",
                         disabled: *cancelling.read(),
                         on_click: cancel,
                         {i18n.t("console.scans.cancelRun")}
@@ -246,11 +246,11 @@ fn RunCard(run: ScanRun, activity: Option<RunActivity>, tick: RefreshTick) -> El
             StageLine { doing }
             // Two segments, not one: a bar that fills to 100% on a run where every task failed
             // is the single most misleading thing this panel could draw.
-            div { class: "ik-progress split", style: "margin-top:8px;",
+            div { class: "ik-progress split ik-mt-4",
                 span { style: "width:{done_pct}%;" }
                 span { class: "fail", style: "width:{failed_pct}%;" }
             }
-            div { class: "ik-flex", style: "gap:14px;flex-wrap:wrap;margin-top:8px;",
+            div { class: "ik-flex ik-gap-7 ik-flex-wrap ik-mt-4",
                 Figure { label: i18n.t("console.scan.live.inFlight"), value: in_flight.to_string() }
                 Figure { label: i18n.t("console.scan.live.queued"), value: queued.to_string() }
                 Figure { label: i18n.t("console.scan.live.workers"), value: workers.to_string() }
@@ -262,7 +262,7 @@ fn RunCard(run: ScanRun, activity: Option<RunActivity>, tick: RefreshTick) -> El
                 }
             }
             if let Some(age) = stale_claim {
-                p { style: "margin:8px 0 0;font-size:12px;color:var(--star-ink);",
+                p { class: "ik-mt-4 ik-mb-0 ik-mx-0 ik-fs-small ik-c-star-ink",
                     {
                         i18n.args(
                             "console.scan.live.staleClaim",
@@ -272,7 +272,7 @@ fn RunCard(run: ScanRun, activity: Option<RunActivity>, tick: RefreshTick) -> El
                 }
             }
             if let Some(problem) = refused.read().clone() {
-                p { style: "margin:8px 0 0;font-size:12px;color:var(--acc-ink);", "{problem}" }
+                p { class: "ik-mt-4 ik-mb-0 ik-mx-0 ik-fs-small ik-c-acc-ink", "{problem}" }
             }
             if *explaining.read() {
                 ExplainPanel { run_id: run.id }
@@ -295,9 +295,9 @@ fn StageLine(doing: Doing) -> Element {
         Row { gap: Gap::Sm, align: Align::Baseline, wrap: true, class: "ik-mt-sm",
             match doing {
                 Doing::Stage { label, detail, progress, seconds } => rsx! {
-                    span { class: "ik-mono", style: "font-size:12.5px;", "{label}" }
+                    span { class: "ik-mono ik-fs-meta", "{label}" }
                     if let Some((done, total)) = progress {
-                        span { class: "ik-mono ik-muted", style: "font-size:12px;",
+                        span { class: "ik-mono ik-muted ik-fs-small",
                             "{done}/{total}"
                         }
                     }
@@ -309,19 +309,19 @@ fn StageLine(doing: Doing) -> Element {
                             "{detail}"
                         }
                     }
-                    span { class: "ik-muted", style: "font-size:11.5px;",
+                    span { class: "ik-muted ik-fs-caption",
                         {i18n.args("console.scan.stage.since", &[("duration", &since(seconds))])}
                     }
                 },
                 // Worded as waiting, not as running: this run has nothing claimed, and the
                 // reason is almost always that the provider's other run holds its only slot.
                 Doing::Waiting { seconds } => rsx! {
-                    span { style: "font-size:12.5px;color:var(--star-ink);",
+                    span { class: "ik-fs-meta ik-c-star-ink",
                         {i18n.args("console.scan.stage.waiting", &[("duration", &since(seconds))])}
                     }
                 },
                 Doing::Planning => rsx! {
-                    span { class: "ik-muted", style: "font-size:12.5px;",
+                    span { class: "ik-muted ik-fs-meta",
                         {i18n.t("console.scan.stage.planning")}
                     }
                 },
@@ -335,8 +335,8 @@ fn StageLine(doing: Doing) -> Element {
 fn Figure(label: String, value: String) -> Element {
     rsx! {
         div {
-            span { class: "ik-muted", style: "font-size:11px;display:block;", "{label}" }
-            span { class: "ik-mono", style: "font-size:13px;", "{value}" }
+            span { class: "ik-muted ik-fs-micro ik-d-block", "{label}" }
+            span { class: "ik-mono ik-fs-ui", "{value}" }
         }
     }
 }
@@ -353,7 +353,7 @@ fn ActivityTail(events: Vec<TaskEvent>) -> Element {
         return rsx! {};
     }
     rsx! {
-        div { style: "margin-top:14px;",
+        div { class: "ik-mt-7",
             div { class: "ik-subhead", {i18n.t("console.scan.live.tail")} }
             div { class: "ik-tail",
                 for event in events {
@@ -369,11 +369,11 @@ fn ActivityTail(events: Vec<TaskEvent>) -> Element {
                         span { class: "ik-mono ik-muted", style: "font-size:11.5px;min-width:7ch;",
                             "{rel_time(i18n, event.finished_at.as_deref())}"
                         }
-                        span { class: "ik-mono", style: "font-size:12px;", "{event.kind}" }
-                        span { class: "ik-mono ik-muted", style: "font-size:11.5px;",
+                        span { class: "ik-mono ik-fs-small", "{event.kind}" }
+                        span { class: "ik-mono ik-muted ik-fs-caption",
                             {event.provider_slug.clone().unwrap_or_default()}
                         }
-                        span { class: "tgt ik-mono", style: "font-size:11.5px;",
+                        span { class: "tgt ik-mono ik-fs-caption",
                             "{target_label(&event.target)}"
                         }
                         if event.state.is_failure() {
@@ -386,7 +386,7 @@ fn ActivityTail(events: Vec<TaskEvent>) -> Element {
                                 }
                             }
                         } else {
-                            span { class: "ik-muted", style: "font-size:11.5px;",
+                            span { class: "ik-muted ik-fs-caption",
                                 {i18n.t(event.state.label_key())}
                             }
                         }

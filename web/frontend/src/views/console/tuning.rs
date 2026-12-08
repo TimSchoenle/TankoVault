@@ -162,10 +162,10 @@ pub(super) fn KnobRow(row: Knob, can_write: bool, reload: Reload, gate: StepUpGa
     let surface = row.surface;
 
     rsx! {
-        div { class: "ik-row", style: "align-items:flex-start;",
+        div { class: "ik-row ik-items-start",
             div { class: "grow",
                 Row { gap: Gap::Sm, wrap: true,
-                    strong { style: "font-size:13px;", "{row.title}" }
+                    strong { class: "ik-fs-ui", "{row.title}" }
                     AppliesPill { applies: row.applies }
                     if changed {
                         Pill {
@@ -181,9 +181,9 @@ pub(super) fn KnobRow(row: Knob, can_write: bool, reload: Reload, gate: StepUpGa
                         }
                     }
                 }
-                div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;", "{key}" }
+                div { class: "ik-mono ik-muted ik-fs-micro ik-mt-1", "{key}" }
                 Hint { size: Size::Sm, above: Gap::Sm, measure: true, "{row.description}" }
-                div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:4px;",
+                div { class: "ik-mono ik-muted ik-fs-micro ik-mt-2",
                     if toggle {
                         {
                             i18n.args(
@@ -205,10 +205,10 @@ pub(super) fn KnobRow(row: Knob, can_write: bool, reload: Reload, gate: StepUpGa
                     }
                 }
                 if let Some(stored) = row.note.clone() {
-                    p { style: "font-size:12px;margin:4px 0 0;", "“{stored}”" }
+                    p { class: "ik-fs-small ik-mt-2 ik-mb-0 ik-mx-0", "“{stored}”" }
                 }
                 if let Some(by) = row.updated_by.clone() {
-                    div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;",
+                    div { class: "ik-mono ik-muted ik-fs-micro ik-mt-1",
                         {
                             let when = iso_date(row.updated_at.as_deref()).to_owned();
                             i18n.args("console.recsys.changedBy", &[("user", &by), ("date", &when)])
@@ -222,7 +222,7 @@ pub(super) fn KnobRow(row: Knob, can_write: bool, reload: Reload, gate: StepUpGa
             }
 
             if can_write {
-                div { class: "ik-flex", style: "gap:6px;flex-shrink:0;align-items:flex-start;",
+                div { class: "ik-flex ik-gap-3 ik-shrink-0 ik-items-start",
                     if toggle {
                         // The switch *is* the write: a guard has one other state, so asking for
                         // it and then asking again for Save would be two clicks for one decision.
@@ -294,11 +294,11 @@ pub(super) fn KnobRow(row: Knob, can_write: bool, reload: Reload, gate: StepUpGa
                     }
                 }
             } else if toggle {
-                span { class: "ik-mono", style: "font-size:13px;flex:none;",
+                span { class: "ik-mono ik-fs-ui ik-flex-none",
                     {on_off(i18n, on_now)}
                 }
             } else {
-                span { class: "ik-mono", style: "font-size:13px;flex:none;",
+                span { class: "ik-mono ik-fs-ui ik-flex-none",
                     {format_value(value, row.kind)}
                 }
             }
@@ -361,7 +361,7 @@ fn SaveButton(
     rsx! {
         Button {
             tone: Tone::Primary,
-            style: "flex:none;",
+            class: "ik-flex-none",
             disabled: busy.is_busy() || !enabled,
             on_click: click,
             {i18n.t("common.save")}
@@ -402,7 +402,7 @@ fn ResetButton(
 
     rsx! {
         Button {
-            style: "flex:none;",
+            class: "ik-flex-none",
             disabled: busy.is_busy(),
             title: i18n.t("console.recsys.resetHint"),
             on_click: click,

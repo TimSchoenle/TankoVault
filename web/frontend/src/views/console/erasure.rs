@@ -68,7 +68,7 @@ pub(crate) fn ErasureJobLine(job: AdminErasureJob, can_retry: bool, reload: Relo
     };
 
     rsx! {
-        div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;",
+        div { class: "ik-mono ik-muted ik-fs-micro ik-mt-1",
             {i18n.args("console.erasure.line", &[("status", &status)])}
             if job.overdue {
                 " "
@@ -95,7 +95,7 @@ pub(crate) fn ErasureJobLine(job: AdminErasureJob, can_retry: bool, reload: Relo
         if *open.read() {
             match &*steps.read() {
                 Some(Ok(list)) => rsx! {
-                    ul { class: "ik-mono ik-muted", style: "font-size:11px;margin:4px 0 0 16px;",
+                    ul { class: "ik-mono ik-muted ik-fs-micro ik-mt-2 ik-mr-0 ik-mb-0 ik-ml-8",
                         for step in list.iter().cloned() {
                             li {
                                 {i18n.args(
@@ -119,7 +119,7 @@ pub(crate) fn ErasureJobLine(job: AdminErasureJob, can_retry: bool, reload: Relo
                     }
                 },
                 Some(Err(message)) => rsx! {
-                    div { class: "ik-muted", style: "font-size:11px;", "{message}" }
+                    div { class: "ik-muted ik-fs-micro", "{message}" }
                 },
                 None => rsx! {},
             }
@@ -127,7 +127,7 @@ pub(crate) fn ErasureJobLine(job: AdminErasureJob, can_retry: bool, reload: Relo
         if failed && can_retry {
             StepUpGuard { gate, intro: Some(i18n.t("console.stepUp.intro")) }
             crate::components::OutcomeLine { outcome: outcome.read().clone() }
-            div { style: "margin-top:6px;",
+            div { class: "ik-mt-3",
                 Button { disabled: busy.is_busy(), on_click: retry, {i18n.t("console.erasure.retry")} }
             }
         }

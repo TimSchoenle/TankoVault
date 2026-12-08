@@ -75,7 +75,7 @@ pub(crate) fn ProfilePanel(name: String, tier: String) -> Element {
     let current_name = username.read().clone();
     rsx! {
         div { class: "ik-panel", style: "max-width:560px;",
-            div { class: "ik-flex", style: "margin-bottom:16px;",
+            div { class: "ik-flex ik-mb-8",
                 Avatar {
                     name: current_name.clone(),
                     size: Size::Lg,
@@ -117,7 +117,7 @@ pub(crate) fn ProfilePanel(name: String, tier: String) -> Element {
             OutcomeLine { outcome: outcome.read().clone() }
             Button {
                 tone: Tone::Primary,
-                style: "margin-top:12px;",
+                class: "ik-mt-6",
                 disabled: busy.is_busy(),
                 on_click: save,
                 if busy.is_busy() {

@@ -156,7 +156,7 @@ pub(super) fn sessions(editor: &Editor, user: &UserDetail, rights: Rights) -> El
                 Section { label: i18n.t("console.users.sessions"),
                     div { class: "ik-listbox",
                         div { class: "ik-listrow",
-                            span { style: "font-size:12.5px;",
+                            span { class: "ik-fs-meta",
                                 {
                                     i18n.args(
                                         "console.users.activeSessions",
@@ -167,7 +167,7 @@ pub(super) fn sessions(editor: &Editor, user: &UserDetail, rights: Rights) -> El
                             if rights.sessions {
                                 Button {
                                     size: Size::Xs,
-                                    style: "margin-left:auto;",
+                                    class: "ik-ml-auto",
                                     disabled: busy.is_busy() || user.active_sessions == 0,
                                     on_click: move |_| {
                                         let id = user_id.clone();

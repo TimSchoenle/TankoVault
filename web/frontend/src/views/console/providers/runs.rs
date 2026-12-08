@@ -55,7 +55,7 @@ pub(super) fn RunsTab(provider_id: ProviderId) -> Element {
                             span { class: run_state_pill(run.state),
                                 {i18n.t(run.state.label_key())}
                             }
-                            span { class: "ik-mono", style: "font-size:11.5px;color:var(--muted);",
+                            span { class: "ik-mono ik-fs-caption ik-c-muted",
                                 "{run.done_tasks}/{run.total_tasks}"
                             }
                             if run.failed_tasks > 0 {
@@ -68,7 +68,7 @@ pub(super) fn RunsTab(provider_id: ProviderId) -> Element {
                                     }
                                 }
                             }
-                            span { class: "ik-mono", style: "margin-left:auto;font-size:11px;color:var(--muted);",
+                            span { class: "ik-mono ik-ml-auto ik-fs-micro ik-c-muted",
                                 {rel_time(i18n, run.started_at.as_deref())}
                             }
                         }

@@ -541,7 +541,7 @@ fn page_head(
     rsx! {
         div { class: "ik-page-head",
             div {
-                h1 { class: "ik-page-title", style: "margin-bottom:2px;", {i18n.t("nav.watchlist")} }
+                h1 { class: "ik-page-title ik-mb-1", {i18n.t("nav.watchlist")} }
                 Hint { "{headline}" }
             }
             Row { gap: Gap::Md,
@@ -577,7 +577,7 @@ fn list_head(
             span { {i18n.t("watchlist.col.title")} }
             span { class: "ik-wl-next", {i18n.t("watchlist.col.nextUnread")} }
             span { class: "ik-wl-progress", {i18n.t("watchlist.col.progress")} }
-            span { style: "text-align:right;", {i18n.t("watchlist.col.unread")} }
+            span { class: "ik-ta-right", {i18n.t("watchlist.col.unread")} }
             {sort_header(i18n, query, go)}
             span { class: "ik-wl-sources", {i18n.t("watchlist.col.sources")} }
             span {}
@@ -797,7 +797,7 @@ fn empty_state(
         return rsx! {
             div { class: "ik-empty",
                 Ic { icon: Icon::Watchlist, size: 28 }
-                p { style: "margin:10px 0 4px;font-weight:600;", {i18n.t("watchlist.empty")} }
+                p { class: "ik-mt-5 ik-mb-2 ik-mx-0 ik-fw-600", {i18n.t("watchlist.empty")} }
                 Link { to: Route::Discover { query: crate::views::DiscoverQuery::default() }, class: button_class(Tone::Neutral, Size::Md, false), style: "margin-top:10px;",
                     {i18n.t("watchlist.emptyCta")}
                 }
@@ -808,10 +808,10 @@ fn empty_state(
     rsx! {
         div { class: "ik-empty",
             Ic { icon: Icon::Search, size: 28 }
-            p { style: "margin:10px 0 4px;font-weight:600;", {i18n.t("watchlist.noMatch.title")} }
+            p { class: "ik-mt-5 ik-mb-2 ik-mx-0 ik-fw-600", {i18n.t("watchlist.noMatch.title")} }
             Hint { above: Gap::Md, below: Gap::Md, {i18n.t("watchlist.noMatch.hint")} }
             Button {
-                style: "margin-top:10px;",
+                class: "ik-mt-5",
                 on_click: move |_| go(WatchlistQuery { status: None, unread_only: false, ..WatchlistQuery::default() }),
                 {i18n.t("watchlist.resetFilters")}
             }

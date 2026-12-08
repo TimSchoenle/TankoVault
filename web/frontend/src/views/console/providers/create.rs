@@ -154,7 +154,7 @@ pub(super) fn CreateProviderForm(
 
     rsx! {
         div { style: "max-width:620px;",
-            h2 { class: "ik-insp-title", style: "margin-bottom:16px;",
+            h2 { class: "ik-insp-title ik-mb-8",
                 if cloning {
                 {i18n.t("console.providers.cloneTitle")}
                 } else {
@@ -213,7 +213,7 @@ pub(super) fn CreateProviderForm(
                     }
                 }
                 div {
-                    div { class: "ik-sec-lbl", style: "margin-bottom:8px;",
+                    div { class: "ik-sec-lbl ik-mb-4",
                         {i18n.t("console.providers.adapterConfig")}
                     }
                     textarea {

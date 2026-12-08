@@ -47,12 +47,12 @@ pub(super) fn OpensOnSection(
 
     rsx! {
         div { class: "ik-track-sec",
-            div { class: "ik-sec-lbl", style: "margin-bottom:8px;", {i18n.t("series.track.opensOn")} }
+            div { class: "ik-sec-lbl ik-mb-4", {i18n.t("series.track.opensOn")} }
             div { class: "ik-listbox",
                 div { class: "ik-listrow",
                     span { class: "ik-mono-tile lg pref", {monogram(&leader.source.provider_name)} }
-                    div { style: "min-width:0;",
-                        div { style: "font-weight:600;font-size:13px;", "{leader.source.provider_name}" }
+                    div { class: "ik-min-w-0",
+                        div { class: "ik-fw-600 ik-fs-ui", "{leader.source.provider_name}" }
                         div { class: "ik-mono", style: "font-size:10.5px;color:var(--muted);margin-top:1px;",
                             if is_pinned {
                                 {i18n.t("series.track.pinnedHere")}
@@ -63,7 +63,7 @@ pub(super) fn OpensOnSection(
                     }
                     Button {
                         size: Size::Xs,
-                        style: "margin-left:auto;",
+                        class: "ik-ml-auto",
                         expanded,
                         on_click: move |_| {
                             let next = !*open.peek();
@@ -93,7 +93,7 @@ pub(super) fn OpensOnSection(
                             Button {
                                 size: Size::Xs,
                                 tone: Tone::Bare,
-                                style: "padding:0;",
+                                class: "ik-p-0",
                                 on_click: move |_| {
                                     pinned.clear();
                                     open.set(false);
@@ -107,8 +107,7 @@ pub(super) fn OpensOnSection(
                         }
                         Link {
                             to: Route::Account {},
-                            class: "ik-icon-link",
-                            style: "margin-left:auto;color:var(--muted);",
+                            class: "ik-icon-link ik-ml-auto ik-c-muted",
                             {i18n.t("series.track.sourceOrder")}
                             Ic { icon: Icon::OpenInNew, size: 11 }
                         }
@@ -166,11 +165,11 @@ fn SourceChoice(
                 on_done.call(());
             },
             span { class: "ik-mono-tile md", {monogram(&ranked.source.provider_name)} }
-            span { style: "min-width:0;",
-                span { class: "nm", style: "display:block;", "{ranked.source.provider_name}" }
-                span { class: "why", style: "display:block;", "{sub}" }
+            span { class: "ik-min-w-0",
+                span { class: "nm ik-d-block", "{ranked.source.provider_name}" }
+                span { class: "why ik-d-block", "{sub}" }
                 if let Some(health) = health.filter(|_| degraded) {
-                    span { class: "why warn", style: "display:block;", "{health}" }
+                    span { class: "why warn ik-d-block", "{health}" }
                 }
             }
             if is_pinned {

@@ -118,14 +118,14 @@ pub(super) fn DangerTab(
                             on_confirm: move |()| gate.attempt(move || set_blocked.call(ProviderState::Blocked)),
                         }
                     } else {
-                        div { class: "ik-flex", style: "padding:10px 12px;gap:10px;",
-                            div { style: "min-width:0;",
+                        div { class: "ik-flex ik-py-5 ik-px-6 ik-gap-5",
+                            div { class: "ik-min-w-0",
                                 div { class: "ttl", {i18n.t("console.providers.blocklist")} }
                                 div { class: "why", {i18n.t("console.providers.blocklistWhy")} }
                             }
                             Button {
                                 size: Size::Xs,
-                                style: "margin-left:auto;flex:none;",
+                                class: "ik-ml-auto ik-flex-none",
                                 disabled: busy.is_busy(),
                                 on_click: move |_| {
                                     if blocked {

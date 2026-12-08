@@ -76,7 +76,7 @@ pub(super) fn HealthStrip(summary: ScanSummary, filter: ScanFilter) -> Element {
 
     rsx! {
         ProviderOptions { slugs }
-        div { class: "ik-stat-row", style: "margin-top:14px;",
+        div { class: "ik-stat-row ik-mt-7",
             div { class: "ik-stat",
                 div { class: "lbl", {i18n.t("console.scan.health.runs")} }
                 div { class: "val", "{thousands(summary.runs_total)}" }
@@ -144,7 +144,7 @@ fn ProviderHealthTable(providers: Vec<ProviderScanHealthView>, filter: ScanFilte
         };
     }
     rsx! {
-        div { style: "margin-top:16px;",
+        div { class: "ik-mt-8",
             div { class: "ik-subhead", {i18n.t("console.scan.health.byProvider")} }
             Table {
                 caption: i18n.t("console.scan.health.byProvider"),
@@ -203,19 +203,19 @@ fn ProviderHealthRow(
             "aria-selected": if selected { "true" } else { "false" },
             onclick: move |_| on_pick.call(slug.clone()),
             td {
-                div { class: "ik-mono", style: "font-size:12.5px;", "{provider.slug}" }
-                div { class: "ik-muted", style: "font-size:11px;", "{provider.name}" }
+                div { class: "ik-mono ik-fs-meta", "{provider.slug}" }
+                div { class: "ik-muted ik-fs-micro", "{provider.name}" }
             }
-            td { class: "ik-mono", style: "font-size:12px;",
+            td { class: "ik-mono ik-fs-small",
                 "{thousands(provider.runs)}"
                 if provider.runs_active > 0 {
                     span { class: "ik-muted", " ·{provider.runs_active}▶" }
                 }
             }
-            td { class: "ik-mono", style: "font-size:12px;",
+            td { class: "ik-mono ik-fs-small",
                 "{thousands(provider.tasks_done)}"
                 if provider.tasks_failed > 0 {
-                    span { style: "color:var(--acc-ink);", " ·{thousands(provider.tasks_failed)}✗" }
+                    span { class: "ik-c-acc-ink", " ·{thousands(provider.tasks_failed)}✗" }
                 }
             }
             td {
@@ -231,7 +231,7 @@ fn ProviderHealthRow(
             td { class: "ik-mono", style: "font-size:12px;{tone}",
                 "{thousands(provider.failures_open)}"
             }
-            td { class: "ik-muted ik-mono", style: "font-size:12px;",
+            td { class: "ik-muted ik-mono ik-fs-small",
                 "{rel_time(i18n, provider.last_run_at.as_deref())}"
             }
         }

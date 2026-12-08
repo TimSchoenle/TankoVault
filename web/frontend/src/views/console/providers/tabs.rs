@@ -102,15 +102,15 @@ pub(super) fn config(
                         }
                         div { class: "ik-kv",
                             span { class: "k", {i18n.t("console.providers.field.slug")} }
-                            span { class: "ik-mono", style: "font-size:12.5px;", "{provider.slug}" }
+                            span { class: "ik-mono ik-fs-meta", "{provider.slug}" }
                         }
                         div { class: "ik-kv",
                             span { class: "k", {i18n.t("console.providers.field.adapter")} }
                             span {
-                                span { class: "ik-mono", style: "font-size:12.5px;",
+                                span { class: "ik-mono ik-fs-meta",
                                     "{provider.adapter}"
                                 }
-                                span { class: "ik-muted", style: "font-size:11.5px;display:block;margin-top:2px;",
+                                span { class: "ik-muted ik-fs-caption ik-d-block ik-mt-1",
                                     {i18n.t("console.providers.adapterFixed")}
                                 }
                             }
@@ -189,7 +189,7 @@ pub(super) fn politeness(
         div { class: "ik-cons-inspbody",
             div { class: "ik-cons-col",
                 Section { label: i18n.t("console.providers.politeness"),
-                    div { style: "display:flex;flex-direction:column;gap:12px;",
+                    div { class: "ik-d-flex ik-flex-col ik-gap-6",
                         SliderRow {
                             label: i18n.t("console.providers.field.rps"),
                             value: *rps.read(),
@@ -235,8 +235,7 @@ pub(super) fn politeness(
                             label { class: "k", r#for: "tv-p-ua", {i18n.t("console.providers.field.userAgent")} }
                             input {
                                 id: "tv-p-ua",
-                                class: "ik-input ik-mono",
-                                style: "font-size:11.5px;padding:8px 10px;",
+                                class: "ik-input ik-mono ik-fs-caption ik-py-4 ik-px-5",
                                 disabled: !rights.edit || !emulation.read().is_empty(),
                                 value: "{user_agent}",
                                 oninput: move |e| user_agent.set(e.value()),
@@ -250,7 +249,7 @@ pub(super) fn politeness(
                 if let Some(preset) = preset.cloned() {
                     Section { label: i18n.t("console.providers.preset.budgetHead"),
                         Hint { size: Size::Xs, below: Gap::Sm, {i18n.t("console.providers.preset.budgetNote")} }
-                        div { class: "ik-mono", style: "font-size:11.5px;color:var(--muted);",
+                        div { class: "ik-mono ik-fs-caption ik-c-muted",
                             {
                                 i18n.args(
                                     "console.providers.preset.budgetValues",

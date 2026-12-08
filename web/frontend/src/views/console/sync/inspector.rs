@@ -85,7 +85,7 @@ pub(super) fn SeriesSyncInspector(reload: Reload) -> Element {
         Some(Ok(list)) => {
             let list = list.clone();
             rsx! {
-                div { style: "margin-top:8px;",
+                div { class: "ik-mt-4",
                     for s in list {
                         SeriesPickRow { key: "{s.id}", series: s }
                     }
@@ -109,8 +109,7 @@ pub(super) fn SeriesSyncInspector(reload: Reload) -> Element {
 
     rsx! {
         input {
-            class: "ik-input",
-            style: "width:100%;",
+            class: "ik-input ik-w-full",
             r#type: "text",
             placeholder: i18n.t("console.sync.searchSeries"),
             value: "{query}",
@@ -131,7 +130,7 @@ pub(super) fn SeriesPickRow(series: SeriesSummary) -> Element {
     rsx! {
         div { class: "ik-row",
             div { class: "grow",
-                span { style: "font-weight:600;", "{series.title}" }
+                span { class: "ik-fw-600", "{series.title}" }
                 Hint { size: Size::Sm, {i18n.plural("series.sources", series.source_count, &[])} }
             }
             Button {
@@ -154,12 +153,12 @@ pub(super) fn MappingPickRow(mapping: Signal<AdminSyncMapping>) -> Element {
         div { class: "ik-row",
             div { class: "grow",
                 Row { gap: Gap::None, align: Align::Stretch, justify: Justify::Between,
-                    span { style: "font-weight:600;", "{m.series_title}" }
+                    span { class: "ik-fw-600", "{m.series_title}" }
                     Pill {
                         "{m.provider}"
                     }
                 }
-                div { class: "ik-mono ik-muted", style: "font-size:12px;",
+                div { class: "ik-mono ik-muted ik-fs-small",
                     {
                         i18n.args(
                             "console.sync.mappingMeta",
@@ -380,8 +379,7 @@ pub(super) fn MappingEditorRow(
                 span { class: "{pill_class}", "{provider_name}" }
             }
             input {
-                class: "ik-input ik-mono",
-                style: "flex:1;",
+                class: "ik-input ik-mono ik-flex-1",
                 r#type: "text",
                 placeholder: i18n.t("console.sync.externalIdHint"),
                 value: "{value}",

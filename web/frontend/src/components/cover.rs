@@ -107,7 +107,7 @@ pub(crate) fn CardMeta(
             }
         }
         div { class: "ik-card-meta",
-            span { class: "ik-mono", style: "color:var(--text-2);",
+            span { class: "ik-mono ik-c-text-2",
                 {i18n.plural("series.chapterTally", chapter_count, &[])}
             }
         }

@@ -192,7 +192,7 @@ fn SeriesPage(id: String) -> Element {
         None => {
             return rsx! {
                 div { class: "ik-hero-wrap",
-                    div { style: "margin-bottom:16px;",
+                    div { class: "ik-mb-8",
                         SkeletonBlock { height: 34, width: "84px" }
                     }
                     div { class: "ik-hero",
@@ -204,7 +204,7 @@ fn SeriesPage(id: String) -> Element {
                         }
                     }
                 }
-                div { class: "ik-body-grid", style: "margin-top:8px;",
+                div { class: "ik-body-grid ik-mt-4",
                     SkeletonBlock { height: 320 }
                     div { class: "ik-panel",
                         SkeletonBlock { height: 360 }
@@ -286,8 +286,8 @@ fn SeriesPage(id: String) -> Element {
         // the menu, so a message rendered there would be dismissed by the very click that
         // caused it.
         crate::components::OutcomeLine { outcome: pin_outcome.read().clone() }
-        div { class: "ik-body-grid", style: "margin-top:8px;",
-            div { style: "min-width:0;",
+        div { class: "ik-body-grid ik-mt-4",
+            div { class: "ik-min-w-0",
                 if let Some(description) = loaded.description.clone() {
                     p { style: "font-size:14px;line-height:1.7;color:var(--text-2);margin:0 0 22px;max-width:75ch;",
                         "{description}"
@@ -321,7 +321,7 @@ fn SeriesPage(id: String) -> Element {
                     }
                 }
             }
-            div { style: "min-width:0;",
+            div { class: "ik-min-w-0",
                 tracking::TrackingCard {
                     series_id: id,
                     anilist_id: loaded.anilist_id.clone(),
@@ -400,7 +400,7 @@ fn Hero(
                 }
             }
             Button {
-                style: "margin-bottom:16px;font-size:12.5px;padding:8px 12px;",
+                class: "ik-mb-8 ik-fs-meta ik-py-4 ik-px-6",
                 on_click: move |_| {
                     nav.go_back();
                 },
@@ -409,7 +409,7 @@ fn Hero(
             }
             div { class: "ik-hero",
                 div { Cover { url: detail.cover_url.clone(), title: detail.title.clone() } }
-                div { style: "min-width:0;",
+                div { class: "ik-min-w-0",
                     Row { wrap: true, class: "ik-mb-sm",
                         Pill {
                             style: "color:{detail.content_type.color()};",
@@ -420,7 +420,7 @@ fn Hero(
                             {i18n.t(detail.status.label_key())}
                         }
                         if let Some(year) = detail.release_year {
-                            span { class: "ik-mono", style: "font-size:12px;color:var(--muted);", "{year}" }
+                            span { class: "ik-mono ik-fs-small ik-c-muted", "{year}" }
                         }
                     }
                     h1 { class: "ik-hero-title", "{detail.title}" }
@@ -428,7 +428,7 @@ fn Hero(
                         div { class: "ik-hero-byline", "{byline}" }
                     }
                     if !detail.tags.is_empty() {
-                        div { class: "ik-flex", style: "flex-wrap:wrap;gap:8px;margin:14px 0;",
+                        div { class: "ik-flex ik-flex-wrap ik-gap-4 ik-mt-7 ik-mb-7 ik-mx-0",
                             for tag in detail.tags.iter() {
                                 span { key: "{tag.id}", class: "ik-tagchip", "{tag.name}" }
                             }
@@ -508,7 +508,7 @@ fn WatchControls(
 
     if !authed {
         return rsx! {
-            span { class: "ik-muted", style: "font-size:13px;", {i18n.t("series.signInToTrack")} }
+            span { class: "ik-muted ik-fs-ui", {i18n.t("series.signInToTrack")} }
         };
     }
 
@@ -573,7 +573,7 @@ fn WatchControls(
 
     rsx! {
         Button {
-            style: "padding:12px 14px;font-size:13.5px;",
+            class: "ik-py-6 ik-px-7 ik-fs-label",
             disabled: busy.is_busy(),
             on_click: toggle_membership,
             Ic { icon: Icon::Bookmark, size: 15 }

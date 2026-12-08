@@ -98,8 +98,7 @@ pub(super) fn AssignQueue(reload: Reload) -> Element {
                 }
             }
             input {
-                class: "ik-input",
-                style: "flex:1;",
+                class: "ik-input ik-flex-1",
                 r#type: "text",
                 placeholder: i18n.t("console.sync.filterUnmapped"),
                 value: "{filter.q}",
@@ -176,7 +175,7 @@ pub(super) fn AssignRow(
     rsx! {
         div { class: "ik-row",
             div { class: "grow",
-                div { style: "font-weight:600;", "{s.series_title}" }
+                div { class: "ik-fw-600", "{s.series_title}" }
                 Hint { size: Size::Sm,
                     {
                         let sources = i18n.plural("series.sources", s.source_count, &[]);
@@ -277,8 +276,7 @@ pub(super) fn UnmatchedRemoteQueue(reload: Reload) -> Element {
                 }
             }
             input {
-                class: "ik-input",
-                style: "flex:1;",
+                class: "ik-input ik-flex-1",
                 r#type: "text",
                 placeholder: i18n.t("console.sync.filterUnmatched"),
                 value: "{filter.q}",
@@ -382,7 +380,7 @@ pub(super) fn UnmatchedRemoteRow(entry: Signal<UnmatchedRemoteEntry>, reload: Re
     let suggestions_body = async_block_list(&suggestions, reload, 40, &no_suggestions, |rows| {
         let rows = rows.to_vec();
         rsx! {
-            div { class: "ik-flex", style: "flex-direction:column;gap:6px;",
+            div { class: "ik-flex ik-flex-col ik-gap-3",
                 for s in rows {
                     CandidateMatchRow {
                         key: "sug-{s.series_id}",
@@ -412,8 +410,8 @@ pub(super) fn UnmatchedRemoteRow(entry: Signal<UnmatchedRemoteEntry>, reload: Re
     rsx! {
         div { class: "ik-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
             Row { gap: Gap::Sm, align: Align::Start, justify: Justify::Between,
-                div { style: "min-width:0;",
-                    div { style: "font-weight:600;", "{en.title}" }
+                div { class: "ik-min-w-0",
+                    div { class: "ik-fw-600", "{en.title}" }
                     Hint { size: Size::Sm, "{en.username} · {type_line}" }
                 }
                 if let Some(url) = entry_url {
@@ -441,7 +439,7 @@ pub(super) fn UnmatchedRemoteRow(entry: Signal<UnmatchedRemoteEntry>, reload: Re
                 oninput: move |e| search.set(e.value()),
             }
             if !manual.is_empty() {
-                div { class: "ik-flex", style: "flex-direction:column;gap:6px;",
+                div { class: "ik-flex ik-flex-col ik-gap-3",
                     for c in manual {
                         CandidateMatchRow {
                             key: "man-{c.id}",
@@ -559,15 +557,15 @@ pub(super) fn CandidateMatchRow(
     let show_now = *show.read();
 
     rsx! {
-        div { class: "ik-card", style: "padding:8px;",
+        div { class: "ik-card ik-p-4",
             Row { gap: Gap::Sm, justify: Justify::Between,
-                div { style: "min-width:0;",
-                    div { style: "font-weight:600;", "{title}" }
+                div { class: "ik-min-w-0",
+                    div { class: "ik-fw-600", "{title}" }
                     Hint { size: Size::Xs, "{meta}" }
                 }
                 div { class: "ik-flex", style: "gap:4px;align-items:center;flex:0 0 auto;",
                     if let Some((cls, pct)) = score_badge {
-                        span { class: "{cls}", style: "font-size:11px;", "{pct}%" }
+                        span { class: "{cls} ik-fs-micro", "{pct}%" }
                     }
                     Button {
                         on_click: move |_| show.set(!show_now),
@@ -586,7 +584,7 @@ pub(super) fn CandidateMatchRow(
                 }
             }
             if show_now {
-                div { style: "margin-top:8px;",
+                div { class: "ik-mt-4",
                     SeriesMiniCard { series_id: sid_for_card }
                 }
             }

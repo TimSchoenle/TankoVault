@@ -45,7 +45,7 @@ pub(super) fn ExplainPanel(run_id: ScanRunId) -> Element {
                     Hint { size: Size::Sm, {i18n.t("common.loading")} }
                 },
                 Some(Err(message)) => rsx! {
-                    p { style: "margin:0;font-size:12px;color:var(--acc-ink);", "{message}" }
+                    p { class: "ik-m-0 ik-fs-small ik-c-acc-ink", "{message}" }
                 },
                 Some(Ok(detail)) => rsx! { Breakdown { detail: detail.clone() } },
             }
@@ -61,9 +61,9 @@ fn Breakdown(detail: ScanRunDetail) -> Element {
     let verdict = Verdict::of(telemetry, &detail.stages);
 
     rsx! {
-        p { style: "margin:0 0 10px;font-size:12.5px;", {word(i18n, &verdict)} }
+        p { class: "ik-mt-0 ik-mb-5 ik-mx-0 ik-fs-meta", {word(i18n, &verdict)} }
 
-        div { class: "ik-flex", style: "gap:14px;flex-wrap:wrap;margin-bottom:10px;",
+        div { class: "ik-flex ik-gap-7 ik-flex-wrap ik-mb-5",
             Stat {
                 label: i18n.t("console.scan.explain.busy"),
                 value: duration_label(i18n, millis_to_seconds(telemetry.busy_ms)),
@@ -98,7 +98,7 @@ fn Breakdown(detail: ScanRunDetail) -> Element {
             Hint { size: Size::Sm, {i18n.t("console.scan.explain.noStages")} }
         } else {
             div { class: "ik-subhead", {i18n.t("console.scan.explain.byStage")} }
-            div { style: "display:grid;gap:4px;margin:6px 0 10px;",
+            div { class: "ik-d-grid ik-gap-2 ik-mt-3 ik-mb-5 ik-mx-0",
                 for total in detail.stages.iter() {
                     Row { key: "{total.stage}", gap: Gap::Sm,
                         span { class: "ik-mono", style: "font-size:11.5px;min-width:16ch;",
@@ -123,7 +123,7 @@ fn Breakdown(detail: ScanRunDetail) -> Element {
 
         if !detail.tasks.is_empty() {
             div { class: "ik-subhead", {i18n.t("console.scan.explain.slowest")} }
-            div { class: "ik-tail", style: "margin-top:4px;",
+            div { class: "ik-tail ik-mt-2",
                 for task in detail.tasks.iter().take(TASK_ROWS) {
                     TaskRow { key: "{task.id}", task: task.clone() }
                 }
@@ -139,11 +139,11 @@ fn TaskRow(task: ScanTaskDetail) -> Element {
     rsx! {
         div { class: "row",
             span { class: "ik-mono", style: "font-size:11.5px;min-width:9ch;", "{task.kind}" }
-            span { class: "tgt ik-mono", style: "font-size:11.5px;",
+            span { class: "tgt ik-mono ik-fs-caption",
                 "{target_label(&task.target)}"
             }
             if let Some(stage) = task.stage.as_deref() {
-                span { class: "ik-mono ik-muted", style: "font-size:11.5px;",
+                span { class: "ik-mono ik-muted ik-fs-caption",
                     "{stage_label(i18n, stage)}"
                 }
             }
@@ -157,7 +157,7 @@ fn TaskRow(task: ScanTaskDetail) -> Element {
                 }
             }
             if let Some(error) = task.error.as_deref() {
-                span { style: "font-size:11.5px;color:var(--acc-ink);", "{error}" }
+                span { class: "ik-fs-caption ik-c-acc-ink", "{error}" }
             }
         }
     }
@@ -168,8 +168,8 @@ fn TaskRow(task: ScanTaskDetail) -> Element {
 fn Stat(label: String, value: String) -> Element {
     rsx! {
         div {
-            span { class: "ik-muted", style: "font-size:11px;display:block;", "{label}" }
-            span { class: "ik-mono", style: "font-size:13px;", "{value}" }
+            span { class: "ik-muted ik-fs-micro ik-d-block", "{label}" }
+            span { class: "ik-mono ik-fs-ui", "{value}" }
         }
     }
 }

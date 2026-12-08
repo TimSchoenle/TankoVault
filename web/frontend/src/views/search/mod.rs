@@ -162,7 +162,7 @@ fn SearchLanding(query: SearchQuery, on_search: EventHandler<SearchQuery>) -> El
     rsx! {
         div { class: "ik-search-landing",
             div { class: "ik-search-mark", Ic { icon: Icon::Search, size: 26 } }
-            h1 { class: "ik-page-title", style: "margin:14px 0 6px;", {i18n.t("nav.search")} }
+            h1 { class: "ik-page-title ik-mt-7 ik-mb-3 ik-mx-0", {i18n.t("nav.search")} }
             Hint { below: Gap::Lg, measure: true, {i18n.t("search.landing.hint")} }
             SearchField {
                 term: query.q.clone(),

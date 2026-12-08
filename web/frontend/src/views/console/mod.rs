@@ -647,7 +647,7 @@ pub(crate) fn ConsoleSection(entity: ConsoleEntity, query: ConsoleQuery) -> Elem
                     if current.auto_refreshes() {
                         controls::LiveControls { tick, auto, state: live.state }
                     } else {
-                        span { class: "ik-mono", style: "font-size:11.5px;color:var(--muted);",
+                        span { class: "ik-mono ik-fs-caption ik-c-muted",
                             {i18n.t("console.noAutoRefresh")}
                         }
                     }

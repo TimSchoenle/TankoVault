@@ -264,14 +264,14 @@ pub(super) fn MergesEntity(tick: RefreshTick) -> Element {
                     &rows,
                     reload,
                     || rsx! {
-                        div { style: "padding:12px;",
+                        div { class: "ik-p-6",
                             SkeletonBlock { height: 180 }
                         }
                     },
                     |_| {
                         if shown.is_empty() {
                             return rsx! {
-                                div { style: "padding:12px;",
+                                div { class: "ik-p-6",
                                     EmptyBox { message: i18n.t("console.merges.empty"), compact: true }
                                 }
                             };

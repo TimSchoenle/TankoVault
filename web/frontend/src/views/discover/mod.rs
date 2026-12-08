@@ -404,8 +404,8 @@ fn results_head(
             Ic { icon: Icon::Tune, size: 18 }
         }
         h1 { class: "ik-page-title", {i18n.t("nav.discover")} }
-        span { class: "ik-rail-spacer", style: "flex:1;" }
-        label { class: "ik-muted", style: "font-size:13px;", {i18n.t("discover.sortLabel")} }
+        span { class: "ik-rail-spacer ik-flex-1" }
+        label { class: "ik-muted ik-fs-ui", {i18n.t("discover.sortLabel")} }
         select {
             class: "ik-select",
             value: "{sort_now.token()}",
@@ -479,10 +479,10 @@ fn empty_state(
         return rsx! {
             div { class: "ik-empty",
                 Ic { icon: Icon::Explore, size: 28 }
-                p { style: "margin:10px 0 4px;font-weight:600;", {i18n.t("discover.pastEnd.title")} }
+                p { class: "ik-mt-5 ik-mb-2 ik-mx-0 ik-fw-600", {i18n.t("discover.pastEnd.title")} }
                 Hint { above: Gap::Md, below: Gap::Md, {i18n.t("discover.pastEnd.hint")} }
                 Button {
-                    style: "margin-top:10px;",
+                    class: "ik-mt-5",
                     on_click: move |_| on_filters(filters.clone()),
                     {i18n.t("discover.backToStart")}
                 }
@@ -492,10 +492,10 @@ fn empty_state(
     rsx! {
         div { class: "ik-empty",
             Ic { icon: Icon::Search, size: 28 }
-            p { style: "margin:10px 0 4px;font-weight:600;", {i18n.t("discover.noMatch.title")} }
+            p { class: "ik-mt-5 ik-mb-2 ik-mx-0 ik-fw-600", {i18n.t("discover.noMatch.title")} }
             Hint { above: Gap::Md, below: Gap::Md, {i18n.t("discover.noMatch.hint")} }
             Button {
-                style: "margin-top:10px;",
+                class: "ik-mt-5",
                 on_click: move |_| on_filters(DiscoverFilters::default()),
                 {i18n.t("discover.resetFilters")}
             }

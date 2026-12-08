@@ -24,7 +24,7 @@ pub(super) fn CoverageTab(stat: Option<ProviderStat>) -> Element {
             Kpi { label: i18n.t("console.stats.col.new24h"), value: thousands(stat.chapters_24h), large: true }
             Kpi { label: i18n.t("console.stats.col.new7d"), value: thousands(stat.chapters_7d), large: true }
         }
-        div { class: "ik-meta-line", style: "margin-top:14px;",
+        div { class: "ik-meta-line ik-mt-7",
             span {
                 {
                     i18n.args(

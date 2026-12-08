@@ -45,7 +45,7 @@ pub(super) fn FilterBar(filter: ScanFilter) -> Element {
         .collect();
 
     rsx! {
-        div { class: "ik-flex", style: "gap:8px;flex-wrap:wrap;margin-top:10px;",
+        div { class: "ik-flex ik-gap-4 ik-flex-wrap ik-mt-5",
             FilterSelect {
                 id: "tv-scans-state",
                 aria_label: i18n.t("console.scan.filter.state"),

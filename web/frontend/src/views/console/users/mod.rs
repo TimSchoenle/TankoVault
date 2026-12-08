@@ -296,7 +296,7 @@ pub(super) fn UsersEntity() -> Element {
                     }
                     Button {
                         size: Size::Xs,
-                        style: "margin-left:auto;",
+                        class: "ik-ml-auto",
                         on_click: move |_| reload.bump(),
                         Ic { icon: Icon::Refresh, size: 12 }
                         {i18n.t("console.live.refresh")}
@@ -308,14 +308,14 @@ pub(super) fn UsersEntity() -> Element {
                     &directory,
                     reload,
                     || rsx! {
-                        div { style: "padding:12px;",
+                        div { class: "ik-p-6",
                             SkeletonBlock { height: 180 }
                         }
                     },
                     |_| {
                         if rows.is_empty() {
                             return rsx! {
-                                div { style: "margin:12px;",
+                                div { class: "ik-m-6",
                                     EmptyBox { message: i18n.t("console.users.empty"), compact: true }
                                 }
                             };
@@ -450,7 +450,7 @@ fn UserEditor(
                     muted: !staff,
                     decorative: true,
                 }
-                div { style: "min-width:0;flex:1;",
+                div { class: "ik-min-w-0 ik-flex-1",
                     Row { wrap: true,
                         h2 { class: "ik-insp-title", "{user.username}" }
                         if owner {

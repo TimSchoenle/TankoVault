@@ -33,12 +33,12 @@ pub(super) fn RunHistory(
     };
     rsx! {
         RunDrawer {}
-        div { style: "margin-top:16px;",
+        div { class: "ik-mt-8",
             Row { gap: Gap::None, align: Align::Baseline, justify: Justify::Between,
                 div { class: "ik-subhead", {i18n.t("console.scans.recent")} }
                 // Says what the list is a window on, so a page of 30 out of 400 does not read as
                 // the whole history, and, under a filter, states that it is one.
-                span { class: "ik-muted ik-mono", style: "font-size:11.5px;",
+                span { class: "ik-muted ik-mono ik-fs-caption",
                     {
                         i18n.args(
                             if narrowed {
@@ -139,7 +139,7 @@ fn RunHistoryRow(run: ScanRun) -> Element {
                     span { class: "ik-mono", style: "font-size:12px;min-width:82px;",
                         "{run.done_tasks}/{run.total_tasks}"
                         if run.failed_tasks > 0 {
-                            span { style: "color:var(--acc-ink);", " ·{run.failed_tasks}✗" }
+                            span { class: "ik-c-acc-ink", " ·{run.failed_tasks}✗" }
                         }
                     }
                     div { class: "ik-progress split", style: "flex:1;min-width:60px;",
@@ -148,11 +148,11 @@ fn RunHistoryRow(run: ScanRun) -> Element {
                     }
                 }
             }
-            td { class: "ik-muted ik-mono", style: "font-size:12px;", "{duration}" }
-            td { class: "ik-muted ik-mono", style: "font-size:12px;",
+            td { class: "ik-muted ik-mono ik-fs-small", "{duration}" }
+            td { class: "ik-muted ik-mono ik-fs-small",
                 "{rel_time(i18n, run.started_at.as_deref())}"
             }
-            td { class: "ik-muted ik-mono", style: "font-size:12px;",
+            td { class: "ik-muted ik-mono ik-fs-small",
                 "{rel_time(i18n, run.finished_at.as_deref())}"
             }
         }
@@ -210,16 +210,16 @@ fn RunDrawer() -> Element {
     );
 
     rsx! {
-        div { class: "ik-tile", style: "margin-top:12px;",
+        div { class: "ik-tile ik-mt-6",
             Row { gap: Gap::Md, justify: Justify::Between,
                 Row { gap: Gap::Sm, wrap: true,
                     span { class: run_state_ring(run.state) }
                     span { class: run_state_pill(run.state), {i18n.t(run.state.label_key())} }
-                    span { class: "ik-mono", style: "font-size:12px;", "{run.mode:?}" }
-                    span { class: "ik-mono ik-muted", style: "font-size:12px;",
+                    span { class: "ik-mono ik-fs-small", "{run.mode:?}" }
+                    span { class: "ik-mono ik-muted ik-fs-small",
                         "{scope_label(i18n, &run)}"
                     }
-                    span { class: "ik-mono ik-muted", style: "font-size:11.5px;", "{run.id}" }
+                    span { class: "ik-mono ik-muted ik-fs-caption", "{run.id}" }
                 }
                 Button {
                     size: Size::Xs,
@@ -256,8 +256,8 @@ fn RunDrawer() -> Element {
 fn Fact(label: String, value: String) -> Element {
     rsx! {
         div {
-            span { class: "ik-muted", style: "font-size:11px;display:block;", "{label}" }
-            span { class: "ik-mono", style: "font-size:13px;", "{value}" }
+            span { class: "ik-muted ik-fs-micro ik-d-block", "{label}" }
+            span { class: "ik-mono ik-fs-ui", "{value}" }
         }
     }
 }

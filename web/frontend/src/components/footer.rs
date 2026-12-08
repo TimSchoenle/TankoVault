@@ -30,7 +30,7 @@ pub(crate) fn Footer(#[props(default = false)] compact: bool) -> Element {
         return rsx! {
             footer { class: "ik-footer compact",
                 div { class: "ik-measure ik-footer-row",
-                    span { class: "ik-muted", style: "font-size:12.5px;", {tagline(i18n, &branding.read())} }
+                    span { class: "ik-muted ik-fs-meta", {tagline(i18n, &branding.read())} }
                     div { class: "ik-footer-groups", style: "gap:18px;",
                         {legal_links(i18n)}
                     }

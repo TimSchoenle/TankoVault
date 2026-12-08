@@ -97,7 +97,7 @@ pub(super) fn QueueControls(filter: ScanFilter, tick: RefreshTick) -> Element {
 
     rsx! {
         div { class: "ik-flex", style: "justify-content:space-between;flex-wrap:wrap;",
-            h3 { style: "margin:0;", {i18n.t("console.scans.title")} }
+            h3 { class: "ik-m-0", {i18n.t("console.scans.title")} }
             div { class: "ik-flex",
                 FilterSelect {
                     id: "tv-scans-trigger-mode",

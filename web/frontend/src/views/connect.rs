@@ -73,7 +73,7 @@ pub(crate) fn ConnectServer(on_connected: EventHandler<String>) -> Element {
 
             Button {
                 tone: Tone::Primary,
-                style: "width:100%;",
+                class: "ik-w-full",
                 disabled: probing(),
                 on_click: move |_| connect(()),
                 if probing() {

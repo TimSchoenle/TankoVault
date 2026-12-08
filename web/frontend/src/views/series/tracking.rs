@@ -244,7 +244,7 @@ pub(super) fn TrackingCard(
             OpensOnSection { sources, pinned, entry: entry.clone() }
 
             div { class: "ik-track-sec",
-                div { class: "ik-sec-lbl", style: "margin-bottom:8px;", {i18n.t("series.track.trackers")} }
+                div { class: "ik-sec-lbl ik-mb-4", {i18n.t("series.track.trackers")} }
                 match tracker_rows {
                     None => rsx! {
                         SkeletonBlock { height: 54 }
@@ -266,8 +266,7 @@ pub(super) fn TrackingCard(
                                         {i18n.t("series.track.mappedTo")}
                                         " "
                                         a {
-                                            class: "ik-mono ik-icon-link",
-                                            style: "color:var(--muted);",
+                                            class: "ik-mono ik-icon-link ik-c-muted",
                                             href: "https://anilist.co/manga/{anilist_id}",
                                             target: "_blank",
                                             rel: "noopener",
@@ -286,7 +285,7 @@ pub(super) fn TrackingCard(
             }
 
             div {
-                div { class: "ik-sec-lbl", style: "margin-bottom:6px;", {i18n.t("series.track.history")} }
+                div { class: "ik-sec-lbl ik-mb-3", {i18n.t("series.track.history")} }
                 match history_rows {
                     None => rsx! {
                         SkeletonBlock { height: 84 }
@@ -368,7 +367,7 @@ fn MarkAllRow(
                 on_click: mark_all,
                 {i18n.args("series.track.markAll", &[("count", &total.to_string())])}
             }
-            span { class: "ik-mono", style: "margin-left:auto;font-size:11px;color:var(--faint);",
+            span { class: "ik-mono ik-ml-auto ik-fs-micro ik-c-faint",
                 {i18n.plural("series.track.unreadCount", unread, &[])}
             }
         }
@@ -474,7 +473,7 @@ fn ConflictCard(conflict: ConflictRow, reload_sync: Reload, reload_progress: Rel
                 span { style: "display:flex;color:var(--acc3);",
                     Ic { icon: Icon::CloudSync, size: 15 }
                 }
-                span { style: "font-weight:600;font-size:13px;",
+                span { class: "ik-fw-600 ik-fs-ui",
                     {
                         i18n.args(
                             "series.track.conflictHead",
@@ -509,7 +508,7 @@ fn ConflictCard(conflict: ConflictRow, reload_sync: Reload, reload_progress: Rel
                 }
                 Button {
                     tone: Tone::Bare,
-                    style: "font-size:12px;",
+                    class: "ik-fs-small",
                     disabled: busy.is_busy(),
                     on_click: trust_newest,
                     {i18n.t("series.track.trustNewest")}
@@ -607,7 +606,7 @@ fn ProgressEditor(
     rsx! {
         Row { gap: Gap::Sm, align: Align::Baseline, class: "ik-mb-sm",
             span { class: "ik-sec-lbl", {i18n.t("series.track.progress")} }
-            span { class: "ik-mono ik-muted", style: "margin-left:auto;font-size:11.5px;",
+            span { class: "ik-mono ik-muted ik-ml-auto ik-fs-caption",
                 "{shown} / {total}"
             }
         }
@@ -629,7 +628,7 @@ fn ProgressEditor(
             }
             Button {
                 size: Size::Sm,
-                style: "flex:1;justify-content:center;",
+                class: "ik-flex-1 ik-justify-center",
                 disabled: busy.is_busy(),
                 on_click: mark_to,
                 {i18n.t("series.track.markUpTo")}
@@ -709,8 +708,8 @@ fn TrackerRow(tracker: Tracker, reload_sync: Reload, gate: StepUpGate) -> Elemen
     rsx! {
         div { class: "ik-listrow",
             span { class: if linked { "ik-mono-tile lg jade" } else { "ik-mono-tile lg" }, "{tile}" }
-            div { style: "min-width:0;",
-                div { style: "font-weight:600;font-size:13px;", "{tracker.name}" }
+            div { class: "ik-min-w-0",
+                div { class: "ik-fw-600 ik-fs-ui", "{tracker.name}" }
                 div { class: "ik-mono", style: "font-size:10.5px;color:var(--muted);margin-top:1px;",
                     "{sub}"
                 }
@@ -722,7 +721,7 @@ fn TrackerRow(tracker: Tracker, reload_sync: Reload, gate: StepUpGate) -> Elemen
                 on: linked,
                 on_tone: Tone::Accent,
                 size: Size::Xs,
-                style: "margin-left:auto;",
+                class: "ik-ml-auto",
                 disabled: busy.is_busy(),
                 on_toggle: toggle,
                 if linked {
@@ -771,12 +770,12 @@ fn SyncOptOut(entry: WatchlistItem, reload_wl: Reload) -> Element {
 
     rsx! {
         div { class: "ik-listrow",
-            span { style: "font-size:12.5px;color:var(--text-2);", {i18n.t("series.track.syncThis")} }
+            span { class: "ik-fs-meta ik-c-text-2", {i18n.t("series.track.syncThis")} }
             Switch {
                 on: !excluded,
                 label: i18n.t("series.track.syncThis"),
                 size: Size::Sm,
-                style: "margin-left:auto;",
+                class: "ik-ml-auto",
                 disabled: busy.is_busy(),
                 on_toggle: toggle,
             }
@@ -821,14 +820,14 @@ fn AlertSwitches(entry: WatchlistItem, reload_wl: Reload) -> Element {
 
     rsx! {
         div { class: "ik-track-sec",
-            div { class: "ik-sec-lbl", style: "margin-bottom:6px;", {i18n.t("series.track.alerts")} }
+            div { class: "ik-sec-lbl ik-mb-3", {i18n.t("series.track.alerts")} }
             div { class: "ik-alertrow",
                 span { {i18n.t("series.track.newChapter")} }
                 Switch {
                     on: notify,
                     label: i18n.t("series.track.newChapter"),
                     size: Size::Sm,
-                    style: "margin-left:auto;",
+                    class: "ik-ml-auto",
                     disabled: busy.is_busy(),
                     on_toggle: toggle,
                 }

@@ -222,15 +222,15 @@ fn AuditRow(entry: Signal<AuditEntry>) -> Element {
 
     rsx! {
         tr {
-            td { class: "ik-muted ik-mono", style: "font-size:12px;white-space:nowrap;",
+            td { class: "ik-muted ik-mono ik-fs-small ik-nowrap",
                 "{rel_time(i18n, Some(a.created_at.as_str()))}"
             }
             td { "{actor}" }
             td {
                 span { class: action_tone(&a.action), {action_label(i18n, &a.action)} }
             }
-            td { class: "ik-mono ik-muted", style: "font-size:12px;word-break:break-all;", "{target}" }
-            td { style: "text-align:right;",
+            td { class: "ik-mono ik-muted ik-fs-small ik-break-all", "{target}" }
+            td { class: "ik-ta-right",
                 if has_detail {
                     Button {
                         size: Size::Xs,
@@ -250,7 +250,7 @@ fn AuditRow(entry: Signal<AuditEntry>) -> Element {
         }
         if expanded {
             tr {
-                td { colspan: "5", style: "padding:0 10px 10px;",
+                td { colspan: "5", class: "ik-pt-0 ik-pr-5 ik-pb-5 ik-pl-5",
                     pre {
                         class: "ik-mono",
                         style: "margin:0;padding:10px;background:var(--surface);border-radius:8px;\

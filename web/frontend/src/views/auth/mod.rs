@@ -79,7 +79,7 @@ pub(crate) fn Login() -> Element {
 
             if *needs_verification.read() {
                 Button {
-                    style: "width:100%;margin:0 0 14px;",
+                    class: "ik-w-full ik-mt-0 ik-mb-7 ik-mx-0",
                     disabled: busy.is_busy(),
                     on_click: move |_| resend.call(()),
                     {i18n.t("auth.resendConfirmation")}
@@ -147,11 +147,11 @@ pub(crate) fn Login() -> Element {
                 // web build, Windows Hello on the desktop one. A button that can only report "not
                 // available here" is worse than no button.
                 if !is_register && caps.has_feature(Feature::AccountsPasskeys) && webauthn::is_available() {
-                    div { class: "ik-or", style: "margin:4px 0 12px;text-align:center;",
-                        span { class: "ik-muted", style: "font-size:12px;", {i18n.t("common.or")} }
+                    div { class: "ik-or ik-mt-2 ik-mb-6 ik-mx-0 ik-ta-center",
+                        span { class: "ik-muted ik-fs-small", {i18n.t("common.or")} }
                     }
                     Button {
-                        style: "width:100%;margin-bottom:14px;",
+                        class: "ik-w-full ik-mb-7",
                         disabled: busy.is_busy(),
                         on_click: move |_| passkey_sign_in.call(()),
                         {i18n.t("passkey.signIn")}
@@ -160,7 +160,7 @@ pub(crate) fn Login() -> Element {
 
                 Button {
                     tone: Tone::Primary,
-                    style: "width:100%;",
+                    class: "ik-w-full",
                     disabled: busy.is_busy(),
                     on_click: move |_| submit.call(()),
                     if busy.is_busy() {
@@ -171,7 +171,7 @@ pub(crate) fn Login() -> Element {
                 }
 
                 Button {
-                    style: "width:100%;margin-top:10px;",
+                    class: "ik-w-full ik-mt-5",
                     on_click: move |_| {
                         error.set(None);
                         let now = *register_mode.read();
@@ -200,7 +200,7 @@ fn second_factor_step(form: &SignIn, finish_mfa: Callback<()>) -> Element {
         ..
     } = *form;
     rsx! {
-        p { class: "ik-muted", style: "text-align:left;", {i18n.t("auth.mfa.intro")} }
+        p { class: "ik-muted ik-ta-left", {i18n.t("auth.mfa.intro")} }
         Field {
             id: "tv-auth-mfa",
             label: if *using_recovery.read() {
@@ -215,7 +215,7 @@ fn second_factor_step(form: &SignIn, finish_mfa: Callback<()>) -> Element {
         }
         Button {
             tone: Tone::Primary,
-            style: "width:100%;margin-top:10px;",
+            class: "ik-w-full ik-mt-5",
             disabled: busy.is_busy(),
             on_click: move |_| finish_mfa.call(()),
             if busy.is_busy() {
@@ -225,7 +225,7 @@ fn second_factor_step(form: &SignIn, finish_mfa: Callback<()>) -> Element {
             }
         }
         Button {
-            style: "width:100%;margin-top:8px;",
+            class: "ik-w-full ik-mt-4",
             on_click: move |_| {
                 let next = !*using_recovery.read();
                 using_recovery.set(next);
@@ -239,7 +239,7 @@ fn second_factor_step(form: &SignIn, finish_mfa: Callback<()>) -> Element {
             }
         }
         Button {
-            style: "width:100%;margin-top:8px;",
+            class: "ik-w-full ik-mt-4",
             on_click: move |_| {
                 // Abandoning the challenge leaves it to expire on its own; there is no
                 // session to tear down, because none was issued.

@@ -143,7 +143,7 @@ pub(super) fn ProviderStatsTable(tick: RefreshTick) -> Element {
                 fieldset {
                     class: "ik-card",
                     style: "margin:8px 0;padding:10px;display:flex;gap:12px;flex-wrap:wrap;border:1px solid var(--border-ctl);",
-                    legend { class: "ik-muted", style: "font-size:11.5px;padding:0 4px;",
+                    legend { class: "ik-muted ik-fs-caption ik-py-0 ik-px-2",
                         {i18n.t("console.table.columnsLegend")}
                     }
                     for column in Column::ALL {
@@ -219,33 +219,33 @@ fn ProviderStatRow(stat: ProviderStat, columns: Vec<Column>) -> Element {
     rsx! {
         tr {
             td {
-                div { style: "font-weight:600;", "{s.name}" }
-                div { class: "ik-flex", style: "gap:6px;margin-top:2px;",
+                div { class: "ik-fw-600", "{s.name}" }
+                div { class: "ik-flex ik-gap-3 ik-mt-1",
                     HealthPill { state: s.state.parse().ok() }
-                    span { class: "ik-mono ik-muted", style: "font-size:11px;", "{s.slug}" }
+                    span { class: "ik-mono ik-muted ik-fs-micro", "{s.slug}" }
                 }
             }
             for column in columns {
                 match column {
                     Column::Adapter => rsx! {
-                        td { key: "{column.token()}", class: "ik-mono ik-muted", style: "font-size:12px;", "{s.adapter}" }
+                        td { key: "{column.token()}", class: "ik-mono ik-muted ik-fs-small", "{s.adapter}" }
                     },
                     Column::Series => rsx! {
-                        td { key: "{column.token()}", class: "ik-mono", style: "text-align:right;", "{thousands(s.series_count)}" }
+                        td { key: "{column.token()}", class: "ik-mono ik-ta-right", "{thousands(s.series_count)}" }
                     },
                     Column::Sources => rsx! {
-                        td { key: "{column.token()}", class: "ik-mono", style: "text-align:right;",
+                        td { key: "{column.token()}", class: "ik-mono ik-ta-right",
                             "{thousands(s.source_count)}"
                             if !blocked.is_empty() {
-                                span { class: "ik-muted", style: "font-size:11px;", "{blocked}" }
+                                span { class: "ik-muted ik-fs-micro", "{blocked}" }
                             }
                         }
                     },
                     Column::Chapters => rsx! {
-                        td { key: "{column.token()}", class: "ik-mono", style: "text-align:right;", "{thousands(s.chapter_count)}" }
+                        td { key: "{column.token()}", class: "ik-mono ik-ta-right", "{thousands(s.chapter_count)}" }
                     },
                     Column::Day => rsx! {
-                        td { key: "{column.token()}", class: "ik-mono", style: "text-align:right;",
+                        td { key: "{column.token()}", class: "ik-mono ik-ta-right",
                             if s.chapters_24h > 0 {
                                 span { style: "color:var(--jade);", "+{thousands(s.chapters_24h)}" }
                             } else {
@@ -254,20 +254,20 @@ fn ProviderStatRow(stat: ProviderStat, columns: Vec<Column>) -> Element {
                         }
                     },
                     Column::Week => rsx! {
-                        td { key: "{column.token()}", class: "ik-mono ik-muted", style: "text-align:right;", "{thousands(s.chapters_7d)}" }
+                        td { key: "{column.token()}", class: "ik-mono ik-muted ik-ta-right", "{thousands(s.chapters_7d)}" }
                     },
                     Column::Newest => rsx! {
-                        td { key: "{column.token()}", class: "ik-muted ik-mono", style: "font-size:12px;",
+                        td { key: "{column.token()}", class: "ik-muted ik-mono ik-fs-small",
                             "{rel_time(i18n, s.last_chapter_at.as_deref())}"
                         }
                     },
                     Column::LastScan => rsx! {
-                        td { key: "{column.token()}", class: "ik-muted ik-mono", style: "font-size:12px;",
+                        td { key: "{column.token()}", class: "ik-muted ik-mono ik-fs-small",
                             "{rel_time(i18n, s.last_scanned_at.as_deref())}"
                         }
                     },
                     Column::LastRun => rsx! {
-                        td { key: "{column.token()}", class: "ik-muted ik-mono", style: "font-size:12px;", "{last_run}" }
+                        td { key: "{column.token()}", class: "ik-muted ik-mono ik-fs-small", "{last_run}" }
                     },
                 }
             }

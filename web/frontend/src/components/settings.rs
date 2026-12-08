@@ -338,7 +338,7 @@ fn NotificationSection() -> Element {
             Hint { above: Gap::Sm,
                 {i18n.t("settings.notifications.systemHint")}
             }
-            div { class: "ik-prefs-actions", style: "margin-top:10px;",
+            div { class: "ik-prefs-actions ik-mt-5",
                 Button {
                     disabled: !enabled(),
                     on_click: move |_| {
@@ -392,7 +392,7 @@ fn UpdateSection() -> Element {
             h3 { {i18n.t("settings.update.title")} }
 
             if update::is_configured() {
-                div { class: "ik-subhead", style: "margin-bottom:8px;", {i18n.t("settings.update.policy")} }
+                div { class: "ik-subhead ik-mb-4", {i18n.t("settings.update.policy")} }
                 SegControl {
                     options: update::Policy::all()
                         .iter()
@@ -407,7 +407,7 @@ fn UpdateSection() -> Element {
                     },
                 }
                 if policy() != Policy::Off {
-                    div { style: "margin-top:12px;",
+                    div { class: "ik-mt-6",
                         SliderRow {
                             label: i18n.t("settings.update.holdBack"),
                             value: f64::from(hold_back()),
@@ -432,7 +432,7 @@ fn UpdateSection() -> Element {
                 Hint { above: Gap::Md,
                     {i18n.t("settings.update.source")}
                 }
-                p { style: "font-size:12.5px;margin:10px 0 0;", {state_line} }
+                p { class: "ik-fs-meta ik-mt-5 ik-mb-0 ik-mx-0", {state_line} }
                 if let Some(recorded) = recorded_line {
                     Hint { size: Size::Xs, above: Gap::Xs, {recorded} }
                 }
@@ -441,8 +441,7 @@ fn UpdateSection() -> Element {
                 // update gives before it goes quiet again.
                 if let Status::Downloading { percent } = status {
                     div {
-                        class: "ik-progress",
-                        style: "margin-top:8px;",
+                        class: "ik-progress ik-mt-4",
                         role: "progressbar",
                         "aria-valuenow": "{percent}",
                         "aria-valuemin": "0",
@@ -599,23 +598,23 @@ fn AboutSection() -> Element {
     rsx! {
         section { class: "ik-prefs-section",
             h3 { {i18n.t("settings.about.title")} }
-            p { style: "font-size:12.5px;margin:0;",
+            p { class: "ik-fs-meta ik-m-0",
                 span { "v{crate::build_info::VERSION}" }
                 if let Some(commit) = crate::build_info::commit() {
                     span { class: "ik-muted", " · {commit}" }
                 }
             }
             if let Some(path) = crate::platform::settings_path() {
-                p { class: "ik-muted", style: "font-size:11.5px;word-break:break-all;margin:10px 0 0;",
+                p { class: "ik-muted ik-fs-caption ik-break-all ik-mt-5 ik-mb-0 ik-mx-0",
                     {i18n.args("connect.storedAt", &[("path", &path.display().to_string())])}
                 }
             }
             if let Some(dir) = crate::platform::log_dir() {
-                p { class: "ik-muted", style: "font-size:11.5px;word-break:break-all;margin:4px 0 0;",
+                p { class: "ik-muted ik-fs-caption ik-break-all ik-mt-2 ik-mb-0 ik-mx-0",
                     {i18n.args("settings.about.logsAt", &[("path", &dir.display().to_string())])}
                 }
             }
-            div { class: "ik-prefs-actions", style: "margin-top:12px;",
+            div { class: "ik-prefs-actions ik-mt-6",
                 Button {
                     // The deployment's own project, not this one's: a fork's About tab must
                     // not send its readers here.

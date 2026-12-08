@@ -139,7 +139,7 @@ fn SessionRow(
     rsx! {
         div { class: "ik-row",
             div { class: "grow",
-                div { style: "font-weight:600;font-size:13px;",
+                div { class: "ik-fw-600 ik-fs-ui",
                     {i18n.args("account.security.signedIn", &[("date", &created)])}
                 }
                 Hint { size: Size::Xs, class: "ik-mono",

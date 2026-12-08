@@ -104,7 +104,7 @@ fn SweepBody(view: EnrichmentSweepView) -> Element {
                     {i18n.t("console.sync.enrich.idle")}
                 }
             }
-            span { class: "ik-mono ik-muted", style: "font-size:11.5px;", "{when}" }
+            span { class: "ik-mono ik-muted ik-fs-caption", "{when}" }
         }
 
         // Said, not inferred from three zeroes. A deployment with no public-metadata provider

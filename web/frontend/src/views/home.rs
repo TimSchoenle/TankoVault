@@ -119,7 +119,7 @@ pub(crate) fn Home() -> Element {
         div { class: "ik-home-head",
             div {
                 div { class: "ik-kicker", {i18n.t(greeting_key())} }
-                h1 { class: "ik-page-title", style: "margin:6px 0 0;",
+                h1 { class: "ik-page-title ik-mt-3 ik-mb-0 ik-mx-0",
                     {i18n.args("home.welcome", &[("name", &name)])}
                 }
             }
@@ -191,9 +191,9 @@ pub(crate) fn Home() -> Element {
                 Link { to: Route::Recommendations {}, class: "ik-cta-row",
                     span { class: "ik-flex", style: "gap:9px;align-items:center;",
                         Ic { icon: Icon::AutoAwesome, size: 18 }
-                        span { style: "font-weight:600;", {i18n.t("home.recommendations.title")} }
+                        span { class: "ik-fw-600", {i18n.t("home.recommendations.title")} }
                     }
-                    span { class: "ik-muted", style: "font-size:13px;",
+                    span { class: "ik-muted ik-fs-ui",
                         {i18n.t("home.recommendations.cta")}
                     }
                     Ic { icon: Icon::ArrowForward, size: 16 }
@@ -507,7 +507,7 @@ fn FeedRow(release: Release, reload: Reload) -> Element {
         div { class: "ik-row unread",
             span { class: "ik-mono", style: "color:var(--acc);min-width:56px;", "{marker}" }
             div { class: "grow",
-                div { style: "font-weight:600;", "{release.series_title}" }
+                div { class: "ik-fw-600", "{release.series_title}" }
                 Hint { "{label} · {release.provider_slug}" }
             }
             a { class: button_class(Tone::Neutral, Size::Md, false), href: "{release.url}", target: "_blank", rel: "noopener", {i18n.t("common.open")} }

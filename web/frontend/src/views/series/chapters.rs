@@ -112,7 +112,7 @@ pub(super) fn ChapterSection(
         }
 
         if tracked {
-            div { class: "ik-progress thin", style: "margin:12px 0 14px;",
+            div { class: "ik-progress thin ik-mt-6 ik-mb-7 ik-mx-0",
                 span { style: "width:{percent}%;" }
             }
         }
@@ -140,8 +140,7 @@ pub(super) fn ChapterSection(
             }
             Button {
                 tone: Tone::Bare,
-                class: "ik-mono",
-                style: "margin-left:auto;font-size:11.5px;",
+                class: "ik-mono ik-ml-auto ik-fs-caption",
                 on_click: move |_| {
                     let next = !*newest_first.read();
                     newest_first.set(next);
@@ -189,7 +188,7 @@ pub(super) fn ChapterSection(
                             shown.set(next);
                         }
                     },
-                    span { style: "font-weight:500;font-size:12.5px;color:var(--muted);",
+                    span { class: "ik-fw-500 ik-fs-meta ik-c-muted",
                         {i18n.args("series.olderChapters", &[("from", &from), ("to", &to)])}
                     }
                     span { class: "more",
@@ -215,13 +214,13 @@ fn OpensOn(sources: Vec<RankedSource>, pinned: Pinned) -> Element {
 
     rsx! {
         div { class: "ik-opens",
-            div { class: "ik-mono", style: "font-size:11.5px;color:var(--muted);",
+            div { class: "ik-mono ik-fs-caption ik-c-muted",
                 {i18n.t("series.opensOn")}
             }
             div { class: "ik-flex", style: "gap:7px;margin-top:3px;justify-content:flex-end;",
-                span { style: "font-weight:600;font-size:13.5px;", "{lead.source.provider_name}" }
+                span { class: "ik-fw-600 ik-fs-label", "{lead.source.provider_name}" }
                 if let Some(backup) = backup {
-                    span { class: "ik-mono", style: "font-size:11.5px;color:var(--muted);",
+                    span { class: "ik-mono ik-fs-caption ik-c-muted",
                         "→ {backup}"
                     }
                 }
@@ -588,7 +587,7 @@ fn SourceMenu(
                 }
             }
             div { class: "foot",
-                span { style: "font-size:11.5px;color:var(--muted);",
+                span { class: "ik-fs-caption ik-c-muted",
                     if pinned.is_available() {
                         {i18n.t("series.pinHint")}
                     } else {
@@ -637,8 +636,8 @@ fn SourceMenuRow(
             div { class: "ik-srcrow off",
                 span { class: "ik-mono-tile md", "{tile}" }
                 span {
-                    span { class: "nm", style: "display:block;color:var(--text-3);", "{name}" }
-                    span { class: "why", style: "display:block;", "{why}" }
+                    span { class: "nm ik-d-block ik-c-text-3", "{name}" }
+                    span { class: "why ik-d-block", "{why}" }
                 }
             }
         };
@@ -661,8 +660,8 @@ fn SourceMenuRow(
                 span { class: if is_preferred { "ik-mono-tile md pref" } else { "ik-mono-tile md" },
                     "{tile}"
                 }
-                span { style: "min-width:0;",
-                    span { class: "nm", style: "display:block;", "{name}" }
+                span { class: "ik-min-w-0",
+                    span { class: "nm ik-d-block", "{name}" }
                     span {
                         class: if is_preferred { "why pref" } else { "why" },
                         style: "display:block;",

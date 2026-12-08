@@ -59,7 +59,7 @@ pub(crate) fn Recommendations() -> Element {
     rsx! {
         div { class: "ik-page-head",
             div {
-                h1 { class: "ik-page-title", style: "margin-bottom:2px;",
+                h1 { class: "ik-page-title ik-mb-1",
                     {i18n.t("nav.recommendations")}
                 }
                 Hint { measure: true, {i18n.t("recommendations.intro")} }
@@ -80,7 +80,7 @@ pub(crate) fn Recommendations() -> Element {
                             return rsx! {
                                 div { class: "ik-empty",
                                     Ic { icon: Icon::AutoAwesome, size: 28 }
-                                    p { style: "margin:10px 0 4px;font-weight:600;",
+                                    p { class: "ik-mt-5 ik-mb-2 ik-mx-0 ik-fw-600",
                                         {i18n.t("recommendations.empty.title")}
                                     }
                                     Hint { above: Gap::Md, below: Gap::Md,

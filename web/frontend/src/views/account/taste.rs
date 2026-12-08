@@ -95,7 +95,7 @@ fn FeatureList(label: String, features: Vec<TasteFeature>) -> Element {
         Section { label, class: "ik-mb-lg",
             for feature in features.iter().take(SHOWN) {
                 div { key: "{feature.kind}-{feature.value}", class: "ik-flex", style: "gap:10px;padding:3px 0;",
-                    span { style: "font-size:12.5px;min-width:0;flex:1;", "{feature.value}" }
+                    span { class: "ik-fs-meta ik-min-w-0 ik-flex-1", "{feature.value}" }
                     span {
                         style: "flex:none;width:72px;height:6px;border-radius:3px;background:var(--border-row);overflow:hidden;",
                         span {

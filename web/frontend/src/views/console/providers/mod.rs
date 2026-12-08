@@ -222,14 +222,14 @@ pub(super) fn ProvidersEntity() -> Element {
                     &providers,
                     reload,
                     || rsx! {
-                        div { style: "padding:12px;",
+                        div { class: "ik-p-6",
                             SkeletonBlock { height: 180 }
                         }
                     },
                     |_| {
                         if rows.is_empty() {
                             return rsx! {
-                                div { style: "padding:12px;",
+                                div { class: "ik-p-6",
                                     EmptyBox { message: i18n.t("console.providers.empty"), compact: true }
                                 }
                             };
@@ -440,9 +440,9 @@ fn ProviderInspector(
     rsx! {
         div { class: "ik-cons-insp",
             div { class: "ik-cons-insphead",
-                div { class: "ik-flex", style: "align-items:flex-start;gap:14px;",
+                div { class: "ik-flex ik-items-start ik-gap-7",
                     span { class: "ik-mono-tile xl", "{tile}" }
-                    div { style: "min-width:0;flex:1;",
+                    div { class: "ik-min-w-0 ik-flex-1",
                         Row { gap: Gap::Md, align: Align::Stretch, wrap: true,
                             h2 { class: "ik-insp-title", "{provider.name}" }
                             HealthPill { state: Some(provider.state) }
@@ -491,8 +491,7 @@ fn ProviderInspector(
                     div { class: "ik-flex", style: "gap:7px;flex:none;flex-wrap:wrap;justify-content:flex-end;",
                         if rights.scan {
                             select {
-                                class: "ik-select",
-                                style: "font-size:12px;padding:8px 10px;",
+                                class: "ik-select ik-fs-small ik-py-4 ik-px-5",
                                 "aria-label": i18n.t("console.providers.scanNow"),
                                 value: if *scan_mode.read() == ScanMode::Full { "full" } else { "fast" },
                                 onchange: move |e| {

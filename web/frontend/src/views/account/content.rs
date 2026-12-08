@@ -89,7 +89,7 @@ pub(crate) fn ContentPanel() -> Element {
                 if *confirming.read() {
                     Callout {
                         div { {i18n.t("account.content.confirm.body")} }
-                        div { class: "ik-row", style: "margin-top:8px; gap:8px;",
+                        div { class: "ik-row ik-mt-4 ik-gap-4",
                             Button {
                                 tone: Tone::Primary,
                                 disabled: busy,

@@ -1572,6 +1572,112 @@ body {
 .ik-kit-label { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; font-weight: 500; }
 
 /* ============================================================================
+ * Utilities: what an inline `style:` used to say, as a class.
+ *
+ * Every declaration is `!important` on purpose. These replace inline styles, which beat every
+ * rule in this file; as plain unlayered classes they would lose to any compound selector here
+ * (`.ik-card p`, `.ik-row .grow`), and an element would silently change when its style moved.
+ * `!important` keeps the old precedence. Do not add a utility a rule here then has to fight.
+ *
+ * Values come only from the token scales: spacing is `ik-{side}-{step}` on `--ik-space-*`
+ * (the step is the length in px divided by two), type is `ik-fs-*` on `--ik-size-*`, and colour
+ * is `ik-c-*` on the text inks. A length that is on no scale stays inline, where repo-lint's
+ * `inline-style-ceiling` counts it.
+ * ========================================================================== */
+.ik-gap-2 { gap: var(--ik-space-2) !important; }
+.ik-gap-3 { gap: var(--ik-space-3) !important; }
+.ik-gap-4 { gap: var(--ik-space-4) !important; }
+.ik-gap-5 { gap: var(--ik-space-5) !important; }
+.ik-gap-6 { gap: var(--ik-space-6) !important; }
+.ik-gap-7 { gap: var(--ik-space-7) !important; }
+.ik-m-0 { margin: 0 !important; }
+.ik-m-6 { margin: var(--ik-space-6) !important; }
+.ik-mb-0 { margin-bottom: 0 !important; }
+.ik-mb-1 { margin-bottom: var(--ik-space-1) !important; }
+.ik-mb-2 { margin-bottom: var(--ik-space-2) !important; }
+.ik-mb-3 { margin-bottom: var(--ik-space-3) !important; }
+.ik-mb-4 { margin-bottom: var(--ik-space-4) !important; }
+.ik-mb-5 { margin-bottom: var(--ik-space-5) !important; }
+.ik-mb-6 { margin-bottom: var(--ik-space-6) !important; }
+.ik-mb-7 { margin-bottom: var(--ik-space-7) !important; }
+.ik-mb-8 { margin-bottom: var(--ik-space-8) !important; }
+.ik-ml-8 { margin-left: var(--ik-space-8) !important; }
+.ik-ml-auto { margin-left: auto !important; }
+.ik-mr-0 { margin-right: 0 !important; }
+.ik-mt-0 { margin-top: 0 !important; }
+.ik-mt-1 { margin-top: var(--ik-space-1) !important; }
+.ik-mt-2 { margin-top: var(--ik-space-2) !important; }
+.ik-mt-3 { margin-top: var(--ik-space-3) !important; }
+.ik-mt-4 { margin-top: var(--ik-space-4) !important; }
+.ik-mt-5 { margin-top: var(--ik-space-5) !important; }
+.ik-mt-6 { margin-top: var(--ik-space-6) !important; }
+.ik-mt-7 { margin-top: var(--ik-space-7) !important; }
+.ik-mt-8 { margin-top: var(--ik-space-8) !important; }
+.ik-mt-10 { margin-top: var(--ik-space-10) !important; }
+.ik-mx-0 { margin-left: 0 !important; margin-right: 0 !important; }
+.ik-p-0 { padding: 0 !important; }
+.ik-p-4 { padding: var(--ik-space-4) !important; }
+.ik-p-5 { padding: var(--ik-space-5) !important; }
+.ik-p-6 { padding: var(--ik-space-6) !important; }
+.ik-pb-5 { padding-bottom: var(--ik-space-5) !important; }
+.ik-pb-6 { padding-bottom: var(--ik-space-6) !important; }
+.ik-pl-5 { padding-left: var(--ik-space-5) !important; }
+.ik-pl-6 { padding-left: var(--ik-space-6) !important; }
+.ik-pr-5 { padding-right: var(--ik-space-5) !important; }
+.ik-pr-6 { padding-right: var(--ik-space-6) !important; }
+.ik-pt-0 { padding-top: 0 !important; }
+.ik-pt-5 { padding-top: var(--ik-space-5) !important; }
+.ik-px-2 { padding-left: var(--ik-space-2) !important; padding-right: var(--ik-space-2) !important; }
+.ik-px-4 { padding-left: var(--ik-space-4) !important; padding-right: var(--ik-space-4) !important; }
+.ik-px-5 { padding-left: var(--ik-space-5) !important; padding-right: var(--ik-space-5) !important; }
+.ik-px-6 { padding-left: var(--ik-space-6) !important; padding-right: var(--ik-space-6) !important; }
+.ik-px-7 { padding-left: var(--ik-space-7) !important; padding-right: var(--ik-space-7) !important; }
+.ik-py-0 { padding-top: 0 !important; padding-bottom: 0 !important; }
+.ik-py-1 { padding-top: var(--ik-space-1) !important; padding-bottom: var(--ik-space-1) !important; }
+.ik-py-3 { padding-top: var(--ik-space-3) !important; padding-bottom: var(--ik-space-3) !important; }
+.ik-py-4 { padding-top: var(--ik-space-4) !important; padding-bottom: var(--ik-space-4) !important; }
+.ik-py-5 { padding-top: var(--ik-space-5) !important; padding-bottom: var(--ik-space-5) !important; }
+.ik-py-6 { padding-top: var(--ik-space-6) !important; padding-bottom: var(--ik-space-6) !important; }
+
+.ik-break-all { word-break: break-all !important; }
+.ik-break-word { word-break: break-word !important; }
+.ik-fs-body { font-size: var(--ik-size-body) !important; }
+.ik-fs-caption { font-size: var(--ik-size-caption) !important; }
+.ik-fs-label { font-size: var(--ik-size-label) !important; }
+.ik-fs-meta { font-size: var(--ik-size-meta) !important; }
+.ik-fs-micro { font-size: var(--ik-size-micro) !important; }
+.ik-fs-small { font-size: var(--ik-size-small) !important; }
+.ik-fs-ui { font-size: var(--ik-size-ui) !important; }
+.ik-fw-500 { font-weight: 500 !important; }
+.ik-fw-600 { font-weight: 600 !important; }
+.ik-nowrap { white-space: nowrap !important; }
+.ik-ta-center { text-align: center !important; }
+.ik-ta-left { text-align: left !important; }
+.ik-ta-right { text-align: right !important; }
+
+.ik-c-acc-ink { color: var(--acc-ink) !important; }
+.ik-c-faint { color: var(--faint) !important; }
+.ik-c-muted { color: var(--muted) !important; }
+.ik-c-star-ink { color: var(--star-ink) !important; }
+.ik-c-text-2 { color: var(--text-2) !important; }
+.ik-c-text-3 { color: var(--text-3) !important; }
+
+.ik-d-block { display: block !important; }
+.ik-d-flex { display: flex !important; }
+.ik-d-grid { display: grid !important; }
+.ik-flex-1 { flex: 1 !important; }
+.ik-flex-col { flex-direction: column !important; }
+.ik-flex-none { flex: none !important; }
+.ik-flex-wrap { flex-wrap: wrap !important; }
+.ik-items-center { align-items: center !important; }
+.ik-items-start { align-items: flex-start !important; }
+.ik-justify-center { justify-content: center !important; }
+.ik-min-w-0 { min-width: 0 !important; }
+.ik-prose { max-width: 74ch !important; }
+.ik-shrink-0 { flex-shrink: 0 !important; }
+.ik-w-full { width: 100% !important; }
+
+/* ============================================================================
  * Tailwind v4 theme (replaces the old tailwind.config.js `theme.extend`)
  *
  * Two blocks, deliberately:

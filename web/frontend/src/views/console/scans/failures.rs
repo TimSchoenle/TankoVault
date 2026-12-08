@@ -74,7 +74,7 @@ pub(super) fn FailuresSection(
 
     rsx! {
         Row { gap: Gap::Md, justify: Justify::Between, wrap: true, class: "ik-mt-lg",
-            div { class: "ik-subhead", style: "margin:0;", {i18n.t("console.scans.failures")} }
+            div { class: "ik-subhead ik-m-0", {i18n.t("console.scans.failures")} }
             Row { gap: Gap::Md, wrap: true,
                 Chip {
                     label: i18n.t("console.scan.failures.grouped"),
@@ -187,7 +187,7 @@ fn GroupedFailures(groups: Vec<FailureGroup>, on_clear: EventHandler<Option<Stri
         };
     }
     rsx! {
-        div { style: "margin-top:8px;display:grid;gap:8px;",
+        div { class: "ik-mt-4 ik-d-grid ik-gap-4",
             for group in groups {
                 div { key: "{group.error:?}", class: "ik-fail",
                     Row { gap: Gap::Md, align: Align::Stretch, justify: Justify::Between, wrap: true,
@@ -221,7 +221,7 @@ fn GroupedFailures(groups: Vec<FailureGroup>, on_clear: EventHandler<Option<Stri
                             }
                         }
                         Row { gap: Gap::Sm, align: Align::Stretch,
-                            span { class: "ik-muted ik-mono", style: "font-size:12px;",
+                            span { class: "ik-muted ik-mono ik-fs-small",
                                 "{crate::util::rel_time(i18n, group.latest_at.as_deref())}"
                             }
                             Button {
@@ -235,8 +235,7 @@ fn GroupedFailures(groups: Vec<FailureGroup>, on_clear: EventHandler<Option<Stri
                         }
                     }
                     p {
-                        class: "ik-mono",
-                        style: "margin:6px 0 0;font-size:12px;color:var(--acc-ink);word-break:break-word;",
+                        class: "ik-mono ik-mt-3 ik-mb-0 ik-mx-0 ik-fs-small ik-c-acc-ink ik-break-word",
                         {
                             group
                                 .error
@@ -260,7 +259,7 @@ fn FailuresPanel(failures: Vec<FailedTask>) -> Element {
         };
     }
     rsx! {
-        div { style: "margin-top:8px;display:grid;gap:8px;",
+        div { class: "ik-mt-4 ik-d-grid ik-gap-4",
             for failure in failures {
                 div {
                     key: "{failure.id}",
@@ -274,7 +273,7 @@ fn FailuresPanel(failures: Vec<FailedTask>) -> Element {
                                 tone: Tone::Accent,
                                 "{failure.kind}"
                             }
-                            span { class: "ik-mono ik-muted", style: "font-size:12px;",
+                            span { class: "ik-mono ik-muted ik-fs-small",
                                 {
                                     let slug = failure
                                         .provider_slug
@@ -296,11 +295,11 @@ fn FailuresPanel(failures: Vec<FailedTask>) -> Element {
                                 }
                             }
                         }
-                        span { class: "ik-muted ik-mono", style: "font-size:12px;",
+                        span { class: "ik-muted ik-mono ik-fs-small",
                             "{crate::util::rel_time(i18n, failure.finished_at.as_deref())}"
                         }
                     }
-                    p { class: "ik-mono", style: "margin:6px 0 0;font-size:12px;color:var(--acc-ink);word-break:break-word;",
+                    p { class: "ik-mono ik-mt-3 ik-mb-0 ik-mx-0 ik-fs-small ik-c-acc-ink ik-break-word",
                         {failure.error.clone().unwrap_or_else(|| i18n.t("console.scans.noErrorMessage"))}
                     }
                 }

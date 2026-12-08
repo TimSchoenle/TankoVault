@@ -74,7 +74,7 @@ fn ExportCard() -> Element {
             OutcomeLine { outcome: outcome.read().clone() }
             Button {
                 tone: Tone::Primary,
-                style: "margin-top:12px;",
+                class: "ik-mt-6",
                 disabled: busy.is_busy(),
                 on_click: download,
                 if busy.is_busy() {
@@ -427,13 +427,13 @@ fn PendingCard(reload: Reload) -> Element {
                         }
                         let shown = i64::try_from(view.items.len()).unwrap_or(i64::MAX);
                         rsx! {
-                            div { style: "font-size:13px;font-weight:600;",
+                            div { class: "ik-fs-ui ik-fw-600",
                                 {i18n.plural("account.backup.pending.count", view.total, &[])}
                             }
                             for (i, item) in view.items.iter().enumerate() {
                                 div { key: "{i}", class: "ik-row",
                                     div { class: "grow",
-                                        div { style: "font-weight:600;font-size:13px;", "{item.title}" }
+                                        div { class: "ik-fw-600 ik-fs-ui", "{item.title}" }
                                         Hint { size: Size::Xs, class: "ik-mono",
                                             {i18n.args("account.backup.pending.queuedOn", &[("date", iso_date(Some(&item.queued_at)))])}
                                             if let Some(url) = item.source_urls.first() {
@@ -450,7 +450,7 @@ fn PendingCard(reload: Reload) -> Element {
                             }
                             Button {
                                 tone: Tone::Danger,
-                                style: "margin-top:12px;",
+                                class: "ik-mt-6",
                                 disabled: busy.is_busy(),
                                 on_click: discard,
                                 {i18n.t("account.backup.pending.discard")}

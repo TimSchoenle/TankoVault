@@ -50,7 +50,7 @@ pub(super) fn MergeListRow(
             "aria-current": if selected { "true" } else { "false" },
             onclick: move |_| on_pick.call(id),
             Row { gap: Gap::Sm, align: Align::Stretch, wrap: true,
-                span { style: "font-weight:600;font-size:13px;", "{survivor}" }
+                span { class: "ik-fw-600 ik-fs-ui", "{survivor}" }
                 if reverted {
                     Pill { tone: Tone::Accent, class: "ik-pill-tiny", {i18n.t("console.merges.badge.reverted")} }
                 }
@@ -58,16 +58,16 @@ pub(super) fn MergeListRow(
                     Pill { tone: Tone::Caution, class: "ik-pill-tiny", {i18n.t("console.merges.badge.flagged")} }
                 }
             }
-            div { class: "ik-muted", style: "font-size:12px;margin-top:2px;",
+            div { class: "ik-muted ik-fs-small ik-mt-1",
                 if reverted {
                     {i18n.t("console.merges.putBack")}
                 } else {
                     {i18n.t("console.merges.absorbedVerb")}
                 }
                 " "
-                span { style: "color:var(--text-2);", "{absorbed}" }
+                span { class: "ik-c-text-2", "{absorbed}" }
             }
-            div { class: "ik-meta-line", style: "margin-top:4px;",
+            div { class: "ik-meta-line ik-mt-2",
                 span { class: "ik-mono", {i18n.args("console.merge.score", &[("percent", &percent(decision.score))])} }
                 span { {i18n.t(trigger_key(&decision.trigger))} }
                 span { {rel_time(i18n, Some(decision.decided_at.as_str()))} }

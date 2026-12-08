@@ -305,8 +305,8 @@ pub(crate) fn Notifications(query: NotificationsQuery) -> Element {
     rsx! {
         div { class: "ik-page-head",
             div {
-                h1 { class: "ik-page-title", style: "margin-bottom:2px;", {i18n.t("nav.notifications")} }
-                div { class: "ik-mono ik-muted", style: "font-size:12px;",
+                h1 { class: "ik-page-title ik-mb-1", {i18n.t("nav.notifications")} }
+                div { class: "ik-mono ik-muted ik-fs-small",
                     {i18n.args("notifications.summary", &[("count", &unread.to_string())])}
                 }
             }

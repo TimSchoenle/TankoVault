@@ -114,7 +114,7 @@ fn ExportCard() -> Element {
             StepUpGuard { gate }
             Button {
                 tone: Tone::Primary,
-                style: "margin-top:12px;",
+                class: "ik-mt-6",
                 disabled: busy.is_busy(),
                 on_click: download,
                 if busy.is_busy() {
@@ -237,7 +237,7 @@ fn RequestsCard() -> Element {
             StepUpGuard { gate }
             Button {
                 tone: Tone::Primary,
-                style: "margin-top:12px;",
+                class: "ik-mt-6",
                 disabled: busy.is_busy(),
                 on_click: submit,
                 if busy.is_busy() {
@@ -335,10 +335,10 @@ fn RestrictionRowView(restriction: ProcessingRestrictionView) -> Element {
         i18n.t("account.privacy.restrictions.inForce")
     };
     rsx! {
-        div { class: "ik-row", style: "align-items:flex-start;",
+        div { class: "ik-row ik-items-start",
             div { class: "grow",
-                strong { style: "font-size:13px;", "{restriction.description}" }
-                div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;",
+                strong { class: "ik-fs-ui", "{restriction.description}" }
+                div { class: "ik-mono ik-muted ik-fs-micro ik-mt-1",
                     "{basis} · "
                     {i18n.args("account.privacy.restrictions.since", &[("date", &since)])}
                     " · {state}"
@@ -392,7 +392,7 @@ fn RequestRowView(request: RequestRow, reload: Reload, gate: StepUpGate) -> Elem
     rsx! {
         div { class: "ik-row",
             div { class: "grow",
-                div { style: "font-weight:600;font-size:13px;",
+                div { class: "ik-fw-600 ik-fs-ui",
                     {i18n.t(request.status.label_key())}
                     " · "
                     {i18n.t(request.kind.label_key())}
@@ -489,7 +489,7 @@ fn DeleteAccountCard() -> Element {
             }
             StepUpGuard { gate }
             if *armed.read() {
-                div { class: "ik-field", style: "margin-top:12px;",
+                div { class: "ik-field ik-mt-6",
                     label { r#for: "tv-delete-confirm",
                         {i18n.args("account.privacy.delete.confirmLabel", &[("username", &username)])}
                     }
@@ -502,9 +502,9 @@ fn DeleteAccountCard() -> Element {
                     }
                 }
                 OutcomeLine { outcome: outcome.read().clone() }
-                div { class: "ik-flex", style: "margin-top:12px;",
+                div { class: "ik-flex ik-mt-6",
                     Button {
-                        style: "color:var(--acc-ink);",
+                        class: "ik-c-acc-ink",
                         disabled: busy.is_busy() || !matches_username,
                         on_click: delete,
                         {i18n.t("account.privacy.delete.confirmCta")}
@@ -519,7 +519,7 @@ fn DeleteAccountCard() -> Element {
                 }
             } else {
                 Button {
-                    style: "margin-top:12px;color:var(--acc-ink);",
+                    class: "ik-mt-6 ik-c-acc-ink",
                     on_click: move |_| armed.set(true),
                     {i18n.t("account.privacy.delete.cta")}
                 }

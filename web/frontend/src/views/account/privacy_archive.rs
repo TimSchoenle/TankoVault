@@ -89,7 +89,7 @@ pub(super) fn ArchiveCard() -> Element {
             StepUpGuard { gate }
             Button {
                 tone: Tone::Primary,
-                style: "margin-top:12px;",
+                class: "ik-mt-6",
                 disabled: busy.is_busy() || running,
                 on_click: start,
                 {i18n.t("account.privacy.archive.cta")}
@@ -190,9 +190,9 @@ fn JobRow(
     let total = job.progress.total.to_string();
 
     rsx! {
-        div { class: "ik-row", style: "align-items:flex-start;",
+        div { class: "ik-row ik-items-start",
             div { class: "grow",
-                div { style: "font-weight:600;font-size:13px;", {i18n.t(job.status.label_key())} }
+                div { class: "ik-fw-600 ik-fs-ui", {i18n.t(job.status.label_key())} }
                 Hint { size: Size::Xs, class: "ik-mono",
                     {i18n.args("account.privacy.archive.startedOn", &[("date", &started)])}
                     if job.status == ExportJobStatus::Running {
@@ -306,9 +306,9 @@ fn VolumeRow(
     let left = i64::from(volume.downloads_remaining);
 
     rsx! {
-        div { class: "ik-flex", style: "margin-top:8px;align-items:flex-start;",
+        div { class: "ik-flex ik-mt-4 ik-items-start",
             div { class: "grow",
-                div { style: "font-size:13px;",
+                div { class: "ik-fs-ui",
                     {i18n.args("account.privacy.archive.volume", &[("number", &label)])}
                     " · {size}"
                 }
@@ -321,7 +321,7 @@ fn VolumeRow(
                         {i18n.plural("account.privacy.archive.left", left, &[])}
                     }
                 }
-                div { class: "ik-mono ik-muted", style: "font-size:11px;word-break:break-all;",
+                div { class: "ik-mono ik-muted ik-fs-micro ik-break-all",
                     {i18n.args("account.privacy.archive.checksum", &[("sha256", &volume.sha256)])}
                 }
             }

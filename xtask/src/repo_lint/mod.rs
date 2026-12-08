@@ -53,6 +53,7 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     rule!(frontend::no_unsafe_eval(root));
     rule!(frontend::no_dangerous_inner_html(root));
     rule!(frontend::tables_go_through_the_kit(root));
+    rule!(frontend::inline_styles_stay_under_the_ceiling(root));
     rule!(frontend::shell_loads_nothing_off_origin(root)?);
     rule!(frontend::autostart_entry_agrees(root)?);
     rule!(frontend::the_window_ceiling_matches_the_layout(root)?);

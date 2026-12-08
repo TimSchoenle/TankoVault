@@ -165,7 +165,7 @@ pub(super) fn MergeQueue() -> Element {
     rsx! {
         section {
             h3 { {i18n.t("console.tab.merge")} }
-            div { class: "ik-row", style: "gap:8px;flex-wrap:wrap;margin-bottom:12px;",
+            div { class: "ik-row ik-gap-4 ik-flex-wrap ik-mb-6",
                 Row { gap: Gap::Xs, align: Align::Stretch, wrap: true,
                     for option in Band::ALL {
                         ToggleButton {
@@ -191,7 +191,7 @@ pub(super) fn MergeQueue() -> Element {
             FullSweep { reload, gate }
             StepUpGuard { gate, intro: Some(i18n.t("console.stepUp.intro")) }
             if !notice.read().is_empty() {
-                div { class: "ik-card", style: "margin-bottom:12px;padding:10px;",
+                div { class: "ik-card ik-mb-6 ik-p-5",
                     "{notice}"
                 }
             }
@@ -288,19 +288,19 @@ fn FullSweep(reload: Reload, gate: StepUpGate) -> Element {
     };
 
     rsx! {
-        div { class: "ik-card", style: "margin-bottom:12px;padding:10px;",
+        div { class: "ik-card ik-mb-6 ik-p-5",
             Row { gap: Gap::Sm, wrap: true,
                 Button {
                     disabled: running || *busy.read(),
                     on_click: start,
                     {i18n.t("console.merge.fullSweep")}
                 }
-                span { class: "ik-muted", style: "font-size:12px;max-width:74ch;",
+                span { class: "ik-muted ik-fs-small ik-prose",
                     {line.unwrap_or_else(|| i18n.t("console.merge.fullSweepIdle"))}
                 }
             }
             if !notice.read().is_empty() {
-                p { style: "font-size:12px;margin:8px 0 0;", "{notice}" }
+                p { class: "ik-fs-small ik-mt-4 ik-mb-0 ik-mx-0", "{notice}" }
             }
         }
     }
@@ -380,9 +380,9 @@ fn MergePolicy(reload: Reload, gate: StepUpGate) -> Element {
     // Collapsed by default: the queue is what an operator came for, and the policy is what they
     // open once they disagree with it.
     rsx! {
-        div { class: "ik-card", style: "margin-bottom:12px;padding:10px;",
+        div { class: "ik-card ik-mb-6 ik-p-5",
             Row { gap: Gap::Sm,
-                strong { style: "font-size:13px;", {i18n.t(POLICY_GROUPS[0].1)} }
+                strong { class: "ik-fs-ui", {i18n.t(POLICY_GROUPS[0].1)} }
                 div { class: "grow" }
                 Button {
                     on_click: move |_| { let v = *open.peek(); open.set(!v); },
@@ -406,7 +406,7 @@ fn MergePolicy(reload: Reload, gate: StepUpGate) -> Element {
                         reload,
                         || rsx! { SkeletonBlock { height: 260 } },
                         |rows| rsx! {
-                            div { class: "ik-tablewrap", style: "margin-top:10px;",
+                            div { class: "ik-tablewrap ik-mt-5",
                                 for row in rows.iter().map(Knob::matching) {
                                     KnobRow { key: "{row.key}", row, can_write, reload, gate }
                                 }
@@ -526,11 +526,11 @@ pub(super) fn MergeRow(
 
     let keep_title = keep.title.clone();
     rsx! {
-        div { class: "ik-card", style: "margin-bottom:10px;",
+        div { class: "ik-card ik-mb-5",
             div { class: "ik-row",
                 div { class: "grow",
                     Row { gap: Gap::None, justify: Justify::Between,
-                        span { style: "font-weight:600;", "{keep.title}" }
+                        span { class: "ik-fw-600", "{keep.title}" }
                         span { class: "{score_class}",
                             {i18n.args("console.merge.score", &[("percent", &pct.to_string())])}
                         }
@@ -540,7 +540,7 @@ pub(super) fn MergeRow(
                         for s in signals.iter() {
                             Pill {
                                 key: "{s}",
-                                style: "font-size:11px;",
+                                class: "ik-fs-micro",
                                 {crate::views::console::signal_label(i18n, s)}
                             }
                         }
@@ -588,13 +588,13 @@ pub(super) fn MergeRow(
             if *open.read() {
                 div { class: "ik-flex", style: "gap:14px;margin-top:12px;align-items:stretch;flex-wrap:wrap;",
                     div { style: "flex:1;min-width:240px;",
-                        div { class: "ik-pill jade", style: "margin-bottom:6px;",
+                        div { class: "ik-pill jade ik-mb-3",
                             {i18n.t("console.merge.keep")}
                         }
                         SeriesMiniCard { series_id: keep_id }
                     }
                     div { style: "flex:1;min-width:240px;",
-                        div { class: "ik-pill", style: "margin-bottom:6px;",
+                        div { class: "ik-pill ik-mb-3",
                             {i18n.t("console.merge.drop")}
                         }
                         SeriesMiniCard { series_id: drop_id }
@@ -701,14 +701,14 @@ pub(super) fn SeriesMiniCard(series_id: SeriesId) -> Element {
         let year = d.release_year.map_or_default(|y| y.to_string());
         let tags: Vec<String> = d.tags.iter().take(6).map(|t| t.name.clone()).collect();
         rsx! {
-            div { class: "ik-card", style: "padding:10px;",
+            div { class: "ik-card ik-p-5",
                 Row { gap: Gap::Md, align: Align::Start,
                     div { style: "width:56px;flex:0 0 auto;",
                         Cover { url: d.cover_url.clone(), title: d.title.clone() }
                     }
                     div { class: "grow",
-                        div { style: "font-weight:600;", "{d.title}" }
-                        div { class: "ik-flex", style: "gap:6px;margin-top:4px;flex-wrap:wrap;",
+                        div { class: "ik-fw-600", "{d.title}" }
+                        div { class: "ik-flex ik-gap-3 ik-mt-2 ik-flex-wrap",
                             Pill {
                                 span { class: "ik-typemark", {d.content_type.initial()} }
                                 {i18n.t(d.content_type.label_key())}
@@ -731,13 +731,13 @@ pub(super) fn SeriesMiniCard(series_id: SeriesId) -> Element {
                                 }
                             }
                         }
-                        div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:4px;word-break:break-all;",
+                        div { class: "ik-mono ik-muted ik-fs-micro ik-mt-2 ik-break-all",
                             "{d.id}"
                         }
                     }
                 }
                 if !d.sources.is_empty() {
-                    div { style: "margin-top:8px;",
+                    div { class: "ik-mt-4",
                         for s in d.sources.iter().take(5) {
                             Hint { size: Size::Sm,
                                 {
@@ -755,7 +755,7 @@ pub(super) fn SeriesMiniCard(series_id: SeriesId) -> Element {
                     Row { gap: Gap::Xs, align: Align::Stretch, wrap: true, class: "ik-mt-sm",
                         for t in tags {
                             Pill {
-                                style: "font-size:11px;",
+                                class: "ik-fs-micro",
                                 "{t}"
                             }
                         }

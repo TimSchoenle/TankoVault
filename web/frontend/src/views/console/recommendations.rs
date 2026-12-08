@@ -190,18 +190,18 @@ fn HealthBody(view: ModelHealthView, can_write: bool, reload: Reload, gate: Step
                 class: if view.building { "ik-pill run" } else { "ik-pill" },
                 "{view.stage}"
             }
-            span { class: "ik-mono ik-muted", style: "font-size:11.5px;",
+            span { class: "ik-mono ik-muted ik-fs-caption",
                 {i18n.args("console.recsys.generation", &[("n", &view.generation.to_string())])}
             }
             if let Some(finished) = view.finished_at.clone() {
-                span { class: "ik-mono ik-muted", style: "font-size:11.5px;",
+                span { class: "ik-mono ik-muted ik-fs-caption",
                     {
                         let when = iso_date(Some(finished.as_str())).to_owned();
                         i18n.args("console.recsys.lastBuilt", &[("date", &when)])
                     }
                 }
             } else if let Some(started) = view.started_at.clone() {
-                span { class: "ik-mono ik-muted", style: "font-size:11.5px;",
+                span { class: "ik-mono ik-muted ik-fs-caption",
                     {
                         let when = iso_date(Some(started.as_str())).to_owned();
                         i18n.args("console.recsys.startedAt", &[("date", &when)])
@@ -209,7 +209,7 @@ fn HealthBody(view: ModelHealthView, can_write: bool, reload: Reload, gate: Step
                 }
             }
             if can_write {
-                div { class: "ik-flex", style: "gap:6px;margin-left:auto;",
+                div { class: "ik-flex ik-gap-3 ik-ml-auto",
                     RebuildButton {
                         mode: RecsysBuildMode::Incremental,
                         label: i18n.t("console.recsys.rebuildIncremental"),
@@ -333,11 +333,11 @@ fn BuildProgress(stage: String, done: i32, total: i32, started_at: Option<String
     rsx! {
         div { class: "ik-mb-lg",
             Row { align: Align::Baseline, wrap: true, class: "ik-mb-xs",
-                span { class: "ik-mono", style: "font-size:12.5px;", "{stage}" }
+                span { class: "ik-mono ik-fs-meta", "{stage}" }
                 if let Some(step) = step {
-                    span { class: "ik-mono ik-muted", style: "font-size:11.5px;", "{step}" }
+                    span { class: "ik-mono ik-muted ik-fs-caption", "{step}" }
                 }
-                span { class: "ik-mono ik-muted", style: "font-size:11.5px;",
+                span { class: "ik-mono ik-muted ik-fs-caption",
                     if let Some(percent) = percent {
                         {
                             i18n.args(
@@ -354,7 +354,7 @@ fn BuildProgress(stage: String, done: i32, total: i32, started_at: Option<String
                     }
                 }
                 if !elapsed.is_empty() {
-                    span { class: "ik-mono ik-muted", style: "font-size:11.5px;margin-left:auto;",
+                    span { class: "ik-mono ik-muted ik-fs-caption ik-ml-auto",
                         {i18n.args("console.recsys.runningFor", &[("since", &elapsed)])}
                     }
                 }

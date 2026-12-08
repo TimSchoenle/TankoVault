@@ -162,7 +162,7 @@ fn locale_rows(i18n: Translator, current: &str, mut open: Signal<bool>) -> Eleme
                 },
                 "{locale.endonym}"
                 if locale.code == current {
-                    span { style: "margin-left:auto;", Ic { icon: Icon::Check, size: 14 } }
+                    span { class: "ik-ml-auto", Ic { icon: Icon::Check, size: 14 } }
                 }
             }
         }

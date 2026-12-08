@@ -47,8 +47,7 @@ pub(in crate::views::console) fn AdapterTestPanel(provider_id: ProviderId) -> El
         div { style: "margin-top:14px;border-top:1px solid var(--border);padding-top:14px;",
             div { class: "ik-flex",
                 input {
-                    class: "ik-input ik-mono",
-                    style: "flex:1;",
+                    class: "ik-input ik-mono ik-flex-1",
                     placeholder: i18n.t("console.adapterTest.pathPlaceholder"),
                     value: "{path}",
                     oninput: move |e| path.set(e.value()),

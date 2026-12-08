@@ -407,7 +407,7 @@ pub(super) fn WatchRow(
                 div { class: "ik-wl-thumb",
                     Cover { url: item.cover_url.clone(), title: item.series_title.clone() }
                 }
-                div { style: "min-width:0;",
+                div { class: "ik-min-w-0",
                     div { class: "ik-wl-name",
                         Link { to: Route::Series { id: series_id.to_string() }, "{item.series_title}" }
                         if item.source_degraded {
@@ -446,7 +446,7 @@ pub(super) fn WatchRow(
                         }
                     }
                 } else {
-                    span { class: "ik-faint", style: "font-size:12px;", {i18n.t("watchlist.upToDate")} }
+                    span { class: "ik-faint ik-fs-small", {i18n.t("watchlist.upToDate")} }
                 }
             }
 
@@ -480,7 +480,7 @@ pub(super) fn WatchRow(
 
             span { class: "ik-wl-actions", role: "gridcell",
                 if caught_up {
-                    span { class: "ik-faint", style: "font-size:12px;", {i18n.t("watchlist.upToDate")} }
+                    span { class: "ik-faint ik-fs-small", {i18n.t("watchlist.upToDate")} }
                 } else {
                     button {
                         class: if focused { "ik-wl-continue on" } else { "ik-wl-continue" },

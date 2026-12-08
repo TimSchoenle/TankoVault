@@ -142,7 +142,7 @@ pub(super) fn CatalogueEntity() -> Element {
                 intro: i18n.t("console.catalogue.intro"),
                 match &*summary.read() {
                     Some(Ok(totals)) => rsx! {
-                        div { class: "ik-kpis", style: "margin-bottom:14px;",
+                        div { class: "ik-kpis ik-mb-7",
                             Kpi {
                                 label: i18n.t("console.catalogue.stat.series"),
                                 value: thousands(totals.series_total),
@@ -391,7 +391,7 @@ fn BulkBar(picked: Signal<HashSet<SeriesId>>, reload: crate::hooks::Reload) -> E
             }
             Button {
                 size: Size::Xs,
-                style: "margin-left:auto;",
+                class: "ik-ml-auto",
                 on_click: move |_| {
                     picked.write().clear();
                     confirming.set(false);
@@ -400,7 +400,7 @@ fn BulkBar(picked: Signal<HashSet<SeriesId>>, reload: crate::hooks::Reload) -> E
             }
         }
         if *confirming.read() {
-            div { class: "ik-danger", style: "margin-bottom:10px;",
+            div { class: "ik-danger ik-mb-5",
                 InlineConfirm {
                     title: i18n.t("console.catalogue.bulk.delete"),
                     body: i18n.plural("console.catalogue.deleteRadius", count, &[]),

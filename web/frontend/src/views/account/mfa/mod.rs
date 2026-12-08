@@ -116,7 +116,7 @@ pub(crate) fn MfaCard() -> Element {
             }
 
             // --- authenticator app ---
-            h4 { style: "margin:16px 0 6px;font-size:14px;", {i18n.t("mfa.totp.title")} }
+            h4 { class: "ik-mt-8 ik-mb-3 ik-mx-0 ik-fs-body", {i18n.t("mfa.totp.title")} }
             {
                 let s = status.read();
                 let confirmed = s
@@ -130,7 +130,7 @@ pub(crate) fn MfaCard() -> Element {
                 rsx! {
                     if let Some(at) = confirmed {
                         Row { gap: Gap::Sm, justify: Justify::Between,
-                            span { class: "ik-muted", style: "font-size:13px;",
+                            span { class: "ik-muted ik-fs-ui",
                                 {i18n.t("mfa.totp.enrolledOn")} " " {iso_date(Some(&at))}
                             }
                             if *removing_totp.read() {
@@ -189,7 +189,7 @@ pub(crate) fn MfaCard() -> Element {
             }
 
             // --- security keys ---
-            h4 { style: "margin:20px 0 6px;font-size:14px;", {i18n.t("mfa.key.title")} }
+            h4 { class: "ik-mt-10 ik-mb-3 ik-mx-0 ik-fs-body", {i18n.t("mfa.key.title")} }
             {
                 // `async_block`, not `async_list`: the keys are a field of the status document
                 // instead of the whole response, so the empty case is rendered here.
@@ -216,7 +216,7 @@ pub(crate) fn MfaCard() -> Element {
             }
 
             if available {
-                div { style: "margin-top:12px;",
+                div { class: "ik-mt-6",
                     Field {
                         id: "tv-security-key-label",
                         label: i18n.t("mfa.key.field.label"),
@@ -243,7 +243,7 @@ pub(crate) fn MfaCard() -> Element {
                         .and_then(|r| r.as_ref().ok().map(|s| s.recovery_codes_remaining))
                         .unwrap_or(0);
                     rsx! {
-                        h4 { style: "margin:20px 0 6px;font-size:14px;",
+                        h4 { class: "ik-mt-10 ik-mb-3 ik-mx-0 ik-fs-body",
                             {i18n.t("mfa.recovery.heading")}
                         }
                         Hint { below: Gap::Sm,
@@ -353,7 +353,7 @@ fn SecurityKeyRow(
                     }
                 } else {
                     div {
-                        div { style: "font-weight:500;", "{label}" }
+                        div { class: "ik-fw-500", "{label}" }
                         Hint { size: Size::Sm,
                             {i18n.t("mfa.key.addedOn")} " " {iso_date(Some(&created_at))}
                             if let Some(used) = last_used_at.clone() {
@@ -362,7 +362,7 @@ fn SecurityKeyRow(
                         }
                     }
                 }
-                div { class: "ik-flex", style: "gap:6px;",
+                div { class: "ik-flex ik-gap-3",
                     Button {
                         on_click: move |_| {
                             let open = *renaming.read();

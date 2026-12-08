@@ -43,7 +43,7 @@ pub(super) fn ShelfSection(entry: WatchlistItem, reload_wl: Reload) -> Element {
         div { class: "ik-track-sec",
             Row { gap: Gap::Sm, align: Align::Baseline, class: "ik-mb-sm",
                 span { class: "ik-sec-lbl", {i18n.t("series.track.shelf")} }
-                span { class: "ik-mono ik-muted", style: "margin-left:auto;font-size:11.5px;",
+                span { class: "ik-mono ik-muted ik-ml-auto ik-fs-caption",
                     {
                         i18n.args(
                             "series.track.trackedFor",
@@ -61,7 +61,7 @@ pub(super) fn ShelfSection(entry: WatchlistItem, reload_wl: Reload) -> Element {
                     open.set(next);
                 },
                 {i18n.t(entry.status.label_key())}
-                span { class: "ik-mono", style: "margin-left:auto;font-size:11px;color:var(--faint);",
+                span { class: "ik-mono ik-ml-auto ik-fs-micro ik-c-faint",
                     if expanded {
                         {i18n.t("common.close")}
                     } else {
@@ -70,13 +70,13 @@ pub(super) fn ShelfSection(entry: WatchlistItem, reload_wl: Reload) -> Element {
                 }
             }
             if expanded {
-                div { class: "ik-listbox", style: "margin-top:8px;",
+                div { class: "ik-listbox ik-mt-4",
                     {
                         async_view(
                             &summary,
                             reload_counts,
                             || rsx! {
-                                div { style: "padding:10px 12px;",
+                                div { class: "ik-py-5 ik-px-6",
                                     SkeletonRows { count: 5, height: 20 }
                                 }
                             },

@@ -147,7 +147,7 @@ pub(super) fn FilterPanel(
             // CONTENT TYPE
             div { class: "ik-filter-group",
                 div { class: "lbl", {i18n.t("discover.contentType")} }
-                div { class: "ik-chips", style: "margin-bottom:0;",
+                div { class: "ik-chips ik-mb-0",
                     for t in ContentType::all().iter().copied() {
                         TypeChip { t, active: filters.types.contains(&t), on_toggle: toggle_type }
                     }
@@ -157,7 +157,7 @@ pub(super) fn FilterPanel(
             // STATUS
             div { class: "ik-filter-group",
                 div { class: "lbl", {i18n.t("discover.status")} }
-                div { class: "ik-chips", style: "margin-bottom:0;",
+                div { class: "ik-chips ik-mb-0",
                     for s in SeriesStatus::all().iter().copied() {
                         StatusChip { s, active: filters.statuses.contains(&s), on_toggle: toggle_status }
                     }
@@ -199,7 +199,7 @@ pub(super) fn FilterPanel(
             if session.is_authenticated() {
                 div { class: "ik-filter-group",
                     div { class: "lbl", {i18n.t("discover.tracking.label")} }
-                    div { class: "ik-chips", style: "margin-bottom:0;",
+                    div { class: "ik-chips ik-mb-0",
                         for option in Tracking::ALL {
                             TrackingChip {
                                 key: "{option.label_key()}",
@@ -219,8 +219,7 @@ pub(super) fn FilterPanel(
                     Hint { size: Size::Sm, {i18n.t("discover.noProviders")} }
                 } else {
                     select {
-                        class: "ik-select",
-                        style: "width:100%;",
+                        class: "ik-select ik-w-full",
                         value: "{provider_now}",
                         onchange: move |e| set_provider.call(e.value()),
                         option { value: "", selected: provider_now.is_empty(), {i18n.t("discover.allProviders")} }
@@ -277,7 +276,7 @@ pub(super) fn FilterPanel(
             div { class: "ik-filter-group",
                 label { class: "lbl", r#for: "tv-min-chapters",
                     {i18n.t("discover.minChapters")}
-                    span { class: "ik-mono", style: "color:var(--muted);", "{min_chapters}+" }
+                    span { class: "ik-mono ik-c-muted", "{min_chapters}+" }
                 }
                 input {
                     id: "tv-min-chapters",
@@ -402,7 +401,7 @@ pub(super) fn TagFacetPanel(
                 {i18n.args("discover.noTagMatch", &[("query", query.read().trim())])}
             }
         } else {
-            div { class: "ik-chips", style: "margin-bottom:0;",
+            div { class: "ik-chips ik-mb-0",
                 for tag in shown {
                     {
                         let state = if inc.contains(&tag.slug) {

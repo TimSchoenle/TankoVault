@@ -83,7 +83,7 @@ fn LanguageGroup() -> Element {
     let current = i18n.language();
     rsx! {
         Section { label: i18n.t("account.appearance.language"), class: "ik-mt-lg",
-            div { class: "ik-chips", style: "margin-bottom:0;",
+            div { class: "ik-chips ik-mb-0",
                 for locale in LOCALES {
                     button {
                         key: "{locale.code}",
@@ -112,7 +112,7 @@ fn KnobGroup(
     let current = value.read().clone();
     rsx! {
         Section { label: title, class: "ik-mt-lg",
-            div { class: "ik-chips", style: "margin-bottom:0;",
+            div { class: "ik-chips ik-mb-0",
                 for (option , label) in options {
                     Chip {
                         key: "{option}",

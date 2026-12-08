@@ -146,7 +146,7 @@ fn ReverifyBody(view: MappingReverifyView, reload: Reload) -> Element {
             if view.started_at.is_some() {
                 span { class: "ik-pill", "{mode}" }
             }
-            span { class: "ik-mono ik-muted", style: "font-size:11.5px;", "{when}" }
+            span { class: "ik-mono ik-muted ik-fs-caption", "{when}" }
         }
 
         if let Some(error) = view.error.clone() {
@@ -202,11 +202,11 @@ fn ReverifyBody(view: MappingReverifyView, reload: Reload) -> Element {
             }
         }
         if !notice.read().is_empty() {
-            p { style: "font-size:12px;margin:8px 0 0;", "{notice}" }
+            p { class: "ik-fs-small ik-mt-4 ik-mb-0 ik-mx-0", "{notice}" }
         }
 
         if finished && !view.failures.is_empty() {
-            div { style: "margin-top:12px;",
+            div { class: "ik-mt-6",
                 Hint { size: Size::Sm, below: Gap::Sm,
                     {
                         i18n.args(

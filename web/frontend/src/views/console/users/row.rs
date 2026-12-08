@@ -36,8 +36,8 @@ pub(super) fn UserRow(row: DirectoryRow, selected: bool, on_pick: EventHandler<S
                     muted: !staff,
                     decorative: true,
                 }
-                span { style: "min-width:0;",
-                    span { style: "display:block;font-weight:600;font-size:13px;", "{row.username}" }
+                span { class: "ik-min-w-0",
+                    span { class: "ik-d-block ik-fw-600 ik-fs-ui", "{row.username}" }
                     span { class: "ik-mono", style: "display:block;font-size:12.5px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;",
                         "{row.email} · "
                         {
@@ -48,7 +48,7 @@ pub(super) fn UserRow(row: DirectoryRow, selected: bool, on_pick: EventHandler<S
                         }
                     }
                 }
-                span { style: "margin-left:auto;flex:none;display:flex;gap:6px;align-items:center;",
+                span { class: "ik-ml-auto ik-flex-none ik-d-flex ik-gap-3 ik-items-center",
                     if owner {
                         Pill { tone: Tone::Caution,
                             {i18n.t("console.users.role.owner")}

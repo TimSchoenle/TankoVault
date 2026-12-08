@@ -176,6 +176,13 @@ Line-height: `1.05` on hero titles, `1.3` on card titles, `1.55–1.7` on body/s
   (`var(--ik-pad-btn, var(--ik-space-5) var(--ik-space-8))`), so overriding the control token or
   a step on any element reaches the controls inside it. Odd paddings were rounded up onto the scale, so buttons,
   pills and chips are 2px taller than before it.
+- **Utilities, not inline styles:** a one-off adjustment on a screen is a class from the
+  "Utilities" block at the foot of `input.css`'s app rules: `ik-{m,mt,mb,ml,mr,mx,p,pt,pb,px,py,gap}-{step}`
+  on the space scale, `ik-fs-{micro…lead}` on the type scale, `ik-c-{muted,faint,text-2,acc-ink,…}`
+  on the text inks, and a few layout ones (`ik-min-w-0`, `ik-w-full`, `ik-ta-right`, …). They are
+  `!important` because they replace inline styles and must keep their precedence. A `style:`
+  stays only for a computed value or a length on no scale, and `xtask repo-lint`'s
+  `inline-style-ceiling` fails when the count grows.
 - **Radius:** one scale, the kit's: regions `--radius` 14px · list box 11 · controls
   `--ik-radius-btn` 10 · small controls 9 · xs controls and skeletons 8 · segments 7 · pills
   `--ik-radius-pill` 20 · chips and dots `--ik-radius-chip` 999px. There is no Tailwind radius

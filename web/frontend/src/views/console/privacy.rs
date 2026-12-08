@@ -242,15 +242,15 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
     let matches_subject = erasure_confirmed(row.username.as_deref(), &typed.read());
 
     rsx! {
-        div { class: "ik-row", style: "align-items:flex-start;",
+        div { class: "ik-row ik-items-start",
             div { class: "grow",
                 Row { gap: Gap::Sm,
                     span {
                         class: if row.overdue { "ik-pill danger" } else { "ik-pill" },
                         {i18n.t(row.request.status.label_key())}
                     }
-                    strong { style: "font-size:13px;", {i18n.t(row.request.kind.label_key())} }
-                    span { class: "ik-muted", style: "font-size:13px;", "{subject}" }
+                    strong { class: "ik-fs-ui", {i18n.t(row.request.kind.label_key())} }
+                    span { class: "ik-muted ik-fs-ui", "{subject}" }
                     if row.overdue {
                         Pill {
                             tone: Tone::Accent,
@@ -258,7 +258,7 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                         }
                     }
                 }
-                div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;",
+                div { class: "ik-mono ik-muted ik-fs-micro ik-mt-1",
                     {i18n.args("console.privacy.filedOn", &[("date", &filed)])}
                     if open {
                         " · "
@@ -270,13 +270,13 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                     }
                 }
                 if let Some(detail) = row.request.detail.clone() {
-                    p { style: "font-size:12px;margin:6px 0 0;max-width:74ch;", "“{detail}”" }
+                    p { class: "ik-fs-small ik-mt-3 ik-mb-0 ik-mx-0 ik-prose", "“{detail}”" }
                 }
                 if let Some(note) = row.request.resolution_note.clone() {
                     Hint { size: Size::Sm, above: Gap::Xs, "{note}" }
                 }
                 if let Some(by) = row.claimed_by.clone() {
-                    div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;",
+                    div { class: "ik-mono ik-muted ik-fs-micro ik-mt-1",
                         {i18n.args("console.privacy.claimedBy", &[("user", &by)])}
                     }
                 }
@@ -298,12 +298,12 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                     }
                 }
                 if needs_purposes && offers(&row, permits, RowAction::Resolve) {
-                    div { class: "ik-field", style: "margin-top:8px;",
-                        span { class: "ik-muted", style: "font-size:12px;",
+                    div { class: "ik-field ik-mt-4",
+                        span { class: "ik-muted ik-fs-small",
                             {i18n.t("console.privacy.purposesLabel")}
                         }
                         for purpose in PURPOSES {
-                            label { style: "display:flex;gap:6px;align-items:center;font-size:12px;",
+                            label { class: "ik-d-flex ik-gap-3 ik-items-center ik-fs-small",
                                 input {
                                     r#type: "checkbox",
                                     checked: chosen.read().contains(&purpose),
@@ -357,7 +357,7 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                 }
             }
 
-            div { class: "ik-flex", style: "gap:6px;flex-shrink:0;flex-wrap:wrap;",
+            div { class: "ik-flex ik-gap-3 ik-shrink-0 ik-flex-wrap",
                 if offers(&row, permits, RowAction::Claim) {
                     ActionButton {
                         id,
@@ -379,7 +379,7 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                 }
                 if can_erase && !*confirm_erase.read() {
                     Button {
-                        style: "color:var(--acc-ink);",
+                        class: "ik-c-acc-ink",
                         on_click: move |_| confirm_erase.set(true),
                         {i18n.t("console.privacy.erase")}
                     }
@@ -566,7 +566,7 @@ fn RestrictionLine(
     };
 
     rsx! {
-        div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:4px;",
+        div { class: "ik-mono ik-muted ik-fs-micro ik-mt-2",
             {i18n.t(purpose_key(restriction.purpose))}
             " · {state}"
         }
@@ -659,7 +659,7 @@ fn ExportJobLine(job: AdminExportJob) -> Element {
     let delivered = iso_date(job.delivered_at.as_deref()).to_owned();
     let downloaded = iso_date(job.first_download_at.as_deref()).to_owned();
     rsx! {
-        div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;",
+        div { class: "ik-mono ik-muted ik-fs-micro ik-mt-1",
             {i18n.args("console.privacy.archive.line", &[("status", &status)])}
             if job.delivered_at.is_some() {
                 " · "
@@ -771,7 +771,7 @@ fn EraseButton(
 
     rsx! {
         Button {
-            style: "color:var(--acc-ink);",
+            class: "ik-c-acc-ink",
             disabled: busy.is_busy() || !enabled,
             on_click: click,
             {i18n.t("console.privacy.eraseConfirmCta")}

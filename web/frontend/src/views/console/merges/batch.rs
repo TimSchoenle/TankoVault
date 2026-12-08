@@ -109,7 +109,7 @@ pub(super) fn BatchRevert(gate: StepUpGate, tick: RefreshTick) -> Element {
     }
 
     rsx! {
-        div { class: "ik-card", style: "margin:0 0 12px;padding:10px;",
+        div { class: "ik-card ik-mt-0 ik-mb-6 ik-mx-0 ik-p-5",
             Row { gap: Gap::Sm, wrap: true,
                 Button {
                     size: Size::Sm,
@@ -119,12 +119,12 @@ pub(super) fn BatchRevert(gate: StepUpGate, tick: RefreshTick) -> Element {
                     },
                     {i18n.t("console.merges.batch.toggle")}
                 }
-                span { class: "ik-muted", style: "font-size:12px;max-width:74ch;",
+                span { class: "ik-muted ik-fs-small ik-prose",
                     {i18n.t("console.merges.batch.intro")}
                 }
             }
             if *open.read() {
-                label { style: "display:block;margin-top:10px;",
+                label { class: "ik-d-block ik-mt-5",
                     span { class: "ik-sec-lbl", {i18n.t("console.merges.batch.idsLabel")} }
                     textarea {
                         class: "ik-input",
@@ -141,11 +141,10 @@ pub(super) fn BatchRevert(gate: StepUpGate, tick: RefreshTick) -> Element {
                         {i18n.args("console.merges.batch.parsed", &[("count", &ids.len().to_string())])}
                     }
                 }
-                label { style: "display:block;margin-top:10px;",
+                label { class: "ik-d-block ik-mt-5",
                     span { class: "ik-sec-lbl", {i18n.t("console.merges.reasonLabel")} }
                     input {
-                        class: "ik-input",
-                        style: "width:100%;margin-top:6px;",
+                        class: "ik-input ik-w-full ik-mt-3",
                         r#type: "text",
                         placeholder: i18n.t("console.decisions.reasonPlaceholder"),
                         value: "{reason}",
@@ -194,7 +193,7 @@ fn BatchResult(batch: MergeRevertBatch) -> Element {
         ],
     );
     rsx! {
-        p { style: "font-size:12px;margin:10px 0 6px;", "{summary}" }
+        p { class: "ik-fs-small ik-mt-5 ik-mb-3 ik-mx-0", "{summary}" }
         Table {
             caption: i18n.t("console.merges.batch.toggle"),
             scroll: true,

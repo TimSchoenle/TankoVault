@@ -101,8 +101,8 @@ pub(super) fn MergeInspector(
 
     rsx! {
         div { class: "ik-cons-insphead",
-            div { class: "ik-flex", style: "align-items:flex-start;gap:14px;",
-                div { style: "min-width:0;flex:1;",
+            div { class: "ik-flex ik-items-start ik-gap-7",
+                div { class: "ik-min-w-0 ik-flex-1",
                     Row { gap: Gap::Md, align: Align::Stretch, wrap: true,
                         h2 { class: "ik-insp-title", "{sides.survivor_title}" }
                         if reverted {
@@ -117,12 +117,12 @@ pub(super) fn MergeInspector(
                     Hint { above: Gap::Sm,
                         {i18n.t("console.merges.absorbedVerb")}
                         " "
-                        span { style: "color:var(--text-2);", "{sides.absorbed_title}" }
+                        span { class: "ik-c-text-2", "{sides.absorbed_title}" }
                         if let Some(id) = sides.absorbed_id {
                             " "
-                            span { class: "ik-mono", style: "font-size:11.5px;color:var(--faint);", "{id}" }
+                            span { class: "ik-mono ik-fs-caption ik-c-faint", "{id}" }
                             " "
-                            span { style: "font-size:12px;",
+                            span { class: "ik-fs-small",
                                 {
                                     i18n.t(
                                         if reverted {
@@ -160,11 +160,11 @@ pub(super) fn MergeInspector(
         match tab {
             Tab::Why => rsx! {
                 div { class: "ik-cons-inspbody",
-                    div { style: "min-width:0;",
+                    div { class: "ik-min-w-0",
                         ScoreTable { decision: decision.clone() }
                         BothRecords { decision: decision.clone() }
                     }
-                    div { style: "min-width:0;",
+                    div { class: "ik-min-w-0",
                         UndoInventory { decision: decision.clone() }
                         UnmergeBlock { decision: decision.clone(), gate, tick }
                     }
@@ -172,7 +172,7 @@ pub(super) fn MergeInspector(
             },
             Tab::Evidence => rsx! {
                 div { class: "ik-cons-inspbody", style: "grid-template-columns:1fr;",
-                    div { style: "min-width:0;",
+                    div { class: "ik-min-w-0",
                         Section { label: i18n.t("console.decisions.evidence"),
                             pre { class: "ik-code", style: "max-height:420px;overflow:auto;",
                                 {pretty(&decision.evidence)}
@@ -188,7 +188,7 @@ pub(super) fn MergeInspector(
             },
             Tab::Trail => rsx! {
                 div { class: "ik-cons-inspbody", style: "grid-template-columns:1fr;",
-                    div { style: "min-width:0;",
+                    div { class: "ik-min-w-0",
                         AuditTrail { decision: decision.clone() }
                     }
                 }
@@ -227,20 +227,20 @@ fn ScoreTable(decision: MergeDecision) -> Element {
                                     |rule| signal_label(i18n, rule),
                                 )}
                             }
-                            td { class: "ik-mono", style: "text-align:right;",
+                            td { class: "ik-mono ik-ta-right",
                                 {signed(term.get("delta").and_then(serde_json::Value::as_f64).unwrap_or(0.0))}
                             }
-                            td { class: "ik-muted", style: "font-size:12px;",
+                            td { class: "ik-muted ik-fs-small",
                                 {term.get("detail").and_then(|v| v.as_str()).unwrap_or("")}
                             }
                         }
                     }
                     tr {
                         td { strong { {i18n.t("console.decisions.finalScore")} } }
-                        td { class: "ik-mono", style: "text-align:right;",
+                        td { class: "ik-mono ik-ta-right",
                             strong { {percent(decision.score)} "%" }
                         }
-                        td { class: "ik-muted", style: "font-size:12px;",
+                        td { class: "ik-muted ik-fs-small",
                             if let Some(threshold) = threshold {
                                 {i18n.args("console.merges.threshold", &[("value", &format!("{threshold:.2}"))])}
                             }
@@ -248,7 +248,7 @@ fn ScoreTable(decision: MergeDecision) -> Element {
                     }
                 }
             }
-            div { class: "ik-flex", style: "gap:6px;flex-wrap:wrap;margin-top:8px;",
+            div { class: "ik-flex ik-gap-3 ik-flex-wrap ik-mt-4",
                 for signal in decision.signals.clone() {
                     Pill { tone: Tone::Ghost, key: "{signal}", {signal_label(i18n, &signal)} }
                 }
@@ -385,14 +385,14 @@ fn UndoInventory(decision: MergeDecision) -> Element {
                     for segment in decision.undo_breakdown.clone() {
                         tr { key: "{segment.kind}",
                             td { {segment_label(i18n, &segment.kind)} }
-                            td { class: "ik-mono", style: "text-align:right;",
+                            td { class: "ik-mono ik-ta-right",
                                 "{thousands(segment.rows)}"
                             }
                         }
                     }
                     tr {
                         td { strong { {i18n.t("console.merges.restoredTotal")} } }
-                        td { class: "ik-mono", style: "text-align:right;",
+                        td { class: "ik-mono ik-ta-right",
                             strong { "{thousands(decision.undo_rows)}" }
                         }
                     }

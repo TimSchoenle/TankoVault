@@ -176,30 +176,30 @@ fn Verdicts(series_id: SeriesId, reload: Reload, on_close: EventHandler<()>) -> 
     };
 
     rsx! {
-        div { style: "padding:10px 12px 12px;",
-            div { style: "font-size:11.5px;color:var(--muted);margin-bottom:8px;",
+        div { class: "ik-pt-5 ik-pr-6 ik-pb-6 ik-pl-6",
+            div { class: "ik-fs-caption ik-c-muted ik-mb-4",
                 {i18n.t("home.recommendations.askTitle")}
             }
             if let Some(message) = failed.read().clone() {
                 p { style: "font-size:11.5px;color:var(--acc);margin:0 0 8px;", "{message}" }
             }
-            div { class: "ik-flex", style: "flex-wrap:wrap;gap:6px;",
+            div { class: "ik-flex ik-flex-wrap ik-gap-3",
                 Button {
-                    style: "font-size:12px;padding:6px 10px;",
+                    class: "ik-fs-small ik-py-3 ik-px-5",
                     disabled: busy.is_busy(),
                     title: i18n.t("home.recommendations.notInterestedHint"),
                     on_click: move |_| send(NOT_INTERESTED),
                     {i18n.t("home.recommendations.notInterested")}
                 }
                 Button {
-                    style: "font-size:12px;padding:6px 10px;",
+                    class: "ik-fs-small ik-py-3 ik-px-5",
                     disabled: busy.is_busy(),
                     title: i18n.t("home.recommendations.hideForeverHint"),
                     on_click: move |_| send(HIDE_FOREVER),
                     {i18n.t("home.recommendations.hideForever")}
                 }
                 Button {
-                    style: "font-size:12px;padding:6px 10px;margin-left:auto;",
+                    class: "ik-fs-small ik-py-3 ik-px-5 ik-ml-auto",
                     disabled: busy.is_busy(),
                     on_click: move |_| on_close.call(()),
                     {i18n.t("common.cancel")}

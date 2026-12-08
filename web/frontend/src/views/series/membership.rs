@@ -68,12 +68,12 @@ pub(super) fn MembershipFooter(entry: WatchlistItem, reload_wl: Reload) -> Eleme
                     Button {
                         size: Size::Sm,
                         tone: Tone::Bare,
-                        style: "padding:0;",
+                        class: "ik-p-0",
                         on_click: move |_| confirming.set(true),
                         Ic { icon: Icon::Delete, size: 14 }
                         {i18n.t("series.track.remove")}
                     }
-                    span { class: "ik-mono", style: "margin-left:auto;font-size:11px;color:var(--faint);",
+                    span { class: "ik-mono ik-ml-auto ik-fs-micro ik-c-faint",
                         {
                             i18n.args(
                                 "series.track.entryAge",
@@ -126,7 +126,7 @@ pub(super) fn NotTrackedNote(series_id: SeriesId, reload_wl: Reload) -> Element 
 
     rsx! {
         div { class: "ik-track-sec",
-            div { class: "ik-sec-lbl", style: "margin-bottom:6px;", {i18n.t("series.track.notTracked")} }
+            div { class: "ik-sec-lbl ik-mb-3", {i18n.t("series.track.notTracked")} }
             Hint { below: Gap::Md, {i18n.t("series.track.notTrackedBody")} }
             Button {
                 size: Size::Sm,
@@ -186,7 +186,7 @@ pub(super) fn MergedRecordNote(series_id: SeriesId) -> Element {
         Callout {
             Row { gap: Gap::Sm, align: Align::Start,
                 span { style: "min-width:0;font-size:12.5px;line-height:1.55;",
-                    div { class: "ik-sec-lbl", style: "margin-bottom:4px;",
+                    div { class: "ik-sec-lbl ik-mb-2",
                         {i18n.t("series.track.mergedRecord")}
                     }
                     {i18n.args("series.track.absorbed", &[("title", &absorbed), ("when", &when)])}

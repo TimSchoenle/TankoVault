@@ -202,7 +202,7 @@ pub(super) fn SyncAccountRow(account: Signal<AdminSyncAccount>, reload: Reload) 
         div { class: "ik-row",
             div { class: "grow",
                 Row { gap: Gap::None, align: Align::Stretch, justify: Justify::Between,
-                    span { style: "font-weight:600;", "{acc.username}" }
+                    span { class: "ik-fw-600", "{acc.username}" }
                     Pill {
                         "{acc.provider}"
                     }
@@ -219,7 +219,7 @@ pub(super) fn SyncAccountRow(account: Signal<AdminSyncAccount>, reload: Reload) 
                         {i18n.args("console.sync.lastSync", &[("when", &last_sync)])}
                     }
                 }
-                div { class: "ik-mono ik-muted", style: "font-size:11px;",
+                div { class: "ik-mono ik-muted ik-fs-micro",
                     if acc.auto_sync_enabled {
                         {i18n.t("console.sync.autoOn")}
                     } else {

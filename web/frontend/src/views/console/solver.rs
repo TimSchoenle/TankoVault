@@ -53,9 +53,9 @@ pub(super) fn SolverPanel(tick: RefreshTick) -> Element {
                     Row { gap: Gap::Sm,
                         Ic { icon: Icon::ShieldLock, size: 20 }
                         div {
-                            div { style: "font-weight:600;", {i18n.t("console.solver.title")} }
+                            div { class: "ik-fw-600", {i18n.t("console.solver.title")} }
                             // The back-end's product name, not a message.
-                            div { class: "ik-mono ik-muted", style: "font-size:12px;",
+                            div { class: "ik-mono ik-muted ik-fs-small",
                                 {i18n.args("console.solver.backend", &[("backend", "TRAWL")])}
                             }
                         }
@@ -140,8 +140,8 @@ pub(super) fn SolverRow(
     rsx! {
         div { class: "ik-row",
             div { class: "grow",
-                div { style: "font-weight:600;", "{provider.name}" }
-                div { class: "ik-mono ik-muted", style: "font-size:12px;", "{provider.base_url}" }
+                div { class: "ik-fw-600", "{provider.name}" }
+                div { class: "ik-mono ik-muted ik-fs-small", "{provider.base_url}" }
             }
             HealthPill { state: Some(provider.state) }
             if blocked {
@@ -189,8 +189,7 @@ pub(super) fn AdapterTestTab() -> Element {
         rsx! {
             Row { class: "ik-mb-xs",
                 label {
-                    class: "ik-muted",
-                    style: "font-size:13px;",
+                    class: "ik-muted ik-fs-ui",
                     r#for: "tv-adapter-test-provider",
                     {i18n.t("discover.provider")}
                 }

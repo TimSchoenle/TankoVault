@@ -211,7 +211,7 @@ pub(super) fn GrantRowView(
                 "{token}"
             }
             if let Some(by) = by {
-                span { style: "margin-left:auto;font-size:11px;color:var(--muted);flex:none;", "{by}" }
+                span { class: "ik-ml-auto ik-fs-micro ik-c-muted ik-flex-none", "{by}" }
             }
         }
     }

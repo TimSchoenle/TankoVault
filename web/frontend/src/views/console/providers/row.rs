@@ -57,7 +57,7 @@ pub(super) fn ProviderRow(
             "aria-current": if selected { "true" } else { "false" },
             onclick: move |_| on_pick.call(id),
             Row { gap: Gap::Sm, align: Align::Stretch,
-                span { style: "font-weight:600;font-size:13.5px;", "{provider.name}" }
+                span { class: "ik-fw-600 ik-fs-label", "{provider.name}" }
                 HealthPill { state: Some(provider.state) }
                 if let Some((glyph, label)) = preset_mark {
                     span {

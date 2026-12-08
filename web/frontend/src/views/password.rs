@@ -80,7 +80,7 @@ pub(crate) fn ForgotPassword() -> Element {
 
                 Button {
                     tone: Tone::Primary,
-                    style: "width:100%;",
+                    class: "ik-w-full",
                     disabled: busy.is_busy(),
                     on_click: move |_| submit.call(()),
                     if busy.is_busy() {
@@ -192,7 +192,7 @@ pub(crate) fn ResetPassword(token: String) -> Element {
 
                 Button {
                     tone: Tone::Primary,
-                    style: "width:100%;",
+                    class: "ik-w-full",
                     disabled: busy.is_busy(),
                     on_click: move |_| submit.call(()),
                     if busy.is_busy() {

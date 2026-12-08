@@ -290,7 +290,7 @@ fn MergeDecisionRow(
     let expanded = *open.read();
 
     rsx! {
-        article { class: "ik-card", style: "padding:12px;margin-bottom:10px;",
+        article { class: "ik-card ik-p-6 ik-mb-5",
             Row { align: Align::Baseline, wrap: true,
                 span { class: outcome_tone(&d.outcome),
                     {i18n.t(&format!("console.decisions.outcome.{}", d.outcome))}
@@ -298,7 +298,7 @@ fn MergeDecisionRow(
                 strong { "{d.left_title}" }
                 span { class: "ik-muted", "·" }
                 strong { "{d.right_title}" }
-                span { class: "ik-muted ik-mono", style: "font-size:12px;margin-left:auto;",
+                span { class: "ik-muted ik-mono ik-fs-small ik-ml-auto",
                     "{rel_time(i18n, Some(d.decided_at.as_str()))}"
                 }
             }
@@ -401,17 +401,17 @@ fn MergeEvidence(decision: Signal<MergeDecision>) -> Element {
                                         |rule| signal_label(i18n, rule),
                                     )}
                                 }
-                                td { class: "ik-mono", style: "text-align:right;",
+                                td { class: "ik-mono ik-ta-right",
                                     {signed(term.get("delta").and_then(serde_json::Value::as_f64).unwrap_or(0.0))}
                                 }
-                                td { class: "ik-muted", style: "font-size:12px;",
+                                td { class: "ik-muted ik-fs-small",
                                     {term.get("detail").and_then(|v| v.as_str()).unwrap_or("")}
                                 }
                             }
                         }
                         tr {
                             td { strong { {i18n.t("console.decisions.finalScore")} } }
-                            td { class: "ik-mono", style: "text-align:right;",
+                            td { class: "ik-mono ik-ta-right",
                                 strong { {percent(d.score)} "%" }
                             }
                             td {}
@@ -672,7 +672,7 @@ fn SyncDecisionRow(
     });
 
     rsx! {
-        article { class: "ik-card", style: "padding:12px;margin-bottom:10px;",
+        article { class: "ik-card ik-p-6 ik-mb-5",
             Row { align: Align::Baseline, wrap: true,
                 span { class: if d.applied { "ik-pill" } else { "ik-pill ghost" },
                     {i18n.t(&format!("console.decisions.action.{}", d.action))}
@@ -685,7 +685,7 @@ fn SyncDecisionRow(
                 if let Some(name) = d.username.clone() {
                     span { class: "ik-muted", "{name}" }
                 }
-                span { class: "ik-muted ik-mono", style: "font-size:12px;margin-left:auto;",
+                span { class: "ik-muted ik-mono ik-fs-small ik-ml-auto",
                     "{rel_time(i18n, Some(d.decided_at.as_str()))}"
                 }
             }

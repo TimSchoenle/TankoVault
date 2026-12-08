@@ -260,7 +260,7 @@ fn UserFooter() -> Element {
             return rsx! {};
         }
         return rsx! {
-            div { style: "padding:8px;",
+            div { class: "ik-p-4",
                 Link { to: Route::Login {}, class: button_class(Tone::Primary, Size::Md, true), {i18n.t("common.signIn")} }
             }
         };

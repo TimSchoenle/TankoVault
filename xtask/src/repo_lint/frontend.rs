@@ -89,6 +89,59 @@ pub(super) fn no_dangerous_inner_html(root: &Path) -> Vec<Finding> {
     findings
 }
 
+/// **Inline styles only shrink.** A `style:` is invisible to the theme, the token scales and
+/// every audit that greps for a class; the sweep that introduced this moved 424 of them onto the
+/// `ik-*` utilities. What is left is dynamic (a computed width) or off every scale, and the
+/// ceiling is that count: a new one fails here, so a value on a scale goes in as a class.
+pub(super) fn inline_styles_stay_under_the_ceiling(root: &Path) -> Vec<Finding> {
+    const CEILING: usize = 227;
+
+    let src = root.join("web/frontend/src");
+    let mut total = 0;
+    let mut last = None;
+    for path in walk(&src, &["rs"], &["target"]) {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for (number, line) in text.lines().enumerate() {
+            let count = inline_styles(line);
+            if count > 0 {
+                total += count;
+                last = Some((path.clone(), number + 1));
+            }
+        }
+    }
+    if total <= CEILING {
+        return Vec::new();
+    }
+    let (file, line) = last.unwrap_or((src, 1));
+    vec![Finding {
+        rule: "inline-style-ceiling",
+        file,
+        line,
+        detail: format!(
+            "{total} inline `style:` attributes, over the ceiling of {CEILING}. Use an `ik-*` \
+             utility (input.css, \"Utilities\"), a kit part or `Row`/`Stack`; a value that is on no \
+             scale or computed at render may stay inline if the ceiling is raised in review"
+        ),
+    }]
+}
+
+/// The number of rsx `style:` attributes on `line`, comments excluded.
+fn inline_styles(line: &str) -> usize {
+    if is_comment(line) {
+        return 0;
+    }
+    line.match_indices("style:")
+        .filter(|(at, _)| {
+            line[..*at]
+                .chars()
+                .next_back()
+                .is_none_or(|before| before == ' ' || before == '{' || before == ',')
+        })
+        .count()
+}
+
 /// **Data tables go through `inkstone_ui::Table`.** A hand-built `table.ik-table` had no
 /// `caption` in nine console panels, so a screen reader announced each as "table" and nothing
 /// else; the kit's `Table` makes the caption a required prop.
@@ -596,6 +649,17 @@ fn quoted_after(text: &str, prefix: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_styles_count_attributes_not_lookalikes() {
+        assert_eq!(
+            inline_styles(r#"div { style: "a", span { style: "b" } }"#),
+            2
+        );
+        assert_eq!(inline_styles(r#"    // style: "in a comment""#), 0);
+        assert_eq!(inline_styles("let border_style: u8 = 0;"), 0);
+        assert_eq!(inline_styles(r#"Button {style: "x" }"#), 1);
+    }
 
     /// Nine console tables once shipped with no caption; the kit's `Table` requires one.
     #[test]

@@ -62,8 +62,8 @@ pub(super) fn CatalogueTableRow(
                 }
             }
             td {
-                div { style: "font-weight:600;", "{entry.title}" }
-                div { class: "ik-mono ik-muted", style: "font-size:11px;",
+                div { class: "ik-fw-600", "{entry.title}" }
+                div { class: "ik-mono ik-muted ik-fs-micro",
                     "{entry.content_type} · {entry.status}"
                     if let Some(year) = entry.release_year {
                         " · {year}"
@@ -87,13 +87,13 @@ pub(super) fn CatalogueTableRow(
                     }
                 }
             }
-            td { class: "ik-mono", style: "text-align:right;", {thousands(entry.chapter_count)} }
+            td { class: "ik-mono ik-ta-right", {thousands(entry.chapter_count)} }
             td {
                 class: if entry.watcher_count > 0 { "ik-mono" } else { "ik-mono ik-muted" },
                 style: "text-align:right;",
                 {thousands(entry.watcher_count)}
             }
-            td { class: "ik-muted ik-mono", style: "font-size:11.5px;white-space:nowrap;", "{added}" }
+            td { class: "ik-muted ik-mono ik-fs-caption ik-nowrap", "{added}" }
         }
     }
 }

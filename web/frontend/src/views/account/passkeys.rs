@@ -183,7 +183,7 @@ pub(crate) fn PasskeysCard() -> Element {
                     {i18n.t("passkey.error.unsupported")}
                 }
             } else if *adding.read() {
-                div { style: "margin-top:14px;",
+                div { class: "ik-mt-7",
                     Field {
                         id: "tv-passkey-label",
                         label: i18n.t("passkey.field.label"),
@@ -191,7 +191,7 @@ pub(crate) fn PasskeysCard() -> Element {
                         on_input: move |v| label.set(v),
                         on_enter: move |()| gate.attempt(move || register.call(())),
                     }
-                    div { class: "ik-flex", style: "gap:6px;",
+                    div { class: "ik-flex ik-gap-3",
                         Button {
                             tone: Tone::Primary,
                             disabled: busy.is_busy(),
@@ -213,7 +213,7 @@ pub(crate) fn PasskeysCard() -> Element {
                 }
             } else {
                 Button {
-                    style: "margin-top:14px;",
+                    class: "ik-mt-7",
                     on_click: move |_| {
                         error.set(None);
                         info.set(None);
@@ -332,7 +332,7 @@ fn PasskeyRow(
                         on_enter: move |()| save.call(()),
                     }
                 } else {
-                    div { style: "font-weight:600;font-size:13px;", "{label}" }
+                    div { class: "ik-fw-600 ik-fs-ui", "{label}" }
                     Hint { size: Size::Xs, class: "ik-mono",
                         {i18n.args("passkey.addedOn", &[("date", &created)])}
                         " · "
@@ -340,7 +340,7 @@ fn PasskeyRow(
                     }
                 }
             }
-            div { class: "ik-flex", style: "gap:6px;flex:none;",
+            div { class: "ik-flex ik-gap-3 ik-flex-none",
                 if *renaming.read() {
                     Button {
                         size: Size::Xs,

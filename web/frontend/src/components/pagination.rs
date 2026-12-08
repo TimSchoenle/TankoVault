@@ -98,7 +98,7 @@ pub(crate) fn CompactPager(
                     )
                 }
             }
-            span { class: "hint", style: "display:flex;gap:6px;",
+            span { class: "hint ik-d-flex ik-gap-3",
                 Button {
                     size: Size::Xs,
                     disabled: !window.has_prev(),
@@ -130,7 +130,7 @@ pub(crate) fn SeekPager(
     rsx! {
         div { class: "ik-cons-foot",
             span { "{summary}" }
-            span { class: "hint", style: "display:flex;gap:6px;",
+            span { class: "hint ik-d-flex ik-gap-3",
                 Button {
                     size: Size::Xs,
                     disabled: page <= 0,

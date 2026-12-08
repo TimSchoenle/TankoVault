@@ -124,7 +124,7 @@ fn FlagRow(flag: FlagView, can_write: bool, reload: Reload, gate: StepUpGate) ->
     };
 
     rsx! {
-        div { class: "ik-row", style: "align-items:flex-start;",
+        div { class: "ik-row ik-items-start",
             div { class: "grow",
                 Row { gap: Gap::Sm,
                     span {
@@ -135,7 +135,7 @@ fn FlagRow(flag: FlagView, can_write: bool, reload: Reload, gate: StepUpGate) ->
                             {i18n.t("console.flags.off")}
                         }
                     }
-                    strong { style: "font-size:13px;", "{flag.title}" }
+                    strong { class: "ik-fs-ui", "{flag.title}" }
                     if flag.locked {
                         Pill {
                             title: i18n.t("console.flags.lockedHint"),
@@ -151,13 +151,13 @@ fn FlagRow(flag: FlagView, can_write: bool, reload: Reload, gate: StepUpGate) ->
                         }
                     }
                 }
-                div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;", "{key}" }
+                div { class: "ik-mono ik-muted ik-fs-micro ik-mt-1", "{key}" }
                 Hint { size: Size::Sm, above: Gap::Sm, measure: true, "{flag.description}" }
                 if let Some(note) = flag.note.clone() {
-                    p { style: "font-size:12px;margin:4px 0 0;", "“{note}”" }
+                    p { class: "ik-fs-small ik-mt-2 ik-mb-0 ik-mx-0", "“{note}”" }
                 }
                 if let Some(by) = flag.updated_by.clone() {
-                    div { class: "ik-mono ik-muted", style: "font-size:11px;margin-top:2px;",
+                    div { class: "ik-mono ik-muted ik-fs-micro ik-mt-1",
                         {
                             let when = iso_date(flag.updated_at.as_deref()).to_owned();
                             i18n.args("console.flags.changedBy", &[("user", &by), ("date", &when)])
@@ -166,7 +166,7 @@ fn FlagRow(flag: FlagView, can_write: bool, reload: Reload, gate: StepUpGate) ->
                 }
             }
             if can_write && !flag.locked {
-                div { class: "ik-flex", style: "gap:6px;flex-shrink:0;",
+                div { class: "ik-flex ik-gap-3 ik-shrink-0",
                     FlagToggle {
                         feature: key.clone(),
                         enable: !enabled,

@@ -134,7 +134,7 @@ fn ProviderSyncCard(slug: String, name: String) -> Element {
         |status| {
             if !status.linked {
                 return rsx! {
-                    div { class: "ik-flex", style: "gap:14px;",
+                    div { class: "ik-flex ik-gap-7",
                         div { class: "ik-source-tile", style: "width:46px;height:46px;",
                             Ic { icon: Icon::CloudOff, size: 22 }
                         }
@@ -157,7 +157,7 @@ fn ProviderSyncCard(slug: String, name: String) -> Element {
             let last_sync = rel_time(i18n, status.last_synced_at.as_deref());
 
             rsx! {
-                div { class: "ik-flex", style: "gap:14px;margin-bottom:16px;",
+                div { class: "ik-flex ik-gap-7 ik-mb-8",
                     div { class: "ik-source-tile", style: "width:46px;height:46px;",
                         Ic { icon: Icon::CloudDone, size: 22 }
                     }
@@ -179,9 +179,9 @@ fn ProviderSyncCard(slug: String, name: String) -> Element {
                         {i18n.t("account.sync.disconnect")}
                     }
                 }
-                div { class: "ik-row", style: "margin-bottom:12px;",
+                div { class: "ik-row ik-mb-6",
                     div { class: "grow",
-                        div { style: "font-weight:600;font-size:13px;", {i18n.t("account.sync.auto")} }
+                        div { class: "ik-fw-600 ik-fs-ui", {i18n.t("account.sync.auto")} }
                         Hint { size: Size::Sm, {i18n.t("account.sync.autoHint")} }
                     }
                     ToggleButton {
@@ -195,7 +195,7 @@ fn ProviderSyncCard(slug: String, name: String) -> Element {
                     }
                 }
                 if pending > 0 {
-                    div { class: "ik-row", style: "margin-bottom:12px;",
+                    div { class: "ik-row ik-mb-6",
                         span { class: "grow", style: "font-size:13px;color:var(--acc);",
                             {i18n.plural("account.sync.pending", pending, &[])}
                         }
@@ -285,7 +285,7 @@ fn SyncHistory(provider: String, refresh: Reload) -> Element {
 
     rsx! {
         div { class: "ik-panel", style: "max-width:560px;margin-top:14px;",
-            div { class: "ik-flex", style: "margin-bottom:12px;",
+            div { class: "ik-flex ik-mb-6",
                 Ic { icon: Icon::CloudSync, size: 16 }
                 strong { {i18n.t("account.sync.history")} }
             }
@@ -299,7 +299,7 @@ fn SyncHistory(provider: String, refresh: Reload) -> Element {
                         for row in rows.iter() {
                             div { class: "ik-row", key: "{row.id}",
                                 div { class: "grow",
-                                    div { style: "font-weight:600;font-size:13px;", "{row.series_title}" }
+                                    div { class: "ik-fw-600 ik-fs-ui", "{row.series_title}" }
                                     Hint { size: Size::Xs, class: "ik-mono",
                                         "{row.action} · {rel_time(i18n, Some(&row.created_at))}"
                                     }
@@ -346,7 +346,7 @@ fn ConflictInbox(provider: String, show: Signal<bool>, parent_reload: Reload) ->
     let provider_filter = provider.clone();
     rsx! {
         div { class: "ik-panel", style: "max-width:560px;margin-top:14px;",
-            div { class: "ik-flex", style: "margin-bottom:12px;",
+            div { class: "ik-flex ik-mb-6",
                 strong { class: "grow", {i18n.t("account.sync.conflictsHeading")} }
                 Button {
                     on_click: move |_| show.set(false),
@@ -426,7 +426,7 @@ fn ConflictRowView(conflict: ConflictRow, reload: Reload, parent_reload: Reload)
     rsx! {
         div { class: "ik-row",
             div { class: "grow",
-                div { style: "font-weight:600;font-size:13px;", "{conflict.series_title}" }
+                div { class: "ik-fw-600 ik-fs-ui", "{conflict.series_title}" }
                 Hint { size: Size::Xs, class: "ik-mono",
                     {
                         i18n.args(

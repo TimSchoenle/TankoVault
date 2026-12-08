@@ -64,7 +64,7 @@ pub(super) fn SimilarRail(series_id: SeriesId, ready: bool) -> Element {
 
     rsx! {
         div { class: "ik-panel",
-            div { class: "ik-sec-lbl", style: "margin-bottom:10px;", {i18n.t("series.similar.title")} }
+            div { class: "ik-sec-lbl ik-mb-5", {i18n.t("series.similar.title")} }
             {
                 async_view(
                     &similar,
@@ -131,7 +131,7 @@ fn SimilarRow(item: SimilarSeries) -> Element {
             div { class: "ik-similar-art",
                 Cover { url: item.cover_url.clone(), title: item.title.clone() }
             }
-            div { style: "min-width:0;",
+            div { class: "ik-min-w-0",
                 div { style: "font-size:13.5px;font-weight:600;line-height:1.3;", "{item.title}" }
                 div { class: "ik-mono ik-muted", style: "font-size:11.5px;margin-top:3px;",
                     {i18n.plural("series.chapterTally", item.chapter_count, &[])}

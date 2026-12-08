@@ -110,11 +110,10 @@ pub(super) fn UnmergeBlock(
                         {i18n.t("console.merges.spentBody")}
                     }
                 }
-                label { style: "display:block;",
+                label { class: "ik-d-block",
                     span { class: "ik-sec-lbl", {i18n.t("console.merges.reasonLabel")} }
                     input {
-                        class: "ik-input",
-                        style: "width:100%;margin-top:6px;",
+                        class: "ik-input ik-w-full ik-mt-3",
                         r#type: "text",
                         placeholder: i18n.t("console.decisions.reasonPlaceholder"),
                         value: "{reason}",

@@ -45,7 +45,7 @@ pub(crate) fn DesktopAppPanel() -> Element {
                 }
             }
 
-            div { class: "ik-prefs-actions", style: "margin-top:16px;",
+            div { class: "ik-prefs-actions ik-mt-8",
                 a {
                     class: button_class(Tone::Primary, Size::Md, false),
                     href: crate::build_info::RELEASES_URL,
@@ -60,7 +60,7 @@ pub(crate) fn DesktopAppPanel() -> Element {
             if !origin.is_empty() {
                 Callout {
                     div { class: "ik-subhead", {i18n.t("account.desktop.serverAddress")} }
-                    code { style: "font-size:12.5px;word-break:break-all;", "{origin}" }
+                    code { class: "ik-fs-meta ik-break-all", "{origin}" }
                     Hint { above: Gap::Xs, {i18n.t("account.desktop.serverAddressHint")} }
                 }
             }

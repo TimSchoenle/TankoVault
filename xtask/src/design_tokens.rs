@@ -160,8 +160,9 @@ pub(crate) fn render(tokens: &Tokens) -> String {
             render_aliases(&mut css, tokens, &theme.id);
         }
     }
-    css.push_str("\n/* Accents: [data-accent] on the root re-tints every theme. */\n");
-    for accent in tokens.accents.iter().skip(1) {
+    // The default accent is redeclared too, so a nested `[data-accent]` region can return to it.
+    css.push_str("\n/* Accents: [data-accent] on any element re-tints every theme below it. */\n");
+    for accent in &tokens.accents {
         let id = accent.get("id").map_or("", String::as_str);
         let body: Vec<String> = accent
             .iter()
@@ -449,6 +450,18 @@ mod tests {
         assert!(
             css.find("[data-theme], [data-accent]") < css.find("/* L */"),
             "the alias block must precede the next theme"
+        );
+    }
+
+    /// The bug this pins: the default accent lived only on `:root`, so a region nested under
+    /// another `[data-accent]` had no selector that set it back, and the `/kit` gallery's
+    /// vermilion column rendered in whatever accent its ancestor carried.
+    #[test]
+    fn the_default_accent_has_its_own_block() {
+        let css = render(&parse(MINIMAL).unwrap());
+        assert!(
+            css.contains("[data-accent=\"red\"] { --acc: #ff0000; }"),
+            "{css}"
         );
     }
 

@@ -416,3 +416,48 @@ Carried from `docs/ARCHITECTURE.md` §17.3: the redesign must not regress:
   chrome): check there before trusting a number here.
 - The mockup's data (series, providers, runs, users, sessions) was generated client-side for
   preview only: it defines *shape and states to support*, not real content.
+
+---
+
+## 11. Component roadmap
+
+The kit (`crates/inkstone-ui`) should own every control two screens draw the same way. What is
+still hand-built in the app, or was missing when another Dioxus app was mocked up on the kit
+(the mp-stats legacy viewer: leaderboards, timelines, player profiles), is planned here in the
+order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its CSS moved out of
+`input.css`, and every call site migrated in the same change.
+
+**Tier 1: shipped with the gallery**
+
+| Part | Replaces | Shape |
+| --- | --- | --- |
+| `Switch` | `.ik-switch` in `input.css`, two hand-built buttons in `series/tracking.rs` | `role="switch"`, `aria-checked`, `Size::Sm` |
+| `Badge` | `.ik-nav-badge`, `.ik-tab-badge`, `.ik-wl-tile-badge` (three copies of one look) | count on `--acc-fill`, placement stays the host's |
+| `Avatar` | `.ik-avatar` in the rail, profile and console users | initial or image, `Size::Sm`/`Md`/`Lg`, muted flag |
+| `Pager` | the app's `Pagination` chrome and its `page_window` | prev/next, collapsed window, jump box; labels as props |
+| Gallery | nothing; new | `/kit`, debug builds only: every part × tone × size in each theme |
+
+**Tier 2: next**
+
+| Part | Replaces or serves | Notes |
+| --- | --- | --- |
+| `Meter` | `.ik-progress` (plain, split, indeterminate), solve-rate bars; mp-stats "vs. #1" bars | value, max, tone; split segments for health |
+| `StatTile` | `Kpi` and `.ik-kpi*` in the console and account | label, value, sub, tone; a skeleton state |
+| `PageHead` | `.ik-page-head`, `.ik-page-title`, `.ik-kicker`, `.ik-subhead` | kicker, title, actions slot |
+| `Breadcrumbs` | mp-stats crumbs; console inspector paths | `nav` + `aria-current` |
+| `Menu` | `.ik-wl-menu`, `.ik-menu-backdrop` | anchored list, roving focus, danger item |
+| `Sheet` | `SettingsSheet`, `.ik-prefs*`, `.ik-sheet*` | side or centred, shares the modal's focus trap |
+| `Confirm` | `InlineConfirm`, `TypeToConfirm`, `.ik-danger` zone | danger tokens throughout |
+| `LiveDot` / `RunRing` | `.ik-live`, `.ik-ring` | health stops only (§2.5) |
+| `Timeline` | `.ik-timeline`; mp-stats snapshot strip | points, a selected point, labels at the ends |
+| `CodeBlock` | `.ik-jsonblock` | mono, scroll, copy action as a prop |
+
+**Tier 3: shell and composites**
+
+- `AppShell` slots (rail, top bar, bottom tabs, content) so a second app gets the frame without
+  copying `.ik-app`/`.ik-rail`/`.ik-topbar`.
+- `CoverCard` once its image loading is a prop rather than the app's asset pipeline.
+- `Tooltip` and `Toast`, both of which need a portal the kit does not have yet.
+- `AlphaIndex` (an A–Z jump bar with section dividers), from the mp-stats game index.
+- Charts stay out of the kit: a sparkline or bar chart takes its colours from the tokens but its
+  drawing belongs to a charting crate.

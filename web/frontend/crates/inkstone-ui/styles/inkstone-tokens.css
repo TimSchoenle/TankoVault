@@ -6,7 +6,7 @@
  */
 
 /* Inkstone Dark */
-:root {
+:root, [data-theme="dark"] {
   color-scheme: dark;
   /* The page ground. */
   --bg: #0b0e13;
@@ -119,7 +119,8 @@
   --scrim-strong: rgb(0 0 0 / .8);
 }
 
-/* Accents: [data-accent] on the root re-tints every theme. */
+/* Accents: [data-accent] on any element re-tints every theme below it. */
+[data-accent="vermilion"] { --acc: #e4572e; --acc-dk: #b83a17; --acc-fill: #cf4923; --acc2: #f07a56; --acc3: #f2a993; }
 [data-accent="amber"] { --acc: #d98a2b; --acc-dk: #a5651a; --acc-fill: #a7671b; --acc2: #eaa74f; --acc3: #f0c88f; }
 [data-accent="jade"] { --acc: #2e9b7f; --acc-dk: #1e6350; --acc-fill: #28856c; --acc2: #4bbf9f; --acc3: #a6ddce; }
 [data-accent="azure"] { --acc: #3e86c9; --acc-dk: #255c8f; --acc-fill: #377ab9; --acc2: #66a4e0; --acc3: #aacdec; }
@@ -185,6 +186,7 @@
   --ik-size-body: 14px;
   --ik-size-title: 15px;
   --ik-size-heading: 17px;
+  --ik-size-lead: 19px;
 
   /* --- Type --- */
   /* Per-control sizes (`--ik-font-btn`, ...) are read at the use site with their step as the

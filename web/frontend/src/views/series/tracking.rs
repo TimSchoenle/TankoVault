@@ -29,7 +29,9 @@ use crate::icons::{Ic, Icon};
 use crate::models::*;
 use crate::util::{monogram, rel_time};
 use dioxus::prelude::*;
-use inkstone_ui::{button_class, Align, Button, Gap, Hint, Pill, Row, Size, ToggleButton, Tone};
+use inkstone_ui::{
+    button_class, Align, Button, Gap, Hint, Pill, Row, Size, Switch, ToggleButton, Tone,
+};
 use progenitor_client::ResponseValue;
 /// The conflict resolution that adopts the local value, as the sync service spells it.
 const RESOLVE_LOCAL: &str = "local";
@@ -770,13 +772,13 @@ fn SyncOptOut(entry: WatchlistItem, reload_wl: Reload) -> Element {
     rsx! {
         div { class: "ik-listrow",
             span { style: "font-size:12.5px;color:var(--text-2);", {i18n.t("series.track.syncThis")} }
-            button {
-                class: if excluded { "ik-switch sm" } else { "ik-switch sm on" },
+            Switch {
+                on: !excluded,
+                label: i18n.t("series.track.syncThis"),
+                size: Size::Sm,
                 style: "margin-left:auto;",
                 disabled: busy.is_busy(),
-                "aria-pressed": if excluded { "false" } else { "true" },
-                "aria-label": i18n.t("series.track.syncThis"),
-                onclick: toggle,
+                on_toggle: toggle,
             }
         }
     }
@@ -822,13 +824,13 @@ fn AlertSwitches(entry: WatchlistItem, reload_wl: Reload) -> Element {
             div { class: "ik-sec-lbl", style: "margin-bottom:6px;", {i18n.t("series.track.alerts")} }
             div { class: "ik-alertrow",
                 span { {i18n.t("series.track.newChapter")} }
-                button {
-                    class: if notify { "ik-switch sm on" } else { "ik-switch sm" },
+                Switch {
+                    on: notify,
+                    label: i18n.t("series.track.newChapter"),
+                    size: Size::Sm,
                     style: "margin-left:auto;",
                     disabled: busy.is_busy(),
-                    "aria-pressed": if notify { "true" } else { "false" },
-                    "aria-label": i18n.t("series.track.newChapter"),
-                    onclick: toggle,
+                    on_toggle: toggle,
                 }
             }
         }

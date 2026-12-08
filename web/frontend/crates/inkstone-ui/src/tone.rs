@@ -63,13 +63,15 @@ pub enum Size {
     /// The default body-sized control.
     #[default]
     Md,
+    /// Prominent: a profile header. Only the parts that draw it say so; elsewhere it is `Md`.
+    Lg,
     /// A size the active skin defines and this crate does not. See [`Tone::Custom`].
     Custom(&'static str),
 }
 
 impl Size {
     /// Every size the kit defines itself. See [`Tone::BUILT_IN`].
-    pub const BUILT_IN: &'static [Self] = &[Self::Xs, Self::Sm, Self::Md];
+    pub const BUILT_IN: &'static [Self] = &[Self::Xs, Self::Sm, Self::Md, Self::Lg];
 }
 
 /// The spacing scale. A closed set, so spacing cannot drift into arbitrary pixel values.
@@ -186,7 +188,14 @@ mod tests {
             ),
         ];
         /// Parts that take a size, and those that take a tone.
-        const SIZED: &[Part] = &[Part::Button, Part::IconButton, Part::Chip, Part::Hint];
+        const SIZED: &[Part] = &[
+            Part::Button,
+            Part::IconButton,
+            Part::Chip,
+            Part::Hint,
+            Part::Switch,
+            Part::Avatar,
+        ];
         const TONED: &[Part] = &[
             Part::Button,
             Part::IconButton,

@@ -2,10 +2,10 @@
 
 use crate::i18n::use_i18n;
 use crate::models::AccountStatusExt as _;
-use crate::util::{initial, thousands};
+use crate::util::thousands;
 use crate::wire::types::{AccountStatus, DirectoryRow};
 use dioxus::prelude::*;
-use inkstone_ui::{Pill, Row, Tone};
+use inkstone_ui::{Avatar, Pill, Row, Size, Tone};
 
 /// One directory row: who they are, what they hold, and the state their account is in.
 #[component]
@@ -30,8 +30,11 @@ pub(super) fn UserRow(row: DirectoryRow, selected: bool, on_pick: EventHandler<S
             "aria-current": if selected { "true" } else { "false" },
             onclick: move |_| on_pick.call(id.clone()),
             Row {
-                span { class: if staff { "ik-avatar sm" } else { "ik-avatar sm neutral" },
-                    {initial(&row.username)}
+                Avatar {
+                    name: row.username.clone(),
+                    size: Size::Sm,
+                    muted: !staff,
+                    decorative: true,
                 }
                 span { style: "min-width:0;",
                     span { style: "display:block;font-weight:600;font-size:13px;", "{row.username}" }

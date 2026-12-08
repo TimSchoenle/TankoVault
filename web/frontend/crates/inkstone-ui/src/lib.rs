@@ -19,13 +19,14 @@ mod feedback;
 mod field;
 mod layout;
 mod overlay;
+mod pager;
 mod pill;
 pub mod skin;
 mod table;
 mod tabs;
 mod tone;
 
-pub use button::{button_class, Button, ButtonType, IconButton, ToggleButton};
+pub use button::{button_class, Button, ButtonType, IconButton, Switch, ToggleButton};
 pub use feedback::{
     async_list, async_view, Callout, EmptyBox, ErrorBox, ErrorLine, Hint, Outcome, OutcomeLine,
     Skeleton, SkeletonGrid, SkeletonRows,
@@ -36,7 +37,8 @@ pub use field::{
 };
 pub use layout::{Brush, Card, Kv, KvRow, Row, Section, Stack, Tile};
 pub use overlay::{Modal, ModalSize};
-pub use pill::{Chip, Pill, StatusDot};
+pub use pager::{page_window, Pager, PagerLabels};
+pub use pill::{initial, Avatar, Badge, Chip, Pill, StatusDot};
 pub use skin::{use_skin, Flag, Inkstone, Part, Skin, SkinHandle, SkinProvider, Variant};
 pub use table::{Table, TableColumn};
 pub use tabs::{TabBar, TabItem};

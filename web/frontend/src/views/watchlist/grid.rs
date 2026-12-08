@@ -12,6 +12,7 @@ use crate::models::*;
 use crate::util::{chapter_number, rel_time, thousands};
 use crate::Route;
 use dioxus::prelude::*;
+use inkstone_ui::Badge;
 use std::collections::HashSet;
 
 #[component]
@@ -40,7 +41,7 @@ pub(super) fn CoverGrid(items: Vec<WatchlistItem>, selected: Signal<HashSet<Seri
                             Link { to: Route::Series { id: series_id.to_string() }, class: "ik-wl-tile-art",
                                 Cover { url: item.cover_url.clone(), title: item.series_title.clone() }
                                 if item.unread > 0 {
-                                    span { class: "ik-wl-tile-badge", "{thousands(item.unread)}" }
+                                    Badge { class: "ik-wl-tile-badge", "{thousands(item.unread)}" }
                                 }
                                 if item.source_degraded {
                                     span {

@@ -481,4 +481,67 @@ mod tests {
         let shortfalls = contrast(&tokens).unwrap();
         assert!(shortfalls.is_empty(), "{shortfalls:?}");
     }
+
+    /// A percentage token's value as a weight, read from the colour or metric tables.
+    fn weight(tokens: &Tokens, theme: &str, name: &str) -> f64 {
+        let color = tokens
+            .color
+            .iter()
+            .find(|token| token.name == name)
+            .and_then(|token| {
+                token
+                    .values
+                    .get(theme)
+                    .or_else(|| token.values.get(&tokens.themes[0].id))
+            });
+        let text = match color {
+            Some(Value::Css(text)) => text.clone(),
+            Some(Value::Mix { .. }) => panic!("--{name} is a colour, not a percentage"),
+            None => tokens
+                .metrics
+                .iter()
+                .flat_map(|group| &group.tokens)
+                .find(|(token, _)| token == name)
+                .map_or_else(
+                    || panic!("--{name} is not a token"),
+                    |(_, value)| value.clone(),
+                ),
+        };
+        text.strip_suffix('%')
+            .and_then(|number| number.parse::<f64>().ok())
+            .unwrap_or_else(|| panic!("--{name} is {text}, not a percentage"))
+            / 100.0
+    }
+
+    /// The bug this pins: in Ink Contrast the danger button's 55% edge, drawn over the button's
+    /// own danger tint, measured 2.6:1 on `--surface-2`, under the theme's 3:1 control-edge
+    /// floor. The contrast table can only check opaque pairs, so this composites the edge as
+    /// `.ik-btn.danger` draws it: `max(--ik-edge-strong, --danger-edge-floor)` of `--danger` over
+    /// `--ik-tint-btn-danger` of `--danger` over the ground.
+    #[test]
+    fn the_ink_contrast_danger_button_edge_clears_three_to_one() {
+        let tokens = load(crate::workspace_root()).unwrap();
+        let theme = "contrast";
+        let accent = &tokens.accents[0];
+        let colour = |name: &str| resolve(&tokens, theme, accent, name, 0).unwrap();
+        let over = |top: Rgb, alpha: f64, under: Rgb| {
+            [0, 1, 2].map(|i| top[i] * alpha + under[i] * (1.0 - alpha))
+        };
+        let danger = colour("danger");
+        let tint = weight(&tokens, theme, "ik-tint-btn-danger");
+        let edge = weight(&tokens, theme, "ik-edge-strong").max(weight(
+            &tokens,
+            theme,
+            "danger-edge-floor",
+        ));
+        for ground in ["bg", "rail", "surface", "surface-2"] {
+            let ground_rgb = colour(ground);
+            let border = over(danger, edge, over(danger, tint, ground_rgb));
+            let measured = ratio(border, ground_rgb);
+            assert!(
+                measured >= 3.0,
+                "danger button edge on --{ground} is {measured:.2}:1, needs 3:1"
+            );
+        }
+    }
 }

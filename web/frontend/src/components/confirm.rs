@@ -1,5 +1,5 @@
-//! Owns the app's two-tier confirmation: the kit's [`inkstone_ui::InlineConfirm`] and
-//! [`inkstone_ui::TypeToConfirm`] with their fixed wording supplied from the catalogue.
+//! Owns the app's two-tier confirmation: the kit's `InlineConfirm` and
+//! `TypeToConfirm` with their fixed wording supplied from the catalogue.
 
 use crate::i18n::use_i18n;
 use dioxus::prelude::*;

@@ -246,7 +246,7 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
             div { class: "grow",
                 Row { gap: Gap::Sm,
                     span {
-                        class: if row.overdue { "ik-pill vermilion" } else { "ik-pill" },
+                        class: if row.overdue { "ik-pill acc" } else { "ik-pill" },
                         {i18n.t(row.request.status.label_key())}
                     }
                     strong { style: "font-size:13px;", {i18n.t(row.request.kind.label_key())} }
@@ -379,7 +379,7 @@ fn QueueRow(row: AdminRequestRow, permits: QueuePermits, reload: Reload) -> Elem
                 }
                 if can_erase && !*confirm_erase.read() {
                     Button {
-                        style: "color:var(--vermilion);",
+                        style: "color:var(--acc-ink);",
                         on_click: move |_| confirm_erase.set(true),
                         {i18n.t("console.privacy.erase")}
                     }
@@ -771,7 +771,7 @@ fn EraseButton(
 
     rsx! {
         Button {
-            style: "color:var(--vermilion);",
+            style: "color:var(--acc-ink);",
             disabled: busy.is_busy() || !enabled,
             on_click: click,
             {i18n.t("console.privacy.eraseConfirmCta")}

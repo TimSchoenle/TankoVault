@@ -817,7 +817,7 @@ fn DecisionFact(label: String, value: Option<String>) -> Element {
 /// list of hundreds without reading every row.
 fn outcome_tone(outcome: &str) -> &'static str {
     match outcome {
-        "merged" => "ik-pill vermilion",
+        "merged" => "ik-pill acc",
         "deferred" => "ik-pill amber",
         _ => "ik-pill",
     }

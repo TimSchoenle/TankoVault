@@ -272,7 +272,7 @@ fn RunCard(run: ScanRun, activity: Option<RunActivity>, tick: RefreshTick) -> El
                 }
             }
             if let Some(problem) = refused.read().clone() {
-                p { style: "margin:8px 0 0;font-size:12px;color:var(--vermilion);", "{problem}" }
+                p { style: "margin:8px 0 0;font-size:12px;color:var(--acc-ink);", "{problem}" }
             }
             if *explaining.read() {
                 ExplainPanel { run_id: run.id }

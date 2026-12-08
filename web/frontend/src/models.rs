@@ -379,9 +379,9 @@ impl AccountStatusExt for AccountStatus {
         match self {
             Self::Active => "ik-pill jade",
             // Amber, not vermilion: a suspension is reversible, not a failure.
-            Self::Suspended => "ik-pill star",
+            Self::Suspended => "ik-pill amber",
             // Vermilion: final, unlike a suspension.
-            Self::Erasing => "ik-pill vermilion",
+            Self::Erasing => "ik-pill acc",
         }
     }
 }

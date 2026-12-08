@@ -128,7 +128,7 @@ fn FlagRow(flag: FlagView, can_write: bool, reload: Reload, gate: StepUpGate) ->
             div { class: "grow",
                 Row { gap: Gap::Sm,
                     span {
-                        class: if enabled { "ik-pill jade" } else { "ik-pill vermilion" },
+                        class: if enabled { "ik-pill jade" } else { "ik-pill acc" },
                         if enabled {
                             {i18n.t("console.flags.on")}
                         } else {

@@ -47,7 +47,7 @@ pub(super) fn UserRow(row: DirectoryRow, selected: bool, on_pick: EventHandler<S
                 }
                 span { style: "margin-left:auto;flex:none;display:flex;gap:6px;align-items:center;",
                     if owner {
-                        Pill { class: "star",
+                        Pill { tone: Tone::Caution,
                             {i18n.t("console.users.role.owner")}
                         }
                     } else if staff && !suspended {

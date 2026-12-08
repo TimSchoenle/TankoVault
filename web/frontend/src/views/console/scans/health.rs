@@ -188,7 +188,7 @@ fn ProviderHealthRow(
         success_ratio(provider.tasks_done, provider.tasks_failed).map(|ratio| 1.0 - ratio);
     let failure_pct = failure.map_or(0, percent);
     let tone = if failure.is_some_and(|ratio| ratio >= CONCERNING_FAILURE_RATE) {
-        "color:var(--vermilion);"
+        "color:var(--acc-ink);"
     } else {
         ""
     };
@@ -215,7 +215,7 @@ fn ProviderHealthRow(
             td { class: "ik-mono", style: "font-size:12px;",
                 "{thousands(provider.tasks_done)}"
                 if provider.tasks_failed > 0 {
-                    span { style: "color:var(--vermilion);", " ·{thousands(provider.tasks_failed)}✗" }
+                    span { style: "color:var(--acc-ink);", " ·{thousands(provider.tasks_failed)}✗" }
                 }
             }
             td {
@@ -224,7 +224,7 @@ fn ProviderHealthRow(
                         if failure.is_some() { "{failure_pct}%" } else { "—" }
                     }
                     div { class: "ik-progress thin", style: "flex:1;min-width:48px;",
-                        span { style: "width:{failure_pct}%;background:var(--vermilion);" }
+                        span { style: "width:{failure_pct}%;background:var(--acc);" }
                     }
                 }
             }

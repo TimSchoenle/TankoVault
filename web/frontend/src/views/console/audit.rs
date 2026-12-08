@@ -27,7 +27,7 @@ fn action_tone(action: &str) -> &'static str {
     const DESTRUCTIVE: [&str; 4] = [".delete", ".revoke", ".erasure", ".purge"];
     const GRANTS: [&str; 3] = [".grant", ".permissions", ".suspend"];
     if DESTRUCTIVE.iter().any(|suffix| action.contains(suffix)) {
-        "ik-pill vermilion"
+        "ik-pill acc"
     } else if GRANTS.iter().any(|suffix| action.contains(suffix)) {
         "ik-pill amber"
     } else {
@@ -272,9 +272,9 @@ mod tests {
     /// operator scanning the trail for one is the reason the tone exists.
     #[test]
     fn an_unknown_destructive_action_is_still_toned_as_destructive() {
-        assert_eq!(action_tone("admin.provider.delete"), "ik-pill vermilion");
-        assert_eq!(action_tone("some.future.thing.revoke"), "ik-pill vermilion");
-        assert_eq!(action_tone("privacy.erasure.fulfil"), "ik-pill vermilion");
+        assert_eq!(action_tone("admin.provider.delete"), "ik-pill acc");
+        assert_eq!(action_tone("some.future.thing.revoke"), "ik-pill acc");
+        assert_eq!(action_tone("privacy.erasure.fulfil"), "ik-pill acc");
         assert_eq!(action_tone("admin.user.permissions"), "ik-pill amber");
         assert_eq!(action_tone("scan.trigger"), "ik-pill");
     }

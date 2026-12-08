@@ -20,6 +20,10 @@ unchanged for a WASM SPA and for a desktop webview.
 | `confirm`  | `DangerZone`, `DangerRow`, `InlineConfirm`, `TypeToConfirm`              |
 | `crumbs`   | `Breadcrumbs`, `Crumb`                                                   |
 | `timeline` | `Timeline`, `TimelineEntry`, `PointStrip`                                |
+| `shell`    | `AppShell`                                                               |
+| `cover`    | `CoverArt`, `CoverCardContent`, `cover_card_class`                       |
+| `notice`   | `Tooltip`, `Toast`, `ToastRegion`                                        |
+| `alpha`    | `AlphaIndex`, `AlphaLetter`, `AlphaDivider`                              |
 | `tabs`     | `TabBar`, `TabItem`                                                      |
 | `pager`    | `Pager`, `PagerLabels`, `page_window`                                    |
 | `display`  | `Meter`, `MeterSegment`, `StatGrid`, `StatTile`, `PageHead`, `PageTitle`, `Live`, `LiveDot`, `RunRing`, `CodeBlock`, `CodeEditor` |
@@ -44,7 +48,9 @@ A debug build of the app this came from draws every part, tone and size in each 
    crate's `src/**/*.rs` as well: the markup lives here, not in the consumer.
 3. Define `--font-mono` and `--font-display`. Optionally map `RunRing`'s tones onto your own
    health scale with `--ik-health-ok`, `--ik-health-warn`, `--ik-health-bad` and
-   `--ik-health-inert`; without them it uses the palette. Every other custom property the kit reads has a
+   `--ik-health-inert`; without them it uses the palette. `AppShell` reads its geometry from
+   `--ik-rail-w`, `--ik-gutter` and `--ik-chrome-h`, and `CoverArt` its ground from
+   `--ik-cover-ground`, each with a fallback. Every other custom property the kit reads has a
    default in the token sheet; override any of them to re-theme or restyle (see below).
 
 Nothing else is required. There is no provider to mount, no context to install, no global state.

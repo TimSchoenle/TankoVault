@@ -465,12 +465,14 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | `DangerZone`, `DangerRow`, `InlineConfirm`, `TypeToConfirm` | `.ik-danger` and its `.grave`/`.ttl`/`.why`, `.ik-confirm`, `.ik-inline-confirm` | wording as props; the app's wrappers in `components/confirm.rs` supply it from the catalogue |
 | `Timeline`, `TimelineEntry`, `PointStrip` | `.ik-timeline` and its `.val` | vertical log; a horizontal strip of pressed-state points with end labels |
 
-**Tier 3: shell and composites**
+**Tier 3: shipped**
 
-- `AppShell` slots (rail, top bar, bottom tabs, content) so a second app gets the frame without
-  copying `.ik-app`/`.ik-rail`/`.ik-topbar`.
-- `CoverCard` once its image loading is a prop rather than the app's asset pipeline.
-- `Tooltip` and `Toast`, both of which need a portal the kit does not have yet.
-- `AlphaIndex` (an A–Z jump bar with section dividers), from the mp-stats game index.
+| Part | Replaced | Shape |
+| --- | --- | --- |
+| `AppShell` | `.ik-app`, `.ik-main`, `.ik-content`, `.ik-skip` and the frame markup in `Shell` | rail, top, footer and bottom slots around the content landmark; geometry from `--ik-rail-w`, `--ik-gutter`, `--ik-chrome-h`. The rail, top bar and tab bar stay the app's own components |
+| `CoverArt`, `CoverCardContent`, `cover_card_class` | the app's `Cover` internals, `.ik-cover*`, `.ik-card-title` | the image source is a prop and a failed load swaps in the fallback; the outer element is the host's (a router link) |
+| `Tooltip`, `Toast`, `ToastRegion` | nothing; new | no portal: the tooltip is positioned against its trigger, shown on hover and focus and hidden by `Escape`; the toast region is fixed and a polite live region, and keeps no timer |
+| `AlphaIndex`, `AlphaDivider` | nothing; new (the mp-stats game index) | fragment links to the dividers, absent letters shown but inert |
+
 - Charts stay out of the kit: a sparkline or bar chart takes its colours from the tokens but its
   drawing belongs to a charting crate.

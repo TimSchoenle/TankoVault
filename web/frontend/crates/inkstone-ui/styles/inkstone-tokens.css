@@ -190,6 +190,7 @@
   --ik-size-stat-sm: 24px;
   --ik-size-page: 28px;
   --ik-size-stat: 30px;
+  --ik-size-cover: 48px;
 
   /* --- Type --- */
   /* Per-control sizes (`--ik-font-btn`, ...) are read at the use site with their step as the

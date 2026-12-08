@@ -9,6 +9,7 @@ use crate::state::capabilities::use_capabilities;
 use crate::state::use_session;
 use crate::Route;
 use dioxus::prelude::*;
+use inkstone_ui::AppShell;
 use std::future::Future;
 use tessera_client::{Backoff, Freshness, Mode, Refresher as _};
 
@@ -46,27 +47,22 @@ pub(crate) fn Shell() -> Element {
         // Above everything that links a legal document: the footer, the sheet, the register
         // form and `/legal/:slug` share its one index fetch.
         crate::state::legal::LegalRoot {
-        div { class: "ik-app",
-            // Skip link: without it, a keyboard reader re-tabs the ~10-stop rail on every route.
-            a { class: "ik-skip", href: "#ik-content", {i18n.t("nav.skipToContent")} }
-            Rail {}
-            // `--measure` lands on `.ik-main`, not on the view root: the top bar and the footer
-            // are siblings of the content, so a value set inside the content could not reach
-            // them, and a chrome row measured differently from the list it acts on is the
+        AppShell {
+            skip_label: i18n.t("nav.skipToContent"),
+            rail: rsx! { Rail {} },
+            top: rsx! { TopBar {} },
+            footer: rsx! { Footer { compact: is_compact(&route) } },
+            // A fixed bar at the viewport's bottom edge below 820px, nothing above it.
+            bottom: rsx! { BottomTabs {} },
+            // `--measure` lands on the main column, not on the view root: the top bar and the
+            // footer are siblings of the content, so a value set inside the content could not
+            // reach them, and a chrome row measured differently from the list it acts on is the
             // defect this layout exists to fix.
-            main { class: "ik-main", style: "--measure:{measure_for(&route)};",
-                TopBar {}
-                section { id: "ik-content", class: "ik-content",
-                    // Withheld for the one render between deciding the reader may not be here
-                    // and the router arriving at the sign-in screen. Mounting the view anyway
-                    // would fire its fetches, every one of which the server refuses.
-                    div { class: "ik-measure", if !walled_out { Outlet::<Route> {} } }
-                }
-                Footer { compact: is_compact(&route) }
-            }
-            // After `.ik-main`, not inside it: the bar is `position: fixed` at the viewport's
-            // bottom edge below 820px and renders to nothing above it.
-            BottomTabs {}
+            main_style: format!("--measure:{};", measure_for(&route)),
+            // Withheld for the one render between deciding the reader may not be here and the
+            // router arriving at the sign-in screen. Mounting the view anyway would fire its
+            // fetches, every one of which the server refuses.
+            div { class: "ik-measure", if !walled_out { Outlet::<Route> {} } }
         }
         }
     }

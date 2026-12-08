@@ -7,11 +7,12 @@
 
 use dioxus::prelude::*;
 use inkstone_ui::{
-    Avatar, Badge, Breadcrumbs, Button, Callout, Checkbox, Chip, CodeBlock, Crumb, DangerRow,
-    DangerZone, EmptyBox, Hint, InlineConfirm, Live, LiveDot, Menu, MenuEntry, Meter, MeterSegment,
-    PageTitle, Pager, PagerLabels, Pill, PointStrip, Row, RunRing, SegControl, Sheet,
+    button_class, cover_card_class, AlphaDivider, AlphaIndex, AlphaLetter, Avatar, Badge,
+    Breadcrumbs, Button, Callout, Checkbox, Chip, CodeBlock, CoverArt, CoverCardContent, Crumb,
+    DangerRow, DangerZone, EmptyBox, Hint, InlineConfirm, Live, LiveDot, Menu, MenuEntry, Meter,
+    MeterSegment, PageTitle, Pager, PagerLabels, Pill, PointStrip, Row, RunRing, SegControl, Sheet,
     SheetPlacement, Size, Skeleton, Stack, StatGrid, StatTile, StatusDot, Switch, TextInput,
-    Timeline, TimelineEntry, Tone, TypeToConfirm,
+    Timeline, TimelineEntry, Toast, ToastRegion, Tone, Tooltip, TypeToConfirm,
 };
 
 /// The themes the token sheet declares, as `(data-theme, name)`.
@@ -62,25 +63,21 @@ pub(crate) fn KitGallery() -> Element {
                     "data-theme": theme,
                     "data-accent": "{accent}",
                     h2 { class: "ik-kit-title", "{name}" }
-                    Gallery {}
+                    Gallery { theme: (*theme).to_owned() }
                 }
             }
         }
     }
 }
 
-/// One theme's worth of parts.
+/// One theme's worth of parts. `theme` keeps element ids unique across the columns.
 #[component]
-fn Gallery() -> Element {
+fn Gallery(theme: String) -> Element {
     let mut switch_on = use_signal(|| true);
     let mut chip_on = use_signal(|| true);
     let mut checked = use_signal(|| true);
     let mut text = use_signal(String::new);
     let mut page = use_signal(|| 4_usize);
-    let mut menu_open = use_signal(|| false);
-    let mut sheet_open = use_signal(|| false);
-    let mut armed = use_signal(|| false);
-    let mut point = use_signal(|| Some(5_usize));
     rsx! {
         Stack {
             Group { title: "Button: tone × size",
@@ -216,6 +213,26 @@ fn Gallery() -> Element {
             Group { title: "Code",
                 CodeBlock { text: "{\n  \"base_url\": \"https://example.org\"\n}".to_owned(), wrap: true }
             }
+            Composites { theme: theme.clone() }
+            Group { title: "Empty and loading",
+                EmptyBox { message: "Nothing here yet.".to_owned(), compact: true }
+                Skeleton { height: 24 }
+                Hint { size: Size::Sm, "Hint text, small." }
+            }
+        }
+    }
+}
+
+/// The overlays, navigation and composites, split from [`Gallery`] to keep each component short.
+#[component]
+fn Composites(theme: String) -> Element {
+    let mut menu_open = use_signal(|| false);
+    let mut sheet_open = use_signal(|| false);
+    let mut armed = use_signal(|| false);
+    let mut point = use_signal(|| Some(5_usize));
+    let mut toasts = use_signal(|| 1_usize);
+    rsx! {
+        Stack {
             Group { title: "Breadcrumbs",
                 Breadcrumbs { label: "Breadcrumb".to_owned(),
                     Crumb { a { href: "#", "Console" } }
@@ -297,10 +314,60 @@ fn Gallery() -> Element {
                     on_select: move |index| point.set(Some(index)),
                 }
             }
-            Group { title: "Empty and loading",
-                EmptyBox { message: "Nothing here yet.".to_owned(), compact: true }
-                Skeleton { height: 24 }
-                Hint { size: Size::Sm, "Hint text, small." }
+            Group { title: "Cover card",
+                div { class: "ik-kit-covers",
+                    div { class: cover_card_class(),
+                        CoverCardContent {
+                            cover: rsx! { CoverArt { src: None, alt: "Moonlit Archive".to_owned(), fallback: "M".to_owned() } },
+                            title: "Moonlit Archive".to_owned(),
+                            Hint { size: Size::Sm, "Manga · Ongoing" }
+                        }
+                    }
+                    div { class: cover_card_class(),
+                        CoverCardContent {
+                            cover: rsx! { CoverArt { src: Some("data:,broken".to_owned()), alt: "A title long enough to wrap onto a second line".to_owned(), fallback: "A".to_owned() } },
+                            title: "A title long enough to wrap onto a second line".to_owned(),
+                            badge: rsx! { Pill { tone: Tone::Danger, class: "ik-kit-badge", "18+" } },
+                        }
+                    }
+                }
+            }
+            Group { title: "Tooltip and toast",
+                Row { wrap: true,
+                    Tooltip { id: format!("kit-tip-{theme}"), text: "Copies the address to the clipboard.".to_owned(),
+                        button {
+                            class: button_class(Tone::Neutral, Size::Md, false),
+                            r#type: "button",
+                            "aria-describedby": "kit-tip-{theme}",
+                            "Copy"
+                        }
+                    }
+                    Button { on_click: move |_| toasts += 1, "Add toast" }
+                }
+                ToastRegion { label: "Notifications".to_owned(), class: "ik-kit-toasts",
+                    for index in 0..toasts() {
+                        Toast {
+                            key: "{index}",
+                            tone: if index % 2 == 0 { Tone::Positive } else { Tone::Danger },
+                            on_dismiss: move |()| toasts -= 1,
+                            dismiss_label: "Dismiss".to_owned(),
+                            dismiss_icon: rsx! { "×" },
+                            if index % 2 == 0 { "Saved." } else { "Could not reach the server." }
+                        }
+                    }
+                }
+            }
+            Group { title: "Alpha index",
+                AlphaIndex {
+                    label: "Jump to letter".to_owned(),
+                    id_prefix: format!("kit-alpha-{theme}-"),
+                    current: "B".to_owned(),
+                    letters: ["#", "A", "B", "C", "D", "E"]
+                        .iter()
+                        .map(|letter| AlphaLetter { letter: (*letter).to_owned(), present: *letter != "D" })
+                        .collect::<Vec<_>>(),
+                }
+                AlphaDivider { letter: "B".to_owned(), id_prefix: "kit-alpha-".to_owned() }
             }
         }
     }

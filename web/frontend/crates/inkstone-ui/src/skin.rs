@@ -276,6 +276,45 @@ pub enum Part {
     Point,
     /// The labels under the ends of a [`Part::PointStrip`].
     PointEnds,
+    // Shell and composites
+    /// The frame of an app: rail beside the main column.
+    AppShell,
+    /// The main column of a [`Part::AppShell`].
+    AppMain,
+    /// The content landmark of a [`Part::AppShell`].
+    AppContent,
+    /// The skip-to-content link, off screen until focused.
+    SkipLink,
+    /// A cover image.
+    CoverArt,
+    /// What stands in for a missing cover image.
+    CoverFallback,
+    /// A cover card's outer element.
+    CoverCard,
+    /// The artwork box of a cover card, which its badge is pinned to.
+    CoverWrap,
+    /// The text block of a cover card.
+    CoverCardBody,
+    /// A cover card's title, clamped to two lines.
+    CoverTitle,
+    /// A tooltip's trigger wrapper.
+    Tooltip,
+    /// The text of a [`Part::Tooltip`].
+    TooltipBubble,
+    /// The fixed corner toasts stack in.
+    ToastRegion,
+    /// One transient note.
+    Toast,
+    /// The text of a [`Part::Toast`].
+    ToastBody,
+    /// The dismiss button of a [`Part::Toast`].
+    ToastDismiss,
+    /// An A to Z jump bar.
+    AlphaIndex,
+    /// One letter of a [`Part::AlphaIndex`].
+    AlphaLetter,
+    /// The heading of one letter's section.
+    AlphaDivider,
     // Typography
     /// Text in the monospace face.
     Mono,
@@ -445,9 +484,10 @@ impl Skin for Inkstone {
             Part::Skeleton => "ik-skeleton",
             Part::SkeletonRow => "ik-row",
             Part::SkeletonGrid => "ik-grid",
-            Part::SkeletonCard => "ik-card",
+            // The skeleton is a cover card that has not loaded, so they share the frame.
+            Part::SkeletonCard | Part::CoverCard => "ik-card",
             Part::SkeletonCover => "ik-skeleton ik-skel-cover",
-            Part::SkeletonCardBody => "ik-card-body",
+            Part::SkeletonCardBody | Part::CoverCardBody => "ik-card-body",
             Part::Empty => "ik-empty",
             Part::Error => "ik-error",
             Part::ErrorLine => "ik-error-line",
@@ -522,6 +562,23 @@ impl Skin for Inkstone {
             Part::PointTrack => "ik-points-track",
             Part::Point => "ik-point",
             Part::PointEnds => "ik-points-ends",
+            Part::AppShell => "ik-app",
+            Part::AppMain => "ik-main",
+            Part::AppContent => "ik-content",
+            Part::SkipLink => "ik-skip",
+            Part::CoverArt => "ik-cover",
+            Part::CoverFallback => "ik-cover-fallback",
+            Part::CoverWrap => "ik-cover-wrap",
+            Part::CoverTitle => "ik-card-title",
+            Part::Tooltip => "ik-tip",
+            Part::TooltipBubble => "ik-tip-bubble",
+            Part::ToastRegion => "ik-toasts",
+            Part::Toast => "ik-toast",
+            Part::ToastBody => "ik-toast-body",
+            Part::ToastDismiss => "ik-toast-dismiss",
+            Part::AlphaIndex => "ik-alpha",
+            Part::AlphaLetter => "ik-alpha-letter",
+            Part::AlphaDivider => "ik-alpha-divider",
         }
     }
 
@@ -574,7 +631,7 @@ impl Inkstone {
     /// button and on a pill, and on most parts is not drawn at all.
     fn tone(part: Part, tone: Tone) -> &'static str {
         match part {
-            Part::Callout => match tone {
+            Part::Callout | Part::Toast => match tone {
                 Tone::Primary | Tone::Accent => "acc",
                 Tone::Danger => "danger",
                 Tone::Caution => "caution",
@@ -680,10 +737,13 @@ impl Inkstone {
             // The range input grows inside its slider row, which is a different rule from the
             // layout primitives': `.ik-range.grow` sets `width: auto` as well as `flex: 1`.
             (Part::Range, Flag::Grow) => "grow",
-            (Part::Chip | Part::Tab | Part::PagerPage, Flag::Active) => "active",
+            (Part::Chip | Part::Tab | Part::PagerPage | Part::AlphaLetter, Flag::Active) => {
+                "active"
+            }
             (Part::Switch | Part::Live, Flag::Active)
             | (Part::SegItem | Part::Point, Flag::Selected) => "on",
-            (Part::Avatar, Flag::Muted) => "muted",
+            (Part::Avatar | Part::AlphaLetter, Flag::Muted) => "muted",
+            (Part::Tooltip, Flag::Muted) => "hush",
             (Part::Meter, Flag::Busy) => "indeterminate",
             (Part::Ring, Flag::Settled) => "settled",
             (Part::MenuGroup, Flag::Apart) => "sep",
@@ -958,6 +1018,25 @@ mod tests {
         Part::PointTrack,
         Part::Point,
         Part::PointEnds,
+        Part::AppShell,
+        Part::AppMain,
+        Part::AppContent,
+        Part::SkipLink,
+        Part::CoverArt,
+        Part::CoverFallback,
+        Part::CoverCard,
+        Part::CoverWrap,
+        Part::CoverCardBody,
+        Part::CoverTitle,
+        Part::Tooltip,
+        Part::TooltipBubble,
+        Part::ToastRegion,
+        Part::Toast,
+        Part::ToastBody,
+        Part::ToastDismiss,
+        Part::AlphaIndex,
+        Part::AlphaLetter,
+        Part::AlphaDivider,
     ];
 
     /// Fails to compile when a `Part` is added without a place in [`EVERY_PART`].
@@ -1085,7 +1164,26 @@ mod tests {
             | Part::PointStrip
             | Part::PointTrack
             | Part::Point
-            | Part::PointEnds => {}
+            | Part::PointEnds
+            | Part::AppShell
+            | Part::AppMain
+            | Part::AppContent
+            | Part::SkipLink
+            | Part::CoverArt
+            | Part::CoverFallback
+            | Part::CoverCard
+            | Part::CoverWrap
+            | Part::CoverCardBody
+            | Part::CoverTitle
+            | Part::Tooltip
+            | Part::TooltipBubble
+            | Part::ToastRegion
+            | Part::Toast
+            | Part::ToastBody
+            | Part::ToastDismiss
+            | Part::AlphaIndex
+            | Part::AlphaLetter
+            | Part::AlphaDivider => {}
         }
     }
 
@@ -1104,7 +1202,7 @@ mod tests {
         )];
         assert_eq!(
             EVERY_PART.len(),
-            119,
+            138,
             "EVERY_PART has drifted from the enum"
         );
         let css = include_str!("../styles/inkstone.css");

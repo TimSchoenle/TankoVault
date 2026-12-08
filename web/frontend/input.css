@@ -124,7 +124,9 @@ body {
 /* ============================================================================
  * App shell — sidebar rail + top command bar (`docs/DESIGN_SYSTEM.md` §6.1)
  * ========================================================================== */
-.ik-app { display: grid; grid-template-columns: var(--rail-w) 1fr; min-height: calc(100vh - var(--chrome-h)); }
+/* The frame is the kit's `AppShell`; it reads its geometry from these. Set on `.ik-app`, not
+ * `:root`, because `--chrome-h` is set on `.ik-desktop-root` above it. */
+.ik-app { --ik-rail-w: var(--rail-w); --ik-chrome-h: var(--chrome-h); --ik-gutter: var(--gutter); }
 /* The desktop build's outermost element (`app::AppRoot`), which the web build never renders.
  *
  * It exists because Rust cannot reach `<html>` in a wry webview, so the `data-theme`/`data-accent`
@@ -262,23 +264,6 @@ body {
 .ik-bullets li { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; color: var(--text-2); }
 .ik-bullets li svg { flex: none; margin-top: 2px; color: var(--acc-ink); }
 
-/* Skip-to-content: off-screen until focused, then pinned over the rail. The rail is ~10
-   focusable stops ahead of the content on every route, so this is the difference between one
-   Tab and eleven for a keyboard reader. */
-.ik-skip {
-  position: absolute;
-  left: -9999px;
-  top: 0;
-  z-index: 100;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--acc);
-  border-radius: 0 0 9px 0;
-  padding: 10px 16px;
-  font-size: 13px;
-  text-decoration: none;
-}
-.ik-skip:focus { left: 0; }
 
 .ik-rail {
   border-right: 1px solid var(--border);
@@ -355,7 +340,6 @@ body {
 .ik-userbox .gear svg { flex: none; }
 .ik-userbox .gear:hover { background: rgba(255,255,255,.05); color: var(--text); }
 
-.ik-main { min-width: 0; display: flex; flex-direction: column; }
 
 /* The inner row every band inside `.ik-main` shares. The band itself stays full-bleed (its
  * background, its hairline), and only this box is measured — which is what keeps the top bar's
@@ -395,10 +379,6 @@ body {
  * (`util::compact_count`); these bound what happens if one ever gets past it. */
 .ik-bell-dot { position: absolute; top: 3px; right: 2px; min-width: 16px; max-width: 34px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 1; display: grid; place-items: center; pointer-events: none; }
 
-/* No `max-width` here: the cap belongs to the `.ik-measure` row inside, so the content band
- * spans the window and only its inner column is measured. Left-pinning this block is what
- * wasted 1030px on a 2560px monitor. */
-.ik-content { padding: 28px var(--gutter); width: 100%; animation: ikfade var(--ik-dur-enter) var(--ik-ease) both; }
 
 /* ============================================================================
  * Page footer (layout handoff §5)
@@ -658,18 +638,8 @@ body {
 .ik-fit-probe > .gap { width: var(--fit-gap); }
 .ik-card { transition: transform var(--ik-dur-fast) var(--ik-ease), border-color var(--ik-dur-fast) var(--ik-ease); }
 .ik-card:hover { transform: translateY(-2px); border-color: var(--acc); }
-/* `aspect-ratio` reserves the box before the bytes arrive, and `min-height: 0` keeps it from
- * being floored by the alt text of an image that never does. `Cover` swaps a failed <img> for
- * the fallback element (a broken replaced element ignores aspect-ratio and shrinks to one line
- * of alt text, which is what used to buckle the "More like this" rail), so these two rules and
- * that swap are one mechanism — do not drop either half. */
-.ik-cover, .ik-cover-fallback { aspect-ratio: 2/3; width: 100%; min-height: 0; display: block; background: var(--cover-fallback); overflow: hidden; }
-.ik-cover { object-fit: cover; color: transparent; }
-.ik-cover-fallback { display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.11); font-family: var(--font-display); font-size: 48px; font-weight: 700; }
-/* The badge is positioned against this, not against `.ik-card`: the card is the whole tile
- * including its text body, so anchoring to it would drift the badge down the cover as titles
- * wrap to a second line. The wrapper is exactly the cover's box. */
-.ik-cover-wrap { position: relative; display: block; }
+/* The cover art and its box are the kit's (`CoverArt`); this is the app's ground for it. */
+.ik-cover, .ik-cover-fallback { --ik-cover-ground: var(--cover-fallback); }
 .ik-adult-badge {
   position: absolute; top: 6px; right: 6px;
   padding: 1px 6px; border-radius: 6px;
@@ -681,7 +651,6 @@ body {
   text-shadow: 0 1px 2px rgba(0, 0, 0, .5);
 }
 .ik-card-body { padding: 10px 12px 12px; }
-.ik-card-title { font-weight: 600; font-size: 14px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ik-card-meta { margin-top: 6px; display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 11.5px; flex-wrap: wrap; }
 .ik-card-meta + .ik-card-meta { margin-top: 4px; }
 .ik-card-dot { color: var(--faint-2); }
@@ -1379,7 +1348,6 @@ body {
   /* One token, and every band, row and full-bleed bleed keyed on it follows. */
   :root { --gutter: 16px; }
 
-  .ik-app { grid-template-columns: 1fr; }
   .ik-rail { display: none; }
   .ik-tabbar {
     position: fixed; inset: auto 0 0 0; z-index: 20;
@@ -1391,7 +1359,6 @@ body {
   /* A fixed tab bar and a page footer cannot share the bottom edge; the sheet carries the
    * links instead. */
   .ik-footer { display: none; }
-  .ik-content { padding: 20px var(--gutter); }
 
   /* Top bar: the ⌘K field has nowhere to sit beside a page name, so it becomes an icon, and
    * the bell leaves entirely — `/notifications` is a tab now. */
@@ -1472,6 +1439,10 @@ body {
 /* The gallery's menu hangs rightward from a button at the start of its row. */
 .ik-kit-anchor { position: relative; }
 .ik-kit-anchor .ik-menu { left: 0; right: auto; }
+/* In the gallery the toast stack sits in its column instead of the viewport's corner. */
+.ik-kit-toasts { position: static; max-width: none; align-items: stretch; }
+.ik-kit-covers { display: grid; grid-template-columns: repeat(2, 150px); gap: 12px; }
+.ik-kit-badge { position: absolute; top: 6px; right: 6px; }
 
 /* ============================================================================
  * Utilities: what an inline `style:` used to say, as a class.
@@ -1563,8 +1534,10 @@ body {
 .ik-c-star-ink { color: var(--star-ink) !important; }
 .ik-c-text-2 { color: var(--text-2) !important; }
 .ik-c-text-3 { color: var(--text-3) !important; }
+.ik-c-inherit { color: inherit !important; }
 
 .ik-d-block { display: block !important; }
+.ik-relative { position: relative !important; }
 .ik-d-flex { display: flex !important; }
 .ik-d-grid { display: grid !important; }
 .ik-flex-1 { flex: 1 !important; }

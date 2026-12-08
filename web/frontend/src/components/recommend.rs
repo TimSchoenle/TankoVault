@@ -13,7 +13,7 @@ use crate::icons::{Ic, Icon};
 use crate::models::{FeedbackBody, Recommendation, SeriesId};
 use crate::Route;
 use dioxus::prelude::*;
-use inkstone_ui::{Button, Gap, Hint, Size};
+use inkstone_ui::{cover_card_class, Button, CoverCardContent, Gap, Hint, Size};
 /// The verdicts `POST /v1/me/recommendations/{id}/feedback` accepts.
 ///
 /// Wire tokens instead of an enum, because the endpoint publishes a free-form string and
@@ -35,13 +35,13 @@ pub(crate) fn RecCard(item: Recommendation, reload: Reload, detailed: bool) -> E
     // is only meaningful against the other candidates in the same request: a reader comparing
     // two shelves would be comparing nothing.
     rsx! {
-        div { class: "ik-card", style: "position:relative;",
+        div { class: "{cover_card_class()} ik-relative",
             Link {
                 to: Route::Series { id: item.id.to_string() },
-                style: "display:block;color:inherit;",
-                Cover { url: item.cover_url.clone(), title: item.title.clone() }
-                div { class: "ik-card-body",
-                    div { class: "ik-card-title", "{item.title}" }
+                class: "ik-d-block ik-c-inherit",
+                CoverCardContent {
+                    cover: rsx! { Cover { url: item.cover_url.clone(), title: item.title.clone() } },
+                    title: item.title.clone(),
                     CardMeta {
                         content_type: item.content_type,
                         status: item.status,

@@ -462,7 +462,7 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | --- | --- | --- |
 | `Breadcrumbs`, `Crumb` | nothing; new (mp-stats crumbs, console paths) | `nav` + `ol`, `aria-current="page"`; links are the host's, so the kit stays router-free |
 | `Menu`, `MenuCatch` | `.ik-wl-menu*`, `.ik-langmenu`'s look, `.ik-menu-backdrop` | anchored list, roving focus, danger and separated entries, `menuitemradio` when `checked` |
-| `Sheet` | `SettingsSheet`'s chrome (`.ik-prefs-scrim`, `-head`, `-close`), `.ik-sheet-backdrop`, `.ik-sheet`, `.ik-sheet-grip` | bottom or centred; focus on mount, `Escape` and scrim close; the host restores focus to its opener in `on_close` |
+| `Sheet` | `SettingsSheet`'s chrome (`.ik-prefs-scrim`, `-head`, `-close`), `.ik-sheet-backdrop`, `.ik-sheet`, `.ik-sheet-grip` | bottom or centred; focus on mount, kept inside by `Tab` sentinels, `Escape` and scrim close; the host restores focus to its opener in `on_close` |
 | `DangerZone`, `DangerRow`, `InlineConfirm`, `TypeToConfirm` | `.ik-danger` and its `.grave`/`.ttl`/`.why`, `.ik-confirm`, `.ik-inline-confirm` | wording as props; the app's wrappers in `components/confirm.rs` supply it from the catalogue |
 | `Timeline`, `TimelineEntry`, `PointStrip` | `.ik-timeline` and its `.val` | vertical log; a horizontal strip of pressed-state points with end labels |
 
@@ -476,9 +476,9 @@ order it pays off. Each entry is a `Part` with tests against `inkstone.css`, its
 | `AlphaIndex`, `AlphaDivider` | nothing; new (the mp-stats game index) | fragment links to the dividers, absent letters shown but inert |
 
 - A document-level `Escape` for `Tooltip`, so a bubble shown by hover alone can be dismissed
-  while focus is elsewhere; the same primitive as the focus containment below.
-- Focus containment for `Sheet` and `Modal`: Tab and Shift+Tab still reach the page behind
-  an open sheet, and `Escape` stops working once focus is out. It needs a primitive that works
-  on the desktop build, which has no `web-sys`.
+  while focus is elsewhere. It needs a primitive that works on the desktop build, which has no
+  `web-sys`; so does the next item.
+- Wrap-around for `Sheet` and `Modal`: their `Tab` sentinels return focus to the panel, not to
+  the first or last control, so Shift+Tab from the top does not reach the last control.
 - Charts stay out of the kit: a sparkline or bar chart takes its colours from the tokens but its
   drawing belongs to a charting crate.

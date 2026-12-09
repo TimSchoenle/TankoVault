@@ -12,6 +12,36 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [15.1.0](https://github.com/TimSchoenle/TankoVault/compare/v15.0.0...v15.1.0) (2026-12-09)
+
+
+### Features
+
+* **frontend:** add app shell, cover card, tooltip, toast and alpha index to the kit ([#835](https://github.com/TimSchoenle/TankoVault/issues/835)) ([7491c68](https://github.com/TimSchoenle/TankoVault/commit/7491c68c1047559bc2bd9d43082c004df33a79c4))
+* **frontend:** add menu, sheet, confirm, breadcrumbs and timeline to the kit ([#834](https://github.com/TimSchoenle/TankoVault/issues/834)) ([7c9e649](https://github.com/TimSchoenle/TankoVault/commit/7c9e649082943ecafb2f9a0fce0224623bc57c65))
+* **frontend:** add meter, stat tile, page head, live, run ring and code block to the kit ([#833](https://github.com/TimSchoenle/TankoVault/issues/833)) ([81d3e9d](https://github.com/TimSchoenle/TankoVault/commit/81d3e9d5edee76e26b67efedbda102df5f4011aa))
+* **frontend:** add switch, badge, avatar and pager to the kit with a /kit gallery ([#830](https://github.com/TimSchoenle/TankoVault/issues/830)) ([3d0e366](https://github.com/TimSchoenle/TankoVault/commit/3d0e366ea792baf529b056e878eb1b4c1b15a8bc))
+* **frontend:** generate the inkstone token layer from one source and gate its contrast ([#829](https://github.com/TimSchoenle/TankoVault/issues/829)) ([818a0b7](https://github.com/TimSchoenle/TankoVault/commit/818a0b7731cca6f9e3897c13d91365f08e937c7b))
+
+
+### Bug Fixes
+
+* **frontend:** make the inkstone kit legible in every theme and own its classes ([#828](https://github.com/TimSchoenle/TankoVault/issues/828)) ([0740dea](https://github.com/TimSchoenle/TankoVault/commit/0740dea8c3d7a37bac64602b054f7a75fc26c4b1))
+
+
+### Code Refactoring
+
+* **frontend:** move on-scale inline styles onto ik-* utilities ([#831](https://github.com/TimSchoenle/TankoVault/issues/831)) ([e88ef16](https://github.com/TimSchoenle/TankoVault/commit/e88ef166f6c5ecb1e2244110b6204af0cfbe91a5))
+
+
+### Dependencies
+
+* **deps:** update rust crate lettre to v0.11.25 ([#818](https://github.com/TimSchoenle/TankoVault/issues/818)) ([a3b887e](https://github.com/TimSchoenle/TankoVault/commit/a3b887e6bd2840f5a153484e39f189705e37e9a5))
+* **deps:** update rust crate progenitor-client to v0.17.1 ([#836](https://github.com/TimSchoenle/TankoVault/issues/836)) ([a7c7ac6](https://github.com/TimSchoenle/TankoVault/commit/a7c7ac6da1b03870d1a4b83fce43bd063e9a424c))
+* **deps:** update rust crate progenitor-impl to v0.17.1 ([#837](https://github.com/TimSchoenle/TankoVault/issues/837)) ([3c7eff6](https://github.com/TimSchoenle/TankoVault/commit/3c7eff6e01d8edf433a8b825c0c1108977b0d45b))
+* **deps:** update rust crate rustls to v0.23.47 ([#819](https://github.com/TimSchoenle/TankoVault/issues/819)) ([cef5aea](https://github.com/TimSchoenle/TankoVault/commit/cef5aeaf15364c3da99301243e1d4dd36d5edbcb))
+* **deps:** update rust crate serde_json to v1.0.157 [security] ([#825](https://github.com/TimSchoenle/TankoVault/issues/825)) ([b708550](https://github.com/TimSchoenle/TankoVault/commit/b708550300b815492ee298cb2cbff55033ad9076))
+
 ## [15.0.0](https://github.com/TimSchoenle/TankoVault/compare/v14.0.0...v15.0.0) (2026-12-05)
 
 

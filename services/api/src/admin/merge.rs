@@ -100,30 +100,14 @@ pub async fn merge_series(
     Json(req): Json<MergeRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     user.require(Permission::MergeWrite).await?;
-    let crossed = !matching::cannot_linked_pairs(&state.pool, &[(req.keep, req.merge)])
-        .await?
-        .is_empty();
-    if crossed && !req.force {
-        return Err(ApiError::Conflict(
-            "an operator marked these series different works; set `force` to merge anyway"
-                .to_owned(),
-        ));
-    }
-    let undo = matching::merge_series(
+    matching::operator_merge(
         &state.pool,
         req.keep,
         req.merge,
         Some(user.user_id),
-        "merged",
+        req.force,
     )
     .await?;
-    // The merge is committed; a journal failure only costs the one-click revert, so it is logged
-    // rather than reported as a failed merge.
-    if let Err(e) =
-        matching::journal_operator_merge(&state.pool, &undo, Some(user.user_id), crossed).await
-    {
-        tracing::error!(error = %e, "could not journal an operator merge");
-    }
     audit(
         &state,
         &user,

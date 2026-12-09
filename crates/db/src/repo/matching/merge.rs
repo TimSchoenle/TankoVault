@@ -52,12 +52,98 @@ pub async fn merge_series(
     actor: Option<tankovault_domain::UserId>,
     outcome: &str,
 ) -> DbResult<MergeUndo> {
+    let mut tx = pool.begin().await?;
+    let undo = merge_series_in(&mut tx, keep_id, drop_id, actor, outcome).await?;
+    tx.commit().await?;
+    Ok(undo)
+}
+
+/// [`merge_series`], unless an operator marked sources of the two series as different works.
+///
+/// The check runs inside the merge transaction under [`lock_constraints`], which every
+/// cannot-link writer also takes, so a judgement committed while the caller was deciding is
+/// seen, and a merge earlier in the same pass that moved a constrained source is seen too.
+/// Returns `None`, merging nothing, for a constrained pair.
+///
+/// # Errors
+/// As [`merge_series`].
+pub async fn merge_series_unless_constrained(
+    pool: &sqlx::PgPool,
+    keep_id: SeriesId,
+    drop_id: SeriesId,
+    actor: Option<tankovault_domain::UserId>,
+    outcome: &str,
+) -> DbResult<Option<MergeUndo>> {
+    let mut tx = pool.begin().await?;
+    lock_constraints(&mut tx).await?;
+    if !super::cannot_linked_pairs(&mut *tx, &[(keep_id, drop_id)])
+        .await?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let undo = merge_series_in(&mut tx, keep_id, drop_id, actor, outcome).await?;
+    tx.commit().await?;
+    Ok(Some(undo))
+}
+
+/// An operator's merge, journalled in the same transaction so it can always be reverted.
+///
+/// Returns whether it crossed an operator's cannot-link, which only `force` allows.
+///
+/// # Errors
+/// [`crate::DbError::Conflict`] for a constrained pair without `force`, otherwise as
+/// [`merge_series`]; a journal failure rolls the merge back.
+pub async fn operator_merge(
+    pool: &sqlx::PgPool,
+    keep_id: SeriesId,
+    drop_id: SeriesId,
+    actor: Option<tankovault_domain::UserId>,
+    force: bool,
+) -> DbResult<bool> {
+    let mut tx = pool.begin().await?;
+    lock_constraints(&mut tx).await?;
+    let crossed = !super::cannot_linked_pairs(&mut *tx, &[(keep_id, drop_id)])
+        .await?
+        .is_empty();
+    if crossed && !force {
+        return Err(crate::error::DbError::Conflict(
+            "an operator marked these series different works; set `force` to merge anyway"
+                .to_owned(),
+        ));
+    }
+    let undo = merge_series_in(&mut tx, keep_id, drop_id, actor, "merged").await?;
+    super::journal_operator_merge(&mut tx, &undo, actor, crossed).await?;
+    tx.commit().await?;
+    Ok(crossed)
+}
+
+/// Serializes merges with every writer of `match_constraints` until `tx` ends.
+///
+/// Without it a cannot-link committed between a merge's constraint check and its commit is
+/// crossed silently.
+pub(crate) async fn lock_constraints(tx: &mut Transaction<'_, Postgres>) -> DbResult<()> {
+    sqlx::query!(
+        r#"SELECT pg_advisory_xact_lock(hashtextextended('matching.constraints', 0))::text AS "lock""#
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// [`merge_series`] inside the caller's transaction.
+async fn merge_series_in(
+    tx: &mut Transaction<'_, Postgres>,
+    keep_id: SeriesId,
+    drop_id: SeriesId,
+    actor: Option<tankovault_domain::UserId>,
+    outcome: &str,
+) -> DbResult<MergeUndo> {
     if keep_id == drop_id {
         return Err(crate::error::DbError::Conflict(
             "cannot merge a series into itself".to_owned(),
         ));
     }
-    let mut tx = pool.begin().await?;
     let keep = keep_id.as_uuid();
     let drop = drop_id.as_uuid();
 
@@ -67,7 +153,7 @@ pub async fn merge_series(
         keep,
         drop,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     if exists < 2 {
         return Err(crate::error::DbError::NotFound);
@@ -76,22 +162,21 @@ pub async fn merge_series(
     // Read the pre-merge state before touching anything: after the first statement below the
     // database cannot say what it was.
     let mut undo = MergeUndo::new(keep, drop);
-    super::undo::capture(&mut tx, &mut undo).await?;
+    super::undo::capture(tx, &mut undo).await?;
 
-    move_catalogue(&mut tx, &mut undo).await?;
-    fold_reader_state(&mut tx, &mut undo).await?;
-    move_sync_state(&mut tx, &mut undo).await?;
-    move_notification_dedup(&mut tx, &mut undo).await?;
-    resolve_candidates(&mut tx, &mut undo, actor, outcome).await?;
-    fold_recommendations(&mut tx, &mut undo).await?;
-    forward_merged_id(&mut tx, &mut undo, actor).await?;
+    move_catalogue(tx, &mut undo).await?;
+    fold_reader_state(tx, &mut undo).await?;
+    move_sync_state(tx, &mut undo).await?;
+    move_notification_dedup(tx, &mut undo).await?;
+    resolve_candidates(tx, &mut undo, actor, outcome).await?;
+    fold_recommendations(tx, &mut undo).await?;
+    forward_merged_id(tx, &mut undo, actor).await?;
 
     // Delete the merged series; residual child rows cascade away.
     sqlx::query!("DELETE FROM series WHERE id = $1", drop)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
 
-    tx.commit().await?;
     Ok(undo)
 }
 

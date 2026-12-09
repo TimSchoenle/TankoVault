@@ -3880,13 +3880,51 @@ async fn a_dismissal_outlives_a_merge_of_either_side() {
     );
 }
 
+/// **A merge rechecks cannot-links against where the sources are now.**
+///
+/// The sweep loaded the constraint set once per pass. Merging A into B moved A's constrained
+/// source onto B, and the pass then merged B with C, the series an operator had ruled out for A.
+#[tokio::test]
+async fn a_guarded_merge_sees_a_constraint_an_earlier_merge_moved() {
+    use tankovault_db::repo::matching::{
+        merge_series_unless_constrained, operator_merge, suppress_pair,
+    };
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let a = ingest(&db, alpha, &plain("Monster"), &[1.0]).await;
+    let b = ingest(&db, alpha, &plain("Pluto"), &[1.0]).await;
+    let c = ingest(&db, alpha, &plain("Vinland Saga"), &[1.0]).await;
+    suppress_pair(&db.pool, a, c, None).await.expect("suppress");
+
+    merge_series(&db.pool, b, a, None, "merged")
+        .await
+        .expect("merge a into b");
+    assert!(
+        merge_series_unless_constrained(&db.pool, b, c, None, "auto_merged")
+            .await
+            .expect("guarded")
+            .is_none(),
+        "b now holds a's constrained source"
+    );
+    assert!(matches!(
+        operator_merge(&db.pool, b, c, None, false).await,
+        Err(DbError::Conflict(_))
+    ));
+    assert!(
+        operator_merge(&db.pool, b, c, None, true)
+            .await
+            .expect("forced")
+    );
+}
+
 /// **An ingest attach and a console merge leave a journal row.**
 ///
 /// Neither was journalled, so a wrong attach or operator merge could be neither listed nor
 /// reverted beside the sweep's own merges. Matching plan v2, F9.
 #[tokio::test]
 async fn attaches_and_operator_merges_are_journalled() {
-    use tankovault_db::repo::matching::journal_operator_merge;
+    use tankovault_db::repo::matching::operator_merge;
 
     let db = TestDb::spawn().await;
     let alpha = seed::provider(&db, "alpha").create().await;
@@ -3918,12 +3956,10 @@ async fn attaches_and_operator_merges_are_journalled() {
 
     let other = ingest(&db, alpha, &plain("Vagabond"), &[1.0]).await;
     let actor = seed::user(&db, "operator").create().await;
-    let undo = merge_series(&db.pool, existing, other, Some(actor), "merged")
+    let crossed = operator_merge(&db.pool, existing, other, Some(actor), false)
         .await
         .expect("merge");
-    journal_operator_merge(&db.pool, &undo, Some(actor), false)
-        .await
-        .expect("journal");
+    assert!(!crossed);
     let merged: (String, String, bool) = sqlx::query_as(
         "SELECT reason, left_title || '|' || right_title, undo IS NOT NULL \
            FROM merge_decisions WHERE trigger = 'operator'",
@@ -3934,4 +3970,63 @@ async fn attaches_and_operator_merges_are_journalled() {
     assert_eq!(merged.0, "operator_merge");
     assert!(merged.1.contains("Berserk") && merged.1.contains("Vagabond"));
     assert!(merged.2, "an operator merge carries its undo");
+}
+
+/// **The three lookups agree on whether a tracker-written canonical is listed.**
+///
+/// `canonical_listed` is computed in `find_candidates`, `find_candidates_multi` and
+/// `series_match_facts`. A phantom source whose listing equals the `AniList` canonical made that
+/// canonical a primary identity on any copy that forgot the phantom rule.
+#[tokio::test]
+async fn every_lookup_agrees_on_canonical_listed() {
+    use tankovault_db::repo::matching::series_match_facts;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let renamed = ingest(&db, alpha, &plain("Actual Work"), &[1.0]).await;
+    let listed = ingest(&db, alpha, &plain("Wrong Work Two"), &[1.0]).await;
+    for (series, title) in [(renamed, "Wrong Work"), (listed, "Wrong Work Two")] {
+        sqlx::query(
+            "UPDATE series SET canonical_title = $2, normalized_title = lower($2), \
+             title_source = 'anilist' WHERE id = $1",
+        )
+        .bind(series.as_uuid())
+        .bind(title)
+        .execute(&db.pool)
+        .await
+        .expect("rename");
+    }
+    sqlx::query(
+        "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+         provider_title_normalized) VALUES ($1, $2, '/phantom', 'Wrong Work', 'wrong work')",
+    )
+    .bind(renamed.as_uuid())
+    .bind(alpha.as_uuid())
+    .execute(&db.pool)
+    .await
+    .expect("phantom");
+
+    let facts = series_match_facts(&db.pool, &[renamed, listed])
+        .await
+        .expect("facts");
+    for (series, expected) in [(renamed, false), (listed, true)] {
+        let fact = facts.iter().find(|f| f.series_id == series).expect("fact");
+        assert_eq!(fact.canonical_listed, expected, "facts {series:?}");
+        let query = if expected {
+            "wrong work two"
+        } else {
+            "wrong work"
+        };
+        let single = find_candidates(&db.pool, query, 10).await.expect("single");
+        let batched = find_candidates_multi(&db.pool, &[query.to_owned()], 10)
+            .await
+            .expect("batched");
+        for cs in [&single, &batched[0].1] {
+            let c = cs
+                .iter()
+                .find(|c| c.series_id == series)
+                .expect("candidate");
+            assert_eq!(c.canonical_listed, expected, "candidates {query}");
+        }
+    }
 }

@@ -102,7 +102,12 @@ pub async fn find_candidates<'e, E: PgExecutor<'e>>(
                  OR NOT EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id) \
                  OR EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id \
                     AND replace(ss.provider_title_normalized, ' ', '') \
-                        = replace(s.normalized_title, ' ', ''))) AS \"canonical_listed!\", \
+                        = replace(s.normalized_title, ' ', '') \
+                    AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
+                      SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
+                         AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
+                         AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))))) \
+                 AS \"canonical_listed!\", \
                 COALESCE((SELECT array_agg(st.normalized) FROM series_titles st \
                  WHERE st.series_id = r.id), '{}') AS \"alt_titles!\", \
                 COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
@@ -183,9 +188,7 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
     }
     let rows = sqlx::query_as!(
         Row,
-        // The UNION-of-index-scans shape of `find_candidates`, scored the same way; see the
-        // comment there. Here it runs once per lateral iteration, so each query title avoids
-        // its own sequential scan.
+        // `find_candidates`' UNION-of-index-scans shape, run per lateral row to avoid seq scans.
         "SELECT q.norm AS \"query_title!\", c.id, c.normalized_title, \
                 c.content_type AS \"content_type: ContentType\", c.release_year, \
                 c.sim AS \"sim!\", c.alt_titles AS \"alt_titles!\", \
@@ -196,12 +199,10 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                   COALESCE((SELECT array_agg(st.normalized) FROM series_titles st \
                    WHERE st.series_id = r.id), '{}') AS alt_titles, \
                   COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
-                   FROM series_sources ss WHERE ss.series_id = r.id \
-                    AND ss.provider_title_normalized <> '' \
+                   FROM series_sources ss WHERE ss.series_id = r.id AND ss.provider_title_normalized <> '' \
                     AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS (SELECT 1 \
-                    FROM series_sources sib WHERE sib.series_id = ss.series_id \
-                       AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
-                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') AS source_titles, \
+                    FROM series_sources sib WHERE sib.series_id = ss.series_id AND sib.provider_id = ss.provider_id \
+                     AND sib.id <> ss.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') AS source_titles, \
                   COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id \
                    WHERE stg.series_id = r.id), '{}') AS tags, \
                   COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id \
@@ -211,7 +212,10 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                     (s.title_source IS DISTINCT FROM 'anilist' \
                      OR NOT EXISTS (SELECT 1 FROM series_sources x WHERE x.series_id = s.id) \
                      OR EXISTS (SELECT 1 FROM series_sources x WHERE x.series_id = s.id AND \
-                        replace(x.provider_title_normalized, ' ', '') = replace(s.normalized_title, ' ', ''))) \
+                        replace(x.provider_title_normalized, ' ', '') = replace(s.normalized_title, ' ', '') \
+                        AND NOT (x.chapter_count = 0 AND x.last_scanned_at IS NULL AND EXISTS (SELECT 1 \
+                          FROM series_sources sib WHERE sib.series_id = x.series_id AND sib.provider_id = x.provider_id \
+                           AND sib.id <> x.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))))) \
                     AS canonical_listed \
              FROM ( SELECT u.id, max(u.sim) AS sim \
                     FROM ( SELECT s2.id, similarity(s2.normalized_title, q.norm) AS sim \
@@ -228,10 +232,9 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                                FROM series_sources ss2 \
                               WHERE replace(ss2.provider_title_normalized, ' ', '') \
                                     = replace(q.norm, ' ', '') \
-                                AND NOT (ss2.chapter_count = 0 AND ss2.last_scanned_at IS NULL AND EXISTS ( \
-                    SELECT 1 FROM series_sources sib WHERE sib.series_id = ss2.series_id \
-                       AND sib.provider_id = ss2.provider_id AND sib.id <> ss2.id \
-                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))) \
+                                AND NOT (ss2.chapter_count = 0 AND ss2.last_scanned_at IS NULL AND EXISTS (SELECT 1 \
+                    FROM series_sources sib WHERE sib.series_id = ss2.series_id AND sib.provider_id = ss2.provider_id \
+                     AND sib.id <> ss2.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))) \
                               GROUP BY ss2.series_id \
                            ) l WHERE l.fanout <= $3 \
                          ) u \

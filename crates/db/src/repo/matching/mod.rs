@@ -67,7 +67,10 @@ pub use full_sweep::{
     finish_full_sweep, read_full_sweep_state,
 };
 pub use keys::{KeyRebuildReport, rebuild_normalized_keys};
-pub use merge::{merge_series, resolve_merged_series, resolve_merged_series_batch};
+pub use merge::{
+    merge_series, merge_series_unless_constrained, operator_merge, resolve_merged_series,
+    resolve_merged_series_batch,
+};
 pub use pairs::{
     DistinctVerdict, DuplicatePair, SeriesMatchFacts, cannot_linked_pairs, distinct_merge_pairs,
     find_duplicate_pairs, find_orphan_twins, open_merge_pairs, pair_similarities,

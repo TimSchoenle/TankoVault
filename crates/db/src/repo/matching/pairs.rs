@@ -316,7 +316,12 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
                  OR NOT EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id) \
                  OR EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id \
                     AND replace(ss.provider_title_normalized, ' ', '') \
-                        = replace(s.normalized_title, ' ', ''))) AS \"canonical_listed!\", \
+                        = replace(s.normalized_title, ' ', '') \
+                    AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
+                      SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
+                         AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
+                         AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))))) \
+                 AS \"canonical_listed!\", \
                 COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id \
                  WHERE stg.series_id = s.id), '{}') AS \"tags!\", \
                 COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id \

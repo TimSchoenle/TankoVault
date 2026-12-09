@@ -17,8 +17,10 @@ use tankovault_domain::matching::LiveTiming;
 use tankovault_domain::{ContentType, SeriesId};
 
 use crate::decide::adjudicate;
-use crate::pair::{PairReading, PairSide, adjudicate_pair, apply_live_timing, wants_live_timing};
-use crate::types::{Adjudication, MergeGuards, Thresholds};
+use crate::pair::{
+    PairReading, PairSide, adjudicate_pair, apply_live_timing, read_pair, wants_live_timing,
+};
+use crate::types::{Adjudication, MergeGuards, ScorerModel, Thresholds};
 
 /// One exported `merge_decisions` row, reduced to what a replay reads.
 #[derive(Debug, Clone, Deserialize)]
@@ -182,6 +184,7 @@ impl Policy {
                 year_conflict: self.guards.year_conflict,
                 type_conflict: self.guards.type_conflict,
             },
+            model: ScorerModel::V1,
         }
     }
 }
@@ -220,6 +223,27 @@ impl Replayed {
     #[must_use]
     pub const fn verdict(&self) -> &'static str {
         self.adjudication.verdict.as_str()
+    }
+}
+
+/// Re-judges `row` with scorer v2, reading live timing whenever the row stored it.
+#[must_use]
+pub fn replay_v2(row: &DecisionRow) -> Replayed {
+    let (left, right) = (row.evidence.left.side(), row.evidence.right.side());
+    let mut reading = read_pair(left, right, row.evidence.trigram_similarity);
+    if let Some(stored) = row.evidence.live_timing {
+        apply_live_timing(
+            &mut reading,
+            LiveTiming {
+                shared_live_chapters: stored.shared_live_chapters,
+                median_gap_hours: stored.median_gap_hours,
+            },
+        );
+    }
+    let adjudication = crate::v2::adjudicate_v2(left, right, &reading).adjudication;
+    Replayed {
+        reading,
+        adjudication,
     }
 }
 

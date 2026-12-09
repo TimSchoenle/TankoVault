@@ -48,7 +48,7 @@ pub use loader::{
     ConfigError, Explanation, Layer, Loaded, Profile, Sources, default_true, explain,
     is_production, load, load_watched, terrace,
 };
-pub use matching::MatchingConfig;
+pub use matching::{MatchingConfig, MatchingModel};
 pub use messaging::{NatsConfig, RedisConfig};
 pub use metadata::{
     AdultTagConfig, MetadataPriorityConfig, MetadataReadConfig, TagIntakeConfig,

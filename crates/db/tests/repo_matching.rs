@@ -4350,3 +4350,51 @@ async fn the_duplicate_sweep_blocks_on_the_folded_title_key() {
     let pairs = find_duplicate_pairs(&db.pool, 50).await.expect("pairs");
     assert_eq!(pairs, vec![(long.min(short), long.max(short))]);
 }
+
+/// A pair judged again replaces its shadow row instead of adding one, so the diff counts current
+/// disagreements; and a merged-away side still reads back, untitled. Matching plan v2, WP9.
+#[tokio::test]
+async fn shadow_verdicts_keep_one_row_per_pair_and_survive_a_merge() {
+    use tankovault_db::repo::matching::{
+        ShadowCell, ShadowVerdict, record_shadow_verdicts, shadow_diff, shadow_sample,
+    };
+
+    let db = TestDb::spawn().await;
+    let a = insert_series_directly(&db, "Koukou no Shoujo").await;
+    let b = insert_series_directly(&db, "Koko no Shojo").await;
+    let row = |v2: &'static str| ShadowVerdict {
+        pair: (b, a),
+        model_version: "test",
+        v1: ("distinct", "below_review_floor"),
+        v2: (v2, "v2_score_review"),
+        v2_score: 5.0,
+        comparison: serde_json::json!({ "title": "folded" }),
+    };
+    record_shadow_verdicts(&db.pool, &[row("review")])
+        .await
+        .expect("first");
+    record_shadow_verdicts(&db.pool, &[row("auto")])
+        .await
+        .expect("second");
+    assert_eq!(
+        shadow_diff(&db.pool, "test").await.expect("diff"),
+        vec![ShadowCell {
+            v1: "distinct".into(),
+            v2: "auto".into(),
+            pairs: 1
+        }]
+    );
+
+    merge_series(&db.pool, a, b, None, "merged")
+        .await
+        .expect("merge");
+    let sample = shadow_sample(&db.pool, "test", ("distinct", "auto"), 10)
+        .await
+        .expect("sample");
+    assert_eq!(sample.len(), 1);
+    assert_eq!(
+        sample[0].pair,
+        (a.as_uuid().min(b.as_uuid()), a.as_uuid().max(b.as_uuid()))
+    );
+    assert!(sample[0].titles.0.is_none() || sample[0].titles.1.is_none());
+}

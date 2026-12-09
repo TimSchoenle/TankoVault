@@ -19,6 +19,20 @@ pub struct Thresholds {
     pub auto_merge: f32,
     /// Which vetoes are switched on for this deployment.
     pub guards: MergeGuards,
+    /// Which scorer decides the duplicate sweep, and whether the other runs in shadow.
+    pub model: ScorerModel,
+}
+
+/// Which scorer the duplicate sweep acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScorerModel {
+    /// The rule cascade in [`adjudicate`](crate::adjudicate).
+    #[default]
+    V1,
+    /// v1 decides; [`adjudicate_v2`](crate::v2::adjudicate_v2) is computed and recorded beside it.
+    Shadow,
+    /// [`adjudicate_v2`](crate::v2::adjudicate_v2) decides.
+    V2,
 }
 
 /// Signals that veto an automatic merge, each switchable.
@@ -115,6 +129,7 @@ impl Default for Thresholds {
             // fuzzy ones an operator should be looking at.
             auto_merge: 0.97,
             guards: MergeGuards::default(),
+            model: ScorerModel::V1,
         }
     }
 }

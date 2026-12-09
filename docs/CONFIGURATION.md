@@ -412,6 +412,7 @@ too, or an alternative-title match corroborated by something that is not a title
 | `TANKOVAULT_MATCHING__LOW` | `0.6` | worker, sync | At or above this, and not attached, the worker creates the series *and* files a merge candidate for review. Sync ignores this band: it declines to map instead of guessing. |
 | `TANKOVAULT_MATCHING__AUTO_MERGE` | `0.97` | control-plane | At or above this, **and** only when a primary identity rule fired (identical titles, or identical modulo whitespace), the duplicate sweep merges two *already-existing* series without asking. A separate knob from `HIGH` because it governs a different act: `HIGH` files an incoming source, this one deletes a series row and the id it carries. A score alone never suffices; see `tankovault_matcher::adjudicate`. |
 | `TANKOVAULT_MATCHING__CANDIDATE_LIMIT` | `10` | worker, sync | Trigram candidates scored per query title. More costs a wider index scan and buys nothing once the true match is in the set. |
+| `TANKOVAULT_MATCHING__MODEL` | `v1` | control-plane | Which scorer the duplicate sweep acts on: `v1` (the rule cascade above), `shadow` (`v1` decides, and every pair where the weighted scorer `v2` would decide differently is recorded for `cargo run -p xtask -- matching-shadow-diff`), or `v2` (the weighted scorer decides). Run `shadow` and read the diff before switching to `v2`: `v2` merges on a trusted tracker-id agreement whatever the titles say. |
 
 #### These five are a baseline, not the last word
 

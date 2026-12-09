@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO shadow_verdicts (left_id, right_id, model_version, v1_verdict, v1_reason, v2_verdict, v2_reason, v2_score, comparison) SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::real[], $9::jsonb[]) ON CONFLICT (left_id, right_id, model_version) DO UPDATE SET v1_verdict = EXCLUDED.v1_verdict, v1_reason = EXCLUDED.v1_reason, v2_verdict = EXCLUDED.v2_verdict, v2_reason = EXCLUDED.v2_reason, v2_score = EXCLUDED.v2_score, comparison = EXCLUDED.comparison, judged_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Float4Array",
+        "JsonbArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bea0f42517b126de42c91797b2ed8fe490271d79da5b11b88d3e882d6bf0c43e"
+}

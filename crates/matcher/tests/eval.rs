@@ -108,3 +108,38 @@ fn precision_recall_and_review_rate_hold_the_baseline() {
         baseline.review_rate
     );
 }
+
+/// Scorer v2 on the same labelled set: no pair labelled different may replay `auto`. v2 runs in
+/// shadow first, so this gate is the floor it has to hold before it can decide anything.
+#[test]
+fn scorer_v2_merges_no_pair_labelled_different() {
+    use tankovault_matcher::replay::replay_v2;
+
+    let mut metrics = Metrics::default();
+    for line in fixture("labelled.jsonl")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+    {
+        let row = parse_row(line).expect("labelled row");
+        metrics.add(&row, &replay_v2(&row));
+    }
+    let overall = metrics.overall();
+    println!(
+        "v2: precision bound {:.4} recall {:.4} review {:.4}",
+        metrics.auto_precision_lower_bound(),
+        overall.recall(),
+        overall.review_rate()
+    );
+    // The baseline's known failures are fixtures that cannot express the fix (a gallery's path
+    // identity lives in the database, not in the exported facts); anything else is new.
+    let baseline = baseline();
+    let new: Vec<&String> = metrics
+        .different_but_auto()
+        .iter()
+        .filter(|case| !baseline.known_wrong_auto.contains(case))
+        .collect();
+    assert!(
+        new.is_empty(),
+        "v2 labelled different, replayed auto: {new:#?}"
+    );
+}

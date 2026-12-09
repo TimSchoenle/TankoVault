@@ -7,13 +7,14 @@ use tankovault_contracts::admin::MergeSweepView;
 use tankovault_db::PgPool;
 use tankovault_db::repo::matching::{
     self, DistinctVerdict, DuplicatePair, MergeUndo, NewMergeCandidate, NewMergeDecision,
-    QueueOutcome, SeriesMatchFacts,
+    QueueOutcome, SeriesMatchFacts, ShadowVerdict,
 };
 use tankovault_domain::matching::{LiveTiming, MergeVerdict};
 use tankovault_domain::{SeriesId, UserId};
+use tankovault_matcher::v2::{self, VerdictV2, adjudicate_v2};
 use tankovault_matcher::{
-    Adjudication, PairReading, PairSide, Thresholds, adjudicate, apply_live_timing, read_pair,
-    wants_live_timing,
+    Adjudication, PairReading, PairSide, ScorerModel, Thresholds, adjudicate, apply_live_timing,
+    read_pair, wants_live_timing,
 };
 use uuid::Uuid;
 
@@ -78,7 +79,9 @@ pub(super) async fn sweep_once(
     };
 
     let mut report = MergeSweepView::default();
-    let judged = pass.judge(&pairs, &mut report).await?;
+    let mut shadows = Vec::new();
+    let judged = pass.judge(&pairs, &mut report, &mut shadows).await?;
+    record_shadows(pool, &shadows).await;
     let writes = flush_queue_writes(pool, &judged, &mut report).await?;
     let repeat_deferrals = repeat_deferrals(pool, &judged).await;
 
@@ -90,6 +93,41 @@ pub(super) async fn sweep_once(
     journal(pool, &decisions).await;
 
     Ok((report, pairs))
+}
+
+/// A pair where v1 and v2 disagreed, for `shadow_verdicts`.
+struct Shadow {
+    pair: DuplicatePair,
+    v1: (&'static str, &'static str),
+    v2: VerdictV2,
+}
+
+/// Writes the pass's disagreements. Best-effort: the shadow record must not fail the sweep.
+async fn record_shadows(pool: &PgPool, shadows: &[Shadow]) {
+    let rows: Vec<ShadowVerdict<'_>> = shadows
+        .iter()
+        .map(|s| ShadowVerdict {
+            pair: s.pair,
+            model_version: v2::MODEL_VERSION,
+            v1: s.v1,
+            v2: (s.v2.adjudication.verdict.as_str(), s.v2.adjudication.reason),
+            v2_score: s.v2.score,
+            comparison: serde_json::Value::Object(
+                s.v2.comparison
+                    .iter()
+                    .map(|(f, l)| {
+                        (
+                            format!("{f:?}").to_lowercase(),
+                            format!("{l:?}").to_lowercase().into(),
+                        )
+                    })
+                    .collect(),
+            ),
+        })
+        .collect();
+    if let Err(e) = matching::record_shadow_verdicts(pool, &rows).await {
+        tracing::warn!(error = %e, rows = rows.len(), "could not record shadow verdicts");
+    }
 }
 
 /// Everything one pass needs that does not change while it runs.
@@ -115,6 +153,7 @@ impl Pass<'_> {
         &self,
         pairs: &[DuplicatePair],
         report: &mut MergeSweepView,
+        shadows: &mut Vec<Shadow>,
     ) -> anyhow::Result<Vec<Judged<'_>>> {
         let mut absorbed: HashSet<SeriesId> = HashSet::new();
         let mut judged: Vec<Judged<'_>> = Vec::with_capacity(pairs.len());
@@ -132,17 +171,20 @@ impl Pass<'_> {
             };
 
             let trigram = self.similarity.get(&pair).copied().unwrap_or_default();
-            let mut reading = best_reading(left, right, trigram);
-            let mut verdict = adjudicate(reading.assessment, self.thresholds);
-            let live_timing = if wants_live_timing(&reading, &verdict) {
-                let timing =
-                    matching::live_timing(self.pool, left.series_id, right.series_id).await?;
-                apply_live_timing(&mut reading, timing);
-                verdict = adjudicate(reading.assessment, self.thresholds);
-                Some(timing)
-            } else {
-                None
-            };
+            let (reading, mut verdict, live_timing, v2) =
+                self.verdicts(left, right, trigram).await?;
+            if let Some(v2) = v2 {
+                if v2.adjudication.verdict != verdict.verdict {
+                    shadows.push(Shadow {
+                        pair,
+                        v1: (verdict.verdict.as_str(), verdict.reason),
+                        v2: v2.clone(),
+                    });
+                }
+                if self.thresholds.model == ScorerModel::V2 {
+                    verdict = v2.adjudication;
+                }
+            }
             if self.cannot.contains(&pair) {
                 verdict = Adjudication {
                     verdict: MergeVerdict::Distinct,
@@ -212,6 +254,43 @@ impl Pass<'_> {
         report.chains_deferred += retract_absorbed(&mut judged, &absorbed);
         count_judgements(&judged, report);
         Ok(judged)
+    }
+
+    /// Reads and adjudicates one pair under v1, and under v2 unless the model is v1.
+    ///
+    /// Live timing costs a query, so it is read only when a verdict could turn on it: v1's own
+    /// rule, or a v2 verdict short of a merge or a block.
+    async fn verdicts(
+        &self,
+        left: &SeriesMatchFacts,
+        right: &SeriesMatchFacts,
+        trigram: f32,
+    ) -> anyhow::Result<(
+        PairReading,
+        Adjudication,
+        Option<LiveTiming>,
+        Option<VerdictV2>,
+    )> {
+        let mut reading = best_reading(left, right, trigram);
+        let mut verdict = adjudicate(reading.assessment, self.thresholds);
+        let judge_v2 = |reading: &PairReading| {
+            (self.thresholds.model != ScorerModel::V1)
+                .then(|| adjudicate_v2(side(left), side(right), reading))
+        };
+        let mut v2 = judge_v2(&reading);
+        let v2_wants = v2
+            .as_ref()
+            .is_some_and(|v| v.adjudication.verdict == MergeVerdict::Review);
+        let live_timing = if wants_live_timing(&reading, &verdict) || v2_wants {
+            let timing = matching::live_timing(self.pool, left.series_id, right.series_id).await?;
+            apply_live_timing(&mut reading, timing);
+            verdict = adjudicate(reading.assessment, self.thresholds);
+            v2 = judge_v2(&reading);
+            Some(timing)
+        } else {
+            None
+        };
+        Ok((reading, verdict, live_timing, v2))
     }
 
     /// Merges `drop` into `keep`, logging the decision that deleted a row.

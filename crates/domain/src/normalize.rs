@@ -248,10 +248,10 @@ fn is_concatenated_across_scripts(normalized: &str) -> bool {
     let mut latin_letters = 0_usize;
     let mut native_letters = 0_usize;
     for word in normalized.split_whitespace() {
-        let latin = word.chars().filter(char::is_ascii_alphabetic).count();
+        let latin = word.chars().filter(|&c| is_latin_letter(c)).count();
         let native = word
             .chars()
-            .filter(|c| c.is_alphabetic() && !c.is_ascii())
+            .filter(|&c| c.is_alphabetic() && !is_latin_letter(c))
             .count();
         if latin >= 2 && native == 0 {
             latin_words += 1;
@@ -260,6 +260,13 @@ fn is_concatenated_across_scripts(normalized: &str) -> bool {
         native_letters += native;
     }
     latin_words >= 2 && latin_letters >= 6 && native_letters >= 2
+}
+
+/// Returns whether `c` is a letter of the Latin script, accented ones (`ș`, `é`, `ạ`) included.
+fn is_latin_letter(c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || (c.is_alphabetic()
+            && matches!(u32::from(c), 0x00C0..=0x024F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F))
 }
 
 /// Shortest compact Latin-script key an alias may have and still identify a work.
@@ -396,6 +403,17 @@ fn fold_into(c: char, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Accented Latin letters counted as a second script, so a Romanian title was refused as an
+    /// english-plus-native concatenation and its alias silently dropped.
+    #[test]
+    fn an_accented_latin_title_is_not_a_cross_script_concatenation() {
+        let romanian = normalize_title("Viața și moartea lui Superman");
+        assert!(!is_concatenated_across_scripts(&romanian), "{romanian}");
+        assert!(is_concatenated_across_scripts(
+            "an awkward relationship 불편한관계"
+        ));
+    }
 
     #[test]
     fn lowercases_and_collapses_whitespace() {

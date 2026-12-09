@@ -7,7 +7,10 @@ use tankovault_domain::{ContentType, SeriesId};
 
 use crate::assess::{alias_counts_as_identity, assess, explain, is_franchise_name};
 use crate::decide::adjudicate;
-use crate::edition::{editions_conflict, uncensored_on_one_side};
+use crate::edition::{
+    carries_uncensored, editions_conflict, editions_conflict_besides_uncensored,
+    uncensored_on_one_side,
+};
 use crate::similarity::numbers_conflict;
 use crate::types::{Adjudication, Assessment, ScoreTerm, Thresholds};
 
@@ -342,8 +345,17 @@ fn pair_rules(
         signals.containment |= canonicals.iter().any(|c| is_franchise_name(query_title, c));
     }
     signals.numeric_conflict |= numbers_conflict(canonicals[0], &canonicals[1..]);
-    signals.edition_conflict |= editions_conflict(canonicals[0], canonicals[1])
-        || uncensored_on_one_side(primary_titles(query_side), primary_titles(candidate_side));
+    if carries_uncensored(primary_titles(query_side))
+        && carries_uncensored(primary_titles(candidate_side))
+    {
+        // Both sides are the uncensored listing: a title that omits the marker is no edition
+        // conflict, including the one `assess` found between this reading and a canonical.
+        signals.edition_conflict = editions_conflict_besides_uncensored(query_title, canonicals[1])
+            || editions_conflict_besides_uncensored(canonicals[0], canonicals[1]);
+    } else {
+        signals.edition_conflict |= editions_conflict(canonicals[0], canonicals[1])
+            || uncensored_on_one_side(primary_titles(query_side), primary_titles(candidate_side));
+    }
     if let (Some(a), Some(b)) = (query_side.anilist_id, candidate_side.anilist_id) {
         signals.external_id_agreement = a == b;
         signals.external_id_conflict = a != b;

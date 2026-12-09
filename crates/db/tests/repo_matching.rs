@@ -3820,6 +3820,141 @@ async fn a_phantom_source_is_no_evidence_and_is_pruned_beside_its_live_twin() {
     assert_eq!(left, 1, "the live twin stays");
 }
 
+/// **The four lookups that read listing titles agree on which sources are evidence.**
+///
+/// The phantom predicate is copied into `find_candidates`, `find_candidates_multi`,
+/// `find_duplicate_pairs` and `series_match_facts`. A copy that lost it would let a dead mirror
+/// slug act as identity on one path only. A lone stub and a scanned empty source stay evidence.
+#[tokio::test]
+async fn every_listing_lookup_drops_the_same_phantoms() {
+    use tankovault_db::repo::matching::{find_duplicate_pairs, series_match_facts};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let live = ingest(&db, alpha, &plain("Sheng Qishi"), &[1.0]).await;
+    let insert = |series: SeriesId, path: String, title: &'static str, scanned: bool| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+                 provider_title_normalized, last_scanned_at) \
+                 VALUES ($1, $2, $3, $4, lower($4), CASE WHEN $5 THEN now() END)",
+            )
+            .bind(series.as_uuid())
+            .bind(alpha.as_uuid())
+            .bind(path)
+            .bind(title)
+            .bind(scanned)
+            .execute(&pool)
+            .await
+            .expect("insert source");
+        }
+    };
+    insert(live, "/phantom-a".into(), "Hunter Guild", false).await;
+    let stub = insert_series_directly(&db, "Lone Stub").await;
+    insert(stub, "/stub".into(), "Iron Archive", false).await;
+    insert(live, "/scanned".into(), "Glass Harbor", true).await;
+
+    for (query, expect_live, expect_stub) in [
+        ("hunter guild", false, false),
+        ("iron archive", false, true),
+        ("glass harbor", true, false),
+    ] {
+        let single = find_candidates(&db.pool, query, 10).await.expect("single");
+        let batched = find_candidates_multi(&db.pool, &[query.to_owned()], 10)
+            .await
+            .expect("batched");
+        let ids = |cs: &[tankovault_domain::matching::Candidate]| {
+            cs.iter()
+                .filter(|c| c.similarity >= 0.99)
+                .map(|c| c.series_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&single), ids(&batched[0].1), "{query}");
+        assert_eq!(ids(&single).contains(&live), expect_live, "{query}");
+        assert_eq!(ids(&single).contains(&stub), expect_stub, "{query}");
+        for c in single.iter().chain(&batched[0].1) {
+            assert!(
+                !c.source_titles.contains(&"hunter guild".to_owned()),
+                "{query}"
+            );
+        }
+    }
+    let facts = series_match_facts(&db.pool, &[live, stub])
+        .await
+        .expect("facts");
+    let titles: Vec<&Vec<String>> = facts.iter().map(|f| &f.source_titles).collect();
+    assert!(
+        titles
+            .iter()
+            .all(|t| !t.contains(&"hunter guild".to_owned()))
+    );
+    assert!(
+        titles
+            .iter()
+            .any(|t| t.contains(&"iron archive".to_owned()))
+    );
+    assert!(
+        titles
+            .iter()
+            .any(|t| t.contains(&"glass harbor".to_owned()))
+    );
+    let other = insert_series_directly(&db, "Hunter Guild").await;
+    let pairs = find_duplicate_pairs(&db.pool, 50).await.expect("pairs");
+    assert!(!pairs.contains(&(live.min(other), live.max(other))));
+}
+
+/// **Pruning a phantom must not break the revert of the merge that moved it.**
+///
+/// A merge saves the absorbed series' sources in its undo journal. Pruning one of them as a
+/// phantom left the revert unable to move it back or restore a pin to it, and the whole revert
+/// rolled back every time it was retried.
+#[tokio::test]
+async fn a_phantom_named_by_an_unreverted_merge_is_not_pruned() {
+    use tankovault_db::repo::catalog::maintenance::prune_phantom_twins;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let live = ingest(&db, alpha, &plain("Sheng Qishi"), &[1.0]).await;
+    let live_path: String =
+        sqlx::query_scalar("SELECT source_path FROM series_sources WHERE series_id = $1")
+            .bind(live.as_uuid())
+            .fetch_one(&db.pool)
+            .await
+            .expect("live path");
+    let phantom: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+         provider_title_normalized) VALUES ($1, $2, $3, 'Sheng Qishi', 'sheng qishi') RETURNING id",
+    )
+    .bind(live.as_uuid())
+    .bind(alpha.as_uuid())
+    .bind(format!("{live_path}x"))
+    .fetch_one(&db.pool)
+    .await
+    .expect("insert the phantom");
+    sqlx::query("UPDATE series_sources SET source_path = $2 WHERE series_id = $1 AND id <> $3")
+        .bind(live.as_uuid())
+        .bind(format!("{live_path}xx"))
+        .bind(phantom)
+        .execute(&db.pool)
+        .await
+        .expect("double the live slug");
+    let (a, b) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO merge_decisions (id, trigger, left_id, right_id, left_title, right_title, verdict, \
+         reason, outcome, survivor_id, absorbed_id, score, base_score, undo) \
+         VALUES (gen_random_uuid(), 'sweep', $1, $2, 'a', 'b', 'auto', 'test', 'merged', $1, $2, 1, 1, $3)",
+    )
+    .bind(a.min(b))
+    .bind(a.max(b))
+    .bind(serde_json::json!({ "moved_sources": [phantom] }))
+    .execute(&db.pool)
+    .await
+    .expect("journal");
+
+    assert_eq!(prune_phantom_twins(&db.pool, 10).await.expect("prune"), 0);
+}
+
 /// **The key rebuild purges junk aliases stored before the filter knew them.**
 ///
 /// `updating` sat on 165 series and the scraped language label `한국어韓國語` on 139; both were

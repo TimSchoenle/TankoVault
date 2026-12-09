@@ -1734,3 +1734,28 @@ fn a_corroborated_identity_overrides_the_soft_guards() {
         assert_eq!(merged.blocked_by, vec!["author_conflict", "year_conflict"]);
     }
 }
+
+/// Both sides were the uncensored listing, one through its canonical title and one through a
+/// listing title only, and the canonical-only comparison still called it an edition conflict:
+/// the pair was closed as distinct instead of reaching review.
+#[test]
+fn an_uncensored_marker_on_both_sides_is_no_edition_conflict() {
+    let listings = vec!["the man who devours uncensored".to_owned()];
+    let (reading, verdict) = adjudicate_pair(
+        sourced("the man who devours", &listings, &[], None),
+        sourced("the man who devours uncensored", &[], &[], None),
+        1.0,
+        Thresholds::default(),
+    );
+    assert!(!reading.assessment.signals.edition_conflict, "{reading:?}");
+    assert_ne!(verdict.verdict, MergeVerdict::Distinct, "{verdict:?}");
+
+    let (reading, verdict) = adjudicate_pair(
+        sourced("the man who devours", &[], &[], None),
+        sourced("the man who devours uncensored", &[], &[], None),
+        1.0,
+        Thresholds::default(),
+    );
+    assert!(reading.assessment.signals.edition_conflict, "{reading:?}");
+    assert_eq!(verdict.verdict, MergeVerdict::Distinct);
+}

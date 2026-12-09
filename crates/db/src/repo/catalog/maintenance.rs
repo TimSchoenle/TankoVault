@@ -446,13 +446,19 @@ pub async fn delete_unreferenced_orphans(pool: &PgPool, batch: i64) -> DbResult<
 /// both; the dead one is never scanned and only ever acted as matching evidence. A reader who
 /// pinned it is moved to the live twin first, since `ON DELETE SET NULL` would silently unpin,
 /// and its match constraints are copied onto the live twin before the cascade removes them.
+/// A phantom named by an unreverted merge's undo journal stays: reverting that merge moves it back
+/// and restores pins to it, and both fail once it is gone.
 ///
 /// # Errors
 /// [`crate::DbError::Sqlx`] only.
 pub async fn prune_phantom_twins(pool: &PgPool, batch: i64) -> DbResult<i64> {
     let mut tx = pool.begin().await?;
     let rows = sqlx::query!(
-        "SELECT d.id AS dead, t.live AS \"live!\" \
+        "WITH held AS ( \
+           SELECT DISTINCT jsonb_array_elements_text(undo -> 'moved_sources')::uuid AS id \
+             FROM merge_decisions WHERE undo IS NOT NULL AND reverted_at IS NULL \
+         ) \
+         SELECT d.id AS dead, t.live AS \"live!\" \
            FROM series_sources d \
            CROSS JOIN LATERAL ( \
              SELECT l.id AS live FROM series_sources l \
@@ -467,6 +473,7 @@ pub async fn prune_phantom_twins(pool: &PgPool, batch: i64) -> DbResult<i64> {
            ) t \
           WHERE d.chapter_count = 0 AND d.last_scanned_at IS NULL \
             AND length(rtrim(d.source_path, '/')) > 1 \
+            AND d.id NOT IN (SELECT id FROM held) \
           LIMIT $1 FOR UPDATE OF d SKIP LOCKED",
         batch.max(1),
     )

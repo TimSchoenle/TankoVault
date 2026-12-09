@@ -20,6 +20,7 @@ mod decide;
 mod edition;
 mod external;
 mod pair;
+pub mod partition;
 mod similarity;
 mod title;
 mod types;

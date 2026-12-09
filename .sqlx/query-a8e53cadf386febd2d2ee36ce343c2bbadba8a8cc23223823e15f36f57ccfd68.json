@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM repair_runs WHERE mode = 'apply' AND reverted_at IS NULL AND series_split > 0 AND (audited_at IS NULL OR (audit_sampled - audit_wrong)::float8 / audit_sampled < $1) ORDER BY started_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "repair_runs",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a8e53cadf386febd2d2ee36ce343c2bbadba8a8cc23223823e15f36f57ccfd68"
+}

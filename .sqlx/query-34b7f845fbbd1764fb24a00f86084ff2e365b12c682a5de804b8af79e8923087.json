@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE repair_runs SET audit_sampled = $2, audit_wrong = $3, audited_at = now(), actor_id = coalesce($4, actor_id) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "34b7f845fbbd1764fb24a00f86084ff2e365b12c682a5de804b8af79e8923087"
+}

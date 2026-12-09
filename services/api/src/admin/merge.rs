@@ -11,6 +11,7 @@ use axum::extract::{Path, Query, State};
 use serde::{Deserialize, Serialize};
 use tankovault_contracts::admin::{
     KeyRebuildView, MergeCandidateView, MergeFullSweepView, MergePolicyView, MergeSweepView,
+    SeriesSplitView,
 };
 use tankovault_contracts::internal::{MergePolicyRequest, MergeSweepRequest};
 use tankovault_contracts::routes::control_plane::{MERGE_POLICY, MERGE_SWEEP, MERGE_SWEEP_ALL};
@@ -133,6 +134,80 @@ pub async fn merge_series(
     )
     .await;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SplitRequest {
+    /// Each group of source ids leaves for a series of its own; the rest stay.
+    pub parts: Vec<Vec<Uuid>>,
+    /// Why. Required, and journalled with the split.
+    pub reason: String,
+    /// Journal the proposal without moving anything.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// Split a series
+///
+/// Moves each group of sources onto a series of its own, journalled and revertible like a merge.
+/// Readers whose watchlist entry pins a moved source follow it; everyone else stays. The parts
+/// are marked different works at source level, so the sweep does not merge them back.
+#[utoipa::path(
+    post,
+    path = "/v1/admin/series/{id}/split",
+    tag = ADMIN_MATCHING_TAG,
+    params(("id" = SeriesId, Path, description = "The series to split")),
+    request_body = SplitRequest,
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The journal row and the created series", body = SeriesSplitView),
+        (status = 400, description = "no reason given", body = crate::error::ProblemDetails),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
+        (status = 404, description = "no such series", body = crate::error::ProblemDetails),
+        (status = 409, description = "a part is empty, names a source the series does not hold or another part names, or the split would leave the series empty", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn split_series(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<SeriesId>,
+    Json(req): Json<SplitRequest>,
+) -> ApiResult<Json<SeriesSplitView>> {
+    user.require(Permission::MergeWrite).await?;
+    let reason = req.reason.trim();
+    if reason.is_empty() {
+        return Err(ApiError::BadRequest("a reason is required".to_owned()));
+    }
+    let outcome = matching::split_series(
+        &state.pool,
+        id,
+        &req.parts,
+        matching::SplitContext {
+            run_id: None,
+            actor: Some(user.user_id),
+            reason: "operator_split",
+            shadow: req.dry_run,
+        },
+    )
+    .await?;
+    audit(
+        &state,
+        &user,
+        "series.split",
+        &id.to_string(),
+        &serde_json::json!({
+            "decision": outcome.decision_id,
+            "created": outcome.created,
+            "reason": reason,
+            "dry_run": req.dry_run,
+        }),
+    )
+    .await;
+    Ok(Json(SeriesSplitView {
+        decision_id: outcome.decision_id,
+        created: outcome.created,
+    }))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::error::{DbError, DbResult};
 use crate::repo::matching::disentangle::{Disentangled, disentangle};
+use crate::repo::matching::split::{RevertedSplit, revert_split_in};
 use crate::repo::matching::undo::{MergeUndo, revert_merge_in};
 use tankovault_domain::{SeriesId, UserId};
 
@@ -589,7 +590,7 @@ pub async fn get_merge_decision<'e, E: PgExecutor<'e>>(
 /// Whether one decision of a batch revert can be attempted, as stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RevertReadiness {
-    /// Merged, not yet reverted, and journalled with an undo.
+    /// Merged or split, not yet reverted, and journalled with what undoes it.
     Ready,
     /// Already reverted.
     Reverted,
@@ -611,7 +612,8 @@ pub async fn revert_order<'e, E: PgExecutor<'e>>(
     ids: &[Uuid],
 ) -> DbResult<Vec<(Uuid, RevertReadiness)>> {
     let rows = sqlx::query!(
-        r#"SELECT id, reverted_at IS NOT NULL AS "reverted!", undo IS NOT NULL AS "has_undo!"
+        r#"SELECT id, reverted_at IS NOT NULL AS "reverted!",
+                  (undo IS NOT NULL OR outcome = 'split') AS "has_undo!"
              FROM merge_decisions
             WHERE id = ANY($1)
             ORDER BY decided_at DESC, id DESC"#,
@@ -662,9 +664,10 @@ pub async fn revert_merge_decision(
     id: Uuid,
     actor: Option<UserId>,
     reason: &str,
-) -> DbResult<(MergeUndo, Disentangled)> {
+) -> DbResult<Reverted> {
     let row = sqlx::query!(
-        "SELECT undo, reverted_at, left_id, right_id FROM merge_decisions WHERE id = $1",
+        "SELECT undo, reverted_at, left_id, right_id, outcome, evidence \
+           FROM merge_decisions WHERE id = $1",
         id,
     )
     .fetch_optional(pool)
@@ -675,6 +678,13 @@ pub async fn revert_merge_decision(
         return Err(DbError::Conflict(
             "this merge decision has already been reverted".to_owned(),
         ));
+    }
+    if row.outcome == "split" {
+        let mut tx = pool.begin().await?;
+        let split = revert_split_in(&mut tx, row.evidence).await?;
+        stamp_reverted(&mut tx, id, actor, reason).await?;
+        tx.commit().await?;
+        return Ok(Reverted::Split(split));
     }
     let undo: MergeUndo = row
         .undo
@@ -695,16 +705,7 @@ pub async fn revert_merge_decision(
     // After the revert, which is what puts the restored row's titles back for it to read.
     let cleaned = disentangle(&mut tx, survivor, restored).await?;
 
-    sqlx::query!(
-        "UPDATE merge_decisions \
-            SET reverted_at = now(), reverted_by = $2, revert_reason = $3 \
-          WHERE id = $1",
-        id,
-        actor.map(UserId::as_uuid),
-        reason,
-    )
-    .execute(&mut *tx)
-    .await?;
+    stamp_reverted(&mut tx, id, actor, reason).await?;
 
     super::suppress_pair(
         &mut *tx,
@@ -715,7 +716,35 @@ pub async fn revert_merge_decision(
     .await?;
     tx.commit().await?;
 
-    Ok((undo, cleaned))
+    Ok(Reverted::Merge(Box::new(undo), cleaned))
+}
+
+/// What reverting one decision put back.
+#[derive(Debug)]
+pub enum Reverted {
+    /// A merge: the restored series and what disentangling took off the survivor.
+    Merge(Box<MergeUndo>, Disentangled),
+    /// A split: the parts went back onto their parent.
+    Split(RevertedSplit),
+}
+
+async fn stamp_reverted(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+    actor: Option<UserId>,
+    reason: &str,
+) -> DbResult<()> {
+    sqlx::query!(
+        "UPDATE merge_decisions \
+            SET reverted_at = now(), reverted_by = $2, revert_reason = $3 \
+          WHERE id = $1",
+        id,
+        actor.map(UserId::as_uuid),
+        reason,
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Marks a decision wrong, with the operator's reason, and suppresses the pair.

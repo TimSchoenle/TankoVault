@@ -288,7 +288,8 @@ pub struct MergeRevertedView {
     pub survivor_id: SeriesId,
     /// Rows restored or moved back off the survivor.
     pub rows_restored: i64,
-    /// Always true: a revert also suppresses the pair, or the next sweep would merge it again.
+    /// True for a merge revert, which also suppresses the pair so the next sweep does not merge it
+    /// again. False for a split revert, where the restored and the surviving series are one row.
     pub pair_suppressed: bool,
     /// Alternative titles removed from the survivor because the restored series answers to them
     /// too. Left in place, they would let the next scan re-attach what the revert separated,
@@ -300,6 +301,16 @@ pub struct MergeRevertedView {
     /// Chapters that travelled with those sources. Chapters hang off sources, so this is what an
     /// operator sees change on the survivor's page.
     pub chapters_returned: i64,
+}
+
+/// What a series split did, or would do.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = SeriesSplit)]
+pub struct SeriesSplitView {
+    /// The journal row that records the split and reverts it.
+    pub decision_id: Uuid,
+    /// The series each part became, in request order; empty for a dry run.
+    pub created: Vec<SeriesId>,
 }
 
 /// What a batch revert did, or would do, with one decision.

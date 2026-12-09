@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE repair_runs SET reverted_at = now() WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM merge_decisions WHERE sweep_id = $1 AND outcome = 'split' AND reverted_at IS NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fd2044852f60255b571627042fa8b588f6a742f2d8605957addfe140b50b2c09"
+}

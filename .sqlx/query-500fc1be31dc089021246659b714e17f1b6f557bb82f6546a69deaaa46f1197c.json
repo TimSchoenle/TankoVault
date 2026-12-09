@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT normalized_title AS \"t!\" FROM series WHERE id = $1 UNION SELECT normalized FROM series_titles WHERE series_id = $1 AND origin = 'anilist'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "t!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "500fc1be31dc089021246659b714e17f1b6f557bb82f6546a69deaaa46f1197c"
+}

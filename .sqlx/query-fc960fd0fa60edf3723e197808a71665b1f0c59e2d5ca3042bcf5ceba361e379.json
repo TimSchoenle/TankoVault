@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT undo, reverted_at, left_id, right_id FROM merge_decisions WHERE id = $1",
+  "query": "SELECT undo, reverted_at, left_id, right_id, outcome, evidence FROM merge_decisions WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,28 @@
             "name": "right_id"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_decisions",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "evidence",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "merge_decisions",
+            "name": "evidence"
+          }
+        }
       }
     ],
     "parameters": {
@@ -57,8 +79,10 @@
       true,
       true,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "b9079947aa571ee7ba4b65097aced5efaed0c76d5351891afd8afd8f7c9b3bc9"
+  "hash": "fc960fd0fa60edf3723e197808a71665b1f0c59e2d5ca3042bcf5ceba361e379"
 }

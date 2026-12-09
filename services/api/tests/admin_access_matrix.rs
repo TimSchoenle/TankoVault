@@ -183,6 +183,13 @@ fn admin_gates() -> Vec<Gate> {
         },
         Gate {
             method: "POST",
+            template: "/v1/admin/series/{id}/split",
+            path: "/v1/admin/series/00000000-0000-0000-0000-00000000000a/split",
+            required: &[Permission::MergeWrite],
+            body: || Some(json!({ "parts": [[ABSENT_B]], "reason": "matrix" })),
+        },
+        Gate {
+            method: "POST",
             template: "/v1/admin/merge-candidates/dismiss",
             path: "/v1/admin/merge-candidates/dismiss",
             required: &[Permission::MergeWrite],

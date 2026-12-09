@@ -21,7 +21,7 @@ use tankovault_contracts::admin::{
 use tankovault_contracts::internal;
 use tankovault_contracts::routes::sync as route;
 use tankovault_contracts::sync::Flagged;
-use tankovault_db::repo::matching::RevertReadiness;
+use tankovault_db::repo::matching::{RevertReadiness, Reverted};
 use tankovault_domain::{Permission, SeriesId};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -237,7 +237,7 @@ async fn revert_one(
     reason: &str,
     batch: bool,
 ) -> ApiResult<MergeRevertedView> {
-    let (undo, cleaned) = tankovault_db::repo::matching::revert_merge_decision(
+    let reverted = tankovault_db::repo::matching::revert_merge_decision(
         &state.pool,
         id,
         Some(user.user_id),
@@ -245,15 +245,29 @@ async fn revert_one(
     )
     .await?;
 
-    let view = MergeRevertedView {
-        decision_id: id,
-        restored_id: SeriesId::from_uuid(undo.absorbed_id),
-        survivor_id: SeriesId::from_uuid(undo.survivor_id),
-        rows_restored: i64::try_from(undo.row_count()).unwrap_or(i64::MAX),
-        pair_suppressed: true,
-        titles_removed: cleaned.titles_removed,
-        sources_returned: cleaned.sources_returned,
-        chapters_returned: cleaned.chapters_returned,
+    let view = match reverted {
+        Reverted::Merge(undo, cleaned) => MergeRevertedView {
+            decision_id: id,
+            restored_id: SeriesId::from_uuid(undo.absorbed_id),
+            survivor_id: SeriesId::from_uuid(undo.survivor_id),
+            rows_restored: i64::try_from(undo.row_count()).unwrap_or(i64::MAX),
+            pair_suppressed: true,
+            titles_removed: cleaned.titles_removed,
+            sources_returned: cleaned.sources_returned,
+            chapters_returned: cleaned.chapters_returned,
+        },
+        // A split's parts are deleted and their sources go back onto the parent, which is both
+        // the restored and the surviving row.
+        Reverted::Split(split) => MergeRevertedView {
+            decision_id: id,
+            restored_id: split.parent,
+            survivor_id: split.parent,
+            rows_restored: split.sources_returned,
+            pair_suppressed: false,
+            titles_removed: 0,
+            sources_returned: split.sources_returned,
+            chapters_returned: 0,
+        },
     };
     audit(
         state,

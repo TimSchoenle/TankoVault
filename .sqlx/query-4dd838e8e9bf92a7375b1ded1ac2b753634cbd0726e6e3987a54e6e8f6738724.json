@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH ch AS (\n               SELECT c.series_source_id AS s, c.number_milli / 10000 AS n, c.discovered_at,\n                      min(c.discovered_at) OVER (PARTITION BY c.series_source_id) AS first_seen\n                 FROM chapters c JOIN series_sources ss ON ss.id = c.series_source_id\n                WHERE ss.series_id = $1\n           )\n           SELECT l.s AS \"a!\", r.s AS \"b!\",\n                  percentile_cont(0.5) WITHIN GROUP (\n                      ORDER BY abs(extract(epoch FROM l.discovered_at - r.discovered_at)) / 3600\n                  ) AS \"gap!\"\n             FROM ch l JOIN ch r ON r.n = l.n AND r.s > l.s\n            WHERE l.discovered_at > greatest(l.first_seen, r.first_seen) + interval '1 day'\n              AND r.discovered_at > greatest(l.first_seen, r.first_seen) + interval '1 day'\n            GROUP BY l.s, r.s\n           HAVING count(*) >= 3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "a!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "chapters",
+            "name": "series_source_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "b!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "chapters",
+            "name": "series_source_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "gap!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "4dd838e8e9bf92a7375b1ded1ac2b753634cbd0726e6e3987a54e6e8f6738724"
+}

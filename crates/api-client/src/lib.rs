@@ -2901,7 +2901,7 @@ pub mod types {
         pub chapters_returned: i64,
         #[doc = "The journal row that was undone."]
         pub decision_id: ::uuid::Uuid,
-        #[doc = "Always true: a revert also suppresses the pair, or the next sweep would merge it again."]
+        #[doc = "True for a merge revert, which also suppresses the pair so the next sweep does not merge it\nagain. False for a split revert, where the restored and the surviving series are one row."]
         pub pair_suppressed: bool,
         pub restored_id: SeriesId,
         #[doc = "Rows restored or moved back off the survivor."]
@@ -5521,6 +5521,19 @@ pub mod types {
             Ok(Self(value.parse()?))
         }
     }
+    #[doc = "What a series split did, or would do."]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct SeriesSplit {
+        #[doc = "The series each part became, in request order; empty for a dry run."]
+        pub created: ::std::vec::Vec<SeriesId>,
+        #[doc = "The journal row that records the split and reverts it."]
+        pub decision_id: ::uuid::Uuid,
+    }
+    impl SeriesSplit {
+        pub fn builder() -> builder::SeriesSplit {
+            Default::default()
+        }
+    }
     #[doc = "Publication status of a canonical series."]
     #[derive(
         :: serde :: Deserialize,
@@ -5815,6 +5828,22 @@ pub mod types {
     }
     impl SourcePreferencesUpdate {
         pub fn builder() -> builder::SourcePreferencesUpdate {
+            Default::default()
+        }
+    }
+    #[doc = "`SplitRequest`"]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct SplitRequest {
+        #[doc = "Journal the proposal without moving anything."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub dry_run: ::std::option::Option<bool>,
+        #[doc = "Each group of source ids leaves for a series of its own; the rest stay."]
+        pub parts: ::std::vec::Vec<::std::vec::Vec<::uuid::Uuid>>,
+        #[doc = "Why. Required, and journalled with the split."]
+        pub reason: ::std::string::String,
+    }
+    impl SplitRequest {
+        pub fn builder() -> builder::SplitRequest {
             Default::default()
         }
     }
@@ -22878,6 +22907,60 @@ pub mod types {
             }
         }
         #[derive(Clone, Debug)]
+        pub struct SeriesSplit {
+            created: ::std::result::Result<::std::vec::Vec<super::SeriesId>, ::std::string::String>,
+            decision_id: ::std::result::Result<::uuid::Uuid, ::std::string::String>,
+        }
+        impl ::std::default::Default for SeriesSplit {
+            fn default() -> Self {
+                Self {
+                    created: Err("no value supplied for created".to_string()),
+                    decision_id: Err("no value supplied for decision_id".to_string()),
+                }
+            }
+        }
+        impl SeriesSplit {
+            pub fn created<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::vec::Vec<super::SeriesId>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.created = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for created: {e}"));
+                self
+            }
+            pub fn decision_id<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::uuid::Uuid>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.decision_id = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for decision_id: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<SeriesSplit> for super::SeriesSplit {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: SeriesSplit,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    created: value.created?,
+                    decision_id: value.decision_id?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::SeriesSplit> for SeriesSplit {
+            fn from(value: super::SeriesSplit) -> Self {
+                Self {
+                    created: Ok(value.created),
+                    decision_id: Ok(value.decision_id),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
         pub struct SeriesSummary {
             blurb: ::std::result::Result<
                 ::std::option::Option<::std::string::String>,
@@ -24086,6 +24169,77 @@ pub mod types {
                 Self {
                     early_access_provider_ids: Ok(value.early_access_provider_ids),
                     provider_ids: Ok(value.provider_ids),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
+        pub struct SplitRequest {
+            dry_run: ::std::result::Result<::std::option::Option<bool>, ::std::string::String>,
+            parts: ::std::result::Result<
+                ::std::vec::Vec<::std::vec::Vec<::uuid::Uuid>>,
+                ::std::string::String,
+            >,
+            reason: ::std::result::Result<::std::string::String, ::std::string::String>,
+        }
+        impl ::std::default::Default for SplitRequest {
+            fn default() -> Self {
+                Self {
+                    dry_run: Ok(Default::default()),
+                    parts: Err("no value supplied for parts".to_string()),
+                    reason: Err("no value supplied for reason".to_string()),
+                }
+            }
+        }
+        impl SplitRequest {
+            pub fn dry_run<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<bool>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.dry_run = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for dry_run: {e}"));
+                self
+            }
+            pub fn parts<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::vec::Vec<::std::vec::Vec<::uuid::Uuid>>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.parts = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for parts: {e}"));
+                self
+            }
+            pub fn reason<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::string::String>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.reason = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for reason: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<SplitRequest> for super::SplitRequest {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: SplitRequest,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    dry_run: value.dry_run?,
+                    parts: value.parts?,
+                    reason: value.reason?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::SplitRequest> for SplitRequest {
+            fn from(value: super::SplitRequest) -> Self {
+                Self {
+                    dry_run: Ok(value.dry_run),
+                    parts: Ok(value.parts),
+                    reason: Ok(value.reason),
                 }
             }
         }
@@ -29914,6 +30068,10 @@ impl Client {
     pub fn merge_series(&self) -> builder::MergeSeries<'_> {
         builder::MergeSeries::new(self)
     }
+    #[doc = "Split a series\n\nMoves each group of sources onto a series of its own, journalled and revertible like a merge.\nReaders whose watchlist entry pins a moved source follow it; everyone else stays. The parts\nare marked different works at source level, so the sweep does not merge them back.\n\nSends a `POST` request to `/v1/admin/series/{id}/split`\n\nArguments:\n- `id`: The series to split\n- `body`\n```ignore\nlet response = client.split_series()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
+    pub fn split_series(&self) -> builder::SplitSeries<'_> {
+        builder::SplitSeries::new(self)
+    }
     #[doc = "Get system stats\n\nSystem-wide rollup for the console header.\n\nSends a `GET` request to `/v1/admin/stats`\n\n```ignore\nlet response = client.system_stats()\n    .send()\n    .await;\n```"]
     pub fn system_stats(&self) -> builder::SystemStats<'_> {
         builder::SystemStats::new(self)
@@ -35604,6 +35762,106 @@ pub mod builder {
             let response = result?;
             match response.status().as_u16() {
                 200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                409u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::split_series`]\n\n[`Client::split_series`]: super::Client::split_series"]
+    #[derive(Debug, Clone)]
+    pub struct SplitSeries<'a> {
+        client: &'a super::Client,
+        id: Result<types::SeriesId, String>,
+        body: Result<types::builder::SplitRequest, String>,
+    }
+    impl<'a> SplitSeries<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                id: Err("id was not initialized".to_string()),
+                body: Ok(::std::default::Default::default()),
+            }
+        }
+        pub fn id<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<types::SeriesId>,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|_| "conversion to `SeriesId` for id failed".to_string());
+            self
+        }
+        pub fn body<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<types::SplitRequest>,
+            <V as std::convert::TryInto<types::SplitRequest>>::Error: std::fmt::Display,
+        {
+            self.body = value
+                .try_into()
+                .map(From::from)
+                .map_err(|s| format!("conversion to `SplitRequest` for body failed: {}", s));
+            self
+        }
+        pub fn body_map<F>(mut self, f: F) -> Self
+        where
+            F: std::ops::FnOnce(types::builder::SplitRequest) -> types::builder::SplitRequest,
+        {
+            self.body = self.body.map(f);
+            self
+        }
+        #[doc = "Sends a `POST` request to `/v1/admin/series/{id}/split`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<types::SeriesSplit>, Error<types::ProblemDetails>> {
+            let Self { client, id, body } = self;
+            let id = id.map_err(Error::InvalidRequest)?;
+            let body = body
+                .and_then(|v| types::SplitRequest::try_from(v).map_err(|e| e.to_string()))
+                .map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/admin/series/{}/split",
+                client.baseurl,
+                encode_path(&id.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .post(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .json(&body)
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "split_series",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                400u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
                 401u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),

@@ -245,6 +245,7 @@ impl Modify for SecurityAddon {
     crate::admin::TriggerScan,
     crate::admin::MergeRequest,
     crate::admin::DismissRequest,
+    crate::admin::SplitRequest,
     // --- admin: catalogue maintenance ---
     crate::admin::HealthFilter,
     crate::admin::CatalogueRowView,

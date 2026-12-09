@@ -664,6 +664,7 @@ fn admin_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::list_merge_candidates))
         .routes(routes!(admin::dismiss_merge_candidate))
         .routes(routes!(admin::merge_series))
+        .routes(routes!(admin::split_series))
         .routes(routes!(admin::sweep_merge_candidates))
         .routes(routes!(
             admin::sweep_all_merge_candidates,

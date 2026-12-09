@@ -24,7 +24,8 @@ CREATE TABLE match_constraints (
   reason      text NOT NULL,
   created_at  timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT match_constraints_order CHECK (a_source_id < b_source_id),
-  CONSTRAINT match_constraints_unique UNIQUE (kind, a_source_id, b_source_id)
+  -- Led by `a_source_id` so a source delete finds its rows by index.
+  CONSTRAINT match_constraints_unique UNIQUE (a_source_id, b_source_id, kind)
 );
 CREATE INDEX match_constraints_b_idx ON match_constraints (b_source_id);
 CREATE INDEX match_constraints_actor_idx ON match_constraints (actor_id) WHERE actor_id IS NOT NULL;

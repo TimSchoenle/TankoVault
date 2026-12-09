@@ -86,6 +86,19 @@ fn a_shared_author_does_not_lift_an_ambiguous_match() {
     assert!((score(&q, &c) - score(&q, &without_author)).abs() < 1e-6);
 }
 
+/// **A title noise word in a credit is a name part.**
+///
+/// Author parts were folded with `normalize_title`, which drops `manga`, so `Manga Studio` and
+/// `Studio` counted as one author and suppressed an author conflict.
+#[test]
+fn a_noise_word_in_an_author_name_is_kept() {
+    let mut q = query("solo max leveler", ContentType::Unknown, None);
+    q.authors = vec!["Manga Studio".to_owned()];
+    let mut c = cand(0.62, ContentType::Unknown, None, "solo max levelling");
+    c.authors = vec!["Studio".to_owned()];
+    assert!(!assess(&q, &c).signals.shared_author);
+}
+
 #[test]
 fn empty_candidates_creates() {
     let q = query("x", ContentType::Unknown, None);

@@ -309,6 +309,28 @@ async fn fold_reader_state(
 async fn move_sync_state(tx: &mut Transaction<'_, Postgres>, undo: &mut MergeUndo) -> DbResult<()> {
     let keep = undo.survivor_id;
     let drop = undo.absorbed_id;
+    // Same id on both sides: keep whichever origin is trusted, never trust across ids.
+    undo.survivor_mappings = rows_to_json(
+        sqlx::query_scalar!(
+            "WITH up AS ( \
+               SELECT k.series_id, k.provider, to_jsonb(k) AS before, d.origin \
+                 FROM sync_mappings k JOIN sync_mappings d \
+                   ON d.series_id = $2 AND d.provider = k.provider AND d.external_id = k.external_id \
+                WHERE k.series_id = $1 \
+                  AND k.origin NOT IN ('enrichment_verified', 'adapter_link', 'operator') \
+                  AND d.origin IN ('enrichment_verified', 'adapter_link', 'operator') \
+                FOR UPDATE OF k \
+             ), done AS ( \
+               UPDATE sync_mappings m SET origin = up.origin FROM up \
+                WHERE m.series_id = up.series_id AND m.provider = up.provider \
+             ) \
+             SELECT before FROM up",
+            keep,
+            drop,
+        )
+        .fetch_all(&mut **tx)
+        .await?,
+    );
     undo.inserted_mappings = rows_to_json(
         sqlx::query_scalar!(
             "INSERT INTO sync_mappings (series_id, provider, external_id, origin) \

@@ -88,6 +88,10 @@ pub struct MergeUndo {
     pub survivor_overrides: Json,
     /// The survivor's feedback at those keys, before the union overwrote them.
     pub survivor_feedback: Json,
+    /// The survivor's untrusted mappings whose origin the merge raised to the absorbed side's
+    /// trusted origin for the same id. Absent from journals written before it existed.
+    #[serde(default = "empty_array")]
+    pub survivor_mappings: Json,
 
     // Rows the merge created on the survivor, from each insert's `RETURNING`.
     /// Titles the merge added to the survivor, to delete again.
@@ -125,6 +129,10 @@ pub struct MergeUndo {
     pub recompressed: Vec<Uuid>,
 }
 
+fn empty_array() -> Json {
+    Json::Array(Vec::new())
+}
+
 impl MergeUndo {
     /// Returns a journal with the identifiers set and every payload empty, which the merge fills in
     /// as it goes. `Default` is deliberately not derived: a journal without its two ids is not a
@@ -148,6 +156,7 @@ impl MergeUndo {
             survivor_progress: empty(),
             survivor_overrides: empty(),
             survivor_feedback: empty(),
+            survivor_mappings: empty(),
             inserted_titles: empty(),
             inserted_tags: empty(),
             inserted_authors: empty(),
@@ -508,6 +517,16 @@ async fn restore_overwritten_rows(
         "INSERT INTO recommendation_feedback \
          SELECT * FROM jsonb_populate_recordset(NULL::recommendation_feedback, $1)",
         undo.survivor_feedback,
+    )
+    .execute(&mut **tx)
+    .await?;
+
+    sqlx::query!(
+        "UPDATE sync_mappings t SET origin = x.origin \
+           FROM jsonb_populate_recordset(NULL::sync_mappings, $1) x \
+          WHERE t.series_id = x.series_id AND t.provider = x.provider \
+            AND t.external_id = x.external_id",
+        undo.survivor_mappings,
     )
     .execute(&mut **tx)
     .await?;

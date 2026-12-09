@@ -1,0 +1,12 @@
+{
+  "auto_precision_lower_bound": 0.4171,
+  "recall": 0.5,
+  "review_rate": 0.2727,
+  "known_wrong_auto": [
+    "F3: Black Cat Swordfighter listing mis-attached under Rakudai Kenja; source_title_identity merged the two works",
+    "F3: generic collection label 'Sseolmanhwa Fantasy' used as a listing title joined The Noble Lady Who Lost Everything",
+    "F3: one mis-attached listing joined Anta to Osananajimi with Night of the Four Seasons",
+    "Traced SSS hub: Super Genee joined through source_title_identity on a wrongly attached 'super gene' listing (new code, 2026-10-19)",
+    "saymanhwa galleries under one generated title on two paths are different works (path identity, 2.9)"
+  ]
+}

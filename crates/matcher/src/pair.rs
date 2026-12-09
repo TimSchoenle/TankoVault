@@ -7,7 +7,7 @@ use tankovault_domain::{ContentType, SeriesId};
 
 use crate::assess::{alias_counts_as_identity, assess, explain, is_franchise_name};
 use crate::decide::adjudicate;
-use crate::edition::editions_conflict;
+use crate::edition::{editions_conflict, uncensored_on_one_side};
 use crate::similarity::numbers_conflict;
 use crate::types::{Adjudication, Assessment, ScoreTerm, Thresholds};
 
@@ -274,6 +274,11 @@ fn candidate_of(side: PairSide<'_>, similarity: f32) -> Candidate {
     }
 }
 
+/// A side's canonical title and its sources' listing titles.
+fn primary_titles(side: PairSide<'_>) -> impl Iterator<Item = &str> {
+    std::iter::once(side.normalized_title).chain(side.source_titles.iter().map(String::as_str))
+}
+
 /// How strong a reading's claim is: a primary identity, a corroborated alias, an alias, nothing.
 const fn class(signals: MatchSignals) -> u8 {
     if signals.is_primary_identity() {
@@ -337,7 +342,8 @@ fn pair_rules(
         signals.containment |= canonicals.iter().any(|c| is_franchise_name(query_title, c));
     }
     signals.numeric_conflict |= numbers_conflict(canonicals[0], &canonicals[1..]);
-    signals.edition_conflict |= editions_conflict(canonicals[0], canonicals[1]);
+    signals.edition_conflict |= editions_conflict(canonicals[0], canonicals[1])
+        || uncensored_on_one_side(primary_titles(query_side), primary_titles(candidate_side));
     if let (Some(a), Some(b)) = (query_side.anilist_id, candidate_side.anilist_id) {
         signals.external_id_agreement = a == b;
         signals.external_id_conflict = a != b;

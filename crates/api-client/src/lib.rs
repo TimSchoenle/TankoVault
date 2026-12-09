@@ -2125,6 +2125,9 @@ pub mod types {
         pub sources_updated: i64,
         #[doc = "Alternative titles dropped because the current rules collapsed them onto a key the same\nseries already held."]
         pub titles_deduplicated: i64,
+        #[doc = "Alternative titles deleted as junk: placeholders, language labels and joined title lists."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub titles_purged: ::std::option::Option<i64>,
         #[doc = "Alternative titles read."]
         pub titles_scanned: i64,
         #[doc = "Of those, the ones whose key the current rules changed."]
@@ -13153,6 +13156,7 @@ pub mod types {
             sources_scanned: ::std::result::Result<i64, ::std::string::String>,
             sources_updated: ::std::result::Result<i64, ::std::string::String>,
             titles_deduplicated: ::std::result::Result<i64, ::std::string::String>,
+            titles_purged: ::std::result::Result<::std::option::Option<i64>, ::std::string::String>,
             titles_scanned: ::std::result::Result<i64, ::std::string::String>,
             titles_updated: ::std::result::Result<i64, ::std::string::String>,
         }
@@ -13166,6 +13170,7 @@ pub mod types {
                     titles_deduplicated: Err(
                         "no value supplied for titles_deduplicated".to_string()
                     ),
+                    titles_purged: Ok(Default::default()),
                     titles_scanned: Err("no value supplied for titles_scanned".to_string()),
                     titles_updated: Err("no value supplied for titles_updated".to_string()),
                 }
@@ -13222,6 +13227,16 @@ pub mod types {
                 });
                 self
             }
+            pub fn titles_purged<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<i64>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.titles_purged = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for titles_purged: {e}"));
+                self
+            }
             pub fn titles_scanned<T>(mut self, value: T) -> Self
             where
                 T: ::std::convert::TryInto<i64>,
@@ -13254,6 +13269,7 @@ pub mod types {
                     sources_scanned: value.sources_scanned?,
                     sources_updated: value.sources_updated?,
                     titles_deduplicated: value.titles_deduplicated?,
+                    titles_purged: value.titles_purged?,
                     titles_scanned: value.titles_scanned?,
                     titles_updated: value.titles_updated?,
                 })
@@ -13267,6 +13283,7 @@ pub mod types {
                     sources_scanned: Ok(value.sources_scanned),
                     sources_updated: Ok(value.sources_updated),
                     titles_deduplicated: Ok(value.titles_deduplicated),
+                    titles_purged: Ok(value.titles_purged),
                     titles_scanned: Ok(value.titles_scanned),
                     titles_updated: Ok(value.titles_updated),
                 }

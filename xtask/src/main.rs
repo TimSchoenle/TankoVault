@@ -12,6 +12,8 @@ mod design_tokens;
 #[cfg(feature = "full")]
 mod dpop;
 #[cfg(feature = "full")]
+mod matching_eval;
+#[cfg(feature = "full")]
 mod matching_replay;
 mod notices;
 #[cfg(feature = "full")]
@@ -113,7 +115,7 @@ fn main() -> anyhow::Result<()> {
              <repo-lint|install-hooks|coverage-ratchet [--integration] [report.json]|\
              config-contract|config-docs [--check]|design-tokens|notices [--check|--json <path>]|\
              release-plan <bases.json>|--all>\n\
-             ci, migrate, reset, seed, prune-chapters, repair-series, matching-replay, openapi and \
+             ci, migrate, reset, seed, prune-chapters, repair-series, matching-replay, matching-eval, openapi and \
              sqlx-prepare \
              need the \
              default `full` feature."
@@ -158,6 +160,10 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
     if cmd == "matching-replay" {
         let args: Vec<String> = std::env::args().skip(2).collect();
         return matching_replay::run(&matching_replay::Args::parse(&args)?);
+    }
+    if cmd == "matching-eval" {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        return matching_eval::run(&matching_eval::parse(&args)?);
     }
 
     // Wrapped straight out of the environment: a DSN carries its password, and `connect`
@@ -209,6 +215,7 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
                  privacy reapply-erasures --blob-root <dir>|\
                  repair-series [--split <series-id>] [--apply]|\
                  matching-replay --input <jsonl> [--out <jsonl>]|\
+                 matching-eval --input <labelled.jsonl>|\
                  openapi [--check]|keygen|dpop <session start|curl|session end>|\
                  config-contract|config-docs [--check]|notices [--check|--json <path>]|\
                  sqlx-prepare [--check]|\

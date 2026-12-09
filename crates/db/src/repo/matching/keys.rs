@@ -1,6 +1,7 @@
 //! Rebuilding the normalized title keys the trigram indexes and the duplicate sweep read.
 
 use crate::error::DbResult;
+use tankovault_domain::alias_is_placeholder;
 use uuid::Uuid;
 
 /// What a normalized-key rebuild changed.
@@ -17,6 +18,9 @@ pub struct KeyRebuildReport {
     /// Alternative titles dropped because the corrected rules collapsed them onto a key the
     /// same series already had.
     pub titles_deduplicated: i64,
+    /// Alternative titles deleted because the junk filter refuses them
+    /// ([`tankovault_domain::alias_is_placeholder`]): placeholders, language labels, joined lists.
+    pub titles_purged: i64,
     /// Sources with a listing title read.
     pub sources_scanned: i64,
     /// Of those, whose listing key was missing or changed.
@@ -92,6 +96,19 @@ pub async fn rebuild_normalized_keys(
             cursor = (row.series_id, row.normalized.clone());
             report.titles_scanned += 1;
             let fresh = normalizer(&row.title);
+            // Junk stored before the filter knew it is still evidence wherever no fan-out cap
+            // applies, so it goes rather than waiting for a rescan that never re-files it.
+            if alias_is_placeholder(&fresh) {
+                sqlx::query!(
+                    "DELETE FROM series_titles WHERE series_id = $1 AND normalized = $2",
+                    row.series_id,
+                    row.normalized,
+                )
+                .execute(pool)
+                .await?;
+                report.titles_purged += 1;
+                continue;
+            }
             if fresh == row.normalized {
                 continue;
             }

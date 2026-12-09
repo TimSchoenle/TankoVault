@@ -437,3 +437,63 @@ pub async fn delete_unreferenced_orphans(pool: &PgPool, batch: i64) -> DbResult<
     tx.commit().await?;
     Ok(i64::try_from(deleted).unwrap_or(i64::MAX))
 }
+
+/// Deletes up to `batch` phantom mirror sources, returning how many went.
+///
+/// A phantom is a source with no chapters that was never scanned, filed under the same series
+/// and provider as a live source whose path is its own with the last letter doubled, in either
+/// direction (`…/sheng-qishi` beside the live `…/sheng-qishii`). The mirror family publishes
+/// both; the dead one is never scanned and only ever acted as matching evidence. A reader who
+/// pinned it is moved to the live twin first, since `ON DELETE SET NULL` would silently unpin.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only.
+pub async fn prune_phantom_twins(pool: &PgPool, batch: i64) -> DbResult<i64> {
+    let mut tx = pool.begin().await?;
+    let rows = sqlx::query!(
+        "SELECT d.id AS dead, t.live AS \"live!\" \
+           FROM series_sources d \
+           CROSS JOIN LATERAL ( \
+             SELECT l.id AS live FROM series_sources l \
+              WHERE l.series_id = d.series_id AND l.provider_id = d.provider_id \
+                AND l.id <> d.id \
+                AND (l.chapter_count > 0 OR l.last_scanned_at IS NOT NULL) \
+                AND ( rtrim(l.source_path, '/') \
+                        = rtrim(d.source_path, '/') || right(rtrim(d.source_path, '/'), 1) \
+                   OR rtrim(d.source_path, '/') \
+                        = rtrim(l.source_path, '/') || right(rtrim(l.source_path, '/'), 1) ) \
+              ORDER BY l.chapter_count DESC LIMIT 1 \
+           ) t \
+          WHERE d.chapter_count = 0 AND d.last_scanned_at IS NULL \
+            AND length(rtrim(d.source_path, '/')) > 1 \
+          LIMIT $1 FOR UPDATE OF d SKIP LOCKED",
+        batch.max(1),
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let dead: Vec<Uuid> = rows.iter().map(|r| r.dead).collect();
+    let live: Vec<Uuid> = rows.iter().map(|r| r.live).collect();
+    sqlx::query!(
+        "UPDATE watchlist_entries w SET pinned_source_id = u.live \
+           FROM UNNEST($1::uuid[], $2::uuid[]) AS u(dead, live) \
+          WHERE w.pinned_source_id = u.dead",
+        &dead,
+        &live,
+    )
+    .execute(&mut *tx)
+    .await?;
+    // Re-checked at delete time: a scan that reached the phantom since the select made it live.
+    let deleted = sqlx::query!(
+        "DELETE FROM series_sources WHERE id = ANY($1) \
+            AND chapter_count = 0 AND last_scanned_at IS NULL",
+        &dead,
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(i64::try_from(deleted).unwrap_or(i64::MAX))
+}

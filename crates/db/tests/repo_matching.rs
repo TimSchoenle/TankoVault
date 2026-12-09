@@ -3736,3 +3736,107 @@ async fn a_merge_into_a_since_merged_survivor_reverts_only_after_the_later_merge
         None
     );
 }
+
+/// **Two series mapped to one tracker id are shortlisted however many series share their title.**
+///
+/// Production held identical canonical titles on 20–40 series that the sweep never compared
+/// (`bai jian jiaozhu daren` on 36): mirror listings renamed to one `AniList` romaji title pushed
+/// the key past `MAX_KEY_FANOUT`, which dropped it whole. Matching plan v2, D12.
+#[tokio::test]
+async fn series_sharing_a_tracker_id_pair_past_the_fan_out_cap() {
+    use tankovault_db::repo::matching::find_duplicate_pairs;
+
+    let db = TestDb::spawn().await;
+    let mut ids = Vec::new();
+    for _ in 0..20 {
+        ids.push(insert_series_directly(&db, "Bai Jian Jiaozhu Daren").await);
+    }
+    map_anilist(&db, ids[2], "171234").await;
+    map_anilist(&db, ids[11], "171234").await;
+    map_anilist(&db, ids[5], "999999").await;
+
+    let pairs = find_duplicate_pairs(&db.pool, 500).await.expect("pairs");
+    assert_eq!(
+        pairs,
+        vec![(ids[2].min(ids[11]), ids[2].max(ids[11]))],
+        "only the id-sharing pair; the over-shared title alone still blocks nothing"
+    );
+}
+
+/// **A mirror's phantom slug is no evidence and is pruned beside its live twin.**
+///
+/// kunmanga and kunmangaonline each held `…/sheng-qishii` (217 chapters, scanned) and
+/// `…/sheng-qishi` (0 chapters, never scanned) under one series. The dead slug's listing title
+/// still acted as an identity key for the whole series. Matching plan v2, traced SSS case.
+#[tokio::test]
+async fn a_phantom_source_is_no_evidence_and_is_pruned_beside_its_live_twin() {
+    use tankovault_db::repo::catalog::maintenance::prune_phantom_twins;
+    use tankovault_db::repo::matching::{find_duplicate_pairs, series_match_facts};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let live = ingest(&db, alpha, &plain("Sheng Qishi"), &[1.0, 2.0]).await;
+    let live_path: String =
+        sqlx::query_scalar("SELECT source_path FROM series_sources WHERE series_id = $1")
+            .bind(live.as_uuid())
+            .fetch_one(&db.pool)
+            .await
+            .expect("live path");
+    let phantom_path = format!("{live_path}x");
+    let doubled_path = format!("{live_path}xx");
+    sqlx::query("UPDATE series_sources SET source_path = $2 WHERE series_id = $1")
+        .bind(live.as_uuid())
+        .bind(&doubled_path)
+        .execute(&db.pool)
+        .await
+        .expect("double the live slug");
+    sqlx::query(
+        "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+         provider_title_normalized) VALUES ($1, $2, $3, 'Hunter Guild', 'hunter guild')",
+    )
+    .bind(live.as_uuid())
+    .bind(alpha.as_uuid())
+    .bind(&phantom_path)
+    .execute(&db.pool)
+    .await
+    .expect("insert the phantom");
+    let other = insert_series_directly(&db, "Hunter Guild").await;
+
+    let pairs = find_duplicate_pairs(&db.pool, 50).await.expect("pairs");
+    assert!(
+        !pairs.contains(&(live.min(other), live.max(other))),
+        "a phantom's listing title must not block: {pairs:?}"
+    );
+    let facts = series_match_facts(&db.pool, &[live]).await.expect("facts");
+    assert_eq!(facts[0].source_titles, vec!["sheng qishi".to_owned()]);
+
+    assert_eq!(prune_phantom_twins(&db.pool, 10).await.expect("prune"), 1);
+    assert_eq!(prune_phantom_twins(&db.pool, 10).await.expect("prune"), 0);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM series_sources WHERE series_id = $1")
+        .bind(live.as_uuid())
+        .fetch_one(&db.pool)
+        .await
+        .expect("count");
+    assert_eq!(left, 1, "the live twin stays");
+}
+
+/// **The key rebuild purges junk aliases stored before the filter knew them.**
+///
+/// `updating` sat on 165 series and the scraped language label `한국어韓國語` on 139; both were
+/// evidence wherever no fan-out cap applied. Matching plan v2, D10.
+#[tokio::test]
+async fn the_key_rebuild_purges_junk_aliases() {
+    use tankovault_db::repo::matching::rebuild_normalized_keys;
+
+    let db = TestDb::spawn().await;
+    let series = insert_series_directly(&db, "Overgeared").await;
+    for alias in ["Updating", "한국어韓國語", "Temppal"] {
+        add_alt_title(&db, series, alias).await;
+    }
+    let report = rebuild_normalized_keys(&db.pool, normalize_title)
+        .await
+        .expect("rebuild");
+    assert_eq!(report.titles_purged, 2);
+    let titles = list_series_titles(&db.pool, series).await.expect("titles");
+    assert_eq!(titles, vec!["Temppal".to_owned()]);
+}

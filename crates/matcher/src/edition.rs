@@ -27,6 +27,10 @@ const EDITION_MARKERS: &[(&[&str], &str)] = &[
     (&["colored"], "colored"),
     (&["coloured"], "colored"),
     (&["remake"], "remake"),
+    // An uncensored listing is its own series (owner decision, 2026-12-09), and the original is
+    // often listed under a romanized title while this one carries an english one, so
+    // [`uncensored_on_one_side`] also checks it across every primary title of a pair.
+    (&["uncensored"], "uncensored"),
     // Sequel and prequel suffixes: `Tokyo Ghoul:re`, `Fate/Zero`.
     (&["re"], "re"),
     (&["zero"], "zero"),
@@ -80,6 +84,22 @@ fn markers(normalized: &str) -> BTreeSet<Marker<'_>> {
 /// Returns whether one title carries an edition or arc marker the other does not.
 pub(crate) fn editions_conflict(a: &str, b: &str) -> bool {
     markers(a) != markers(b)
+}
+
+/// Returns whether any of `a` carries the `uncensored` marker while none of `b` does, or the
+/// reverse.
+///
+/// Unlike [`editions_conflict`] this compares every primary title of one side with every one of
+/// the other, whatever their script: `Ne Mogeul Biteuneun Saebyeok` and `The Man Who Devours
+/// (Uncensored)` share no base title for a per-title check to compare.
+pub(crate) fn uncensored_on_one_side<'a>(
+    a: impl IntoIterator<Item = &'a str>,
+    b: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    fn carries<'t>(mut titles: impl Iterator<Item = &'t str>) -> bool {
+        titles.any(|t| t.split_whitespace().any(|w| w == "uncensored"))
+    }
+    carries(a.into_iter()) != carries(b.into_iter())
 }
 
 #[cfg(test)]
@@ -145,6 +165,25 @@ mod tests {
         ));
         // A one-letter title is the title, not a suffix.
         assert!(markers("x").is_empty());
+    }
+
+    /// An uncensored listing is a separate series: `Ne Mogeul Biteuneun Saebyeok` auto-merged
+    /// with `The Man Who Devours (Uncensored)` (decision `01a154e1-0f9b-7395-bbd2-0f311f20cf56`).
+    #[test]
+    fn uncensored_is_an_edition_and_blocks_across_scripts() {
+        assert!(editions_conflict(
+            "the man who devours",
+            "the man who devours uncensored"
+        ));
+        assert!(super::uncensored_on_one_side(
+            ["ne mogeul biteuneun saebyeok"],
+            ["the man who devours uncensored", "the man who devours"],
+        ));
+        assert!(!super::uncensored_on_one_side(
+            ["x uncensored"],
+            ["y uncensored"]
+        ));
+        assert!(!super::uncensored_on_one_side(["x"], ["y"]));
     }
 
     /// A marker is a whole token: `extras`, `parted`, `rezero` and `kitchen` carry none.

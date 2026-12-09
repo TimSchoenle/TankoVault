@@ -2240,6 +2240,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "titles_purged": {
+            "description": "Alternative titles deleted as junk: placeholders, language labels and joined title lists.",
+            "format": "int64",
+            "type": "integer"
+          },
           "titles_scanned": {
             "description": "Alternative titles read.",
             "format": "int64",

@@ -14,6 +14,10 @@ use uuid::Uuid;
 /// absorb unrelated sources. Canonical titles are not capped, since a series keeps its own name
 /// however many others share it.
 ///
+/// A phantom source (no chapters, never scanned, beside a live source of the same provider)
+/// contributes no listing title: a mirror's dead slug is not evidence that its title names this
+/// series.
+///
 /// An empty result means no candidate cleared the threshold, which the canonicaliser reads as a
 /// new series, so a caller must not fold an error into it or a failed lookup creates a
 /// duplicate.
@@ -77,6 +81,10 @@ pub async fn find_candidates<'e, E: PgExecutor<'e>>(
              SELECT ss.series_id, 1::real AS sim, count(*) OVER () AS fanout \
                FROM series_sources ss \
               WHERE replace(ss.provider_title_normalized, ' ', '') = replace($1, ' ', '') \
+                AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
+                    SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
+                       AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
+                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))) \
               GROUP BY ss.series_id \
            ) l WHERE l.fanout <= $3 \
          ), ranked AS ( \
@@ -93,7 +101,12 @@ pub async fn find_candidates<'e, E: PgExecutor<'e>>(
                  WHERE st.series_id = r.id), '{}') AS \"alt_titles!\", \
                 COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
                  FROM series_sources ss WHERE ss.series_id = r.id \
-                  AND ss.provider_title_normalized <> ''), '{}') AS \"source_titles!\", \
+                  AND ss.provider_title_normalized <> '' \
+                  AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
+                    SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
+                       AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
+                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') \
+                 AS \"source_titles!\", \
                 COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id \
                  WHERE stg.series_id = r.id), '{}') AS \"tags!\", \
                 COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id \
@@ -177,7 +190,12 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                    WHERE st.series_id = r.id), '{}') AS alt_titles, \
                   COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
                    FROM series_sources ss WHERE ss.series_id = r.id \
-                    AND ss.provider_title_normalized <> ''), '{}') AS source_titles, \
+                    AND ss.provider_title_normalized <> '' \
+                    AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
+                    SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
+                       AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
+                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') \
+                   AS source_titles, \
                   COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id \
                    WHERE stg.series_id = r.id), '{}') AS tags, \
                   COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id \
@@ -199,6 +217,10 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                                FROM series_sources ss2 \
                               WHERE replace(ss2.provider_title_normalized, ' ', '') \
                                     = replace(q.norm, ' ', '') \
+                                AND NOT (ss2.chapter_count = 0 AND ss2.last_scanned_at IS NULL AND EXISTS ( \
+                    SELECT 1 FROM series_sources sib WHERE sib.series_id = ss2.series_id \
+                       AND sib.provider_id = ss2.provider_id AND sib.id <> ss2.id \
+                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))) \
                               GROUP BY ss2.series_id \
                            ) l WHERE l.fanout <= $3 \
                          ) u \

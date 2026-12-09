@@ -444,7 +444,7 @@ mod tests {
                 (ExternalIdKind::MangaUpdates, "pb8uwds".to_owned()),
             ]
         );
-        assert!(external_ids(None).is_empty());
+        assert_eq!(external_ids(None), Vec::new());
     }
 
     #[test]

@@ -194,16 +194,8 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
             delta: 0.0,
             detail: format!(
                 "{verb} {} and {}",
-                strong_ids(query_side)
-                    .iter()
-                    .map(|i| i.key())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                strong_ids(candidate_side)
-                    .iter()
-                    .map(|i| i.key())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                id_list(query_side),
+                id_list(candidate_side)
             ),
         });
     }
@@ -424,6 +416,15 @@ fn strong_ids(side: PairSide<'_>) -> Vec<StrongId<'_>> {
         })
     });
     mapped.into_iter().chain(linked).collect()
+}
+
+/// The side's ids as `kind:id`, comma-separated, for an explanation.
+fn id_list(side: PairSide<'_>) -> String {
+    strong_ids(side)
+        .iter()
+        .map(StrongId::key)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Returns `(agreement, conflict)` over two sides' ids, kind by kind.

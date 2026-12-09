@@ -4247,11 +4247,9 @@ async fn a_published_tracker_id_pairs_series_with_no_title_in_common() {
     let beta = seed::provider(&db, "beta").create().await;
     let english = ingest(&db, alpha, &plain("Solo Leveling"), &[1.0]).await;
     let romaji = ingest(&db, beta, &plain("Na Honjaman Level Up"), &[1.0]).await;
-    assert!(
-        find_duplicate_pairs(&db.pool, 50)
-            .await
-            .expect("pairs")
-            .is_empty()
+    assert_eq!(
+        find_duplicate_pairs(&db.pool, 50).await.expect("pairs"),
+        Vec::new()
     );
 
     let source_of = |series: SeriesId| {
@@ -4282,11 +4280,9 @@ async fn a_published_tracker_id_pairs_series_with_no_title_in_common() {
     replace_source_external_ids(&db.pool, source_of(romaji).await, &[])
         .await
         .expect("cleared");
-    assert!(
-        find_duplicate_pairs(&db.pool, 50)
-            .await
-            .expect("pairs")
-            .is_empty(),
+    assert_eq!(
+        find_duplicate_pairs(&db.pool, 50).await.expect("pairs"),
+        Vec::new(),
         "an id the provider stopped listing is not evidence"
     );
 }

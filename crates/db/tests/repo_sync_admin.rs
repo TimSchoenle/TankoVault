@@ -232,15 +232,33 @@ async fn the_two_mapping_views_answer_their_own_questions() {
     let berserk = a_series(&db, "Berserk", 1, &[]).await;
     let vinland = a_series(&db, "Vinland Saga", 1, &[]).await;
 
-    sync::upsert_mapping(&db.pool, berserk, "mal", "b-mal")
-        .await
-        .expect("map");
-    sync::upsert_mapping(&db.pool, berserk, "anilist", "b-anilist")
-        .await
-        .expect("map");
-    sync::upsert_mapping(&db.pool, vinland, "anilist", "v-anilist")
-        .await
-        .expect("map");
+    sync::upsert_mapping(
+        &db.pool,
+        berserk,
+        "mal",
+        "b-mal",
+        sync::MappingOrigin::Operator,
+    )
+    .await
+    .expect("map");
+    sync::upsert_mapping(
+        &db.pool,
+        berserk,
+        "anilist",
+        "b-anilist",
+        sync::MappingOrigin::Operator,
+    )
+    .await
+    .expect("map");
+    sync::upsert_mapping(
+        &db.pool,
+        vinland,
+        "anilist",
+        "v-anilist",
+        sync::MappingOrigin::Operator,
+    )
+    .await
+    .expect("map");
 
     let global = admin_list_mappings(&db.pool, 10).await.expect("mappings");
     assert_eq!(
@@ -270,9 +288,15 @@ async fn the_two_mapping_views_answer_their_own_questions() {
     assert!(for_series.iter().all(|m| m.series_id == berserk.as_uuid()));
 
     // Re-mapping replaces in place and bumps the row to the head of the global list.
-    sync::upsert_mapping(&db.pool, berserk, "mal", "b-mal-2")
-        .await
-        .expect("remap");
+    sync::upsert_mapping(
+        &db.pool,
+        berserk,
+        "mal",
+        "b-mal-2",
+        sync::MappingOrigin::Operator,
+    )
+    .await
+    .expect("remap");
     let after = admin_list_mappings(&db.pool, 10).await.expect("mappings");
     assert_eq!(after.len(), 3, "a re-map replaces rather than appends");
     assert_eq!(after[0].external_id, "b-mal-2");
@@ -290,12 +314,24 @@ async fn the_assign_queue_is_per_provider_and_richest_first() {
     let vinland = a_series(&db, "Vinland Saga", 1, &[]).await;
     let _frieren = a_series(&db, "Frieren", 1, &[]).await;
 
-    sync::upsert_mapping(&db.pool, berserk, "mal", "b-mal")
-        .await
-        .expect("map");
-    sync::upsert_mapping(&db.pool, vinland, "anilist", "v-anilist")
-        .await
-        .expect("map");
+    sync::upsert_mapping(
+        &db.pool,
+        berserk,
+        "mal",
+        "b-mal",
+        sync::MappingOrigin::Operator,
+    )
+    .await
+    .expect("map");
+    sync::upsert_mapping(
+        &db.pool,
+        vinland,
+        "anilist",
+        "v-anilist",
+        sync::MappingOrigin::Operator,
+    )
+    .await
+    .expect("map");
 
     let anilist = admin_list_unmapped(&db.pool, "anilist", None, 10)
         .await

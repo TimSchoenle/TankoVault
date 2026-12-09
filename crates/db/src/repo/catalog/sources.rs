@@ -1,7 +1,7 @@
 //! Provider sources: the per-provider rows attached to a canonical series, their scan
 //! bookkeeping, and the stub registration a catalogue crawl performs before any deep scan.
 
-use super::series::{Resolution, SeriesUpsert, resolve_canonical_series};
+use super::series::{Resolution, SeriesUpsert, SourceRef, resolve_canonical_series};
 use crate::error::{DbError, DbResult};
 use sqlx::{FromRow, PgExecutor};
 use tankovault_domain::matching::Canonicaliser;
@@ -128,7 +128,11 @@ pub async fn register_source_stub(
         return Ok(());
     }
 
-    let series_id = resolve_stub_series(&mut tx, title, canonicaliser)
+    let source = SourceRef {
+        provider_id,
+        source_path,
+    };
+    let series_id = resolve_stub_series(&mut tx, title, source, canonicaliser)
         .await?
         .series_id;
     let (_, filed_under) =
@@ -149,6 +153,7 @@ pub async fn register_source_stub(
 async fn resolve_stub_series(
     conn: &mut sqlx::PgConnection,
     title: &str,
+    source: SourceRef<'_>,
     canonicaliser: &dyn Canonicaliser,
 ) -> DbResult<Resolution> {
     let meta = SeriesUpsert {
@@ -160,7 +165,7 @@ async fn resolve_stub_series(
         status: SeriesStatus::Unknown,
         release_year: None,
     };
-    resolve_canonical_series(conn, &meta, canonicaliser).await
+    resolve_canonical_series(conn, &meta, source, canonicaliser).await
 }
 
 /// Upserts several `(provider, path)` sources in one statement. Idempotent on `(provider_id,
@@ -230,7 +235,11 @@ async fn register_chunk(
     for (path, title) in chunk {
         // Per entry, inside the transaction: entry N must be able to match the series entry N-1
         // just created.
-        let resolved = resolve_stub_series(&mut tx, title, canonicaliser).await?;
+        let source = SourceRef {
+            provider_id,
+            source_path: path,
+        };
+        let resolved = resolve_stub_series(&mut tx, title, source, canonicaliser).await?;
         if resolved.created {
             created.push(resolved.series_id.as_uuid());
         }

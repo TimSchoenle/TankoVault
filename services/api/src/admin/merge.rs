@@ -14,6 +14,7 @@ use tankovault_contracts::admin::{
 };
 use tankovault_contracts::internal::{MergePolicyRequest, MergeSweepRequest};
 use tankovault_contracts::routes::control_plane::{MERGE_POLICY, MERGE_SWEEP, MERGE_SWEEP_ALL};
+use tankovault_db::repo::matching;
 use tankovault_domain::{Permission, SeriesId, Tunable};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -71,6 +72,9 @@ pub struct MergeRequest {
     pub keep: SeriesId,
     /// The series merged into `keep` and then deleted.
     pub merge: SeriesId,
+    /// Merge even though an operator earlier marked sources of the two series as different works.
+    #[serde(default)]
+    pub force: bool,
 }
 
 /// Merge two series
@@ -87,7 +91,7 @@ pub struct MergeRequest {
         (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
         (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
         (status = 404, description = "One or both series not found", body = crate::error::ProblemDetails),
-        (status = 409, description = "`keep` and `merge` are the same series", body = crate::error::ProblemDetails),
+        (status = 409, description = "`keep` and `merge` are the same series, or an operator marked them different works and `force` is not set", body = crate::error::ProblemDetails),
     )
 )]
 pub async fn merge_series(
@@ -96,7 +100,16 @@ pub async fn merge_series(
     Json(req): Json<MergeRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     user.require(Permission::MergeWrite).await?;
-    tankovault_db::repo::matching::merge_series(
+    let crossed = !matching::cannot_linked_pairs(&state.pool, &[(req.keep, req.merge)])
+        .await?
+        .is_empty();
+    if crossed && !req.force {
+        return Err(ApiError::Conflict(
+            "an operator marked these series different works; set `force` to merge anyway"
+                .to_owned(),
+        ));
+    }
+    let undo = matching::merge_series(
         &state.pool,
         req.keep,
         req.merge,
@@ -104,6 +117,13 @@ pub async fn merge_series(
         "merged",
     )
     .await?;
+    // The merge is committed; a journal failure only costs the one-click revert, so it is logged
+    // rather than reported as a failed merge.
+    if let Err(e) =
+        matching::journal_operator_merge(&state.pool, &undo, Some(user.user_id), crossed).await
+    {
+        tracing::error!(error = %e, "could not journal an operator merge");
+    }
     audit(
         &state,
         &user,

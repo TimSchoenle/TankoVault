@@ -23,6 +23,10 @@ pub struct Candidate {
     /// (`series_sources.provider_title_normalized`). What a provider calls the work, so a hit on
     /// one is a primary identity, unlike a hit on an alternative title.
     pub source_titles: Vec<String>,
+    /// Whether the canonical title is a primary identity. `false` when tracker enrichment renamed
+    /// the series to a title none of its sources lists: a wrong mapping then names another work,
+    /// so the canonical title counts only as an alternative one.
+    pub canonical_listed: bool,
     /// Medium the candidate is recorded under.
     pub content_type: ContentType,
     /// Year the candidate is recorded under, `None` when it has none.
@@ -198,7 +202,14 @@ pub struct LiveTiming {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decision {
     /// High confidence: attach the new source to this existing series.
-    Attach(SeriesId),
+    Attach {
+        /// The series the source attaches to.
+        series: SeriesId,
+        /// The score that cleared the attach threshold, journalled with the attach.
+        score: f32,
+        /// Which rules fired, journalled with the attach.
+        signals: MatchSignals,
+    },
     /// Ambiguous: create the series but flag a merge candidate for operator review.
     ///
     /// Carries signals as well as the score: a queue row with only a number cannot be triaged,
@@ -213,6 +224,17 @@ pub enum Decision {
     },
     /// Low/no confidence: create a new canonical series.
     Create,
+}
+
+impl Decision {
+    /// Returns the series an attach names, `None` for any other decision.
+    #[must_use]
+    pub const fn attached(&self) -> Option<SeriesId> {
+        match self {
+            Self::Attach { series, .. } => Some(*series),
+            Self::Ambiguous { .. } | Self::Create => None,
+        }
+    }
 }
 
 /// What to do with two series that already exist separately.

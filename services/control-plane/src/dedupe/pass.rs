@@ -71,6 +71,10 @@ pub(super) async fn sweep_once(
             .await?
             .into_iter()
             .collect(),
+        cannot: matching::cannot_linked_pairs(pool, &pairs)
+            .await?
+            .into_iter()
+            .collect(),
     };
 
     let mut report = MergeSweepView::default();
@@ -97,6 +101,8 @@ struct Pass<'a> {
     ctx: JournalContext,
     facts: HashMap<SeriesId, SeriesMatchFacts>,
     similarity: HashMap<DuplicatePair, f32>,
+    /// Pairs an operator said are different works, whatever the scorer now reads.
+    cannot: HashSet<DuplicatePair>,
 }
 
 impl Pass<'_> {
@@ -137,6 +143,13 @@ impl Pass<'_> {
             } else {
                 None
             };
+            if self.cannot.contains(&pair) {
+                verdict = Adjudication {
+                    verdict: MergeVerdict::Distinct,
+                    reason: "cannot_link",
+                    blocked_by: vec!["cannot_link"],
+                };
+            }
             let signals = reading.assessment.signals.labels();
             let merge = matches!(verdict.verdict, MergeVerdict::Auto)
                 && report.auto_merged < self.budget.max_auto_merges;
@@ -458,6 +471,8 @@ pub(super) fn side(facts: &SeriesMatchFacts) -> PairSide<'_> {
         alt_normalized_titles: &facts.alt_normalized_titles,
         source_titles: &facts.source_titles,
         anilist_id: facts.anilist_id.as_deref(),
+        anilist_trusted: facts.anilist_trusted,
+        canonical_listed: facts.canonical_listed,
         content_type: facts.content_type,
         release_year: facts.release_year,
         tags: &facts.tags,

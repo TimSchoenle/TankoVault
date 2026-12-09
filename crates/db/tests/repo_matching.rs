@@ -43,6 +43,7 @@ use tankovault_db::repo::matching::{
     revert_merge,
 };
 use tankovault_db::repo::sync;
+use tankovault_db::repo::sync::MappingOrigin;
 use tankovault_db::repo::tracking::{
     ReadProgress, progress_get_full, progress_mark_read, progress_set, watchlist_list,
     watchlist_upsert,
@@ -889,7 +890,7 @@ async fn merging_moves_every_table_and_deletes_the_absorbed_series() {
     watchlist_upsert(&db.pool, user, drop, WatchStatus::Reading, true)
         .await
         .expect("watchlist");
-    sync::upsert_mapping(&db.pool, drop, "anilist", "12345")
+    sync::upsert_mapping(&db.pool, drop, "anilist", "12345", MappingOrigin::Operator)
         .await
         .expect("mapping");
 
@@ -2227,7 +2228,7 @@ async fn a_merge_and_its_revert_leave_the_database_exactly_as_it_was() {
     watchlist_upsert(&db.pool, other, drop, WatchStatus::Completed, false)
         .await
         .expect("absorbed watchlist");
-    sync::upsert_mapping(&db.pool, drop, "anilist", "12345")
+    sync::upsert_mapping(&db.pool, drop, "anilist", "12345", MappingOrigin::Operator)
         .await
         .expect("mapping");
     // A title the survivor already answers to, so the union insert skips it and the revert must
@@ -3839,4 +3840,98 @@ async fn the_key_rebuild_purges_junk_aliases() {
     assert_eq!(report.titles_purged, 2);
     let titles = list_series_titles(&db.pool, series).await.expect("titles");
     assert_eq!(titles, vec!["Temppal".to_owned()]);
+}
+
+/// **An operator's "different works" survives a merge of either side.**
+///
+/// A dismissal was keyed on the two series ids, so merging one side into a third series cascaded
+/// it away and the sweep could merge the survivor with the series an operator had ruled out.
+/// Matching plan v2, F8.
+#[tokio::test]
+async fn a_dismissal_outlives_a_merge_of_either_side() {
+    use tankovault_db::repo::matching::{cannot_linked_pairs, suppress_pair};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let a = ingest(&db, alpha, &plain("Monster"), &[1.0]).await;
+    let b = ingest(&db, alpha, &plain("Pluto"), &[1.0]).await;
+    let c = ingest(&db, alpha, &plain("Vinland Saga"), &[1.0]).await;
+    let actor = seed::user(&db, "operator").create().await;
+
+    suppress_pair(&db.pool, a, b, Some(actor))
+        .await
+        .expect("suppress");
+    assert_eq!(
+        cannot_linked_pairs(&db.pool, &[(a, b), (a, c)])
+            .await
+            .expect("constraints"),
+        vec![(a, b)]
+    );
+
+    merge_series(&db.pool, c, b, Some(actor), "merged")
+        .await
+        .expect("merge");
+    assert_eq!(
+        cannot_linked_pairs(&db.pool, &[(c, a)])
+            .await
+            .expect("constraints"),
+        vec![(c, a)],
+        "the constraint follows b's source into c"
+    );
+}
+
+/// **An ingest attach and a console merge leave a journal row.**
+///
+/// Neither was journalled, so a wrong attach or operator merge could be neither listed nor
+/// reverted beside the sweep's own merges. Matching plan v2, F9.
+#[tokio::test]
+async fn attaches_and_operator_merges_are_journalled() {
+    use tankovault_db::repo::matching::journal_operator_merge;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let existing = ingest(&db, alpha, &plain("Berserk"), &[1.0]).await;
+    register_source_stub(
+        &db.pool,
+        beta,
+        "/manga/berserk",
+        "BERSERK",
+        &MatchingConfig::default(),
+    )
+    .await
+    .expect("register stub");
+    let attached: (String, String, uuid::Uuid) = sqlx::query_as(
+        "SELECT trigger, outcome, survivor_id FROM merge_decisions WHERE trigger = 'ingest_attach'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .expect("attach row");
+    assert_eq!(
+        attached,
+        (
+            "ingest_attach".to_owned(),
+            "attached".to_owned(),
+            existing.as_uuid()
+        )
+    );
+
+    let other = ingest(&db, alpha, &plain("Vagabond"), &[1.0]).await;
+    let actor = seed::user(&db, "operator").create().await;
+    let undo = merge_series(&db.pool, existing, other, Some(actor), "merged")
+        .await
+        .expect("merge");
+    journal_operator_merge(&db.pool, &undo, Some(actor), false)
+        .await
+        .expect("journal");
+    let merged: (String, String, bool) = sqlx::query_as(
+        "SELECT reason, left_title || '|' || right_title, undo IS NOT NULL \
+           FROM merge_decisions WHERE trigger = 'operator'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .expect("operator row");
+    assert_eq!(merged.0, "operator_merge");
+    assert!(merged.1.contains("Berserk") && merged.1.contains("Vagabond"));
+    assert!(merged.2, "an operator merge carries its undo");
 }

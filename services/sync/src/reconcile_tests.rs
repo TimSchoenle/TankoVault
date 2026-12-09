@@ -356,9 +356,15 @@ impl Fixture {
 
     /// Maps any series to `external_id`, the multi-series form of [`Self::map`].
     async fn map_series(&self, series_id: SeriesId, external_id: &str) {
-        sync::upsert_mapping(&self.db.pool, series_id, SLUG, external_id)
-            .await
-            .expect("pre-map series");
+        sync::upsert_mapping(
+            &self.db.pool,
+            series_id,
+            SLUG,
+            external_id,
+            sync::MappingOrigin::Operator,
+        )
+        .await
+        .expect("pre-map series");
     }
 
     async fn progress_of(&self, series_id: SeriesId) -> Option<f64> {
@@ -401,9 +407,15 @@ impl Fixture {
 
     /// Pre-maps the series to `external_id` so `resolve_series` short-circuits.
     async fn map(&self, external_id: &str) {
-        sync::upsert_mapping(&self.db.pool, self.series, SLUG, external_id)
-            .await
-            .expect("pre-map series");
+        sync::upsert_mapping(
+            &self.db.pool,
+            self.series,
+            SLUG,
+            external_id,
+            sync::MappingOrigin::Operator,
+        )
+        .await
+        .expect("pre-map series");
     }
 
     fn set_list(&self, entries: Vec<RemoteEntry>) {

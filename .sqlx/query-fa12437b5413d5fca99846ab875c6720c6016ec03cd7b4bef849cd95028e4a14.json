@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sync_mappings (series_id, provider, external_id, origin) SELECT DISTINCT ON (series_id) series_id, $1, external_id, $4 FROM UNNEST($2::uuid[], $3::text[]) WITH ORDINALITY AS t(series_id, external_id, ord) ORDER BY series_id, ord DESC ON CONFLICT (series_id, provider) DO UPDATE SET origin = CASE WHEN sync_mappings.external_id = EXCLUDED.external_id AND sync_mappings.origin IN ('enrichment_verified', 'adapter_link', 'operator') THEN sync_mappings.origin ELSE EXCLUDED.origin END, external_id = EXCLUDED.external_id, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "UuidArray",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fa12437b5413d5fca99846ab875c6720c6016ec03cd7b4bef849cd95028e4a14"
+}

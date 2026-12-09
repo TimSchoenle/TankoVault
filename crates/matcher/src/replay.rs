@@ -110,6 +110,14 @@ pub struct SideFacts {
     /// The `AniList` id; absent from decisions recorded before it was.
     #[serde(default)]
     pub anilist_id: Option<String>,
+    /// Whether that mapping's origin is trusted; absent from decisions recorded before origins
+    /// were, which replay as untrusted, as an `unknown` origin does in the sweep.
+    #[serde(default)]
+    pub anilist_trusted: Option<bool>,
+    /// Whether the canonical title is a primary identity; absent means it is, as it was for every
+    /// decision recorded before the rule.
+    #[serde(default)]
+    pub canonical_listed: Option<bool>,
     /// The medium slug; anything unrecognised reads as `unknown`.
     #[serde(default)]
     pub content_type: String,
@@ -180,6 +188,8 @@ impl SideFacts {
             alt_normalized_titles: &self.alt_normalized_titles,
             source_titles: &self.source_titles,
             anilist_id: self.anilist_id.as_deref(),
+            anilist_trusted: self.anilist_trusted.unwrap_or(false),
+            canonical_listed: self.canonical_listed.unwrap_or(true),
             content_type: ContentType::from_str(&self.content_type).unwrap_or(ContentType::Unknown),
             release_year: self.release_year,
             tags: &self.tags,

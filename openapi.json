@@ -3146,6 +3146,10 @@
       },
       "MergeRequest": {
         "properties": {
+          "force": {
+            "description": "Merge even though an operator earlier marked sources of the two series as different works.",
+            "type": "boolean"
+          },
           "keep": {
             "$ref": "#/components/schemas/SeriesId",
             "description": "The surviving canonical series."
@@ -13391,7 +13395,7 @@
                 }
               }
             },
-            "description": "`keep` and `merge` are the same series"
+            "description": "`keep` and `merge` are the same series, or an operator marked them different works and `force` is not set"
           }
         },
         "security": [

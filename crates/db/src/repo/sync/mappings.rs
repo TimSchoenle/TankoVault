@@ -5,8 +5,56 @@ use sqlx::PgExecutor;
 use tankovault_domain::{SeriesId, UserId};
 use uuid::Uuid;
 
+/// Who asserted a mapping (`sync_mappings.origin`).
+///
+/// Only [`Self::is_trusted`] origins count as two series agreeing on a work: the user-library
+/// resolver and the push-path search accept a fuzzy title match, and a wrong mapping read as
+/// agreement turns an alias into an automatic merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MappingOrigin {
+    /// Written before origins were recorded, and not yet re-verified.
+    Unknown,
+    /// Enrichment fetched the record and its titles identify the series.
+    EnrichmentVerified,
+    /// A provider's page linked the tracker record.
+    AdapterLink,
+    /// The user-library resolver matched a remote entry by title.
+    UserResolver,
+    /// The push path found the record by searching.
+    PushSearch,
+    /// An operator set it.
+    Operator,
+}
+
+impl MappingOrigin {
+    /// Returns the stored slug.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::EnrichmentVerified => "enrichment_verified",
+            Self::AdapterLink => "adapter_link",
+            Self::UserResolver => "user_resolver",
+            Self::PushSearch => "push_search",
+            Self::Operator => "operator",
+        }
+    }
+
+    /// Returns whether a mapping of this origin is matching evidence.
+    #[must_use]
+    pub const fn is_trusted(self) -> bool {
+        matches!(
+            self,
+            Self::EnrichmentVerified | Self::AdapterLink | Self::Operator
+        )
+    }
+}
+
 /// Records (or refreshes) the mapping between a canonical series and its external id at `provider`.
 /// Idempotent on `(series_id, provider)`.
+///
+/// Re-asserting the same id from a weaker origin keeps the trusted origin it already has; a
+/// different id takes the new origin with it.
 ///
 /// # Errors
 /// [`crate::DbError::Sqlx`] only; a first mapping and a re-point are indistinguishably `Ok(())`.
@@ -15,15 +63,21 @@ pub async fn upsert_mapping<'e, E: PgExecutor<'e>>(
     series_id: SeriesId,
     provider: &str,
     external_id: &str,
+    origin: MappingOrigin,
 ) -> DbResult<()> {
     sqlx::query!(
-        "INSERT INTO sync_mappings (series_id, provider, external_id) \
-         VALUES ($1,$2,$3) \
+        "INSERT INTO sync_mappings (series_id, provider, external_id, origin) \
+         VALUES ($1,$2,$3,$4) \
          ON CONFLICT (series_id, provider) DO UPDATE \
-            SET external_id = EXCLUDED.external_id, updated_at = now()",
+            SET origin = CASE WHEN sync_mappings.external_id = EXCLUDED.external_id \
+                               AND sync_mappings.origin IN \
+                                   ('enrichment_verified', 'adapter_link', 'operator') \
+                              THEN sync_mappings.origin ELSE EXCLUDED.origin END, \
+                external_id = EXCLUDED.external_id, updated_at = now()",
         series_id.as_uuid(),
         provider,
         external_id,
+        origin.as_str(),
     )
     .execute(exec)
     .await?;
@@ -142,6 +196,29 @@ pub async fn delete_mapping<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected() > 0)
 }
 
+/// Stamps a mapping that re-verification confirmed as `enrichment_verified`, returning whether a
+/// row still held that id. An operator's mapping keeps its origin.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only.
+pub async fn stamp_mapping_verified<'e, E: PgExecutor<'e>>(
+    exec: E,
+    series_id: SeriesId,
+    provider: &str,
+    external_id: &str,
+) -> DbResult<bool> {
+    let result = sqlx::query!(
+        "UPDATE sync_mappings SET origin = 'enrichment_verified' \
+          WHERE series_id = $1 AND provider = $2 AND external_id = $3 AND origin <> 'operator'",
+        series_id.as_uuid(),
+        provider,
+        external_id,
+    )
+    .execute(exec)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 /// Records or refreshes the mapping for several series in one statement, the batched form of
 /// [`upsert_mapping`].
 ///
@@ -156,6 +233,7 @@ pub async fn upsert_mappings<'e, E: PgExecutor<'e>>(
     exec: E,
     provider: &str,
     pairs: &[(SeriesId, String)],
+    origin: MappingOrigin,
 ) -> DbResult<()> {
     if pairs.is_empty() {
         return Ok(());
@@ -163,16 +241,21 @@ pub async fn upsert_mappings<'e, E: PgExecutor<'e>>(
     let series_ids: Vec<Uuid> = pairs.iter().map(|(s, _)| s.as_uuid()).collect();
     let external_ids: Vec<String> = pairs.iter().map(|(_, e)| e.clone()).collect();
     sqlx::query!(
-        "INSERT INTO sync_mappings (series_id, provider, external_id) \
-         SELECT DISTINCT ON (series_id) series_id, $1, external_id \
+        "INSERT INTO sync_mappings (series_id, provider, external_id, origin) \
+         SELECT DISTINCT ON (series_id) series_id, $1, external_id, $4 \
          FROM UNNEST($2::uuid[], $3::text[]) WITH ORDINALITY \
               AS t(series_id, external_id, ord) \
          ORDER BY series_id, ord DESC \
          ON CONFLICT (series_id, provider) DO UPDATE \
-            SET external_id = EXCLUDED.external_id, updated_at = now()",
+            SET origin = CASE WHEN sync_mappings.external_id = EXCLUDED.external_id \
+                               AND sync_mappings.origin IN \
+                                   ('enrichment_verified', 'adapter_link', 'operator') \
+                              THEN sync_mappings.origin ELSE EXCLUDED.origin END, \
+                external_id = EXCLUDED.external_id, updated_at = now()",
         provider,
         &series_ids,
         &external_ids,
+        origin.as_str(),
     )
     .execute(exec)
     .await?;

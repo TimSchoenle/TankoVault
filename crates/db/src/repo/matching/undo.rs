@@ -555,7 +555,10 @@ async fn restore_cascaded_children(
     .execute(&mut **tx)
     .await?;
     sqlx::query!(
-        "INSERT INTO sync_mappings SELECT * FROM jsonb_populate_recordset(NULL::sync_mappings, $1)",
+        // A journal written before `origin` existed restores its mappings as `unknown`.
+        "INSERT INTO sync_mappings SELECT * FROM jsonb_populate_recordset(NULL::sync_mappings, \
+           COALESCE((SELECT jsonb_agg(jsonb_build_object('origin', 'unknown') || e) \
+                       FROM jsonb_array_elements($1) e), '[]'::jsonb))",
         undo.mappings,
     )
     .execute(&mut **tx)

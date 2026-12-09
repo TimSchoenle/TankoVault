@@ -126,9 +126,22 @@ impl MappingVerifier {
                         Ok(None) => MappingReverifyReason::NotALibraryRecord,
                         Ok(Some(meta)) => {
                             match record_identifies(&self.pool, series_id, &meta).await? {
-                                // Verified, or the series was deleted since the page was read
-                                // and its mapping with it.
-                                Some(true) | None => continue,
+                                // Verified: from here on the mapping is matching evidence.
+                                Some(true) => {
+                                    if !dry_run {
+                                        sync::stamp_mapping_verified(
+                                            &self.pool,
+                                            series_id,
+                                            slug,
+                                            &external_id,
+                                        )
+                                        .await?;
+                                    }
+                                    continue;
+                                }
+                                // The series was deleted since the page was read, and its
+                                // mapping with it.
+                                None => continue,
                                 Some(false) => MappingReverifyReason::TitlesDiffer,
                             }
                         }

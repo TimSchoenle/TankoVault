@@ -14,6 +14,7 @@ fn cand(sim: f32, ct: ContentType, year: Option<i32>, title: &str) -> Candidate 
         similarity: sim,
         alt_normalized_titles: Vec::new(),
         source_titles: Vec::new(),
+        canonical_listed: true,
         content_type: ct,
         release_year: year,
         tags: Vec::new(),
@@ -36,10 +37,7 @@ fn strong_match_attaches() {
     let q = query("solo leveling", ContentType::Manhwa, Some(2018));
     let c = cand(0.82, ContentType::Manhwa, Some(2018), "solo leveling");
     let id = c.series_id;
-    assert_eq!(
-        decide(&q, &[c], Thresholds::default()),
-        Decision::Attach(id)
-    );
+    assert_eq!(decide(&q, &[c], Thresholds::default()).attached(), Some(id));
 }
 
 #[test]
@@ -155,8 +153,8 @@ fn an_identical_candidate_outranks_a_fuzzy_one_at_the_same_score() {
         [reordered.clone(), exact.clone()],
     ] {
         assert_eq!(
-            decide(&q, &candidates, Thresholds::default()),
-            Decision::Attach(id)
+            decide(&q, &candidates, Thresholds::default()).attached(),
+            Some(id)
         );
     }
 }
@@ -218,8 +216,8 @@ fn a_missing_space_is_not_a_different_title() {
             "{a:?} vs {b:?} should be compact-identical"
         );
         assert_eq!(
-            decide(&q, &[c], Thresholds::default()),
-            Decision::Attach(id),
+            decide(&q, &[c], Thresholds::default()).attached(),
+            Some(id),
             "{a:?} vs {b:?}"
         );
     }
@@ -246,10 +244,7 @@ fn the_same_title_with_and_without_an_apostrophe_attaches() {
     let id = c.series_id;
     let assessment = assess(&q, &c);
     assert!(assessment.signals.exact_title, "{assessment:?}");
-    assert_eq!(
-        decide(&q, &[c], Thresholds::default()),
-        Decision::Attach(id)
-    );
+    assert_eq!(decide(&q, &[c], Thresholds::default()).attached(), Some(id));
 }
 
 /// A candidate found through one of its alternative titles is scored against that title, and
@@ -328,7 +323,10 @@ fn differing_numbers_veto_a_match() {
             "{a:?} vs {b:?} should conflict numerically"
         );
         assert!(
-            !matches!(decide(&q, &[c], Thresholds::default()), Decision::Attach(_)),
+            !matches!(
+                decide(&q, &[c], Thresholds::default()),
+                Decision::Attach { .. }
+            ),
             "{a:?} vs {b:?} must not attach"
         );
     }
@@ -916,6 +914,8 @@ fn side<'a>(title: &'a str, alts: &'a [String]) -> PairSide<'a> {
         normalized_title: title,
         alt_normalized_titles: alts,
         source_titles: &[],
+        anilist_trusted: true,
+        canonical_listed: true,
         anilist_id: None,
         content_type: ContentType::Manga,
         release_year: Some(2005),
@@ -954,7 +954,7 @@ fn different_arcs_are_distinct() {
     );
     assert!(!matches!(
         decide(&q, &[c], Thresholds::default()),
-        Decision::Attach(_)
+        Decision::Attach { .. }
     ));
 }
 
@@ -1098,8 +1098,8 @@ fn a_sibling_sources_listing_title_attaches() {
         "{signals:?}"
     );
     assert_eq!(
-        decide(&q, &[renamed], Thresholds::default()),
-        Decision::Attach(id)
+        decide(&q, &[renamed], Thresholds::default()).attached(),
+        Some(id)
     );
 
     // The same title as an alternative is still only evidence.
@@ -1107,7 +1107,7 @@ fn a_sibling_sources_listing_title_attaches() {
     aliased.alt_normalized_titles = vec!["legend of star general".to_owned()];
     assert!(!matches!(
         decide(&q, &[aliased], Thresholds::default()),
-        Decision::Attach(_)
+        Decision::Attach { .. }
     ));
 }
 
@@ -1660,4 +1660,64 @@ fn the_strongest_claim_wins_over_the_highest_score() {
     );
     assert!(reading.assessment.signals.alias_identity, "{reading:?}");
     assert_eq!(reading.matched_query_title, "solo leveling");
+}
+
+/// **Two existing series that both clear the attach bar do not get the source arbitrarily.**
+///
+/// The attach went to whichever candidate came last in the tie, so a homonym or an unmerged
+/// duplicate silently collected the other's sources. Matching plan v2, F2.
+#[test]
+fn a_contested_attach_is_queued_instead() {
+    let q = query("solo leveling", ContentType::Manhwa, Some(2018));
+    let first = cand(0.9, ContentType::Manhwa, Some(2018), "solo leveling");
+    let second = cand(0.9, ContentType::Manhwa, Some(2018), "solo leveling");
+    let decision = decide(&q, &[first, second], Thresholds::default());
+    assert!(
+        matches!(decision, Decision::Ambiguous { .. }),
+        "{decision:?}"
+    );
+    assert_eq!(decision.attached(), None);
+}
+
+/// **A corroborated primary identity outweighs an author, year or medium disagreement.**
+///
+/// About 70% of guard holds had live chapters landing together: the metadata disagreed, the
+/// works did not. Without corroboration the guard still holds. Matching plan v2, soft guards.
+#[test]
+fn a_corroborated_identity_overrides_the_soft_guards() {
+    let guarded = MatchSignals {
+        compact_identity: true,
+        author_conflict: true,
+        year_conflict: true,
+        ..MatchSignals::default()
+    };
+    let held = adjudicate(
+        Assessment {
+            score: 1.0,
+            signals: guarded,
+        },
+        Thresholds::default(),
+    );
+    assert_eq!(held.verdict, MergeVerdict::Review);
+
+    for corroboration in [
+        MatchSignals {
+            external_id_agreement: true,
+            ..guarded
+        },
+        MatchSignals {
+            live_timing_agreement: true,
+            ..guarded
+        },
+    ] {
+        let merged = adjudicate(
+            Assessment {
+                score: 1.0,
+                signals: corroboration,
+            },
+            Thresholds::default(),
+        );
+        assert_eq!(merged.verdict, MergeVerdict::Auto);
+        assert_eq!(merged.blocked_by, vec!["author_conflict", "year_conflict"]);
+    }
 }

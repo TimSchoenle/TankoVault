@@ -422,6 +422,7 @@ async fn upsert_mappings_lets_the_last_external_id_win() {
             (series, "second".to_owned()),
             (series, "third".to_owned()),
         ],
+        sync::MappingOrigin::UserResolver,
     )
     .await
     .expect("batched mappings");

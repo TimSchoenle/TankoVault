@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sync_mappings SET origin = 'enrichment_verified' WHERE series_id = $1 AND provider = $2 AND external_id = $3 AND origin <> 'operator'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b47c6a29190b7f28c62a80540ed2d44649b24d91a6fc0a6671e26835ba14bc46"
+}

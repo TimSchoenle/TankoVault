@@ -32,6 +32,7 @@ pub fn titles_identify(
         similarity: 0.0,
         alt_normalized_titles: Vec::new(),
         source_titles: listing_titles.to_vec(),
+        canonical_listed: true,
         content_type: ContentType::Unknown,
         release_year: None,
         tags: Vec::new(),

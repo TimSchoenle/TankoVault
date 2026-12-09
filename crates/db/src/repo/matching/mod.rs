@@ -57,8 +57,9 @@ pub(super) const MAX_KEY_FANOUT: i64 = 16;
 pub use candidates::{find_candidates, find_candidates_multi};
 pub use decisions::{
     MergeDecisionFilter, MergeDecisionRow, NewMergeDecision, RevertReadiness, UndoSegment,
-    flag_merge_decision, get_merge_decision, list_merge_decisions, pairs_already_deferred,
-    purge_deferred_decisions, record_merge_decisions, revert_merge_decision, revert_order,
+    flag_merge_decision, get_merge_decision, journal_operator_merge, list_merge_decisions,
+    pairs_already_deferred, purge_deferred_decisions, record_merge_decisions,
+    revert_merge_decision, revert_order,
 };
 pub use disentangle::Disentangled;
 pub use full_sweep::{
@@ -68,9 +69,9 @@ pub use full_sweep::{
 pub use keys::{KeyRebuildReport, rebuild_normalized_keys};
 pub use merge::{merge_series, resolve_merged_series, resolve_merged_series_batch};
 pub use pairs::{
-    DistinctVerdict, DuplicatePair, SeriesMatchFacts, distinct_merge_pairs, find_duplicate_pairs,
-    find_orphan_twins, open_merge_pairs, pair_similarities, record_distinct_pair,
-    record_distinct_pairs, series_match_facts,
+    DistinctVerdict, DuplicatePair, SeriesMatchFacts, cannot_linked_pairs, distinct_merge_pairs,
+    find_duplicate_pairs, find_orphan_twins, open_merge_pairs, pair_similarities,
+    record_distinct_pair, record_distinct_pairs, series_match_facts,
 };
 pub use queue::{
     MergeCandidateView, NewMergeCandidate, QueueOutcome, dismiss_merge_candidate,

@@ -2774,6 +2774,9 @@ pub mod types {
     #[doc = "`MergeRequest`"]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct MergeRequest {
+        #[doc = "Merge even though an operator earlier marked sources of the two series as different works."]
+        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        pub force: ::std::option::Option<bool>,
         pub keep: SeriesId,
         pub merge: SeriesId,
     }
@@ -15560,18 +15563,30 @@ pub mod types {
         }
         #[derive(Clone, Debug)]
         pub struct MergeRequest {
+            force: ::std::result::Result<::std::option::Option<bool>, ::std::string::String>,
             keep: ::std::result::Result<super::SeriesId, ::std::string::String>,
             merge: ::std::result::Result<super::SeriesId, ::std::string::String>,
         }
         impl ::std::default::Default for MergeRequest {
             fn default() -> Self {
                 Self {
+                    force: Ok(Default::default()),
                     keep: Err("no value supplied for keep".to_string()),
                     merge: Err("no value supplied for merge".to_string()),
                 }
             }
         }
         impl MergeRequest {
+            pub fn force<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::option::Option<bool>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.force = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for force: {e}"));
+                self
+            }
             pub fn keep<T>(mut self, value: T) -> Self
             where
                 T: ::std::convert::TryInto<super::SeriesId>,
@@ -15599,6 +15614,7 @@ pub mod types {
                 value: MergeRequest,
             ) -> ::std::result::Result<Self, super::error::ConversionError> {
                 Ok(Self {
+                    force: value.force?,
                     keep: value.keep?,
                     merge: value.merge?,
                 })
@@ -15607,6 +15623,7 @@ pub mod types {
         impl ::std::convert::From<super::MergeRequest> for MergeRequest {
             fn from(value: super::MergeRequest) -> Self {
                 Self {
+                    force: Ok(value.force),
                     keep: Ok(value.keep),
                     merge: Ok(value.merge),
                 }

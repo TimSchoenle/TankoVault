@@ -7,7 +7,7 @@ use super::enrichment::{
     mark_adult_inferred,
 };
 use super::metadata::merge_metadata;
-use super::series::{SeriesUpsert, resolve_canonical_series};
+use super::series::{SeriesUpsert, SourceRef, resolve_canonical_series};
 use super::sources::{attached_series, update_source_scan, upsert_source};
 use crate::error::{DbError, DbResult};
 use tankovault_domain::matching::Canonicaliser;
@@ -106,15 +106,18 @@ async fn try_ingest(
 ) -> DbResult<Option<IngestOutcome>> {
     let mut tx = pool.begin().await?;
 
-    let series_id =
-        match attached_series(&mut *tx, scanned.provider_id, &scanned.source_path).await? {
-            Some(id) => id,
-            None => {
-                resolve_canonical_series(&mut tx, &scanned.meta, canonicaliser)
-                    .await?
-                    .series_id
-            }
+    let attached = attached_series(&mut *tx, scanned.provider_id, &scanned.source_path).await?;
+    let series_id = if let Some(id) = attached {
+        id
+    } else {
+        let source = SourceRef {
+            provider_id: scanned.provider_id,
+            source_path: &scanned.source_path,
         };
+        resolve_canonical_series(&mut tx, &scanned.meta, source, canonicaliser)
+            .await?
+            .series_id
+    };
     merge_metadata(
         &mut tx,
         series_id,

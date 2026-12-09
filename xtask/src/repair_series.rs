@@ -341,6 +341,7 @@ async fn find_strays(
             // Empty on purpose: every source under survey is scored *against* this series, and
             // its own listing title would match itself.
             source_titles: Vec::new(),
+            canonical_listed: true,
             content_type: ContentType::Unknown,
             release_year: None,
             tags: Vec::new(),

@@ -160,11 +160,30 @@ pub(crate) fn name_set_overlap(a: &[String], b: &[String]) -> Option<f32> {
     Some(sa.intersection(&sb).count() as f32 / union as f32)
 }
 
-/// Returns whether `a` and `b` share at least one name, ignoring ASCII case only.
+/// Returns whether `a` and `b` share at least one name, compared as sets of name parts.
+///
+/// Order, case, punctuation and diacritics do not count, so `Oda, Eiichiro` is `Eiichiro Oda`.
+/// A one-part name agrees only with the same one part, since a shared surname alone is no
+/// evidence. Exact string equality held 70 % of guard-blocked pairs with live-timing agreement
+/// (matching plan v2, D7) on name order alone.
 #[must_use]
 pub(crate) fn shares_a_name(a: &[String], b: &[String]) -> bool {
-    a.iter()
-        .any(|x| b.iter().any(|y| x.eq_ignore_ascii_case(y)))
+    let parts = |name: &str| -> std::collections::BTreeSet<String> {
+        tankovault_domain::normalize_title(name)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect()
+    };
+    let b_parts: Vec<_> = b.iter().map(|y| parts(y)).collect();
+    a.iter().any(|x| {
+        let x = parts(x);
+        !x.is_empty()
+            && b_parts.iter().any(|y| {
+                !y.is_empty()
+                    && (x == *y
+                        || (x.len() >= 2 && y.len() >= 2 && (x.is_subset(y) || y.is_subset(&x))))
+            })
+    })
 }
 
 /// Returns the Jaccard overlap of the two titles' word sets, in `[0,1]`.

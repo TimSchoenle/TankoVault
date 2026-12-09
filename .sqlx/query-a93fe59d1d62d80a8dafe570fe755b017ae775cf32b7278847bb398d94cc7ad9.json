@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sync_mappings SELECT * FROM jsonb_populate_recordset(NULL::sync_mappings, COALESCE((SELECT jsonb_agg(jsonb_build_object('origin', 'unknown') || e) FROM jsonb_array_elements($1) e), '[]'::jsonb))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a93fe59d1d62d80a8dafe570fe755b017ae775cf32b7278847bb398d94cc7ad9"
+}

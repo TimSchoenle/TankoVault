@@ -278,8 +278,14 @@ pub async fn upsert_sync_mapping(
             "provider and external_id are required".to_owned(),
         ));
     }
-    tankovault_db::repo::sync::upsert_mapping(&state.pool, req.series_id, provider, external_id)
-        .await?;
+    tankovault_db::repo::sync::upsert_mapping(
+        &state.pool,
+        req.series_id,
+        provider,
+        external_id,
+        tankovault_db::repo::sync::MappingOrigin::Operator,
+    )
+    .await?;
     audit(
         &state,
         &user,
@@ -488,6 +494,7 @@ pub async fn list_suggestions(
                 // the trigram query already searched `series_titles`, so ranking is unaffected.
                 alt_normalized_titles: Vec::new(),
                 source_titles: Vec::new(),
+                canonical_listed: true,
                 content_type: ct,
                 release_year: r.release_year,
                 tags: Vec::new(),
@@ -561,8 +568,14 @@ pub async fn assign_remote_entry(
     let status = WatchStatus::from_str(&snapshot.status)
         .map_err(|_| ApiError::BadRequest("stored entry has an invalid status".to_owned()))?;
 
-    tankovault_db::repo::sync::upsert_mapping(&state.pool, req.series_id, provider, external_id)
-        .await?;
+    tankovault_db::repo::sync::upsert_mapping(
+        &state.pool,
+        req.series_id,
+        provider,
+        external_id,
+        tankovault_db::repo::sync::MappingOrigin::Operator,
+    )
+    .await?;
     tankovault_db::repo::tracking::watchlist_set_status(
         &state.pool,
         req.user_id,

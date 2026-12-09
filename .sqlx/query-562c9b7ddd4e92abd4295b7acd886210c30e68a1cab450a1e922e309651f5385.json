@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.a AS \"a!\", p.b AS \"b!\" FROM unnest($1::uuid[], $2::uuid[]) AS p(a, b) WHERE EXISTS ( SELECT 1 FROM series_sources x JOIN match_constraints c ON c.kind = 'cannot' AND (c.a_source_id = x.id OR c.b_source_id = x.id) JOIN series_sources y ON y.id = CASE WHEN c.a_source_id = x.id THEN c.b_source_id ELSE c.a_source_id END WHERE x.series_id = p.a AND y.series_id = p.b)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "a!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "b!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "562c9b7ddd4e92abd4295b7acd886210c30e68a1cab450a1e922e309651f5385"
+}

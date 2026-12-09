@@ -175,7 +175,14 @@ impl TargetedPush {
         provider
             .save_entry(&access, &external_id, status, progress)
             .await?;
-        sync::upsert_mapping(&self.pool, series_id, slug, &external_id).await?;
+        sync::upsert_mapping(
+            &self.pool,
+            series_id,
+            slug,
+            &external_id,
+            sync::MappingOrigin::PushSearch,
+        )
+        .await?;
         self.settle(user_id, slug, series_id, &external_id, progress, status)
             .await
     }

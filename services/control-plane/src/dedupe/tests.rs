@@ -28,6 +28,8 @@ fn facts(title: &str, alts: &[&str], sources: i64, chapters: i64) -> SeriesMatch
             .collect(),
         source_titles: Vec::new(),
         anilist_id: None,
+        anilist_trusted: false,
+        canonical_listed: true,
         content_type: ContentType::Unknown,
         release_year: None,
         tags: Vec::new(),

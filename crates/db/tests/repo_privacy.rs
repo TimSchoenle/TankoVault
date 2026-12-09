@@ -119,6 +119,12 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
          own `audit_log` row, which is exported",
     ),
     (
+        "match_constraints",
+        "a record about the *catalogue* — two sources an operator judged different works. The \
+         subject appears only as the operator who made that judgement, which also resolves a \
+         merge candidate and writes the subject's own `audit_log` row, which is exported",
+    ),
+    (
         "watchlist_unread",
         "derived figures, recomputed from `watchlist_entries`, `read_progress` and the catalogue, \
          all of which the export already carries; it holds nothing the subject gave or did",

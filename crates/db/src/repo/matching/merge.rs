@@ -226,8 +226,8 @@ async fn move_sync_state(tx: &mut Transaction<'_, Postgres>, undo: &mut MergeUnd
     let drop = undo.absorbed_id;
     undo.inserted_mappings = rows_to_json(
         sqlx::query_scalar!(
-            "INSERT INTO sync_mappings (series_id, provider, external_id) \
-             SELECT $1, provider, external_id FROM sync_mappings WHERE series_id = $2 \
+            "INSERT INTO sync_mappings (series_id, provider, external_id, origin) \
+             SELECT $1, provider, external_id, origin FROM sync_mappings WHERE series_id = $2 \
              ON CONFLICT (series_id, provider) DO NOTHING \
              RETURNING to_jsonb(sync_mappings)",
             keep,

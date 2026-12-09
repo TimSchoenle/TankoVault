@@ -58,7 +58,14 @@ impl MetadataWriter {
         slug: &str,
         meta: &RemoteMetadata,
     ) -> anyhow::Result<()> {
-        sync::upsert_mapping(&self.pool, row.id, slug, &meta.external_id).await?;
+        sync::upsert_mapping(
+            &self.pool,
+            row.id,
+            slug,
+            &meta.external_id,
+            sync::MappingOrigin::EnrichmentVerified,
+        )
+        .await?;
 
         // Every alternative title the provider tracks (english/native/synonyms), normalized for
         // the trigram/merge/search indexes; blanks and duplicates are dropped downstream.

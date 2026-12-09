@@ -84,6 +84,7 @@ prop_compose! {
             similarity,
             alt_normalized_titles,
             source_titles: Vec::new(),
+            canonical_listed: true,
             content_type,
             release_year,
             tags,
@@ -203,7 +204,7 @@ proptest! {
                 if a.signals.numeric_conflict {
                     prop_assert_eq!(decision, Decision::Create);
                 } else if a.signals.is_primary_identity() && !veto && a.score >= thresholds.high {
-                    prop_assert_eq!(decision, Decision::Attach(id));
+                    prop_assert_eq!(decision.attached(), Some(id));
                 } else if a.score >= thresholds.low {
                     prop_assert_eq!(
                         decision,
@@ -224,7 +225,7 @@ proptest! {
         q in any_query(),
         candidates in prop::collection::vec(any_candidate(), 1..4),
     ) {
-        if let Decision::Attach(id) = decide(&q, &candidates, Thresholds::default()) {
+        if let Some(id) = decide(&q, &candidates, Thresholds::default()).attached() {
             let attached = candidates.iter().find(|c| c.series_id == id).expect("a candidate");
             prop_assert!(tankovault_matcher::assess(&q, attached).signals.is_primary_identity());
         }
@@ -270,6 +271,8 @@ proptest! {
             normalized_title: title,
             alt_normalized_titles: &aliases,
             source_titles: &[],
+            anilist_trusted: true,
+            canonical_listed: true,
             anilist_id: None,
             content_type: ContentType::Manga,
             release_year: Some(2020),
@@ -301,7 +304,7 @@ proptest! {
     ) {
         if let Some((id, a)) = best_assessment(&q, &candidates) {
             prop_assume!(a.signals.numeric_conflict);
-            prop_assert_ne!(decide(&q, &candidates, Thresholds::default()), Decision::Attach(id));
+            prop_assert_ne!(decide(&q, &candidates, Thresholds::default()).attached(), Some(id));
         }
     }
 }
@@ -326,6 +329,7 @@ fn score_survives_the_extremes_of_the_release_year_range() {
         similarity: 0.5,
         alt_normalized_titles: Vec::new(),
         source_titles: Vec::new(),
+        canonical_listed: true,
         content_type: ContentType::Unknown,
         release_year: Some(i32::MAX),
         tags: Vec::new(),

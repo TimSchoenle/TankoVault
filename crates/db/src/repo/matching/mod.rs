@@ -86,9 +86,10 @@ pub use shadow::{
     ShadowCell, ShadowSample, ShadowVerdict, record_shadow_verdicts, shadow_diff, shadow_sample,
 };
 pub use split::{
-    AUDIT_PRECISION_FLOOR, MAX_PARTITION_SOURCES, PartitionFacts, RevertedSplit, SplitContext,
-    SplitOutcome, audit_sample, finish_repair_run, mark_repair_run_reverted, partition_facts,
-    record_repair_audit, run_split_decisions, split_candidates, split_series, start_repair_run,
+    AUDIT_PRECISION_FLOOR, KeyedSource, MAX_PARTITION_SOURCES, PartitionFacts, RevertedSplit,
+    SplitContext, SplitKind, SplitOutcome, audit_sample, finish_repair_run, keyed_sources,
+    mark_repair_run_reverted, partition_facts, record_repair_audit, run_split_decisions,
+    split_candidates, split_candidates_by_kind, split_series, start_repair_run,
 };
 pub use timing::live_timing;
 pub use undo::{MergeUndo, UNDO_VERSION, revert_merge};

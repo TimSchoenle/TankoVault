@@ -647,3 +647,114 @@ pub async fn mark_repair_run_reverted<'e, E: PgExecutor<'e>>(exec: E, run: Uuid)
     .await?;
     Ok(())
 }
+
+/// Which deterministic repair a run performs; each selects its own suspects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitKind {
+    /// Sources in two or more known languages.
+    Language,
+    /// Uncensored listings alongside plain ones.
+    Uncensored,
+    /// Two or more generated-title galleries of one provider.
+    Gallery,
+}
+
+/// One source as the deterministic repairs read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyedSource {
+    /// The source.
+    pub id: Uuid,
+    /// Its provider.
+    pub provider_id: Uuid,
+    /// Normalized listing title; empty when the provider gave none.
+    pub title: String,
+    /// Chapters it carries.
+    pub chapters: i64,
+    /// Known language.
+    pub language: Option<String>,
+    /// Whether its listing title identifies the work (`false` for path-identity providers).
+    pub title_identity: bool,
+}
+
+/// Series suspected for `kind`, most sources first, that no applied, unreverted split has touched.
+///
+/// # Errors
+/// [`DbError::Sqlx`] only.
+pub async fn split_candidates_by_kind<'e, E: PgExecutor<'e>>(
+    exec: E,
+    kind: SplitKind,
+    limit: i64,
+) -> DbResult<Vec<SeriesId>> {
+    let kind = match kind {
+        SplitKind::Language => "language",
+        SplitKind::Uncensored => "uncensored",
+        SplitKind::Gallery => "gallery",
+    };
+    let ids = sqlx::query_scalar!(
+        r#"WITH per_series AS (
+              SELECT ss.series_id,
+                     count(*) AS sources,
+                     count(DISTINCT ss.language) AS languages,
+                     bool_or(ss.provider_title_normalized ~ '\muncensored\M') AS marked,
+                     bool_or(NOT coalesce(ss.provider_title_normalized ~ '\muncensored\M', false))
+                         AS plain
+                FROM series_sources ss
+               GROUP BY ss.series_id
+          ),
+          galleries AS (
+              SELECT DISTINCT series_id FROM series_sources
+               WHERE NOT title_identity
+               GROUP BY series_id, provider_id HAVING count(*) > 1
+          )
+          SELECT p.series_id AS "id!" FROM per_series p
+           WHERE CASE $1::text
+                     WHEN 'language' THEN p.languages > 1
+                     WHEN 'uncensored' THEN p.marked AND p.plain
+                     ELSE p.series_id IN (SELECT series_id FROM galleries)
+                 END
+             AND NOT EXISTS (SELECT 1 FROM merge_decisions sp
+                              WHERE sp.trigger = 'repair_split' AND sp.outcome = 'split'
+                                AND sp.left_id = p.series_id AND sp.reverted_at IS NULL)
+           ORDER BY p.sources DESC, p.series_id
+           LIMIT $2"#,
+        kind,
+        limit,
+    )
+    .fetch_all(exec)
+    .await?;
+    Ok(ids.into_iter().map(SeriesId::from_uuid).collect())
+}
+
+/// The sources of `series` with what the deterministic repairs key on; `None` over
+/// [`MAX_PARTITION_SOURCES`].
+///
+/// # Errors
+/// [`DbError::Sqlx`] only.
+pub async fn keyed_sources<'e, E: PgExecutor<'e>>(
+    exec: E,
+    series: SeriesId,
+) -> DbResult<Option<Vec<KeyedSource>>> {
+    let rows = sqlx::query!(
+        "SELECT id, provider_id, coalesce(provider_title_normalized, '') AS \"title!\", \
+                chapter_count::bigint AS \"chapters!\", language, title_identity \
+           FROM series_sources WHERE series_id = $1 ORDER BY id",
+        series.as_uuid()
+    )
+    .fetch_all(exec)
+    .await?;
+    if i64::try_from(rows.len()).unwrap_or(i64::MAX) > MAX_PARTITION_SOURCES {
+        return Ok(None);
+    }
+    Ok(Some(
+        rows.into_iter()
+            .map(|r| KeyedSource {
+                id: r.id,
+                provider_id: r.provider_id,
+                title: r.title,
+                chapters: r.chapters,
+                language: r.language,
+                title_identity: r.title_identity,
+            })
+            .collect(),
+    ))
+}

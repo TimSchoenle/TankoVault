@@ -11,6 +11,7 @@ use tankovault_db::repo::matching::{
 };
 use tankovault_domain::matching::{LiveTiming, MergeVerdict};
 use tankovault_domain::{SeriesId, UserId};
+use tankovault_matcher::cluster;
 use tankovault_matcher::v2::{self, VerdictV2, adjudicate_v2};
 use tankovault_matcher::{
     Adjudication, PairReading, PairSide, ScorerModel, Thresholds, adjudicate, apply_live_timing,
@@ -95,6 +96,18 @@ pub(super) async fn sweep_once(
     Ok((report, pairs))
 }
 
+/// One pair as scored before any merge of the pass.
+type Scored<'f> = (
+    DuplicatePair,
+    &'f SeriesMatchFacts,
+    &'f SeriesMatchFacts,
+    f32,
+    PairReading,
+    Adjudication,
+    Option<LiveTiming>,
+    Option<VerdictV2>,
+);
+
 /// A pair where v1 and v2 disagreed, for `shadow_verdicts`.
 struct Shadow {
     pair: DuplicatePair,
@@ -158,7 +171,9 @@ impl Pass<'_> {
         let mut absorbed: HashSet<SeriesId> = HashSet::new();
         let mut judged: Vec<Judged<'_>> = Vec::with_capacity(pairs.len());
 
-        for &pair in pairs {
+        let scored = self.score_all(pairs).await?;
+
+        for (pair, left, right, trigram, reading, mut verdict, live_timing, v2) in scored {
             let (a, b) = pair;
             // Facts loaded for an already-merged series are stale; skip it for the rest of the
             // pass. `sweep` runs another instead of leaving the chain for the next tick.
@@ -166,13 +181,6 @@ impl Pass<'_> {
                 report.chains_deferred += 1;
                 continue;
             }
-            let (Some(left), Some(right)) = (self.facts.get(&a), self.facts.get(&b)) else {
-                continue;
-            };
-
-            let trigram = self.similarity.get(&pair).copied().unwrap_or_default();
-            let (reading, mut verdict, live_timing, v2) =
-                self.verdicts(left, right, trigram).await?;
             if let Some(v2) = v2 {
                 if v2.adjudication.verdict != verdict.verdict {
                     shadows.push(Shadow {
@@ -254,6 +262,76 @@ impl Pass<'_> {
         report.chains_deferred += retract_absorbed(&mut judged, &absorbed);
         count_judgements(&judged, report);
         Ok(judged)
+    }
+
+    /// Scores every pair before any merge, so cluster resolution sees the whole batch.
+    async fn score_all(&self, pairs: &[DuplicatePair]) -> anyhow::Result<Vec<Scored<'_>>> {
+        let mut scored = Vec::with_capacity(pairs.len());
+        for &pair in pairs {
+            let (Some(left), Some(right)) = (self.facts.get(&pair.0), self.facts.get(&pair.1))
+            else {
+                continue;
+            };
+            let trigram = self.similarity.get(&pair).copied().unwrap_or_default();
+            let (reading, verdict, live_timing, v2) = self.verdicts(left, right, trigram).await?;
+            scored.push((
+                pair,
+                left,
+                right,
+                trigram,
+                reading,
+                verdict,
+                live_timing,
+                v2,
+            ));
+        }
+        self.resolve_clusters(&mut scored);
+        Ok(scored)
+    }
+
+    /// Downgrades v2 merges that cluster resolution refuses to review (`cluster_linkage`).
+    ///
+    /// Runs on v2's verdicts whatever the model, so shadow mode records what v2 would do.
+    fn resolve_clusters(&self, scored: &mut [Scored<'_>]) {
+        let mut index: HashMap<SeriesId, usize> = HashMap::new();
+        let mut nodes = Vec::new();
+        let mut edges = Vec::new();
+        for (pair, left, right, _, _, _, _, v2) in scored.iter() {
+            let Some(v2) = v2 else { continue };
+            let mut node = |facts: &SeriesMatchFacts| {
+                *index.entry(facts.series_id).or_insert_with(|| {
+                    nodes.push(cluster::Node::of(side(facts)));
+                    nodes.len() - 1
+                })
+            };
+            let (a, b) = (node(left), node(right));
+            let strong = v2.adjudication.reason == "strong_id_agreement";
+            edges.push(cluster::Edge {
+                a,
+                b,
+                score: if strong {
+                    v2.score.max(v2::T_AUTO)
+                } else {
+                    v2.score
+                },
+                blocked: !v2.adjudication.blocked_by.is_empty() || self.cannot.contains(pair),
+            });
+        }
+        if edges.is_empty() {
+            return;
+        }
+        let labels = cluster::resolve_groups(&nodes, &edges, v2::T_AUTO, v2::T_REVIEW);
+        for (_, left, right, _, _, _, _, v2) in scored.iter_mut() {
+            let Some(v2) = v2 else { continue };
+            let apart = labels[index[&left.series_id]] != labels[index[&right.series_id]];
+            if apart && v2.adjudication.verdict == MergeVerdict::Auto {
+                v2.adjudication = Adjudication {
+                    verdict: MergeVerdict::Review,
+                    reason: "cluster_linkage",
+                    blocked_by: vec!["cluster_linkage"],
+                };
+            }
+        }
     }
 
     /// Reads and adjudicates one pair under v1, and under v2 unless the model is v1.

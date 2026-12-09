@@ -6,16 +6,23 @@
 //! ```text
 //! cargo run -p xtask -- repair-split                         # shadow run: journals proposals only
 //! cargo run -p xtask -- repair-split --apply [--limit 50]    # applied run, at most 50 series
+//! cargo run -p xtask -- repair-split --kind language          # also: uncensored, gallery
 //! cargo run -p xtask -- repair-split --audit <run>           # print a 50-split sample to label
 //! cargo run -p xtask -- repair-split --record-audit <run> --wrong <k> [--sampled 50]
 //! cargo run -p xtask -- repair-split --revert-run <run>
 //! ```
 //!
+//! `--kind` picks a deterministic repair instead of the hub partitioner: sources in two known
+//! languages split by language, uncensored listings leave their plain series, and generated-title
+//! galleries of one provider leave one per series.
+//!
 //! An applied run refuses to start while an earlier one is unaudited or below 99 % sample
 //! precision, and recording an audit below the floor reverts that run at once.
 
-use tankovault_db::repo::matching::{self, PartitionFacts, Reverted, SplitContext};
-use tankovault_matcher::partition::{PartitionInput, PartitionSource, partition};
+use tankovault_db::repo::matching::{
+    self, KeyedSource, PartitionFacts, Reverted, SplitContext, SplitKind,
+};
+use tankovault_matcher::partition::{PartitionInput, PartitionSource, partition, partition_by_key};
 use uuid::Uuid;
 
 /// Most series one run may split.
@@ -54,8 +61,15 @@ pub(crate) async fn run(pool: &tankovault_db::PgPool, args: &[String]) -> anyhow
     if !(1..=MAX_RUN_CAP).contains(&cap) {
         anyhow::bail!("--limit must be between 1 and {MAX_RUN_CAP}");
     }
+    let kind = match value("--kind") {
+        None | Some("hub") => None,
+        Some("language") => Some(SplitKind::Language),
+        Some("uncensored") => Some(SplitKind::Uncensored),
+        Some("gallery") => Some(SplitKind::Gallery),
+        Some(other) => anyhow::bail!("unknown --kind {other}: hub, language, uncensored, gallery"),
+    };
     let min_pairs: i64 = value("--min-pairs").map_or(Ok(DEFAULT_MIN_PAIRS), str::parse)?;
-    split_hubs(pool, apply, cap, min_pairs).await
+    split_hubs(pool, apply, cap, min_pairs, kind).await
 }
 
 async fn split_hubs(
@@ -63,20 +77,38 @@ async fn split_hubs(
     apply: bool,
     cap: i32,
     min_pairs: i64,
+    kind: Option<SplitKind>,
 ) -> anyhow::Result<()> {
     let run = matching::start_repair_run(pool, !apply, cap, None).await?;
     // Most hubs turn out to be one work under many spellings, so far more are read than split.
-    let candidates = matching::split_candidates(pool, min_pairs, i64::from(cap) * 8).await?;
+    let read = i64::from(cap) * 8;
+    let candidates = match kind {
+        None => matching::split_candidates(pool, min_pairs, read).await?,
+        Some(kind) => matching::split_candidates_by_kind(pool, kind, read).await?,
+    };
+    let reason = match kind {
+        None => "repair_hub_split",
+        Some(SplitKind::Language) => "repair_language_split",
+        Some(SplitKind::Uncensored) => "repair_uncensored_split",
+        Some(SplitKind::Gallery) => "repair_gallery_split",
+    };
     let mut split = 0;
     for series in candidates {
         if split >= cap {
             break;
         }
-        let Some(facts) = matching::partition_facts(pool, series).await? else {
+        let leaving = match kind {
+            None => matching::partition_facts(pool, series)
+                .await?
+                .map(|facts| leaving_groups(&facts)),
+            Some(kind) => matching::keyed_sources(pool, series)
+                .await?
+                .map(|sources| keyed_leaving_groups(kind, &sources)),
+        };
+        let Some(leaving) = leaving else {
             println!("skip {series}: more sources than the partitioner reads");
             continue;
         };
-        let leaving = leaving_groups(&facts);
         if leaving.is_empty() {
             continue;
         }
@@ -87,7 +119,7 @@ async fn split_hubs(
             SplitContext {
                 run_id: Some(run),
                 actor: None,
-                reason: "repair_hub_split",
+                reason,
                 shadow: !apply,
             },
         )
@@ -106,6 +138,47 @@ async fn split_hubs(
         if apply { "split" } else { "proposed (shadow)" }
     );
     Ok(())
+}
+
+/// The source-id groups a deterministic repair moves off one series.
+fn keyed_leaving_groups(kind: SplitKind, sources: &[KeyedSource]) -> Vec<Vec<Uuid>> {
+    let galleries_of = |provider: Uuid| {
+        sources
+            .iter()
+            .filter(|s| s.provider_id == provider && !s.title_identity)
+            .count()
+    };
+    let keys: Vec<Option<String>> = sources
+        .iter()
+        .map(|s| match kind {
+            SplitKind::Language => s.language.clone(),
+            SplitKind::Uncensored => Some(
+                if s.title.split_whitespace().any(|w| w == "uncensored") {
+                    "uncensored"
+                } else {
+                    "plain"
+                }
+                .to_owned(),
+            ),
+            // A gallery is only told apart from its siblings by its path: one per series.
+            SplitKind::Gallery if !s.title_identity && galleries_of(s.provider_id) > 1 => {
+                Some(s.id.to_string())
+            }
+            SplitKind::Gallery => Some("authored".to_owned()),
+        })
+        .collect();
+    let stay = match kind {
+        SplitKind::Language => None,
+        SplitKind::Uncensored => Some("plain"),
+        SplitKind::Gallery => Some("authored"),
+    };
+    let keys: Vec<Option<&str>> = keys.iter().map(Option::as_deref).collect();
+    let chapters: Vec<i64> = sources.iter().map(|s| s.chapters).collect();
+    partition_by_key(&keys, &chapters, stay)
+        .leaves
+        .into_iter()
+        .map(|group| group.into_iter().map(|i| sources[i].id).collect())
+        .collect()
 }
 
 /// The source-id groups the partitioner says should leave `facts`' series.
@@ -216,4 +289,61 @@ async fn revert_run(pool: &tankovault_db::PgPool, run: Uuid) -> anyhow::Result<(
         decisions.len() - refused
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(n: u128, provider: u128, title: &str, language: Option<&str>) -> KeyedSource {
+        KeyedSource {
+            id: Uuid::from_u128(n),
+            provider_id: Uuid::from_u128(provider),
+            title: title.to_owned(),
+            chapters: 10,
+            language: language.map(str::to_owned),
+            title_identity: true,
+        }
+    }
+
+    #[test]
+    fn the_uncensored_listing_leaves_and_the_plain_one_stays() {
+        let sources = [
+            source(1, 1, "tower of god", None),
+            source(2, 2, "tower of god uncensored", None),
+        ];
+        let leaving = keyed_leaving_groups(SplitKind::Uncensored, &sources);
+        assert_eq!(leaving, vec![vec![Uuid::from_u128(2)]]);
+    }
+
+    #[test]
+    fn galleries_of_one_provider_leave_one_per_series() {
+        let mut sources = [
+            source(1, 1, "tower of god", None),
+            source(2, 2, "3d images", None),
+            source(3, 2, "3d images", None),
+            source(4, 3, "3d images", None),
+        ];
+        for s in &mut sources[1..] {
+            s.title_identity = false;
+        }
+        let leaving = keyed_leaving_groups(SplitKind::Gallery, &sources);
+        assert_eq!(
+            leaving,
+            vec![vec![Uuid::from_u128(2)], vec![Uuid::from_u128(3)]],
+            "a lone gallery of another provider is left to the scorer"
+        );
+    }
+
+    #[test]
+    fn unknown_language_stays_with_the_largest_known_one() {
+        let mut sources = [
+            source(1, 1, "a", Some("en")),
+            source(2, 2, "a", Some("fr")),
+            source(3, 3, "a", None),
+        ];
+        sources[0].chapters = 50;
+        let leaving = keyed_leaving_groups(SplitKind::Language, &sources);
+        assert_eq!(leaving, vec![vec![Uuid::from_u128(2)]]);
+    }
 }

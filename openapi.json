@@ -687,6 +687,22 @@
         ],
         "type": "object"
       },
+      "BulkDismissRequest": {
+        "properties": {
+          "ids": {
+            "description": "Queue rows to dismiss, at most 200.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
       "BulkResult": {
         "description": "Which ids a bulk operation actually acted on, and which it did not.\n\nPer-id, not a count, because the two failure modes are different and the UI has to\ntell them apart: `skipped` means the caller asked about a series it does not track (a stale\nclient, or a title removed in another tab), which is worth reporting, while a transport\nfailure fails the whole call.",
         "properties": {
@@ -2298,6 +2314,26 @@
         },
         "type": "object"
       },
+      "LabelRequest": {
+        "properties": {
+          "label": {
+            "$ref": "#/components/schemas/LabelValue",
+            "description": "The judgement."
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "LabelValue": {
+        "enum": [
+          "same",
+          "different",
+          "unsure"
+        ],
+        "type": "string"
+      },
       "LegalDocumentView": {
         "description": "One document, in the locale that was actually served.",
         "properties": {
@@ -2731,6 +2767,11 @@
           "updated_at": {
             "description": "When a sweep last re-scored the row in place.",
             "type": "string"
+          },
+          "watchers": {
+            "description": "Readers watching either side: what a wrong decision on this row costs.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
@@ -2746,6 +2787,7 @@
           "score",
           "signals",
           "suggested_keep",
+          "watchers",
           "created_at",
           "updated_at"
         ],
@@ -4806,6 +4848,14 @@
         "enum": [
           "chapters",
           "everything"
+        ],
+        "type": "string"
+      },
+      "QueueOrderParam": {
+        "description": "The review queue's order.",
+        "enum": [
+          "score",
+          "impact"
         ],
         "type": "string"
       },
@@ -9735,6 +9785,22 @@
                 "null"
               ]
             }
+          },
+          {
+            "description": "`score` (the default) or `impact`: most readers affected first, then most chapters.",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/QueueOrderParam"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         ],
         "responses": {
@@ -9836,6 +9902,74 @@
           }
         ],
         "summary": "Dismiss a merge candidate",
+        "tags": [
+          "admin-matching"
+        ]
+      }
+    },
+    "/v1/admin/merge-candidates/dismiss-bulk": {
+      "post": {
+        "description": "The single dismissal, applied to each row in turn: every pair is suppressed durably and\nlabelled different for the evaluation set. Rows already resolved are skipped.",
+        "operationId": "dismiss_merge_candidates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkDismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "dismissed": 12
+                },
+                "schema": {}
+              }
+            },
+            "description": "How many rows were dismissed"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "More than 200 ids"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Dismiss several merge candidates",
         "tags": [
           "admin-matching"
         ]
@@ -9995,6 +10129,86 @@
           }
         ],
         "summary": "Run an exhaustive duplicate sweep",
+        "tags": [
+          "admin-matching"
+        ]
+      }
+    },
+    "/v1/admin/merge-candidates/{id}/label": {
+      "post": {
+        "description": "Records a judgement of the pair for the evaluation set without merging or dismissing it.",
+        "operationId": "label_merge_candidate",
+        "parameters": [
+          {
+            "description": "The queue row",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "labelled": true
+                },
+                "schema": {}
+              }
+            },
+            "description": "Whether a label was written; `false` when the journal holds no evidence for the pair"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, or the caller does not hold the required permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such queue row"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Label a merge candidate",
         "tags": [
           "admin-matching"
         ]

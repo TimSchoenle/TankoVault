@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH latest AS ( SELECT id, left_id, right_id, verdict, reason, signals, evidence, policy FROM merge_decisions WHERE left_id = LEAST($1::uuid, $2::uuid) AND right_id = GREATEST($1::uuid, $2::uuid) AND evidence ? 'left' ORDER BY decided_at DESC LIMIT 1 ), w AS ( INSERT INTO match_labels (left_id, right_id, label, source, decision_id, verdict, reason, signals, evidence, policy, actor_id) SELECT left_id, right_id, $3, $4, id, verdict, reason, signals, evidence, policy, $5 FROM latest ON CONFLICT (left_id, right_id) DO UPDATE SET label = EXCLUDED.label, source = EXCLUDED.source, decision_id = EXCLUDED.decision_id, verdict = EXCLUDED.verdict, reason = EXCLUDED.reason, signals = EXCLUDED.signals, evidence = EXCLUDED.evidence, policy = EXCLUDED.policy, actor_id = EXCLUDED.actor_id, created_at = now() RETURNING 1 ) SELECT count(*) AS \"n!\" FROM w",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5b47e21f7ddfa690dd2342ffdf5dfa861c948e571a9e6a70b0f19f004cd3b8b2"
+}

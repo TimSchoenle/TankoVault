@@ -33,6 +33,7 @@ mod decisions;
 mod disentangle;
 mod full_sweep;
 mod keys;
+mod labels;
 mod merge;
 mod pairs;
 mod queue;
@@ -69,6 +70,7 @@ pub use full_sweep::{
     finish_full_sweep, read_full_sweep_state,
 };
 pub use keys::{KeyRebuildReport, rebuild_normalized_keys};
+pub use labels::{LabelSource, MatchLabel, export_labels, label_pair, merge_candidate_pair};
 pub use merge::{merge_series, resolve_merged_series, resolve_merged_series_batch};
 pub use pairs::{
     DistinctVerdict, DuplicatePair, SeriesMatchFacts, cannot_linked_pairs, distinct_merge_pairs,
@@ -76,8 +78,9 @@ pub use pairs::{
     record_distinct_pair, record_distinct_pairs, series_match_facts,
 };
 pub use queue::{
-    MergeCandidateView, NewMergeCandidate, QueueOutcome, dismiss_merge_candidate,
-    list_open_merge_candidates, record_merge_candidate, record_merge_candidates, suppress_pair,
+    MergeCandidateView, NewMergeCandidate, QueueOrder, QueueOutcome, dismiss_merge_candidate,
+    list_open_merge_candidates, list_open_merge_candidates_by, record_merge_candidate,
+    record_merge_candidates, suppress_pair,
 };
 pub use shadow::{
     ShadowCell, ShadowSample, ShadowVerdict, record_shadow_verdicts, shadow_diff, shadow_sample,

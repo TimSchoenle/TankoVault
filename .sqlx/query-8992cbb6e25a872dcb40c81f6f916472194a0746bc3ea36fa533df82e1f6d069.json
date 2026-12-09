@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT jsonb_build_object( 'id', coalesce(decision_id, id)::text, 'label', label, 'stratum', 'operator_' || source, 'verdict', verdict, 'reason', reason, 'signals', to_jsonb(signals), 'evidence', evidence, 'policy', policy) AS \"row!\" FROM match_labels ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "row!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8992cbb6e25a872dcb40c81f6f916472194a0746bc3ea36fa533df82e1f6d069"
+}

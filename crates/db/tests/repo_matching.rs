@@ -4398,3 +4398,82 @@ async fn shadow_verdicts_keep_one_row_per_pair_and_survive_a_merge() {
     );
     assert!(sample[0].titles.0.is_none() || sample[0].titles.1.is_none());
 }
+
+/// An operator's queue decision becomes a labelled row with the evidence the sweep judged, and
+/// a later judgement of the pair replaces the earlier one. Before WP8 the 7 operator decisions in
+/// production were recorded nowhere the eval set could read. Matching plan v2, WP8.
+#[tokio::test]
+async fn a_queue_decision_is_exported_as_a_labelled_row() {
+    use tankovault_db::repo::matching::{
+        LabelSource, MatchLabel, NewMergeDecision, export_labels, label_pair,
+        record_merge_decisions,
+    };
+
+    let db = TestDb::spawn().await;
+    let left = insert_series_directly(&db, "Koukou no Shoujo").await;
+    let right = insert_series_directly(&db, "Koko no Shojo").await;
+    let pair = (left.min(right), left.max(right));
+    assert!(
+        !label_pair(
+            &db.pool,
+            pair,
+            MatchLabel::Same,
+            LabelSource::Operator,
+            None
+        )
+        .await
+        .expect("label"),
+        "nothing journalled, nothing to label"
+    );
+
+    let evidence = serde_json::json!({
+        "trigram_similarity": 0.5,
+        "left": { "normalized_title": "koukou no shoujo" },
+        "right": { "normalized_title": "koko no shojo" },
+    });
+    let empty = serde_json::json!([]);
+    record_merge_decisions(
+        &db.pool,
+        &[NewMergeDecision {
+            sweep_id: None,
+            trigger: "sweep_new",
+            actor: None,
+            pair,
+            titles: ("Koukou no Shoujo", "Koko no Shojo"),
+            verdict: "review",
+            reason: "no_structural_identity",
+            blocked_by: &[],
+            outcome: "queued",
+            survivor_id: None,
+            absorbed_id: None,
+            score: 0.7,
+            base_score: 0.5,
+            signals: &["near_identical"],
+            terms: &empty,
+            evidence: &evidence,
+            policy: &serde_json::json!({}),
+            undo: None,
+        }],
+    )
+    .await
+    .expect("journal");
+
+    for label in [MatchLabel::Different, MatchLabel::Same] {
+        assert!(
+            label_pair(
+                &db.pool,
+                (pair.1, pair.0),
+                label,
+                LabelSource::QueueDismiss,
+                None
+            )
+            .await
+            .expect("label")
+        );
+    }
+    let rows = export_labels(&db.pool).await.expect("export");
+    assert_eq!(rows.len(), 1, "one row per pair");
+    assert_eq!(rows[0]["label"], "same");
+    assert_eq!(rows[0]["stratum"], "operator_queue_dismiss");
+    assert_eq!(rows[0]["evidence"], evidence);
+}

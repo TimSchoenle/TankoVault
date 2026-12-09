@@ -1040,6 +1040,9 @@
                 "year_agreement": "same release year",
                 "year_conflict": "different release year"
             },
+            "byImpact": "Biggest impact first",
+            "dismissShown": "Dismiss shown",
+            "dismissedShown": "Dismissed {count} candidates.",
             "swap": "Swap",
             "sweep": "Run duplicate sweep",
             "sweepDone": "Swept {examined} pairs: {merged} merged, {queued} added to the queue, {rescored} re-scored, {withdrawn} withdrawn.",

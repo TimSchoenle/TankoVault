@@ -45,6 +45,8 @@ pub struct MergeCandidateView {
     /// Which side the console should offer to keep. Advisory: the merge endpoint takes an
     /// explicit direction.
     pub suggested_keep: SeriesId,
+    /// Readers watching either side: what a wrong decision on this row costs.
+    pub watchers: i64,
     /// When the pair first entered the queue.
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String)]

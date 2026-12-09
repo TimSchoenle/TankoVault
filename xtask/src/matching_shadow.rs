@@ -7,6 +7,9 @@
 //! ```
 //!
 //! The matrix only counts pairs where the two scorers disagree; agreement is not recorded.
+//! `matching-labels [--out <jsonl>]` exports the operator labels the review queue records.
+
+use std::io::Write;
 
 use tankovault_db::repo::matching::{shadow_diff, shadow_sample};
 use tankovault_matcher::v2::MODEL_VERSION;
@@ -51,5 +54,32 @@ pub(crate) async fn run(pool: &tankovault_db::PgPool, args: &[String]) -> anyhow
     for cell in shadow_diff(pool, version).await? {
         println!("{:<10} {:<10} {:>8}", cell.v1, cell.v2, cell.pairs);
     }
+    Ok(())
+}
+
+/// Writes every operator label as one labelled replay row per line, to `--out` or stdout.
+///
+/// The output is what `matching-eval --input` and the eval fixtures read, so queue decisions
+/// grow the labelled set without hand-written rows.
+///
+/// # Errors
+/// A database failure or an unwritable `--out`.
+pub(crate) async fn export_labels(
+    pool: &tankovault_db::PgPool,
+    args: &[String],
+) -> anyhow::Result<()> {
+    let rows = tankovault_db::repo::matching::export_labels(pool).await?;
+    let out = args
+        .iter()
+        .position(|a| a == "--out")
+        .and_then(|i| args.get(i + 1));
+    let mut sink: Box<dyn Write> = match out {
+        Some(path) => Box::new(std::fs::File::create(path)?),
+        None => Box::new(std::io::stdout().lock()),
+    };
+    for row in &rows {
+        writeln!(sink, "{row}")?;
+    }
+    eprintln!("{} labelled rows", rows.len());
     Ok(())
 }

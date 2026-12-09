@@ -661,8 +661,19 @@ fn admin_routes() -> OpenApiRouter<AppState> {
             admin::catalogue_purge_status
         ))
         .routes(routes!(admin::cancel_catalogue_purge))
+        .merge(merge_routes())
+        .routes(routes!(admin::list_sync_decisions))
+        .routes(routes!(admin::revert_sync_decision))
+        .routes(routes!(admin::flag_sync_decision))
+}
+
+/// The canonicalisation routes: review queue, merges, splits and the merge journal.
+fn merge_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         .routes(routes!(admin::list_merge_candidates))
         .routes(routes!(admin::dismiss_merge_candidate))
+        .routes(routes!(admin::dismiss_merge_candidates))
+        .routes(routes!(admin::label_merge_candidate))
         .routes(routes!(admin::merge_series))
         .routes(routes!(admin::split_series))
         .routes(routes!(admin::sweep_merge_candidates))
@@ -678,9 +689,6 @@ fn admin_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(admin::revert_merge_decision))
         .routes(routes!(admin::revert_merge_decisions))
         .routes(routes!(admin::flag_merge_decision))
-        .routes(routes!(admin::list_sync_decisions))
-        .routes(routes!(admin::revert_sync_decision))
-        .routes(routes!(admin::flag_sync_decision))
 }
 
 /// Connects to NATS, best effort, for the live notification relay. Returns `None` when

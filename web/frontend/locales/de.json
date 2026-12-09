@@ -1040,6 +1040,9 @@
                 "year_agreement": "gleiches Erscheinungsjahr",
                 "year_conflict": "unterschiedliches Erscheinungsjahr"
             },
+            "byImpact": "Größte Wirkung zuerst",
+            "dismissShown": "Angezeigte verwerfen",
+            "dismissedShown": "{count} Kandidaten verworfen.",
             "swap": "Tauschen",
             "sweep": "Duplikatlauf starten",
             "sweepDone": "{examined} Paare geprüft: {merged} zusammengeführt, {queued} neu eingereiht, {rescored} neu bewertet, {withdrawn} zurückgezogen.",

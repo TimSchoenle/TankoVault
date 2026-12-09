@@ -103,6 +103,7 @@ fn meta(title: &str, description: Option<&str>) -> SeriesMeta {
         authors: Vec::new(),
         status: tankovault_domain::SeriesStatus::Ongoing,
         content_type: tankovault_domain::ContentType::Manga,
+        external_ids: Vec::new(),
         release_year: Some(2020),
     }
 }

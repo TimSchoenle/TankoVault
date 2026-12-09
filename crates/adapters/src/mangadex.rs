@@ -19,7 +19,7 @@ use crate::types::{
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use tankovault_domain::{ContentType, SeriesStatus};
+use tankovault_domain::{ContentType, ExternalIdKind, SeriesStatus};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -111,6 +111,10 @@ struct MangaAttrs {
     year: Option<i32>,
     #[serde(default)]
     tags: Vec<Entity<TagAttrs>>,
+    /// Tracker links keyed by the API's site codes; values stay untyped so one malformed entry
+    /// cannot fail the whole series.
+    #[serde(default)]
+    links: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +151,28 @@ fn localised(map: &Localised) -> Option<String> {
 }
 
 /// Maps `MangaDex`'s `originalLanguage` to this workspace's medium classification.
+/// Maps the API's link codes to tracker ids, dropping codes we do not track and malformed ids.
+fn external_ids(
+    links: Option<&BTreeMap<String, serde_json::Value>>,
+) -> Vec<(ExternalIdKind, String)> {
+    let Some(links) = links else {
+        return Vec::new();
+    };
+    [
+        ("al", ExternalIdKind::AniList),
+        ("mal", ExternalIdKind::Mal),
+        ("mu", ExternalIdKind::MangaUpdates),
+        // `kt` holds a slug when it is not an integer; `accept` refuses those.
+        ("kt", ExternalIdKind::Kitsu),
+    ]
+    .into_iter()
+    .filter_map(|(code, kind)| {
+        let raw = links.get(code)?.as_str()?;
+        Some((kind, kind.accept(raw)?))
+    })
+    .collect()
+}
+
 fn content_type_of(language: Option<&str>) -> ContentType {
     match language {
         Some("ja") => ContentType::Manga,
@@ -297,6 +323,7 @@ impl SourceAdapter for MangaDexAdapter {
                 .as_deref()
                 .map_or(SeriesStatus::Unknown, crate::html::map_status),
             content_type: content_type_of(attrs.original_language.as_deref()),
+            external_ids: external_ids(attrs.links.as_ref()),
             release_year: attrs.year,
         })
     }
@@ -379,9 +406,9 @@ impl SourceAdapter for MangaDexAdapter {
 
 #[cfg(test)]
 mod tests {
-    use super::{MangaDexAdapter, content_type_of, localised};
+    use super::{MangaDexAdapter, content_type_of, external_ids, localised};
     use std::collections::BTreeMap;
-    use tankovault_domain::ContentType;
+    use tankovault_domain::{ContentType, ExternalIdKind};
 
     #[test]
     fn series_id_survives_a_trailing_slash() {
@@ -401,6 +428,23 @@ mod tests {
         assert_eq!(localised(&map).as_deref(), Some("One Piece"));
 
         assert_eq!(localised(&BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn tracker_links_become_shape_checked_ids() {
+        let links: BTreeMap<String, serde_json::Value> = serde_json::from_str(
+            r#"{"al":"178700","mal":"162437","mu":"pb8uwds","kt":"solo-leveling","ap":"x","raw":7}"#,
+        )
+        .expect("fixture parses");
+        assert_eq!(
+            external_ids(Some(&links)),
+            vec![
+                (ExternalIdKind::AniList, "178700".to_owned()),
+                (ExternalIdKind::Mal, "162437".to_owned()),
+                (ExternalIdKind::MangaUpdates, "pb8uwds".to_owned()),
+            ]
+        );
+        assert!(external_ids(None).is_empty());
     }
 
     #[test]

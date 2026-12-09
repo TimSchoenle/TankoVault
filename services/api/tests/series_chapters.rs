@@ -45,6 +45,7 @@ async fn ingest(app: &TestApp, provider: ProviderId, title: &str, chapters: u32)
             tags: vec!["action".to_owned()],
             authors: vec!["someone".to_owned()],
             chapters: numbers.collect(),
+            external_ids: Vec::new(),
             content_hash: vec![1],
         },
         &MatchingConfig::default(),

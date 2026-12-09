@@ -8,6 +8,7 @@ pub mod chapter_number;
 pub mod chapter_outliers;
 pub mod entities;
 pub mod enums;
+pub mod external_id;
 pub mod features;
 pub mod ids;
 pub mod link;
@@ -38,6 +39,7 @@ pub use enums::{
     AccountStatus, AdapterKind, ChapterAccess, ContentType, ParseEnumError, ProviderState,
     RunState, ScanMode, SeriesStatus, TaskState, WatchStatus,
 };
+pub use external_id::{ExternalIdKind, MAX_EXTERNAL_ID, strong_id};
 pub use features::{Feature, FeatureGroup, ParseFeatureError};
 pub use ids::{
     AuthorId, NotificationId, ProviderId, ScanRunId, ScanTaskId, SeriesId, SeriesSourceId, TagId,

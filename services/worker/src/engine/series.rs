@@ -67,6 +67,7 @@ impl Engine {
                 .collect(),
             tags: meta.tags,
             authors: meta.authors,
+            external_ids: meta.external_ids,
             chapters: chapters
                 .into_iter()
                 .map(|c| {

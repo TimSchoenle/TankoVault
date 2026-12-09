@@ -57,7 +57,7 @@ fn clip_all(values: &mut Vec<String>, max_each: usize, max_count: usize) {
     }
 }
 
-/// Bounds every scraped text field of a series to its ceiling, in place.
+/// Bounds every scraped text field of a series to its ceiling, and keeps one id per tracker, in place.
 pub(crate) fn bound_series(meta: &mut SeriesMeta) {
     clip(&mut meta.title, MAX_TITLE);
     clip_all(&mut meta.alt_titles, MAX_TITLE, MAX_ALT_TITLES);
@@ -65,6 +65,13 @@ pub(crate) fn bound_series(meta: &mut SeriesMeta) {
     clip_opt(&mut meta.cover_url, MAX_URL);
     clip_all(&mut meta.tags, MAX_TERM, MAX_TERMS);
     clip_all(&mut meta.authors, MAX_TERM, MAX_TERMS);
+    // One id per tracker: the store keys on (source, kind), and the first one listed wins.
+    let mut seen = Vec::with_capacity(meta.external_ids.len());
+    meta.external_ids.retain(|(kind, _)| {
+        let fresh = !seen.contains(kind);
+        seen.push(*kind);
+        fresh
+    });
 }
 
 /// Bounds every scraped text field of a chapter listing, in place.
@@ -94,6 +101,7 @@ mod tests {
             authors: Vec::new(),
             status: SeriesStatus::Ongoing,
             content_type: ContentType::Manga,
+            external_ids: Vec::new(),
             release_year: None,
         }
     }
@@ -132,5 +140,21 @@ mod tests {
         m.tags = (0..1000).map(|i| format!("tag-{i}")).collect();
         bound_series(&mut m);
         assert_eq!(m.tags.len(), MAX_TERMS);
+    }
+
+    #[test]
+    fn a_second_id_for_one_tracker_is_dropped() {
+        use tankovault_domain::ExternalIdKind::{AniList, Mal};
+        let mut m = meta("t");
+        m.external_ids = vec![
+            (AniList, "1".into()),
+            (Mal, "2".into()),
+            (AniList, "3".into()),
+        ];
+        bound_series(&mut m);
+        assert_eq!(
+            m.external_ids,
+            vec![(AniList, "1".into()), (Mal, "2".into())]
+        );
     }
 }

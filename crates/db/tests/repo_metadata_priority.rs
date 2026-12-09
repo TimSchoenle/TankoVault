@@ -43,6 +43,7 @@ fn scan(provider_id: ProviderId, title: &str, description: &str) -> ScannedSerie
         tags: Vec::new(),
         authors: Vec::new(),
         chapters: Vec::new(),
+        external_ids: Vec::new(),
         content_hash: vec![1],
     }
 }

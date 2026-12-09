@@ -29,6 +29,7 @@ fn facts(title: &str, alts: &[&str], sources: i64, chapters: i64) -> SeriesMatch
         source_titles: Vec::new(),
         anilist_id: None,
         anilist_trusted: false,
+        source_ids: Vec::new(),
         canonical_listed: true,
         languages: Vec::new(),
         content_type: ContentType::Unknown,

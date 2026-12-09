@@ -484,6 +484,7 @@ impl SourceAdapter for GenericConfigAdapter {
                 authors,
                 status,
                 content_type: ContentType::Unknown,
+                external_ids: Vec::new(),
                 release_year,
             })
         })

@@ -472,6 +472,7 @@ pub(super) fn side(facts: &SeriesMatchFacts) -> PairSide<'_> {
         source_titles: &facts.source_titles,
         anilist_id: facts.anilist_id.as_deref(),
         anilist_trusted: facts.anilist_trusted,
+        source_ids: &facts.source_ids,
         canonical_listed: facts.canonical_listed,
         content_type: facts.content_type,
         release_year: facts.release_year,

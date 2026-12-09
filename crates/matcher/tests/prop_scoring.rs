@@ -272,6 +272,7 @@ proptest! {
             alt_normalized_titles: &aliases,
             source_titles: &[],
             anilist_trusted: true,
+            source_ids: &[],
             canonical_listed: true,
             anilist_id: None,
             content_type: ContentType::Manga,

@@ -917,6 +917,7 @@ fn side<'a>(title: &'a str, alts: &'a [String]) -> PairSide<'a> {
         alt_normalized_titles: alts,
         source_titles: &[],
         anilist_trusted: true,
+        source_ids: &[],
         canonical_listed: true,
         anilist_id: None,
         content_type: ContentType::Manga,
@@ -1757,5 +1758,45 @@ fn a_language_conflict_is_distinct_even_with_id_agreement() {
             .verdict,
         MergeVerdict::Auto,
         "an unknown language blocks nothing"
+    );
+}
+
+/// A provider's own tracker link is evidence: before it, two series whose only shared fact was
+/// a MangaDex-published `AniList` id read as having no id at all. Matching plan v2, WP4.
+#[test]
+fn a_source_published_id_agrees_and_conflicts_like_a_mapping() {
+    let linked = ["anilist:42".to_owned(), "mal:7".to_owned()];
+    let left = PairSide {
+        source_ids: &linked,
+        ..side("solo leveling", &[])
+    };
+    let mapped = PairSide {
+        anilist_id: Some("42"),
+        ..side("na honjaman level up", &[])
+    };
+    let (reading, _) = adjudicate_pair(left, mapped, 0.2, Thresholds::default());
+    assert!(reading.assessment.signals.external_id_agreement);
+    assert!(!reading.assessment.signals.external_id_conflict);
+
+    let untrusted = PairSide {
+        anilist_trusted: false,
+        ..mapped
+    };
+    let (reading, _) = adjudicate_pair(left, untrusted, 0.2, Thresholds::default());
+    assert!(
+        !reading.assessment.signals.external_id_agreement,
+        "an untrusted mapping never agrees"
+    );
+
+    let other_mal = ["mal:8".to_owned()];
+    let differs = PairSide {
+        source_ids: &other_mal,
+        ..mapped
+    };
+    let (reading, _) = adjudicate_pair(left, differs, 0.2, Thresholds::default());
+    assert!(reading.assessment.signals.external_id_agreement);
+    assert!(
+        reading.assessment.signals.external_id_conflict,
+        "a second tracker naming different entries still holds the pair"
     );
 }

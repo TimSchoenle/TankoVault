@@ -137,6 +137,7 @@ async fn ingest(db: &TestDb, provider: ProviderId, fixture: &Fixture) -> SeriesI
                     unlocks_at: None,
                 })
                 .collect(),
+            external_ids: Vec::new(),
             content_hash: vec![1],
         },
         &MatchingConfig::default(),

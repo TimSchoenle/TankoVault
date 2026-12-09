@@ -194,6 +194,7 @@ impl SourceAdapter for FlameComicsAdapter {
                     .as_deref()
                     .map_or(SeriesStatus::Unknown, crate::html::map_status),
                 content_type: content_type_of(&series),
+                external_ids: Vec::new(),
                 release_year: None,
                 title,
             })

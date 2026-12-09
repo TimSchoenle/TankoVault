@@ -210,6 +210,7 @@ pub(super) fn evidence_json(
             "source_titles": f.source_titles,
             "anilist_id": f.anilist_id,
             "anilist_trusted": f.anilist_trusted,
+            "source_ids": f.source_ids,
             "canonical_listed": f.canonical_listed,
             "languages": f.languages,
             "content_type": f.content_type.as_str(),

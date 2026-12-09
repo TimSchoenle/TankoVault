@@ -44,6 +44,7 @@ fn scanned(
         tags: Vec::new(),
         authors: Vec::new(),
         chapters,
+        external_ids: Vec::new(),
         content_hash: vec![1, 2, 3],
     }
 }

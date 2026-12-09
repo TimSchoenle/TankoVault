@@ -6,8 +6,8 @@ use crate::error::{DbError, DbResult};
 use sqlx::{FromRow, PgExecutor};
 use tankovault_domain::matching::Canonicaliser;
 use tankovault_domain::{
-    ContentType, ProviderId, ProviderState, SeriesId, SeriesSource, SeriesSourceId, SeriesStatus,
-    normalize_title,
+    ContentType, ExternalIdKind, ProviderId, ProviderState, SeriesId, SeriesSource, SeriesSourceId,
+    SeriesStatus, normalize_title,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -101,6 +101,43 @@ pub async fn upsert_source<'e, E: PgExecutor<'e>>(
         SeriesSourceId::from_uuid(row.id),
         SeriesId::from_uuid(row.series_id),
     ))
+}
+
+/// Replaces the tracker ids a source publishes with `ids`, one per kind; an empty slice clears
+/// them.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only; an id the table's checks refuse is one too.
+pub async fn replace_source_external_ids<'e, E: PgExecutor<'e>>(
+    exec: E,
+    source_id: SeriesSourceId,
+    ids: &[(ExternalIdKind, String)],
+) -> DbResult<()> {
+    let kinds: Vec<&str> = ids.iter().map(|(k, _)| k.as_str()).collect();
+    let values: Vec<&str> = ids.iter().map(|(_, v)| v.as_str()).collect();
+    // One statement: the delete and the upsert see the same snapshot, so a rescan never leaves
+    // a source briefly without its ids.
+    sqlx::query!(
+        "WITH incoming AS ( \
+           SELECT DISTINCT ON (kind) kind, external_id \
+           FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS t(kind, external_id, n) \
+           ORDER BY kind, n \
+         ), dropped AS ( \
+           DELETE FROM source_external_ids e WHERE e.series_source_id = $1 \
+             AND NOT EXISTS (SELECT 1 FROM incoming i WHERE i.kind = e.kind) \
+         ) \
+         INSERT INTO source_external_ids (series_source_id, kind, external_id) \
+         SELECT $1, kind, external_id FROM incoming \
+         ON CONFLICT (series_source_id, kind) DO UPDATE \
+           SET external_id = EXCLUDED.external_id, updated_at = now() \
+           WHERE source_external_ids.external_id <> EXCLUDED.external_id",
+        source_id.as_uuid(),
+        &kinds as &[&str],
+        &values as &[&str],
+    )
+    .execute(exec)
+    .await?;
+    Ok(())
 }
 
 /// Ensures a series **source** row exists for a catalogue entry.

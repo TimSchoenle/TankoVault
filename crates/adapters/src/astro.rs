@@ -382,6 +382,7 @@ impl SourceAdapter for AstroIslandAdapter {
                 authors,
                 status: status_of(&island),
                 content_type: content_type_of(&island),
+                external_ids: Vec::new(),
                 release_year: None,
             })
         })

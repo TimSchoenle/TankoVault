@@ -4286,3 +4286,67 @@ async fn a_published_tracker_id_pairs_series_with_no_title_in_common() {
         "an id the provider stopped listing is not evidence"
     );
 }
+
+/// The SQL `title_folded` behind the blocking indexes and the Rust `folded_key` the scorer reads
+/// must agree byte for byte; a drift silently stops pairs from blocking. Matching plan v2, WP5.
+#[tokio::test]
+async fn title_folded_matches_its_rust_twin() {
+    use tankovault_domain::title_keys::folded_key;
+
+    let db = TestDb::spawn().await;
+    let corpus: Vec<String> = [
+        "the beginning after the end",
+        "beginning after the end",
+        "kimi wo wo aishiteru",
+        "wo",
+        "the",
+        "a",
+        "an apple",
+        "shoujo koukou",
+        "ooo uuu ouou",
+        "tower of god 2",
+        "나 혼자만 레벨업",
+        "sss급",
+        "re zero the",
+        "",
+    ]
+    .iter()
+    .map(|t| (*t).to_owned())
+    .chain(
+        [
+            "Solo Leveling",
+            "Ōoku",
+            "The World After the Fall",
+            "Wo Wo Wo",
+        ]
+        .iter()
+        .map(|t| normalize_title(t)),
+    )
+    .collect();
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT k, title_folded(k) FROM unnest($1::text[]) AS k")
+            .bind(&corpus)
+            .fetch_all(&db.pool)
+            .await
+            .expect("fold");
+    for (key, folded) in rows {
+        assert_eq!(folded, folded_key(&key), "folding {key:?}");
+    }
+}
+
+/// Two romanisations of one title (`Shoujo`/`Shojo`) share no compact key, so the sweep never
+/// paired them. Matching plan v2, WP5.
+#[tokio::test]
+async fn the_duplicate_sweep_blocks_on_the_folded_title_key() {
+    use tankovault_db::repo::matching::find_duplicate_pairs;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let long = ingest(&db, alpha, &plain("Koukou no Shoujo"), &[1.0]).await;
+    let short = ingest(&db, beta, &plain("Koko no Shojo"), &[1.0]).await;
+    ingest(&db, alpha, &plain("Vinland Saga"), &[1.0]).await;
+    assert_ne!(long, short);
+    let pairs = find_duplicate_pairs(&db.pool, 50).await.expect("pairs");
+    assert_eq!(pairs, vec![(long.min(short), long.max(short))]);
+}

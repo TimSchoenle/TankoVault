@@ -23,6 +23,7 @@ pub mod processing;
 pub mod scan_stage;
 pub mod ssrf;
 pub mod term_filter;
+pub mod title_keys;
 pub mod tunables;
 pub mod watchlist_transfer;
 

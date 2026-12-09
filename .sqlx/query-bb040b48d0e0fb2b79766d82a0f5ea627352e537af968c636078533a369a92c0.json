@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH l AS ( SELECT pg_advisory_xact_lock(hashtextextended('matching.constraints', 0)) ), d AS ( INSERT INTO merge_candidates (id, series_id, candidate_id, score, reason, resolved, outcome, resolved_by, resolved_at) SELECT $1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 0, 'operator marked distinct', true, 'dismissed', $4, now() WHERE EXISTS (SELECT 1 FROM series WHERE id = $2::uuid) AND EXISTS (SELECT 1 FROM series WHERE id = $3::uuid) AND EXISTS (SELECT 1 FROM l) ON CONFLICT (series_id, candidate_id) DO UPDATE SET resolved = true, outcome = 'dismissed', resolved_by = $4, resolved_at = now(), updated_at = now() RETURNING series_id, candidate_id ) INSERT INTO match_constraints (kind, a_source_id, b_source_id, actor_id, reason) SELECT 'cannot', least(x.id, y.id), greatest(x.id, y.id), $4, 'operator marked distinct' FROM d JOIN series_sources x ON x.series_id = d.series_id JOIN series_sources y ON y.series_id = d.candidate_id ORDER BY x.id, y.id LIMIT $5 ON CONFLICT (kind, a_source_id, b_source_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb040b48d0e0fb2b79766d82a0f5ea627352e537af968c636078533a369a92c0"
+}

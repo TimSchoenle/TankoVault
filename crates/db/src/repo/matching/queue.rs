@@ -337,13 +337,16 @@ pub async fn dismiss_merge_candidate<'e, E: PgExecutor<'e>>(
     resolved_by: Option<tankovault_domain::UserId>,
 ) -> DbResult<bool> {
     // The source-level constraints are what make the judgement durable: the candidate row
-    // cascades away when either series is merged (matching plan v2, F8).
+    // cascades away when either series is merged (matching plan v2, F8). The advisory lock is
+    // `merge::lock_constraints`, so a guarded merge either sees this judgement or ran before it.
     let dismissed = sqlx::query_scalar!(
-        "WITH d AS ( \
+        "WITH l AS ( \
+           SELECT pg_advisory_xact_lock(hashtextextended('matching.constraints', 0)) \
+         ), d AS ( \
            UPDATE merge_candidates \
            SET resolved = true, outcome = 'dismissed', resolved_by = $2, resolved_at = now(), \
                updated_at = now() \
-           WHERE id = $1 AND NOT resolved \
+           WHERE id = $1 AND NOT resolved AND EXISTS (SELECT 1 FROM l) \
            RETURNING series_id, candidate_id \
          ), c AS ( \
            INSERT INTO match_constraints (kind, a_source_id, b_source_id, actor_id, reason) \
@@ -392,7 +395,9 @@ pub async fn suppress_pair<'e, E: PgExecutor<'e>>(
         ));
     }
     sqlx::query!(
-        "WITH d AS ( \
+        "WITH l AS ( \
+           SELECT pg_advisory_xact_lock(hashtextextended('matching.constraints', 0)) \
+         ), d AS ( \
            INSERT INTO merge_candidates \
               (id, series_id, candidate_id, score, reason, resolved, outcome, resolved_by, \
                resolved_at) \
@@ -400,6 +405,7 @@ pub async fn suppress_pair<'e, E: PgExecutor<'e>>(
                   'operator marked distinct', true, 'dismissed', $4, now() \
             WHERE EXISTS (SELECT 1 FROM series WHERE id = $2::uuid) \
               AND EXISTS (SELECT 1 FROM series WHERE id = $3::uuid) \
+              AND EXISTS (SELECT 1 FROM l) \
            ON CONFLICT (series_id, candidate_id) DO UPDATE \
               SET resolved = true, outcome = 'dismissed', resolved_by = $4, resolved_at = now(), \
                   updated_at = now() \

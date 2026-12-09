@@ -246,9 +246,36 @@ async fn register_chunk(
         sources.push((resolved.series_id, (*path).to_owned(), (*title).to_owned()));
     }
     upsert_sources(&mut tx, provider_id, &sources).await?;
+    drop_unfiled_attaches(&mut tx, provider_id, &sources).await?;
     discard_unsourced(&mut tx, &created).await?;
     tx.commit().await?;
     Ok(chunk.len())
+}
+
+/// Deletes this transaction's attach journal rows whose source was filed under another series.
+///
+/// A page listing one path twice, or a concurrent scan winning the path, leaves only one filing;
+/// the journal must not claim an attach that never took effect.
+async fn drop_unfiled_attaches(
+    conn: &mut sqlx::PgConnection,
+    provider_id: ProviderId,
+    rows: &[(SeriesId, String, String)],
+) -> DbResult<()> {
+    let paths: Vec<&str> = rows.iter().map(|(_, p, _)| p.as_str()).collect();
+    // `decided_at = now()` is this transaction's start: only rows this chunk wrote.
+    sqlx::query!(
+        "DELETE FROM merge_decisions md USING series_sources ss \
+          WHERE md.trigger = 'ingest_attach' AND md.decided_at = now() \
+            AND ss.provider_id = $1 AND ss.source_path = ANY($2) \
+            AND (md.evidence -> 'source' ->> 'provider_id')::uuid = ss.provider_id \
+            AND md.evidence -> 'source' ->> 'source_path' = ss.source_path \
+            AND md.survivor_id IS DISTINCT FROM ss.series_id",
+        provider_id.as_uuid(),
+        &paths as _,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Deletes each series in `created` that holds no source.

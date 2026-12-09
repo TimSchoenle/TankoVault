@@ -8,6 +8,9 @@ use crate::assess::assess;
 /// Returns whether any of `remote_titles` is a primary identity for the local series: equal to its
 /// normalized canonical title or one of its sources' listing titles, exactly or compacted.
 ///
+/// `canonical_listed` false demotes the canonical to an alias: a tracker-written canonical no
+/// source lists must not let the same tracker record verify itself.
+///
 /// A provider's title search returns its best-ranked record, not a matching one, so its answer
 /// is a claim to check before metadata or a mapping is written from it. Alternative titles do
 /// not count: a synonym shared across a franchise is exactly how a search lands on a sibling.
@@ -16,12 +19,14 @@ use crate::assess::assess;
 /// use tankovault_matcher::titles_identify;
 ///
 /// let listings = ["na honjaman level up".to_owned()];
-/// assert!(titles_identify("solo leveling", &listings, &["Na Honjaman Level Up".to_owned()]));
-/// assert!(!titles_identify("solo leveling", &listings, &["Solo Leveling: Ragnarok".to_owned()]));
+/// assert!(titles_identify("solo leveling", true, &listings, &["Na Honjaman Level Up".to_owned()]));
+/// assert!(!titles_identify("solo leveling", true, &listings, &["Solo Leveling: Ragnarok".to_owned()]));
+/// assert!(!titles_identify("solo leveling", false, &listings, &["Solo Leveling".to_owned()]));
 /// ```
 #[must_use]
 pub fn titles_identify(
     normalized_title: &str,
+    canonical_listed: bool,
     listing_titles: &[String],
     remote_titles: &[String],
 ) -> bool {
@@ -32,7 +37,7 @@ pub fn titles_identify(
         similarity: 0.0,
         alt_normalized_titles: Vec::new(),
         source_titles: listing_titles.to_vec(),
-        canonical_listed: true,
+        canonical_listed,
         content_type: ContentType::Unknown,
         release_year: None,
         tags: Vec::new(),
@@ -68,16 +73,19 @@ mod tests {
     fn a_canonical_or_listing_title_identifies() {
         assert!(titles_identify(
             "solo leveling",
+            true,
             &[],
             &owned(&["Na Honjaman Level Up", "Solo Leveling"]),
         ));
         assert!(titles_identify(
             "only i level up",
+            true,
             &owned(&["na honjaman level up"]),
             &owned(&["Na Honjaman Level Up"]),
         ));
         assert!(titles_identify(
             "onepunch man",
+            true,
             &[],
             &owned(&["One-Punch Man"])
         ));
@@ -89,9 +97,30 @@ mod tests {
     fn a_merely_similar_record_does_not_identify() {
         assert!(!titles_identify(
             "solo leveling ragnarok",
+            true,
             &[],
             &owned(&["Solo Leveling"]),
         ));
-        assert!(!titles_identify("solo leveling", &[], &[]));
+        assert!(!titles_identify("solo leveling", true, &[], &[]));
+    }
+
+    /// **A tracker-written canonical does not verify the record that wrote it.**
+    ///
+    /// `AniList` renamed "Actual Work" to "Wrong Work"; re-verification then matched the wrong
+    /// record on that canonical and marked the mapping trusted, though every listing disagreed.
+    #[test]
+    fn an_unlisted_canonical_does_not_identify() {
+        assert!(!titles_identify(
+            "wrong work",
+            false,
+            &owned(&["actual work"]),
+            &owned(&["Wrong Work"]),
+        ));
+        assert!(titles_identify(
+            "wrong work",
+            false,
+            &owned(&["actual work"]),
+            &owned(&["Actual Work"]),
+        ));
     }
 }

@@ -86,6 +86,19 @@ fn a_shared_author_does_not_lift_an_ambiguous_match() {
     assert!((score(&q, &c) - score(&q, &without_author)).abs() < 1e-6);
 }
 
+/// **A title noise word in a credit is a name part.**
+///
+/// Author parts were folded with `normalize_title`, which drops `manga`, so `Manga Studio` and
+/// `Studio` counted as one author and suppressed an author conflict.
+#[test]
+fn a_noise_word_in_an_author_name_is_kept() {
+    let mut q = query("solo max leveler", ContentType::Unknown, None);
+    q.authors = vec!["Manga Studio".to_owned()];
+    let mut c = cand(0.62, ContentType::Unknown, None, "solo max levelling");
+    c.authors = vec!["Studio".to_owned()];
+    assert!(!assess(&q, &c).signals.shared_author);
+}
+
 #[test]
 fn empty_candidates_creates() {
     let q = query("x", ContentType::Unknown, None);
@@ -1720,4 +1733,29 @@ fn a_corroborated_identity_overrides_the_soft_guards() {
         assert_eq!(merged.verdict, MergeVerdict::Auto);
         assert_eq!(merged.blocked_by, vec!["author_conflict", "year_conflict"]);
     }
+}
+
+/// Both sides were the uncensored listing, one through its canonical title and one through a
+/// listing title only, and the canonical-only comparison still called it an edition conflict:
+/// the pair was closed as distinct instead of reaching review.
+#[test]
+fn an_uncensored_marker_on_both_sides_is_no_edition_conflict() {
+    let listings = vec!["the man who devours uncensored".to_owned()];
+    let (reading, verdict) = adjudicate_pair(
+        sourced("the man who devours", &listings, &[], None),
+        sourced("the man who devours uncensored", &[], &[], None),
+        1.0,
+        Thresholds::default(),
+    );
+    assert!(!reading.assessment.signals.edition_conflict, "{reading:?}");
+    assert_ne!(verdict.verdict, MergeVerdict::Distinct, "{verdict:?}");
+
+    let (reading, verdict) = adjudicate_pair(
+        sourced("the man who devours", &[], &[], None),
+        sourced("the man who devours uncensored", &[], &[], None),
+        1.0,
+        Thresholds::default(),
+    );
+    assert!(reading.assessment.signals.edition_conflict, "{reading:?}");
+    assert_eq!(verdict.verdict, MergeVerdict::Distinct);
 }

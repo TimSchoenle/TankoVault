@@ -553,9 +553,9 @@ by the block naming that crate.
   - typed-builder 0.23.2
   - typed-builder-macro 0.23.2
   - typespace 0.1.4
-  - typify 0.10.1
-  - typify-impl 0.10.1
-  - typify-macro 0.10.1
+  - typify 0.10.2
+  - typify-impl 0.10.2
+  - typify-macro 0.10.2
   - uncased 0.9.10
   - unicase 2.10.0
   - unicode-bidi 0.3.18
@@ -5560,7 +5560,7 @@ Mozilla Public License Version 2.0
 
   - crypto-glue 0.2.2
   - progenitor-client 0.17.0
-  - progenitor-impl 0.17.0
+  - progenitor-impl 0.17.1
   - selectors 0.41.0
   - webauthn-attestation-ca 0.6.2
   - webauthn-rs 0.6.2

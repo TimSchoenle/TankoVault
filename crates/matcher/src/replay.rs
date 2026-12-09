@@ -118,6 +118,9 @@ pub struct SideFacts {
     /// decision recorded before the rule.
     #[serde(default)]
     pub canonical_listed: Option<bool>,
+    /// The distinct known languages of its sources; absent means unknown.
+    #[serde(default)]
+    pub languages: Vec<String>,
     /// The medium slug; anything unrecognised reads as `unknown`.
     #[serde(default)]
     pub content_type: String,
@@ -194,6 +197,7 @@ impl SideFacts {
             release_year: self.release_year,
             tags: &self.tags,
             authors: &self.authors,
+            languages: &self.languages,
         }
     }
 }

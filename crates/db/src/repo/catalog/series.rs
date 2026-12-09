@@ -128,6 +128,9 @@ pub async fn resolve_canonical_series(
         created: true,
     };
     match canonicaliser.canonicalise(&query, &candidates) {
+        Decision::Attach { series, .. } if language_differs(conn, source, series).await? => {
+            create_series(conn, meta).await.map(created)
+        }
         Decision::Attach {
             series,
             score,
@@ -161,6 +164,32 @@ pub async fn resolve_canonical_series(
         }
         Decision::Create => create_series(conn, meta).await.map(created),
     }
+}
+
+/// Returns whether `source` has a known language that none of `series`' known languages match.
+///
+/// Language editions are separate series (matching plan v2, 2.8); an unknown language on either
+/// side blocks nothing.
+async fn language_differs(
+    conn: &mut sqlx::PgConnection,
+    source: SourceRef<'_>,
+    series: SeriesId,
+) -> DbResult<bool> {
+    Ok(sqlx::query_scalar!(
+        "SELECT EXISTS ( \
+           SELECT 1 FROM providers p \
+            CROSS JOIN LATERAL (SELECT source_language(p.config, $2) AS lang) l \
+            WHERE p.id = $1 AND l.lang IS NOT NULL \
+              AND EXISTS (SELECT 1 FROM series_sources ss \
+                           WHERE ss.series_id = $3 AND ss.language IS NOT NULL) \
+              AND NOT EXISTS (SELECT 1 FROM series_sources ss \
+                               WHERE ss.series_id = $3 AND ss.language = l.lang)) AS \"differs!\"",
+        source.provider_id.as_uuid(),
+        source.source_path,
+        series.as_uuid(),
+    )
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 /// The provider source a resolution is for, as the attach journal names it.

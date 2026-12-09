@@ -680,6 +680,7 @@ fn signal_labels_are_stable_and_ordered() {
         external_id_conflict: true,
         live_timing_agreement: true,
         live_timing_conflict: true,
+        language_conflict: true,
     };
     assert_eq!(
         every.labels(),
@@ -703,6 +704,7 @@ fn signal_labels_are_stable_and_ordered() {
             "external_id_conflict",
             "live_timing_agreement",
             "live_timing_conflict",
+            "language_conflict",
         ]
     );
 }
@@ -921,6 +923,7 @@ fn side<'a>(title: &'a str, alts: &'a [String]) -> PairSide<'a> {
         release_year: Some(2005),
         tags: &[],
         authors: &[],
+        languages: &[],
     }
 }
 
@@ -1720,4 +1723,39 @@ fn a_corroborated_identity_overrides_the_soft_guards() {
         assert_eq!(merged.verdict, MergeVerdict::Auto);
         assert_eq!(merged.blocked_by, vec!["author_conflict", "year_conflict"]);
     }
+}
+
+/// **Two language editions are different series, whatever else agrees.**
+///
+/// Owner decision 2026-12-09; a shared tracker id does not override it, since `AniList` ids are
+/// per work, not per language. Matching plan v2, 2.8.
+#[test]
+fn a_language_conflict_is_distinct_even_with_id_agreement() {
+    let en = ["en".to_owned()];
+    let fr = ["fr".to_owned()];
+    let left = PairSide {
+        languages: &en,
+        anilist_id: Some("1"),
+        ..side("tower of god", &[])
+    };
+    let right = PairSide {
+        languages: &fr,
+        anilist_id: Some("1"),
+        ..side("tower of god", &[])
+    };
+    let (_, verdict) = adjudicate_pair(left, right, 1.0, Thresholds::default());
+    assert_eq!(verdict.verdict, MergeVerdict::Distinct);
+    assert_eq!(verdict.reason, "language_conflict");
+
+    let unknown = PairSide {
+        languages: &[],
+        ..right
+    };
+    assert_eq!(
+        adjudicate_pair(left, unknown, 1.0, Thresholds::default())
+            .1
+            .verdict,
+        MergeVerdict::Auto,
+        "an unknown language blocks nothing"
+    );
 }

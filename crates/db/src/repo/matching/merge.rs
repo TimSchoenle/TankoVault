@@ -41,7 +41,8 @@ use uuid::Uuid;
 /// so such a row would vanish from the queue while staying open.
 ///
 /// # Errors
-/// [`crate::DbError::Conflict`] (409) when `keep_id == drop_id`. [`crate::DbError::NotFound`]
+/// [`crate::DbError::Conflict`] (409) when `keep_id == drop_id` or the two hold sources of known,
+/// different languages. [`crate::DbError::NotFound`]
 /// (404) when either series is missing, checked with one `count(*) = 2` so a series deleted
 /// between two lookups cannot slip through. Otherwise [`crate::DbError::Sqlx`], rolling the whole
 /// transaction back.
@@ -71,6 +72,22 @@ pub async fn merge_series(
     .await?;
     if exists < 2 {
         return Err(crate::error::DbError::NotFound);
+    }
+    // Language editions are separate series (matching plan v2, 2.8), whoever asks.
+    let languages_differ = sqlx::query_scalar!(
+        "WITH l AS (SELECT series_id, array_agg(DISTINCT language ORDER BY language) AS langs \
+                      FROM series_sources \
+                     WHERE series_id IN ($1, $2) AND language IS NOT NULL GROUP BY series_id) \
+         SELECT count(*) = 2 AND count(DISTINCT langs) = 2 AS \"differ!\" FROM l",
+        keep,
+        drop,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if languages_differ {
+        return Err(crate::error::DbError::Conflict(
+            "the two series are different language editions".to_owned(),
+        ));
     }
 
     // Read the pre-merge state before touching anything: after the first statement below the

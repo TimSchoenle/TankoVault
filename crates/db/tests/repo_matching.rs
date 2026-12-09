@@ -4155,3 +4155,79 @@ async fn hub_survivors_are_split_candidates_once() {
         Vec::<SeriesId>::new()
     );
 }
+
+/// **Language editions never merge, and generated gallery titles are no identity.**
+///
+/// Owner decisions 2026-12-09: one series per language, and saymanhwa's numbered galleries share
+/// one generated title on 40 series, so its path, not its title, identifies a gallery. Matching
+/// plan v2, 2.8 and 2.9.
+#[tokio::test]
+async fn language_editions_and_generated_titles_do_not_merge_on_title() {
+    use tankovault_db::repo::matching::series_match_facts;
+
+    let db = TestDb::spawn().await;
+    let config = MatchingConfig::default();
+    let toons = seed::provider(&db, "toons")
+        .config(serde_json::json!({ "matching": { "language_from_path": true } }))
+        .create()
+        .await;
+    for path in [
+        "/en/action/tower-of-god/list",
+        "/fr/action/tower-of-god/list",
+    ] {
+        register_source_stub(&db.pool, toons, path, "Tower of God", &config)
+            .await
+            .expect("register");
+    }
+    let editions: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT series_id FROM series_sources WHERE provider_id = $1 ORDER BY language",
+    )
+    .bind(toons.as_uuid())
+    .fetch_all(&db.pool)
+    .await
+    .expect("editions");
+    assert_ne!(
+        editions[0], editions[1],
+        "the French edition must not attach"
+    );
+    let (en, fr) = (
+        SeriesId::from_uuid(editions[0]),
+        SeriesId::from_uuid(editions[1]),
+    );
+    let facts = series_match_facts(&db.pool, &[en]).await.expect("facts");
+    assert_eq!(facts[0].languages, vec!["en".to_owned()]);
+    let refused = merge_series(&db.pool, en, fr, None, "merged").await;
+    assert!(matches!(refused, Err(DbError::Conflict(_))), "{refused:?}");
+
+    let galleries = seed::provider(&db, "galleries")
+        .config(serde_json::json!({ "matching": { "identity": "path" } }))
+        .create()
+        .await;
+    for path in ["/g/1759", "/g/1760"] {
+        register_source_stub(
+            &db.pool,
+            galleries,
+            path,
+            "Chinese 3D Adult Images",
+            &config,
+        )
+        .await
+        .expect("register");
+    }
+    let parts: Vec<uuid::Uuid> =
+        sqlx::query_scalar("SELECT DISTINCT series_id FROM series_sources WHERE provider_id = $1")
+            .bind(galleries.as_uuid())
+            .fetch_all(&db.pool)
+            .await
+            .expect("galleries");
+    assert_eq!(
+        parts.len(),
+        2,
+        "a generated title must not attach a gallery"
+    );
+    let facts = series_match_facts(&db.pool, &[SeriesId::from_uuid(parts[0])])
+        .await
+        .expect("facts");
+    assert!(!facts[0].canonical_listed);
+    assert_eq!(facts[0].source_titles, Vec::<String>::new());
+}

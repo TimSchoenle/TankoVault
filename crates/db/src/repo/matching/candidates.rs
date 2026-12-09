@@ -82,7 +82,7 @@ pub async fn find_candidates<'e, E: PgExecutor<'e>>(
              SELECT ss.series_id, 1::real AS sim, count(*) OVER () AS fanout \
                FROM series_sources ss \
               WHERE replace(ss.provider_title_normalized, ' ', '') = replace($1, ' ', '') \
-                AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
+                AND ss.title_identity AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
                     SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
                        AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
                        AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))) \
@@ -98,16 +98,13 @@ pub async fn find_candidates<'e, E: PgExecutor<'e>>(
          SELECT s.id, s.normalized_title, \
                 s.content_type AS \"content_type: ContentType\", s.release_year, \
                 r.sim AS \"sim!\", \
-                (s.title_source IS DISTINCT FROM 'anilist' \
-                 OR NOT EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id) \
-                 OR EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id \
-                    AND replace(ss.provider_title_normalized, ' ', '') \
-                        = replace(s.normalized_title, ' ', ''))) AS \"canonical_listed!\", \
+                series_canonical_listed(s.id, s.title_source, s.normalized_title) \
+                  AS \"canonical_listed!\", \
                 COALESCE((SELECT array_agg(st.normalized) FROM series_titles st \
                  WHERE st.series_id = r.id), '{}') AS \"alt_titles!\", \
                 COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
                  FROM series_sources ss WHERE ss.series_id = r.id \
-                  AND ss.provider_title_normalized <> '' \
+                  AND ss.provider_title_normalized <> '' AND ss.title_identity \
                   AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
                     SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
                        AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
@@ -197,7 +194,7 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                    WHERE st.series_id = r.id), '{}') AS alt_titles, \
                   COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
                    FROM series_sources ss WHERE ss.series_id = r.id \
-                    AND ss.provider_title_normalized <> '' \
+                    AND ss.provider_title_normalized <> '' AND ss.title_identity \
                     AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS (SELECT 1 \
                     FROM series_sources sib WHERE sib.series_id = ss.series_id \
                        AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
@@ -208,11 +205,7 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                    WHERE sa.series_id = r.id), '{}') AS authors \
            FROM ( \
              SELECT s.id, s.normalized_title, s.content_type, s.release_year, m.sim, \
-                    (s.title_source IS DISTINCT FROM 'anilist' \
-                     OR NOT EXISTS (SELECT 1 FROM series_sources x WHERE x.series_id = s.id) \
-                     OR EXISTS (SELECT 1 FROM series_sources x WHERE x.series_id = s.id AND \
-                        replace(x.provider_title_normalized, ' ', '') = replace(s.normalized_title, ' ', ''))) \
-                    AS canonical_listed \
+                    series_canonical_listed(s.id, s.title_source, s.normalized_title) AS canonical_listed \
              FROM ( SELECT u.id, max(u.sim) AS sim \
                     FROM ( SELECT s2.id, similarity(s2.normalized_title, q.norm) AS sim \
                              FROM series s2 WHERE s2.normalized_title % q.norm \
@@ -227,7 +220,7 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                              SELECT ss2.series_id, 1::real AS sim, count(*) OVER () AS fanout \
                                FROM series_sources ss2 \
                               WHERE replace(ss2.provider_title_normalized, ' ', '') \
-                                    = replace(q.norm, ' ', '') \
+                                    = replace(q.norm, ' ', '') AND ss2.title_identity \
                                 AND NOT (ss2.chapter_count = 0 AND ss2.last_scanned_at IS NULL AND EXISTS ( \
                     SELECT 1 FROM series_sources sib WHERE sib.series_id = ss2.series_id \
                        AND sib.provider_id = ss2.provider_id AND sib.id <> ss2.id \

@@ -278,6 +278,7 @@ proptest! {
             release_year: Some(2020),
             tags: &[],
             authors: &[],
+            languages: &[],
         };
         for (left, right) in [(side(&base), side(&edition)), (side(&edition), side(&base))] {
             let (reading, verdict) = adjudicate_pair(left, right, trigram, Thresholds::default());

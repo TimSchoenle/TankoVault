@@ -75,7 +75,7 @@ pub async fn find_duplicate_pairs<'e, E: PgExecutor<'e>>(
         // series count without a second pass.
         "WITH listing AS ( \
            SELECT DISTINCT series_id, replace(provider_title_normalized, ' ', '') AS key \
-             FROM series_sources l0 WHERE provider_title_normalized <> '' \
+             FROM series_sources l0 WHERE provider_title_normalized <> '' AND l0.title_identity \
               AND NOT (l0.chapter_count = 0 AND l0.last_scanned_at IS NULL AND EXISTS ( \
                     SELECT 1 FROM series_sources sib WHERE sib.series_id = l0.series_id \
                        AND sib.provider_id = l0.provider_id AND sib.id <> l0.id \
@@ -229,9 +229,12 @@ pub struct SeriesMatchFacts {
     pub anilist_id: Option<String>,
     /// Whether that mapping's origin is trusted ([`crate::repo::sync::MappingOrigin::is_trusted`]).
     pub anilist_trusted: bool,
-    /// Whether the canonical title is a primary identity: not set by tracker enrichment, listed by
-    /// one of its sources, or the series has no source to list it.
+    /// Whether the canonical title is a primary identity: the series has no source, or a source
+    /// whose title identifies the work and either the title was not set by tracker enrichment or a
+    /// source lists it.
     pub canonical_listed: bool,
+    /// The distinct known languages of its sources.
+    pub languages: Vec<String>,
     /// Its medium, which a guard can refuse a merge on.
     pub content_type: ContentType,
     /// Its year, `None` when the catalogue has none. A guard refuses on a mismatch,
@@ -280,6 +283,7 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
         anilist_id: Option<String>,
         anilist_trusted: bool,
         canonical_listed: bool,
+        languages: Vec<String>,
         content_type: ContentType,
         release_year: Option<i32>,
         tags: Vec<String>,
@@ -300,7 +304,7 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
                  WHERE st.series_id = s.id), '{}') AS \"alt_titles!\", \
                 COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
                  FROM series_sources ss WHERE ss.series_id = s.id \
-                  AND ss.provider_title_normalized <> '' \
+                  AND ss.provider_title_normalized <> '' AND ss.title_identity \
                   AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
                     SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
                        AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
@@ -312,11 +316,11 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
                   WHERE m.series_id = s.id AND m.provider = 'anilist' \
                     AND m.origin IN ('enrichment_verified', 'adapter_link', 'operator')) \
                   AS \"anilist_trusted!\", \
-                (s.title_source IS DISTINCT FROM 'anilist' \
-                 OR NOT EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id) \
-                 OR EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id \
-                    AND replace(ss.provider_title_normalized, ' ', '') \
-                        = replace(s.normalized_title, ' ', ''))) AS \"canonical_listed!\", \
+                series_canonical_listed(s.id, s.title_source, s.normalized_title) \
+                  AS \"canonical_listed!\", \
+                COALESCE((SELECT array_agg(DISTINCT ss.language ORDER BY ss.language) \
+                 FROM series_sources ss WHERE ss.series_id = s.id AND ss.language IS NOT NULL), \
+                 '{}') AS \"languages!\", \
                 COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id \
                  WHERE stg.series_id = s.id), '{}') AS \"tags!\", \
                 COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id \
@@ -342,6 +346,7 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
             anilist_id: r.anilist_id,
             anilist_trusted: r.anilist_trusted,
             canonical_listed: r.canonical_listed,
+            languages: r.languages,
             content_type: r.content_type,
             release_year: r.release_year,
             tags: r.tags,

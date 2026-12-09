@@ -477,6 +477,7 @@ pub(super) fn side(facts: &SeriesMatchFacts) -> PairSide<'_> {
         release_year: facts.release_year,
         tags: &facts.tags,
         authors: &facts.authors,
+        languages: &facts.languages,
     }
 }
 

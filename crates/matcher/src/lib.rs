@@ -17,6 +17,7 @@ pub use tankovault_domain::matching::{
 
 mod assess;
 pub mod cluster;
+mod credits;
 mod decide;
 mod edition;
 mod external;

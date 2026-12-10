@@ -4,16 +4,18 @@
 //! It reads the same [`PairReading`] v1 adjudicates, so the two can run side by side: in shadow
 //! mode the sweep acts on v1 and records what v2 would have done.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use tankovault_domain::alias_is_distinctive;
 use tankovault_domain::matching::MergeVerdict;
 use tankovault_domain::title_keys::{base_and_markers, folded_key};
 
+use crate::credits::{Credits, compare_credits};
 use crate::pair::{PairReading, PairSide};
 use crate::types::Adjudication;
 
 /// Recorded with every v2 verdict, so a shadow row names the weights that produced it.
-pub const MODEL_VERSION: &str = "v2.0-prior";
+pub const MODEL_VERSION: &str = "v2.1-prior";
 
 /// At or above this score v2 merges without review.
 ///
@@ -58,12 +60,17 @@ pub enum Level {
     Alias,
     /// Every word of one title appears in the other.
     Containment,
+    /// Primary titles share at least half their words, three of them substantive.
+    Similar,
     /// Both sides carry the attribute and it agrees.
     Agree,
     /// Both sides carry the attribute and it differs.
     Conflict,
     /// The attribute agrees on one kind and differs on another (ids only).
     Mixed,
+    /// Both sides carry the attribute and it differs, but one side is too noisy for the
+    /// difference to count (authors only).
+    Unverified,
     /// At least one side lacks the attribute.
     Missing,
     /// No title rule fired.
@@ -82,6 +89,7 @@ const PRIOR: &[(Feature, Level, f32)] = &[
     (Feature::Title, Level::Near, 2.0),
     (Feature::Title, Level::Alias, 2.0),
     (Feature::Title, Level::Containment, 0.5),
+    (Feature::Title, Level::Similar, 1.0),
     (Feature::Title, Level::None, -6.0),
     (Feature::Ids, Level::Agree, 8.0),
     (Feature::Ids, Level::Conflict, -9.0),
@@ -118,10 +126,12 @@ pub fn compare(left: PairSide<'_>, right: PairSide<'_>, reading: &PairReading) -
         Level::Folded
     } else if s.near_identical {
         Level::Near
-    } else if s.alias_identity {
+    } else if s.alias_identity || folded_alias_agree(left, right) {
         Level::Alias
     } else if s.containment {
         Level::Containment
+    } else if titles_similar(left, right) {
+        Level::Similar
     } else {
         Level::None
     };
@@ -143,7 +153,12 @@ pub fn compare(left: PairSide<'_>, right: PairSide<'_>, reading: &PairReading) -
         ),
         (
             Feature::Author,
-            pairwise(s.shared_author, s.author_conflict),
+            match compare_credits(left.authors, right.authors) {
+                Credits::Agree => Level::Agree,
+                Credits::Conflict => Level::Conflict,
+                Credits::Unverified => Level::Unverified,
+                Credits::Missing => Level::Missing,
+            },
         ),
         (Feature::Year, pairwise(s.year_agreement, s.year_conflict)),
         (Feature::Medium, pairwise(s.type_agreement, s.type_conflict)),
@@ -166,6 +181,48 @@ fn folded_agree(left: PairSide<'_>, right: PairSide<'_>) -> bool {
     };
     let theirs = keys(right);
     keys(left).iter().any(|k| theirs.contains(k))
+}
+
+/// Whether any title of each side, canonical (listed or not), alternative or listing, folds to
+/// the same distinctive key: a romanisation variant of an alias (`Futo Tantei`, `Fuuto Tantei`).
+fn folded_alias_agree(left: PairSide<'_>, right: PairSide<'_>) -> bool {
+    let keys = |side: PairSide<'_>| -> Vec<String> {
+        std::iter::once(side.normalized_title)
+            .chain(side.alt_normalized_titles.iter().map(String::as_str))
+            .chain(side.source_titles.iter().map(String::as_str))
+            .filter(|t| alias_is_distinctive(t))
+            .map(folded_key)
+            .filter(|k| !k.is_empty())
+            .collect()
+    };
+    let theirs = keys(right);
+    keys(left).iter().any(|k| theirs.contains(k))
+}
+
+/// Words of three letters or more that two titles must share for [`Level::Similar`].
+const MIN_SHARED_WORDS: usize = 3;
+
+/// Whether a primary title of each side shares at least half its words with one of the other's,
+/// [`MIN_SHARED_WORDS`] of them substantive: a reworded translation (`Will You Still Love Me,
+/// Even If I'm a Lying Villainess`, `Would You Still Love a Lying Villainess`).
+fn titles_similar(left: PairSide<'_>, right: PairSide<'_>) -> bool {
+    let theirs = word_sets(right);
+    word_sets(left).iter().any(|a| {
+        theirs.iter().any(|b| {
+            let shared: Vec<&&str> = a.intersection(b).collect();
+            let substantive = shared.iter().filter(|w| w.len() >= 3).count();
+            substantive >= MIN_SHARED_WORDS && 2 * shared.len() >= a.union(b).count()
+        })
+    })
+}
+
+/// The word sets of a side's primary titles: its canonical and its listings.
+fn word_sets(side: PairSide<'_>) -> Vec<BTreeSet<&str>> {
+    std::iter::once(side.normalized_title)
+        .chain(side.source_titles.iter().map(String::as_str))
+        .map(|t| t.split_whitespace().collect::<BTreeSet<_>>())
+        .filter(|words| !words.is_empty())
+        .collect()
 }
 
 /// Whether the canonical titles share a base and carry different sequel or edition markers.
@@ -192,12 +249,24 @@ pub struct VerdictV2 {
     pub comparison: Comparison,
 }
 
+/// Whether a score above [`T_AUTO`] rests on a level too weak to merge on: a disagreement on
+/// authors set aside as noise, or a title that is only similar.
+///
+/// Both levels exist to keep same-work pairs in the queue instead of withdrawing them; neither
+/// may lift a pair past review, or a noisy credit list would turn an identical title into a merge.
+fn unconfirmed_auto(comparison: &Comparison) -> bool {
+    comparison.contains(&(Feature::Author, Level::Unverified))
+        || comparison.contains(&(Feature::Title, Level::Similar))
+}
+
 /// Adjudicates a pair under scorer v2.
 ///
 /// In order: a language, edition, numeric or marker conflict is [`MergeVerdict::Distinct`]
 /// whatever else agrees (owner decisions 2026-12-09: language and uncensored editions are
 /// separate series, and `AniList` lists both editions under one id); a trusted id agreement
 /// with no id conflict merges; otherwise the score decides against [`T_AUTO`] and [`T_REVIEW`].
+/// Until the weights are fitted, a pair that only an author conflict keeps below review stays
+/// in review rather than being withdrawn.
 #[must_use]
 pub fn adjudicate_v2(left: PairSide<'_>, right: PairSide<'_>, reading: &PairReading) -> VerdictV2 {
     let s = reading.assessment.signals;
@@ -215,10 +284,16 @@ pub fn adjudicate_v2(left: PairSide<'_>, right: PairSide<'_>, reading: &PairRead
         (MergeVerdict::Distinct, slug)
     } else if comparison.contains(&(Feature::Ids, Level::Agree)) {
         (MergeVerdict::Auto, "strong_id_agreement")
-    } else if score >= T_AUTO {
+    } else if score >= T_AUTO && !unconfirmed_auto(&comparison) {
         (MergeVerdict::Auto, "v2_score_above_auto")
+    } else if score >= T_AUTO {
+        (MergeVerdict::Review, "v2_unconfirmed_above_auto")
     } else if score >= T_REVIEW {
         (MergeVerdict::Review, "v2_score_review")
+    } else if comparison.contains(&(Feature::Author, Level::Conflict))
+        && score - weight(Feature::Author, Level::Conflict) >= T_REVIEW
+    {
+        (MergeVerdict::Review, "v2_author_conflict_only")
     } else {
         (MergeVerdict::Distinct, "v2_score_below_review")
     };
@@ -391,6 +466,144 @@ mod tests {
             0.9,
         );
         assert_eq!(verdict.adjudication.verdict, MergeVerdict::Distinct);
+    }
+
+    fn credited<'a>(title: &'a str, authors: &'a [String]) -> PairSide<'a> {
+        PairSide {
+            authors,
+            ..side(title, &[], &[])
+        }
+    }
+
+    /// v2 withdrew romanised/English pairs of one work because their credit lists, polluted with
+    /// scraped dates, "conflicted" (shadow sweep 2026-12-10: 17 of 25 sampled `alias_uncorroborated`
+    /// pairs it marked distinct were the same work, every one with an author conflict).
+    #[test]
+    fn a_noisy_credit_list_does_not_count_as_a_conflict() {
+        let noisy = ["Kkwiok".to_owned(), "November 27, 2026".to_owned()];
+        let clean = ["Quiok Kim".to_owned()];
+        let verdict = judge(
+            credited("joahamyeon", &noisy),
+            credited("love makes you dumb", &clean),
+            0.1,
+        );
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Author, Level::Unverified)),
+            "{verdict:?}"
+        );
+    }
+
+    /// Setting a noisy conflict aside must not turn an identical title into a merge: without the
+    /// cap, `Exact` plus agreeing year and tags crossed `T_AUTO` once the -3 was gone.
+    #[test]
+    fn an_unverified_author_caps_the_verdict_at_review() {
+        let noisy = ["Someone".to_owned(), "December 3, 2026".to_owned()];
+        let other = ["Different Person".to_owned()];
+        let left = PairSide {
+            release_year: Some(2020),
+            tags: &[],
+            ..credited("berserk", &noisy)
+        };
+        let right = PairSide {
+            release_year: Some(2020),
+            ..credited("berserk", &other)
+        };
+        let mut reading = read_pair(left, right, 1.0);
+        reading.assessment.signals.live_timing_agreement = true;
+        let verdict = adjudicate_v2(left, right, &reading);
+        assert!(verdict.score >= T_AUTO, "{verdict:?}");
+        assert_eq!(verdict.adjudication.verdict, MergeVerdict::Review);
+        assert_eq!(verdict.adjudication.reason, "v2_unconfirmed_above_auto");
+    }
+
+    #[test]
+    fn a_clean_author_conflict_still_counts() {
+        let a = ["Yamata Nagato".to_owned()];
+        let b = ["Mori Miki".to_owned()];
+        let verdict = judge(credited("some title", &a), credited("some title", &b), 1.0);
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Author, Level::Conflict))
+        );
+    }
+
+    /// `Futo Tantei` and `Fuuto Tantei` scored "no title match" because an unlisted canonical
+    /// never reached the folded comparison, and v2 marked the pair distinct.
+    #[test]
+    fn an_unlisted_canonical_meets_its_romanisation_variant_as_an_alias() {
+        let unlisted = |title| PairSide {
+            canonical_listed: false,
+            ..side(title, &[], &[])
+        };
+        let verdict = judge(unlisted("futo tantei"), unlisted("fuuto tantei"), 0.5);
+        assert!(
+            verdict.comparison.contains(&(Feature::Title, Level::Alias)),
+            "{verdict:?}"
+        );
+    }
+
+    /// A reworded translation scored "no title match" (-6) and was withdrawn from the queue;
+    /// the production pair also agreed on year and tags.
+    #[test]
+    fn a_reworded_title_is_similar_and_reviewed() {
+        let tags = ["romance".to_owned()];
+        let dated = |title| PairSide {
+            release_year: Some(2026),
+            tags: &tags,
+            ..side(title, &[], &[])
+        };
+        let verdict = judge(
+            dated("will you still love me even if im a lying villainess"),
+            dated("would you still love a lying villainess"),
+            0.4,
+        );
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Title, Level::Similar)),
+            "{verdict:?}"
+        );
+        assert_eq!(
+            verdict.adjudication.verdict,
+            MergeVerdict::Review,
+            "{verdict:?}"
+        );
+        let unrelated = judge(
+            side("the emperors lover", &[], &[]),
+            side("the emperors toy boy", &[], &[]),
+            0.4,
+        );
+        assert!(
+            !unrelated
+                .comparison
+                .contains(&(Feature::Title, Level::Similar))
+        );
+    }
+
+    #[test]
+    fn a_pair_only_an_author_conflict_keeps_below_review_stays_queued() {
+        let a = ["Yamata Nagato".to_owned()];
+        let b = ["Mori Miki".to_owned()];
+        let alias = ["juan yun lian".to_owned()];
+        let left = PairSide {
+            alt_normalized_titles: &alias,
+            ..credited("the quest for the cloud scroll", &a)
+        };
+        let verdict = judge(left, credited("juan yun lian", &b), 0.2);
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Author, Level::Conflict))
+        );
+        assert!(verdict.score < T_REVIEW, "{verdict:?}");
+        assert_ne!(
+            verdict.adjudication.verdict,
+            MergeVerdict::Distinct,
+            "{verdict:?}"
+        );
     }
 
     #[test]

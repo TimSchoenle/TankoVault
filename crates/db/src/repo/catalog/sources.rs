@@ -234,7 +234,7 @@ async fn register_chunk(
     let mut created = Vec::new();
     for (path, title) in chunk {
         // Per entry, inside the transaction: entry N must be able to match the series entry N-1
-        // just created.
+        // just created, and see its source (its language, its path identity) when it does.
         let source = SourceRef {
             provider_id,
             source_path: path,
@@ -243,9 +243,10 @@ async fn register_chunk(
         if resolved.created {
             created.push(resolved.series_id.as_uuid());
         }
-        sources.push((resolved.series_id, (*path).to_owned(), (*title).to_owned()));
+        let row = (resolved.series_id, (*path).to_owned(), (*title).to_owned());
+        upsert_sources(&mut tx, provider_id, std::slice::from_ref(&row)).await?;
+        sources.push(row);
     }
-    upsert_sources(&mut tx, provider_id, &sources).await?;
     drop_unfiled_attaches(&mut tx, provider_id, &sources).await?;
     discard_unsourced(&mut tx, &created).await?;
     tx.commit().await?;

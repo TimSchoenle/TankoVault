@@ -148,9 +148,11 @@ async fn merge_series_in(
     let keep = keep_id.as_uuid();
     let drop = drop_id.as_uuid();
 
-    // Both series must exist.
+    // Both series must exist. Locked in id order, so a registration attaching a source of
+    // another language (which locks its series) cannot slip in between the check and the move.
     let exists = sqlx::query_scalar!(
-        "SELECT count(*) AS \"count!\" FROM series WHERE id = $1 OR id = $2",
+        "SELECT count(*) AS \"count!\" \
+           FROM (SELECT id FROM series WHERE id IN ($1, $2) ORDER BY id FOR UPDATE) l",
         keep,
         drop,
     )

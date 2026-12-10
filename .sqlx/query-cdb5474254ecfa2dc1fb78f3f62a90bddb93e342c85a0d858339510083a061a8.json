@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id AS \"id!\" FROM unnest($1::uuid[]) AS s(id) WHERE EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id AND ss.language IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id AND ss.language = $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cdb5474254ecfa2dc1fb78f3f62a90bddb93e342c85a0d858339510083a061a8"
+}

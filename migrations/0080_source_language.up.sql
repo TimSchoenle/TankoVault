@@ -46,7 +46,8 @@ LANGUAGE plpgsql AS $$
 DECLARE
   cfg jsonb;
 BEGIN
-  SELECT config INTO cfg FROM providers WHERE id = NEW.provider_id;
+  -- FOR SHARE: a concurrent preset change waits for this insert, then its re-derive sees the row.
+  SELECT config INTO cfg FROM providers WHERE id = NEW.provider_id FOR SHARE;
   NEW.language := source_language(cfg, NEW.source_path);
   NEW.title_identity := source_title_identity(cfg);
   RETURN NEW;

@@ -4794,6 +4794,58 @@ async fn language_editions_and_generated_titles_do_not_merge_on_title() {
     assert_eq!(facts[0].source_titles, Vec::<String>::new());
 }
 
+/// **A catalogue page registers language editions and galleries apart, as single stubs do.**
+///
+/// A page is resolved entry by entry but its sources were written after the loop, so the French
+/// entry saw the English series with no source, hence no language, and attached to it; and a
+/// gallery attached by its generated title before the policy was checked.
+#[tokio::test]
+async fn a_bulk_page_keeps_language_editions_and_galleries_apart() {
+    use tankovault_db::repo::catalog::register_source_stubs;
+
+    let db = TestDb::spawn().await;
+    let config = MatchingConfig::default();
+    let toons = seed::provider(&db, "toons")
+        .config(serde_json::json!({ "matching": { "language_from_path": true } }))
+        .create()
+        .await;
+    let galleries = seed::provider(&db, "galleries")
+        .config(serde_json::json!({ "matching": { "identity": "path" } }))
+        .create()
+        .await;
+    for (provider, entries) in [
+        (
+            toons,
+            vec![
+                ("/en/action/tower-of-god/list", "Tower of God"),
+                ("/fr/action/tower-of-god/list", "Tower of God"),
+            ],
+        ),
+        (
+            galleries,
+            vec![
+                ("/g/1759", "Chinese 3D Adult Images"),
+                ("/g/1760", "Chinese 3D Adult Images"),
+            ],
+        ),
+    ] {
+        assert_eq!(
+            register_source_stubs(&db.pool, provider, &entries, &config)
+                .await
+                .expect("register"),
+            2
+        );
+        let series: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT series_id) FROM series_sources WHERE provider_id = $1",
+        )
+        .bind(provider.as_uuid())
+        .fetch_one(&db.pool)
+        .await
+        .expect("series");
+        assert_eq!(series, 2, "{entries:?} must land on two series");
+    }
+}
+
 /// **Flagging an ingest attach succeeds once and stores the flag.**
 ///
 /// An attach journals the series against itself; the flag was committed before `suppress_pair`

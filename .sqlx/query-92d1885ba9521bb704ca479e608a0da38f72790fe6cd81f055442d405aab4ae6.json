@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"count!\" FROM series WHERE id = $1 OR id = $2",
+  "query": "SELECT count(*) AS \"count!\" FROM (SELECT id FROM series WHERE id IN ($1, $2) ORDER BY id FOR UPDATE) l",
   "describe": {
     "columns": [
       {
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "f2b519961e4b88968d4adb1c7f87dbfb8a72c530f5cfa490d36f75ec44b3a0d0"
+  "hash": "92d1885ba9521bb704ca479e608a0da38f72790fe6cd81f055442d405aab4ae6"
 }

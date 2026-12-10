@@ -216,8 +216,8 @@ fn is_junk(piece: &str) -> bool {
 ///
 /// Agreement is taken from any name, however noisy the list. A disagreement counts as a
 /// [`Credits::Conflict`] only between two clean lists of comparable script: a list that carried
-/// a junk credit, holds more than [`MAX_CLEAN_NAMES`] people, or shares no script with the other
-/// is [`Credits::Unverified`].
+/// a junk credit, holds more than [`MAX_CLEAN_NAMES`] people, shares no script with the other, or
+/// holds a name in a script [`title_script`] cannot classify is [`Credits::Unverified`].
 pub(crate) fn compare_credits(a: &[String], b: &[String]) -> Credits {
     let (a, b) = (CreditList::parse(a), CreditList::parse(b));
     if a.names.is_empty() || b.names.is_empty() {
@@ -226,7 +226,12 @@ pub(crate) fn compare_credits(a: &[String], b: &[String]) -> Credits {
     if a.names.iter().any(|x| b.names.iter().any(|y| x.same_as(y))) {
         return Credits::Agree;
     }
-    let mixed_script = a.scripts().is_disjoint(&b.scripts());
+    // `Mixed` is "not classifiable" (Cyrillic and Arabic both land there), so it is never
+    // evidence that two lists are comparable.
+    let (sa, sb) = (a.scripts(), b.scripts());
+    let unclassified = ScriptKey(Script::Mixed);
+    let mixed_script =
+        sa.is_disjoint(&sb) || sa.contains(&unclassified) || sb.contains(&unclassified);
     if a.noisy
         || b.noisy
         || a.distinct() > MAX_CLEAN_NAMES
@@ -306,6 +311,14 @@ mod tests {
     fn two_native_scripts_cannot_conflict() {
         assert_eq!(
             compare_credits(&list(&["たなかひろし"]), &list(&["다나카히로시"])),
+            Credits::Unverified
+        );
+    }
+
+    #[test]
+    fn unclassifiable_scripts_cannot_conflict() {
+        assert_eq!(
+            compare_credits(&list(&["иванов"]), &list(&["محمد"])),
             Credits::Unverified
         );
     }

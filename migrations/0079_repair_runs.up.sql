@@ -21,6 +21,7 @@ CREATE TABLE repair_runs (
 CREATE INDEX repair_runs_actor_idx ON repair_runs (actor_id) WHERE actor_id IS NOT NULL;
 
 -- A split is reverted from the record in its `evidence`, not from an undo journal.
+-- `NOT VALID`: the check only widens the one it replaces, so every existing row satisfies it.
 ALTER TABLE merge_decisions DROP CONSTRAINT merge_decisions_revert_needs_undo;
 ALTER TABLE merge_decisions ADD CONSTRAINT merge_decisions_revert_needs_undo
-  CHECK (reverted_at IS NULL OR undo IS NOT NULL OR outcome = 'split');
+  CHECK (reverted_at IS NULL OR undo IS NOT NULL OR outcome = 'split') NOT VALID;

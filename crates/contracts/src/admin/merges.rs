@@ -307,7 +307,8 @@ pub struct MergeRevertedView {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[schema(as = SeriesSplit)]
 pub struct SeriesSplitView {
-    /// The journal row that records the split and reverts it.
+    /// The journal row that records the split. Only an applied split can be reverted through it;
+    /// a dry run's row records the proposal and moved nothing.
     pub decision_id: Uuid,
     /// The series each part became, in request order; empty for a dry run.
     pub created: Vec<SeriesId>,

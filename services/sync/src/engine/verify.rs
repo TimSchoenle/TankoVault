@@ -37,6 +37,7 @@ pub(super) async fn record_identifies(
         .map(|identity| {
             titles_identify(
                 &identity.normalized_title,
+                identity.canonical_listed,
                 &identity.listing_titles,
                 &meta.titles[..meta.own_titles.min(meta.titles.len())],
             )
@@ -129,13 +130,17 @@ impl MappingVerifier {
                                 // Verified: from here on the mapping is matching evidence.
                                 Some(true) => {
                                     if !dry_run {
-                                        sync::stamp_mapping_verified(
-                                            &self.pool,
-                                            series_id,
-                                            slug,
-                                            &external_id,
-                                        )
-                                        .await?;
+                                        anyhow::ensure!(
+                                            sync::stamp_mapping_verified(
+                                                &self.pool,
+                                                run,
+                                                series_id,
+                                                slug,
+                                                &external_id,
+                                            )
+                                            .await?,
+                                            "the claim was taken over by another run"
+                                        );
                                     }
                                     continue;
                                 }

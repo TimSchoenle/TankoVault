@@ -7,7 +7,10 @@ use tankovault_domain::{ContentType, SeriesId};
 
 use crate::assess::{alias_counts_as_identity, assess, explain, is_franchise_name};
 use crate::decide::adjudicate;
-use crate::edition::{editions_conflict, uncensored_on_one_side};
+use crate::edition::{
+    carries_uncensored, editions_conflict, editions_conflict_besides_uncensored,
+    uncensored_on_one_side,
+};
 use crate::similarity::numbers_conflict;
 use crate::types::{Adjudication, Assessment, ScoreTerm, Thresholds};
 
@@ -183,22 +186,7 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
             detail: format!("{} name different editions or arcs", canonicals()),
         });
     }
-    if signals.external_id_agreement || signals.external_id_conflict {
-        let (rule, verb) = if signals.external_id_agreement {
-            ("external_id_agreement", "share a tracker id:")
-        } else {
-            ("external_id_conflict", "map to different entries:")
-        };
-        explained.terms.push(ScoreTerm {
-            rule,
-            delta: 0.0,
-            detail: format!(
-                "{verb} {} and {}",
-                id_list(query_side),
-                id_list(candidate_side)
-            ),
-        });
-    }
+    push_id_terms(&mut explained.terms, &signals, query_side, candidate_side);
     explained.assessment.signals = signals;
 
     PairReading {
@@ -209,6 +197,36 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
         matched_candidate_title: explained.matched_candidate_title,
         via_alias: explained.via_alias,
         query_is_left,
+    }
+}
+
+/// One zero-delta term per tracker signal; both fire when one tracker agrees and another differs.
+fn push_id_terms(
+    terms: &mut Vec<ScoreTerm>,
+    signals: &MatchSignals,
+    query: PairSide<'_>,
+    candidate: PairSide<'_>,
+) {
+    for (on, rule, verb) in [
+        (
+            signals.external_id_agreement,
+            "external_id_agreement",
+            "share a tracker id",
+        ),
+        (
+            signals.external_id_conflict,
+            "external_id_conflict",
+            "map to different entries",
+        ),
+    ] {
+        if on {
+            let detail = format!("{verb}: {} and {}", id_list(query), id_list(candidate));
+            terms.push(ScoreTerm {
+                rule,
+                delta: 0.0,
+                detail,
+            });
+        }
     }
 }
 
@@ -377,8 +395,17 @@ fn pair_rules(
         signals.containment |= canonicals.iter().any(|c| is_franchise_name(query_title, c));
     }
     signals.numeric_conflict |= numbers_conflict(canonicals[0], &canonicals[1..]);
-    signals.edition_conflict |= editions_conflict(canonicals[0], canonicals[1])
-        || uncensored_on_one_side(primary_titles(query_side), primary_titles(candidate_side));
+    if carries_uncensored(primary_titles(query_side))
+        && carries_uncensored(primary_titles(candidate_side))
+    {
+        // Both sides are the uncensored listing: a title that omits the marker is no edition
+        // conflict, including the one `assess` found between this reading and a canonical.
+        signals.edition_conflict = editions_conflict_besides_uncensored(query_title, canonicals[1])
+            || editions_conflict_besides_uncensored(canonicals[0], canonicals[1]);
+    } else {
+        signals.edition_conflict |= editions_conflict(canonicals[0], canonicals[1])
+            || uncensored_on_one_side(primary_titles(query_side), primary_titles(candidate_side));
+    }
     signals.language_conflict |= languages_conflict(query_side.languages, candidate_side.languages);
     let (agreement, conflict) = ids_compare(&strong_ids(query_side), &strong_ids(candidate_side));
     signals.external_id_agreement = agreement;

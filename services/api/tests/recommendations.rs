@@ -106,6 +106,7 @@ async fn ingest(app: &TestApp, provider: ProviderId, fixture: &Fixture) -> Serie
                 })
                 .collect(),
             external_ids: Vec::new(),
+            external_ids_seen_at: time::OffsetDateTime::now_utc(),
             content_hash: vec![1],
         },
         &MatchingConfig::default(),

@@ -7,7 +7,7 @@
 //! cargo run -p xtask -- repair-split                         # shadow run: journals proposals only
 //! cargo run -p xtask -- repair-split --apply [--limit 50]    # applied run, at most 50 series
 //! cargo run -p xtask -- repair-split --audit <run>           # print a 50-split sample to label
-//! cargo run -p xtask -- repair-split --record-audit <run> --wrong <k> [--sampled 50]
+//! cargo run -p xtask -- repair-split --record-audit <run> --sampled <n> --wrong <k>
 //! cargo run -p xtask -- repair-split --revert-run <run>
 //! ```
 //!
@@ -20,41 +20,90 @@ use uuid::Uuid;
 
 /// Most series one run may split.
 const MAX_RUN_CAP: i32 = 50;
-/// The sample size of the after-the-fact audit.
-const AUDIT_SAMPLE: i64 = 50;
 /// Distinct merged title pairs that make a survivor a hub worth partitioning.
 const DEFAULT_MIN_PAIRS: i64 = 10;
+
+/// Flags that take a value; `--apply` is the one bare flag.
+const VALUE_FLAGS: [&str; 7] = [
+    "--audit",
+    "--record-audit",
+    "--revert-run",
+    "--wrong",
+    "--sampled",
+    "--limit",
+    "--min-pairs",
+];
 
 /// Parses the arguments and runs the requested step.
 ///
 /// # Errors
-/// A malformed argument, any database failure, or an applied run the audit gate refuses.
+/// A malformed, unknown or missing argument, two operations at once, any database failure, or an
+/// applied run the audit gate refuses.
 pub(crate) async fn run(pool: &tankovault_db::PgPool, args: &[String]) -> anyhow::Result<()> {
-    let value = |flag: &str| -> Option<&str> {
-        args.iter()
-            .position(|a| a == flag)
-            .and_then(|i| args.get(i + 1))
-            .map(String::as_str)
+    let mut values: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut apply = false;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let arg = arg.as_str();
+        if arg == "--apply" {
+            apply = true;
+        } else if VALUE_FLAGS.contains(&arg) {
+            let value = it
+                .next()
+                .filter(|v| !v.starts_with("--"))
+                .ok_or_else(|| anyhow::anyhow!("{arg} needs a value"))?;
+            anyhow::ensure!(
+                values.insert(arg, value.as_str()).is_none(),
+                "{arg} is given twice"
+            );
+        } else {
+            anyhow::bail!("unknown argument `{arg}`");
+        }
+    }
+    let operations: Vec<&str> = ["--audit", "--record-audit", "--revert-run"]
+        .into_iter()
+        .filter(|op| values.contains_key(op))
+        .collect();
+    anyhow::ensure!(
+        operations.len() + usize::from(apply) <= 1,
+        "choose one of --apply, --audit, --record-audit, --revert-run"
+    );
+    let only = |allowed: &[&str]| -> anyhow::Result<()> {
+        match values.keys().find(|k| !allowed.contains(k)) {
+            Some(extra) => anyhow::bail!("{extra} does not apply here"),
+            None => Ok(()),
+        }
     };
-    if let Some(run_id) = value("--audit") {
+    if let Some(run_id) = values.get("--audit") {
+        only(&["--audit"])?;
         return print_audit(pool, run_id.parse()?).await;
     }
-    if let Some(run_id) = value("--record-audit") {
-        let wrong: i32 = value("--wrong")
+    if let Some(run_id) = values.get("--record-audit") {
+        only(&["--record-audit", "--wrong", "--sampled"])?;
+        let wrong: i32 = values
+            .get("--wrong")
             .ok_or_else(|| anyhow::anyhow!("--record-audit needs --wrong <k>"))?
             .parse()?;
-        let sampled: i32 = value("--sampled").map_or(Ok(50), str::parse)?;
+        let sampled: i32 = values
+            .get("--sampled")
+            .ok_or_else(|| anyhow::anyhow!("--record-audit needs --sampled <n>"))?
+            .parse()?;
         return record_audit(pool, run_id.parse()?, sampled, wrong).await;
     }
-    if let Some(run_id) = value("--revert-run") {
+    if let Some(run_id) = values.get("--revert-run") {
+        only(&["--revert-run"])?;
         return revert_run(pool, run_id.parse()?).await;
     }
-    let apply = args.iter().any(|a| a == "--apply");
-    let cap: i32 = value("--limit").map_or(Ok(MAX_RUN_CAP), str::parse)?;
+    only(&["--limit", "--min-pairs"])?;
+    let cap: i32 = values
+        .get("--limit")
+        .map_or(Ok(MAX_RUN_CAP), |v| v.parse())?;
     if !(1..=MAX_RUN_CAP).contains(&cap) {
         anyhow::bail!("--limit must be between 1 and {MAX_RUN_CAP}");
     }
-    let min_pairs: i64 = value("--min-pairs").map_or(Ok(DEFAULT_MIN_PAIRS), str::parse)?;
+    let min_pairs: i64 = values
+        .get("--min-pairs")
+        .map_or(Ok(DEFAULT_MIN_PAIRS), |v| v.parse())?;
     split_hubs(pool, apply, cap, min_pairs).await
 }
 
@@ -88,6 +137,7 @@ async fn split_hubs(
                 run_id: Some(run),
                 actor: None,
                 reason: "repair_hub_split",
+                note: None,
                 shadow: !apply,
             },
         )
@@ -135,7 +185,7 @@ fn leaving_groups(facts: &PartitionFacts) -> Vec<Vec<Uuid>> {
 }
 
 async fn print_audit(pool: &tankovault_db::PgPool, run: Uuid) -> anyhow::Result<()> {
-    let sample = matching::audit_sample(pool, run, AUDIT_SAMPLE).await?;
+    let sample = matching::audit_sample(pool, run, matching::AUDIT_SAMPLE).await?;
     println!(
         "{} split(s) sampled from run {run}. Count the wrong ones, then:\n  \
          repair-split --record-audit {run} --sampled {} --wrong <k>\n",
@@ -210,10 +260,19 @@ async fn revert_run(pool: &tankovault_db::PgPool, run: Uuid) -> anyhow::Result<(
             Err(e) => return Err(e.into()),
         }
     }
-    matching::mark_repair_run_reverted(pool, run).await?;
+    let marked = matching::mark_repair_run_reverted(pool, run).await?;
     println!(
         "run {run}: {} reverted, {refused} refused",
         decisions.len() - refused
+    );
+    // Refusals leave the run open, which keeps the gate closed; scripts still need the failure.
+    anyhow::ensure!(
+        refused == 0,
+        "{refused} split(s) of run {run} could not be reverted; resolve them and rerun --revert-run"
+    );
+    anyhow::ensure!(
+        marked,
+        "run {run} still holds unreverted splits (one may have committed during the revert); rerun --revert-run"
     );
     Ok(())
 }

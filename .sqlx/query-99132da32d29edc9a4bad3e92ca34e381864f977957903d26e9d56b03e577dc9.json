@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH fresh AS ( UPDATE series_sources SET external_ids_seen_at = $4 WHERE id = $1 AND (external_ids_seen_at IS NULL OR external_ids_seen_at < $4) RETURNING id ), incoming AS ( SELECT DISTINCT ON (kind) kind, external_id FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS t(kind, external_id, n) WHERE EXISTS (SELECT 1 FROM fresh) ORDER BY kind, n ), dropped AS ( DELETE FROM source_external_ids e WHERE e.series_source_id = (SELECT id FROM fresh) AND NOT EXISTS (SELECT 1 FROM incoming i WHERE i.kind = e.kind) ), upserted AS ( INSERT INTO source_external_ids (series_source_id, kind, external_id) SELECT $1, kind, external_id FROM incoming ON CONFLICT (series_source_id, kind) DO UPDATE SET external_id = EXCLUDED.external_id, updated_at = now() WHERE source_external_ids.external_id <> EXCLUDED.external_id ) SELECT EXISTS (SELECT 1 FROM fresh) AS \"applied!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "applied!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "99132da32d29edc9a4bad3e92ca34e381864f977957903d26e9d56b03e577dc9"
+}

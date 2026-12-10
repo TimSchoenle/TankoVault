@@ -196,27 +196,42 @@ pub async fn delete_mapping<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected() > 0)
 }
 
-/// Stamps a mapping that re-verification confirmed as `enrichment_verified`, returning whether a
-/// row still held that id. An operator's mapping keeps its origin.
+/// Stamps a mapping that re-verification confirmed as `enrichment_verified`, if run `run` still
+/// holds the re-verification claim. An operator's mapping keeps its origin.
+///
+/// Returns `false` when the claim was taken over: the claim row is locked in the same
+/// transaction, so a stalled run cannot stamp after another run took over.
 ///
 /// # Errors
 /// [`crate::DbError::Sqlx`] only.
-pub async fn stamp_mapping_verified<'e, E: PgExecutor<'e>>(
-    exec: E,
+pub async fn stamp_mapping_verified(
+    pool: &sqlx::PgPool,
+    run: Uuid,
     series_id: SeriesId,
     provider: &str,
     external_id: &str,
 ) -> DbResult<bool> {
-    let result = sqlx::query!(
+    let mut tx = pool.begin().await?;
+    let held = sqlx::query_scalar!(
+        "SELECT id FROM mapping_reverify_state WHERE id AND running AND run_id = $1 FOR UPDATE",
+        run,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if held.is_none() {
+        return Ok(false);
+    }
+    sqlx::query!(
         "UPDATE sync_mappings SET origin = 'enrichment_verified' \
           WHERE series_id = $1 AND provider = $2 AND external_id = $3 AND origin <> 'operator'",
         series_id.as_uuid(),
         provider,
         external_id,
     )
-    .execute(exec)
+    .execute(&mut *tx)
     .await?;
-    Ok(result.rows_affected() > 0)
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Records or refreshes the mapping for several series in one statement, the batched form of

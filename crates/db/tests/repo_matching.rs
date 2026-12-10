@@ -5386,3 +5386,147 @@ async fn a_published_tracker_id_pairs_series_with_no_title_in_common() {
         "an id the provider stopped listing is not evidence"
     );
 }
+
+/// The SQL `title_folded` behind the blocking indexes and the Rust `folded_key` the scorer reads
+/// must agree byte for byte; a drift silently stops pairs from blocking. Matching plan v2, WP5.
+#[tokio::test]
+async fn title_folded_matches_its_rust_twin() {
+    use tankovault_domain::title_keys::folded_key;
+
+    let db = TestDb::spawn().await;
+    let corpus: Vec<String> = [
+        "the beginning after the end",
+        "beginning after the end",
+        "kimi wo wo aishiteru",
+        "wo",
+        "the",
+        "a",
+        "an apple",
+        "shoujo koukou",
+        "ooo uuu ouou",
+        "tower of god 2",
+        "나 혼자만 레벨업",
+        "sss급",
+        "re zero the",
+        "",
+    ]
+    .iter()
+    .map(|t| (*t).to_owned())
+    .chain(
+        [
+            "Solo Leveling",
+            "Ōoku",
+            "The World After the Fall",
+            "Wo Wo Wo",
+        ]
+        .iter()
+        .map(|t| normalize_title(t)),
+    )
+    .collect();
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT k, title_folded(k) FROM unnest($1::text[]) AS k")
+            .bind(&corpus)
+            .fetch_all(&db.pool)
+            .await
+            .expect("fold");
+    for (key, folded) in rows {
+        assert_eq!(folded, folded_key(&key), "folding {key:?}");
+    }
+}
+
+/// Two romanisations of one title (`Shoujo`/`Shojo`) share no compact key, so the sweep never
+/// paired them. Matching plan v2, WP5.
+#[tokio::test]
+async fn the_duplicate_sweep_blocks_on_the_folded_title_key() {
+    use tankovault_db::repo::matching::find_duplicate_pairs;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let long = ingest(&db, alpha, &plain("Koukou no Shoujo"), &[1.0]).await;
+    let short = ingest(&db, beta, &plain("Koko no Shojo"), &[1.0]).await;
+    ingest(&db, alpha, &plain("Vinland Saga"), &[1.0]).await;
+    assert_ne!(long, short);
+    let pairs = find_duplicate_pairs(&db.pool, 50).await.expect("pairs");
+    assert_eq!(pairs, vec![(long.min(short), long.max(short))]);
+}
+
+/// A pair judged again replaces its shadow row instead of adding one, so the diff counts current
+/// disagreements; and a merged-away side still reads back, untitled. Matching plan v2, WP9.
+#[tokio::test]
+async fn shadow_verdicts_keep_one_row_per_pair_and_survive_a_merge() {
+    use tankovault_db::repo::matching::{
+        ShadowCell, ShadowVerdict, record_shadow_verdicts, shadow_diff, shadow_sample,
+    };
+
+    let db = TestDb::spawn().await;
+    let a = insert_series_directly(&db, "Koukou no Shoujo").await;
+    let b = insert_series_directly(&db, "Koko no Shojo").await;
+    let row = |v2: &'static str| ShadowVerdict {
+        pair: (b, a),
+        model_version: "test",
+        v1: ("distinct", "below_review_floor"),
+        v2: (v2, "v2_score_review"),
+        v2_score: 5.0,
+        comparison: serde_json::json!({ "title": "folded" }),
+    };
+    record_shadow_verdicts(&db.pool, &[row("review")])
+        .await
+        .expect("first");
+    record_shadow_verdicts(&db.pool, &[row("auto")])
+        .await
+        .expect("second");
+    assert_eq!(
+        shadow_diff(&db.pool, "test").await.expect("diff"),
+        vec![ShadowCell {
+            v1: "distinct".into(),
+            v2: "auto".into(),
+            pairs: 1
+        }]
+    );
+
+    merge_series(&db.pool, a, b, None, "merged")
+        .await
+        .expect("merge");
+    let sample = shadow_sample(&db.pool, "test", ("distinct", "auto"), 10)
+        .await
+        .expect("sample");
+    assert_eq!(sample.len(), 1);
+    assert_eq!(
+        sample[0].pair,
+        (a.as_uuid().min(b.as_uuid()), a.as_uuid().max(b.as_uuid()))
+    );
+    assert!(sample[0].titles.0.is_none() || sample[0].titles.1.is_none());
+}
+
+/// **A pair rejudged into agreement leaves the shadow diff.**
+///
+/// Agreements were never written, so a pair that disagreed once and then agreed kept its old row,
+/// and `shadow_diff` reported a disagreement that no longer held.
+#[tokio::test]
+async fn an_agreeing_rejudgement_removes_the_shadow_row() {
+    use tankovault_db::repo::matching::{ShadowVerdict, record_shadow_verdicts, shadow_diff};
+
+    let db = TestDb::spawn().await;
+    let a = insert_series_directly(&db, "Koukou no Shoujo").await;
+    let b = insert_series_directly(&db, "Koko no Shojo").await;
+    let row = |v2: &'static str| ShadowVerdict {
+        pair: (a, b),
+        model_version: "test",
+        v1: ("review", "near_identical"),
+        v2: (v2, "v2_score_review"),
+        v2_score: 5.0,
+        comparison: serde_json::json!({ "title": "folded" }),
+    };
+    record_shadow_verdicts(&db.pool, &[row("distinct")])
+        .await
+        .expect("disagreement");
+    assert_eq!(shadow_diff(&db.pool, "test").await.expect("diff").len(), 1);
+    record_shadow_verdicts(&db.pool, &[row("review")])
+        .await
+        .expect("agreement");
+    assert_eq!(
+        shadow_diff(&db.pool, "test").await.expect("diff"),
+        Vec::<tankovault_db::repo::matching::ShadowCell>::new()
+    );
+}

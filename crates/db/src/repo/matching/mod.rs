@@ -36,6 +36,7 @@ mod keys;
 mod merge;
 mod pairs;
 mod queue;
+mod shadow;
 mod split;
 mod timing;
 mod undo;
@@ -80,6 +81,9 @@ pub use pairs::{
 pub use queue::{
     MergeCandidateView, NewMergeCandidate, QueueOutcome, dismiss_merge_candidate,
     list_open_merge_candidates, record_merge_candidate, record_merge_candidates, suppress_pair,
+};
+pub use shadow::{
+    ShadowCell, ShadowSample, ShadowVerdict, record_shadow_verdicts, shadow_diff, shadow_sample,
 };
 pub use split::{
     AUDIT_PRECISION_FLOOR, AUDIT_SAMPLE, MAX_PARTITION_SOURCES, MAX_SPLIT_PARTS, PartitionFacts,

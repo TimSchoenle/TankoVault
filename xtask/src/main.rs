@@ -15,6 +15,8 @@ mod dpop;
 mod matching_eval;
 #[cfg(feature = "full")]
 mod matching_replay;
+#[cfg(feature = "full")]
+mod matching_shadow;
 mod notices;
 #[cfg(feature = "full")]
 mod prune_chapters;
@@ -117,7 +119,7 @@ fn main() -> anyhow::Result<()> {
              <repo-lint|install-hooks|coverage-ratchet [--integration] [report.json]|\
              config-contract|config-docs [--check]|design-tokens|notices [--check|--json <path>]|\
              release-plan <bases.json>|--all>\n\
-             ci, migrate, reset, seed, prune-chapters, repair-series, repair-split, matching-replay, matching-eval, openapi and \
+             ci, migrate, reset, seed, prune-chapters, repair-series, repair-split, matching-replay, matching-eval, matching-shadow-diff, openapi and \
              sqlx-prepare \
              need the \
              default `full` feature."
@@ -203,6 +205,10 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
             let args: Vec<String> = std::env::args().skip(2).collect();
             repair_split::run(&pool, &args).await?;
         }
+        "matching-shadow-diff" => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            matching_shadow::run(&pool, &args).await?;
+        }
         "privacy" => {
             let sub = std::env::args().nth(2);
             if sub.as_deref() != Some("reapply-erasures") {
@@ -223,6 +229,7 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
                  repair-split [--apply] [--limit <n>] [--audit|--revert-run <run>]|\
                  matching-replay --input <jsonl> [--out <jsonl>]|\
                  matching-eval --input <labelled.jsonl>|\
+                 matching-shadow-diff [--sample <v1>,<v2> [--limit <n>]]|\
                  openapi [--check]|keygen|dpop <session start|curl|session end>|\
                  config-contract|config-docs [--check]|notices [--check|--json <path>]|\
                  sqlx-prepare [--check]|\

@@ -111,6 +111,34 @@ pub struct MatchingConfig {
     /// off on a deployment whose providers guess the medium from the site they scraped it from.
     #[serde(default = "enabled")]
     pub block_auto_merge_on_type_conflict: bool,
+    /// Which scorer the duplicate sweep acts on. `shadow` keeps `v1` in charge and records what
+    /// `v2` would have decided for every pair where the two differ, for the shadow diff report.
+    #[config(values)]
+    #[serde(default)]
+    pub model: MatchingModel,
+}
+
+/// The scorer behind the duplicate sweep.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Deserialize,
+    Serialize,
+    terrace_config::schema::Describe,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchingModel {
+    /// The rule cascade.
+    #[default]
+    V1,
+    /// `v1` decides; `v2` is recorded beside it.
+    Shadow,
+    /// The weighted scorer decides.
+    V2,
 }
 
 /// Guards default on. A guard only moves a pair towards operator review, so a wrong one costs a
@@ -146,6 +174,7 @@ impl Default for MatchingConfig {
             block_auto_merge_on_author_conflict: enabled(),
             block_auto_merge_on_year_conflict: enabled(),
             block_auto_merge_on_type_conflict: enabled(),
+            model: MatchingModel::V1,
         }
     }
 }
@@ -163,6 +192,11 @@ impl MatchingConfig {
                 author_conflict: self.block_auto_merge_on_author_conflict,
                 year_conflict: self.block_auto_merge_on_year_conflict,
                 type_conflict: self.block_auto_merge_on_type_conflict,
+            },
+            model: match self.model {
+                MatchingModel::V1 => tankovault_matcher::ScorerModel::V1,
+                MatchingModel::Shadow => tankovault_matcher::ScorerModel::Shadow,
+                MatchingModel::V2 => tankovault_matcher::ScorerModel::V2,
             },
         }
     }

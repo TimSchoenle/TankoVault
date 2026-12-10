@@ -2431,6 +2431,42 @@
         "required": false,
         "secret": false,
         "reserved": false
+      },
+      {
+        "path": "matching.model",
+        "env": "TANKOVAULT_MATCHING__MODEL",
+        "env_file": "TANKOVAULT_MATCHING__MODEL_FILE",
+        "secrets_file": "matching__model",
+        "docs": "Which scorer the duplicate sweep acts on. `shadow` keeps `v1` in charge and records what\n`v2` would have decided for every pair where the two differ, for the shadow diff report.",
+        "ty": "MatchingModel",
+        "values": [
+          "v1",
+          "shadow",
+          "v2"
+        ],
+        "constraint": {
+          "enum": [
+            "v1",
+            "shadow",
+            "v2"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(v1|shadow|v2)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "v1",
+        "default_value": "v1",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
       }
     ]
   },
@@ -2651,6 +2687,16 @@
             "default": 0.6000000238418579,
             "description": "At or above this score, a title that did not attach creates the series and flags the pair\nfor operator review.",
             "type": "number"
+          },
+          "model": {
+            "default": "v1",
+            "description": "Which scorer the duplicate sweep acts on. `shadow` keeps `v1` in charge and records what\n`v2` would have decided for every pair where the two differ, for the shadow diff report.",
+            "enum": [
+              "v1",
+              "shadow",
+              "v2"
+            ],
+            "type": "string"
           }
         },
         "type": "object"

@@ -27,6 +27,7 @@ mod types;
 
 #[cfg(feature = "replay")]
 pub mod replay;
+pub mod v2;
 
 #[cfg(test)]
 mod tests;
@@ -39,4 +40,6 @@ pub use pair::{
     apply_live_timing, read_pair, wants_live_timing,
 };
 pub use similarity::token_set_ratio;
-pub use types::{Adjudication, Assessment, Explanation, MergeGuards, ScoreTerm, Thresholds};
+pub use types::{
+    Adjudication, Assessment, Explanation, MergeGuards, ScoreTerm, ScorerModel, Thresholds,
+};

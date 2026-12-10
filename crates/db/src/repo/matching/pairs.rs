@@ -38,6 +38,9 @@ use super::MAX_KEY_FANOUT;
 /// A tracker id a provider publishes for one of its sources blocks the same way, against other
 /// sources' ids and against `AniList` mappings.
 ///
+/// Canonical and listing titles also pair on their romanisation-folded key
+/// ([`tankovault_domain::title_keys::folded_key`]), under the same fan-out cap.
+///
 /// A phantom source contributes no listing title: no chapters, never scanned, and filed beside a
 /// live source of the same provider. Mirrors publish such slugs (`…-qishi` beside the live
 /// `…-qishii`), and they are not evidence of anything. A lone unscanned stub still counts, since
@@ -66,17 +69,12 @@ pub async fn find_duplicate_pairs<'e, E: PgExecutor<'e>>(
     exec: E,
     limit: i64,
 ) -> DbResult<Vec<DuplicatePair>> {
-    #[derive(FromRow)]
-    struct Row {
-        lo: Uuid,
-        hi: Uuid,
-    }
-    let rows = sqlx::query_as!(
-        Row,
+    let rows = sqlx::query!(
         // `UNION` over (key, series_id) already deduplicates, so `count(*)` is the distinct
         // series count without a second pass.
         "WITH listing AS ( \
-           SELECT DISTINCT series_id, replace(provider_title_normalized, ' ', '') AS key \
+           SELECT DISTINCT series_id, replace(provider_title_normalized, ' ', '') AS key, \
+                  title_folded(provider_title_normalized) AS fkey \
              FROM series_sources l0 WHERE provider_title_normalized <> '' AND l0.title_identity \
               AND NOT (l0.chapter_count = 0 AND l0.last_scanned_at IS NULL AND EXISTS ( \
                     SELECT 1 FROM series_sources sib WHERE sib.series_id = l0.series_id \
@@ -86,13 +84,10 @@ pub async fn find_duplicate_pairs<'e, E: PgExecutor<'e>>(
            SELECT key FROM ( \
              SELECT replace(normalized_title, ' ', '') AS key, id AS series_id \
                FROM series WHERE normalized_title <> '' \
-             UNION \
-             SELECT replace(normalized, ' ', '') AS key, series_id \
+             UNION SELECT replace(normalized, ' ', '') AS key, series_id \
                FROM series_titles WHERE normalized <> '' \
-             UNION \
-             SELECT key, series_id FROM listing \
-           ) k \
-           GROUP BY key HAVING count(*) > $2 \
+             UNION SELECT key, series_id FROM listing \
+           ) k GROUP BY key HAVING count(*) > $2 \
          ), by_canonical AS ( \
            SELECT a.id AS lo, b.id AS hi \
            FROM series a JOIN series b \
@@ -126,16 +121,23 @@ pub async fn find_duplicate_pairs<'e, E: PgExecutor<'e>>(
              SELECT series_id, key FROM listing \
            ) o ON o.key = l.key AND o.series_id <> l.series_id \
            WHERE NOT EXISTS (SELECT 1 FROM over_shared x WHERE x.key = l.key) \
+         ), folded AS ( \
+           SELECT id AS series_id, title_folded(normalized_title) AS key FROM series \
+           WHERE normalized_title <> '' UNION SELECT series_id, fkey FROM listing \
+         ), folded_shared AS (SELECT key FROM folded GROUP BY key HAVING count(*) > $2 \
+         ), by_folded AS ( \
+           SELECT a.series_id AS lo, b.series_id AS hi FROM folded a JOIN folded b \
+             ON b.key = a.key AND a.series_id < b.series_id \
+           WHERE NOT EXISTS (SELECT 1 FROM folded_shared x WHERE x.key = a.key) \
          ), by_external_id AS ( \
-           SELECT m1.series_id AS lo, m2.series_id AS hi \
-           FROM sync_mappings m1 JOIN sync_mappings m2 \
+           SELECT m1.series_id AS lo, m2.series_id AS hi FROM sync_mappings m1 JOIN sync_mappings m2 \
              ON m2.provider = m1.provider AND m2.external_id = m1.external_id \
             AND m1.series_id < m2.series_id \
          ), source_ids AS ( \
            SELECT ss.series_id, e.kind, e.external_id \
            FROM source_external_ids e JOIN series_sources ss ON ss.id = e.series_source_id \
-           UNION \
-           SELECT series_id, provider, external_id FROM sync_mappings WHERE provider = 'anilist' \
+           UNION SELECT series_id, provider, external_id FROM sync_mappings \
+                 WHERE provider = 'anilist' \
          ), by_source_id AS ( \
            SELECT LEAST(i1.series_id, s2.series_id) AS lo, \
                   GREATEST(i1.series_id, s2.series_id) AS hi \
@@ -144,11 +146,9 @@ pub async fn find_duplicate_pairs<'e, E: PgExecutor<'e>>(
            JOIN series_sources s2 ON s2.id = e2.series_source_id \
            WHERE i1.series_id <> s2.series_id \
          ), pairs AS ( \
-           SELECT lo, hi FROM by_canonical \
-           UNION SELECT lo, hi FROM by_alias \
-           UNION SELECT lo, hi FROM by_shared_alias \
-           UNION SELECT lo, hi FROM by_listing \
-           UNION SELECT lo, hi FROM by_external_id \
+           SELECT lo, hi FROM by_canonical UNION SELECT lo, hi FROM by_alias \
+           UNION SELECT lo, hi FROM by_shared_alias UNION SELECT lo, hi FROM by_listing \
+           UNION SELECT lo, hi FROM by_folded UNION SELECT lo, hi FROM by_external_id \
            UNION SELECT lo, hi FROM by_source_id \
          ) \
          SELECT p.lo AS \"lo!\", p.hi AS \"hi!\" FROM pairs p \

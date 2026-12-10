@@ -5499,6 +5499,137 @@ async fn shadow_verdicts_keep_one_row_per_pair_and_survive_a_merge() {
     assert!(sample[0].titles.0.is_none() || sample[0].titles.1.is_none());
 }
 
+/// An operator's queue decision becomes a labelled row with the evidence the sweep judged, and
+/// a later judgement of the pair replaces the earlier one. Before WP8 the 7 operator decisions in
+/// production were recorded nowhere the eval set could read. Matching plan v2, WP8.
+#[tokio::test]
+async fn a_queue_decision_is_exported_as_a_labelled_row() {
+    use tankovault_db::repo::matching::{
+        LabelSource, MatchLabel, NewMergeDecision, export_labels, label_pair,
+        record_merge_decisions,
+    };
+
+    let db = TestDb::spawn().await;
+    let left = insert_series_directly(&db, "Koukou no Shoujo").await;
+    let right = insert_series_directly(&db, "Koko no Shojo").await;
+    let pair = (left.min(right), left.max(right));
+    assert!(
+        !label_pair(
+            &db.pool,
+            pair,
+            MatchLabel::Same,
+            LabelSource::Operator,
+            None
+        )
+        .await
+        .expect("label"),
+        "nothing journalled, nothing to label"
+    );
+
+    let evidence = serde_json::json!({
+        "trigram_similarity": 0.5,
+        "left": { "normalized_title": "koukou no shoujo" },
+        "right": { "normalized_title": "koko no shojo" },
+    });
+    let empty = serde_json::json!([]);
+    record_merge_decisions(
+        &db.pool,
+        &[NewMergeDecision {
+            sweep_id: None,
+            trigger: "sweep_new",
+            actor: None,
+            pair,
+            titles: ("Koukou no Shoujo", "Koko no Shojo"),
+            verdict: "review",
+            reason: "no_structural_identity",
+            blocked_by: &[],
+            outcome: "queued",
+            survivor_id: None,
+            absorbed_id: None,
+            score: 0.7,
+            base_score: 0.5,
+            signals: &["near_identical"],
+            terms: &empty,
+            evidence: &evidence,
+            policy: &serde_json::json!({}),
+            undo: None,
+        }],
+    )
+    .await
+    .expect("journal");
+
+    for label in [MatchLabel::Different, MatchLabel::Same] {
+        assert!(
+            label_pair(
+                &db.pool,
+                (pair.1, pair.0),
+                label,
+                LabelSource::QueueDismiss,
+                None
+            )
+            .await
+            .expect("label")
+        );
+    }
+    let rows = export_labels(&db.pool).await.expect("export");
+    assert_eq!(rows.len(), 1, "one row per pair");
+    assert_eq!(rows[0]["label"], "same");
+    assert_eq!(rows[0]["stratum"], "operator_queue_dismiss");
+    assert_eq!(rows[0]["evidence"], evidence);
+
+    // The merge route labels only after `operator_merge` succeeds, so the label must still find
+    // the sweep's evidence once the operator's own decision (which carries none) is journalled.
+    tankovault_db::repo::matching::operator_merge(&db.pool, left, right, None, false)
+        .await
+        .expect("merge");
+    assert!(
+        label_pair(
+            &db.pool,
+            pair,
+            MatchLabel::Same,
+            LabelSource::QueueMerge,
+            None
+        )
+        .await
+        .expect("label after merge")
+    );
+    let rows = export_labels(&db.pool).await.expect("export");
+    assert_eq!(rows[0]["stratum"], "operator_queue_merge");
+    assert_eq!(
+        rows[0]["evidence"], evidence,
+        "the merge must not shadow the evidence"
+    );
+}
+
+/// **A reader watching both sides of a pair counts once.**
+///
+/// The impact order counted watchlist entries, so one reader on both series outranked two
+/// readers on one. Review of PR 852.
+#[tokio::test]
+async fn impact_order_counts_a_reader_on_both_sides_once() {
+    use tankovault_db::repo::matching::{
+        QueueOrder, list_open_merge_candidates_by, record_merge_candidate,
+    };
+
+    let db = TestDb::spawn().await;
+    let a = insert_series_directly(&db, "Alpha Saga").await;
+    let b = insert_series_directly(&db, "Alpha Saga Novel").await;
+    let reader = seed::user(&db, "both").create().await;
+    for s in [a, b] {
+        watchlist_upsert(&db.pool, reader, s, WatchStatus::Reading, true)
+            .await
+            .expect("watch");
+    }
+    record_merge_candidate(&db.pool, a, b, 0.7, &[], "test")
+        .await
+        .expect("queue");
+    let rows = list_open_merge_candidates_by(&db.pool, 10, 0.0, QueueOrder::Impact)
+        .await
+        .expect("list");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].watchers, 1);
+}
+
 /// **A pair rejudged into agreement leaves the shadow diff.**
 ///
 /// Agreements were never written, so a pair that disagreed once and then agreed kept its old row,

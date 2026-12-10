@@ -223,6 +223,8 @@ pub struct MergeCandidateView {
     /// more chapters, then the older id. Advisory, since `POST /v1/admin/series/merge` takes an
     /// explicit direction.
     pub suggested_keep: SeriesId,
+    /// Readers watching either side: what a wrong decision on this row costs.
+    pub watchers: i64,
     /// When the pair first entered the queue.
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: time::OffsetDateTime,
@@ -245,6 +247,30 @@ pub async fn list_open_merge_candidates<'e, E: PgExecutor<'e>>(
     limit: i64,
     min_score: f32,
 ) -> DbResult<Vec<MergeCandidateView>> {
+    list_open_merge_candidates_by(exec, limit, min_score, QueueOrder::Score).await
+}
+
+/// How the review queue is ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QueueOrder {
+    /// Highest score first.
+    #[default]
+    Score,
+    /// Most readers affected first, then most chapters, then score: the rows where a decision
+    /// changes the most.
+    Impact,
+}
+
+/// Lists the open merge candidates in the given order; see [`list_open_merge_candidates`].
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only; an empty queue is an empty `Vec`.
+pub async fn list_open_merge_candidates_by<'e, E: PgExecutor<'e>>(
+    exec: E,
+    limit: i64,
+    min_score: f32,
+    order: QueueOrder,
+) -> DbResult<Vec<MergeCandidateView>> {
     #[derive(sqlx::FromRow)]
     struct Row {
         id: Uuid,
@@ -256,6 +282,7 @@ pub async fn list_open_merge_candidates<'e, E: PgExecutor<'e>>(
         candidate_title: String,
         candidate_sources: i64,
         candidate_chapters: i64,
+        watchers: i64,
         score: f32,
         signals: Vec<String>,
         reason: Option<String>,
@@ -264,23 +291,38 @@ pub async fn list_open_merge_candidates<'e, E: PgExecutor<'e>>(
     }
     let rows = sqlx::query_as!(
         Row,
-        "SELECT mc.id, mc.series_id, s1.canonical_title AS series_title, \
-                mc.candidate_id, s2.canonical_title AS candidate_title, \
-                mc.score, mc.signals, mc.reason, mc.created_at, mc.updated_at, \
-                (SELECT count(*) FROM series_sources ss WHERE ss.series_id = s1.id) AS \"series_sources!\", \
-                (SELECT count(*) FROM series_sources ss WHERE ss.series_id = s2.id) AS \"candidate_sources!\", \
-                COALESCE((SELECT sum(ss.chapter_count) FROM series_sources ss \
-                          WHERE ss.series_id = s1.id), 0) AS \"series_chapters!\", \
-                COALESCE((SELECT sum(ss.chapter_count) FROM series_sources ss \
-                          WHERE ss.series_id = s2.id), 0) AS \"candidate_chapters!\" \
-         FROM merge_candidates mc \
-         JOIN series s1 ON s1.id = mc.series_id \
-         JOIN series s2 ON s2.id = mc.candidate_id \
-         WHERE NOT mc.resolved AND mc.score >= $2 \
-         ORDER BY mc.score DESC, mc.created_at DESC \
+        "SELECT q.id AS \"id!\", q.series_id AS \"series_id!\", \
+                q.series_title AS \"series_title!\", q.candidate_id AS \"candidate_id!\", \
+                q.candidate_title AS \"candidate_title!\", q.score AS \"score!\", \
+                q.signals AS \"signals!\", q.reason, q.created_at AS \"created_at!\", \
+                q.updated_at AS \"updated_at!\", q.series_sources AS \"series_sources!\", \
+                q.candidate_sources AS \"candidate_sources!\", \
+                q.series_chapters AS \"series_chapters!\", \
+                q.candidate_chapters AS \"candidate_chapters!\", q.watchers AS \"watchers!\" \
+         FROM ( \
+           SELECT mc.id, mc.series_id, s1.canonical_title AS series_title, \
+                  mc.candidate_id, s2.canonical_title AS candidate_title, \
+                  mc.score, mc.signals, mc.reason, mc.created_at, mc.updated_at, \
+                  (SELECT count(*) FROM series_sources ss WHERE ss.series_id = s1.id) AS series_sources, \
+                  (SELECT count(*) FROM series_sources ss WHERE ss.series_id = s2.id) AS candidate_sources, \
+                  COALESCE((SELECT sum(ss.chapter_count) FROM series_sources ss \
+                            WHERE ss.series_id = s1.id), 0) AS series_chapters, \
+                  COALESCE((SELECT sum(ss.chapter_count) FROM series_sources ss \
+                            WHERE ss.series_id = s2.id), 0) AS candidate_chapters, \
+                  (SELECT count(DISTINCT w.user_id) FROM watchlist_entries w \
+                    WHERE w.series_id IN (s1.id, s2.id)) AS watchers \
+           FROM merge_candidates mc \
+           JOIN series s1 ON s1.id = mc.series_id \
+           JOIN series s2 ON s2.id = mc.candidate_id \
+           WHERE NOT mc.resolved AND mc.score >= $2 \
+         ) q \
+         ORDER BY CASE WHEN $3 THEN q.watchers END DESC NULLS LAST, \
+                  CASE WHEN $3 THEN q.series_chapters + q.candidate_chapters END DESC NULLS LAST, \
+                  q.score DESC, q.created_at DESC \
          LIMIT $1",
         limit,
         min_score,
+        order == QueueOrder::Impact,
     )
     .fetch_all(exec)
     .await?;
@@ -314,6 +356,7 @@ pub async fn list_open_merge_candidates<'e, E: PgExecutor<'e>>(
                 signals: r.signals,
                 reason: r.reason,
                 suggested_keep: if keep_series { series_id } else { candidate_id },
+                watchers: r.watchers,
                 created_at: r.created_at,
                 updated_at: r.updated_at,
             }

@@ -316,6 +316,7 @@ impl IntoView for repo::matching::MergeCandidateView {
             signals: self.signals,
             reason: self.reason,
             suggested_keep: self.suggested_keep,
+            watchers: self.watchers,
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

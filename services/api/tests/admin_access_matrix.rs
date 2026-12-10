@@ -197,6 +197,20 @@ fn admin_gates() -> Vec<Gate> {
         },
         Gate {
             method: "POST",
+            template: "/v1/admin/merge-candidates/dismiss-bulk",
+            path: "/v1/admin/merge-candidates/dismiss-bulk",
+            required: &[Permission::MergeWrite],
+            body: || Some(json!({ "ids": [ABSENT_A] })),
+        },
+        Gate {
+            method: "POST",
+            template: "/v1/admin/merge-candidates/{id}/label",
+            path: "/v1/admin/merge-candidates/00000000-0000-7000-8000-00000000000a/label",
+            required: &[Permission::MergeWrite],
+            body: || Some(json!({ "label": "same" })),
+        },
+        Gate {
+            method: "POST",
             template: "/v1/admin/merge-candidates/sweep",
             path: "/v1/admin/merge-candidates/sweep",
             required: &[Permission::MergeWrite],

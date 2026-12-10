@@ -40,6 +40,11 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[
         "operator who resolved another subject's request",
     ),
     (
+        "match_labels",
+        "actor_id",
+        "operator whose queue decision labelled a catalogue pair",
+    ),
+    (
         "match_constraints",
         "actor_id",
         "operator whose judgement created a catalogue cannot-link",

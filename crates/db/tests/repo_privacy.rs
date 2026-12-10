@@ -125,6 +125,12 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
          merge candidate and writes the subject's own `audit_log` row, which is exported",
     ),
     (
+        "match_labels",
+        "a record about the *catalogue* — whether two series are one work, kept to measure the \
+         matcher. The subject appears only as the operator who judged it, an action that also \
+         resolves a merge candidate and writes the subject's own `audit_log` row, which is exported",
+    ),
+    (
         "repair_runs",
         "a record about the *catalogue* repair campaign — which run split which series and how its \
          sample audit scored. The subject appears only as the operator who audited it",

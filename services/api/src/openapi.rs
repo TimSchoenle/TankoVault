@@ -245,6 +245,10 @@ impl Modify for SecurityAddon {
     crate::admin::TriggerScan,
     crate::admin::MergeRequest,
     crate::admin::DismissRequest,
+    crate::admin::BulkDismissRequest,
+    crate::admin::LabelRequest,
+    crate::admin::LabelValue,
+    crate::admin::QueueOrderParam,
     crate::admin::SplitRequest,
     // --- admin: catalogue maintenance ---
     crate::admin::HealthFilter,

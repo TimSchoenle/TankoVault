@@ -18,7 +18,9 @@ use crate::state::use_session;
 use crate::views::console::query::Band;
 use crate::views::console::tuning::{Knob, KnobRow};
 use crate::views::console::{use_console_nav, ConsoleQuery};
-use crate::wire::types::{MergeFullSweepStatusView, Permission, TunableGroup};
+use crate::wire::types::{
+    BulkDismissRequest, MergeFullSweepStatusView, Permission, QueueOrderParam, TunableGroup,
+};
 use dioxus::prelude::*;
 use inkstone_ui::{Align, Button, Gap, Hint, Justify, Pill, Row, Size, ToggleButton, Tone};
 use progenitor_client::ResponseValue;
@@ -52,15 +54,22 @@ pub(super) fn MergeQueue() -> Element {
     // every action on the panel, and a prompt per row would put the same question on screen
     // once for each candidate.
     let gate = use_step_up_gate();
+    let mut by_impact = use_signal(|| false);
 
     let resource = use_resource(move || {
         reload.track();
         let threshold = band.min_score();
+        let order = if by_impact() {
+            QueueOrderParam::Impact
+        } else {
+            QueueOrderParam::Score
+        };
         let client = api.client();
         async move {
             client
                 .list_merge_candidates()
                 .min_score(threshold)
+                .order(order)
                 .send()
                 .await
                 .map(ResponseValue::into_inner)
@@ -106,6 +115,55 @@ pub(super) fn MergeQueue() -> Element {
                                     ("rescored", &r.requeued.to_string()),
                                     ("withdrawn", &r.withdrawn.to_string()),
                                 ],
+                            ));
+                            reload.bump();
+                        }
+                        Err(e) => {
+                            if !gate.refused(api::Refusal::of(&e)) {
+                                notice.set(i18n.args(
+                                    "console.merge.actionFailed",
+                                    &[("message", &api::guarded_error(i18n, e))],
+                                ));
+                            }
+                        }
+                    }
+                }
+                busy.set(false);
+            });
+        });
+    };
+
+    // Dismisses exactly the rows on screen, so the operator has seen every pair it labels.
+    let dismiss_shown = move |_| {
+        let ids: Vec<uuid::Uuid> = match &*resource.read() {
+            Some(Ok(list)) => list.iter().map(|c| c.id).collect(),
+            _ => return,
+        };
+        if ids.is_empty() {
+            return;
+        }
+        gate.attempt(move || {
+            if *busy.peek() {
+                return;
+            }
+            busy.set(true);
+            notice.set(String::new());
+            let ids = ids.clone();
+            spawn(async move {
+                let client = gate.client(api);
+                if session.token_value().is_some() {
+                    let body = BulkDismissRequest { ids };
+                    match client.dismiss_merge_candidates().body(body).send().await {
+                        Ok(r) => {
+                            let count = r
+                                .into_inner()
+                                .get("dismissed")
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or_default();
+                            notice.set(i18n.plural(
+                                "console.merge.dismissedShown",
+                                i64::try_from(count).unwrap_or(i64::MAX),
+                                &[],
                             ));
                             reload.bump();
                         }
@@ -176,7 +234,17 @@ pub(super) fn MergeQueue() -> Element {
                         }
                     }
                 }
+                ToggleButton {
+                    on: by_impact(),
+                    on_toggle: move |_| by_impact.toggle(),
+                    {i18n.t("console.merge.byImpact")}
+                }
                 div { class: "grow" }
+                Button {
+                    disabled: *busy.read(),
+                    on_click: dismiss_shown,
+                    {i18n.t("console.merge.dismissShown")}
+                }
                 Button {
                     disabled: *busy.read(),
                     on_click: run_sweep,
@@ -788,6 +856,7 @@ mod tests {
             signals: Vec::new(),
             suggested_keep: suggested,
             updated_at: "2026-07-29T00:00:00Z".to_owned(),
+            watchers: 0,
         }
     }
 

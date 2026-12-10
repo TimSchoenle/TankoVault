@@ -34,6 +34,19 @@ pub struct CandidateFilter {
     /// nonsense value can do is return nothing.
     #[serde(default)]
     pub min_score: Option<f32>,
+    /// `score` (the default) or `impact`: most readers affected first, then most chapters.
+    #[serde(default)]
+    pub order: Option<QueueOrderParam>,
+}
+
+/// The review queue's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum QueueOrderParam {
+    /// Highest score first.
+    Score,
+    /// Most readers affected first, then most chapters, then score.
+    Impact,
 }
 
 /// List merge candidates
@@ -58,12 +71,13 @@ pub async fn list_merge_candidates(
 ) -> ApiResult<Json<Vec<MergeCandidateView>>> {
     user.require(Permission::MergeRead).await?;
     let min_score = filter.min_score.unwrap_or(0.0).clamp(0.0, 1.0);
-    let rows = tankovault_db::repo::matching::list_open_merge_candidates(
-        &state.pool,
-        MAX_CANDIDATES,
-        min_score,
-    )
-    .await?;
+    let order = match filter.order {
+        Some(QueueOrderParam::Impact) => matching::QueueOrder::Impact,
+        Some(QueueOrderParam::Score) | None => matching::QueueOrder::Score,
+    };
+    let rows =
+        matching::list_open_merge_candidates_by(&state.pool, MAX_CANDIDATES, min_score, order)
+            .await?;
     Ok(Json(rows.into_view()))
 }
 
@@ -109,6 +123,16 @@ pub async fn merge_series(
         req.force,
     )
     .await?;
+    // Only after the merge: a merge refused under the lock must not leave a `same` label. The
+    // operator's own journal row carries no evidence, so the label still copies the sweep's.
+    record_label(
+        &state,
+        (req.keep, req.merge),
+        matching::MatchLabel::Same,
+        matching::LabelSource::QueueMerge,
+        user.user_id,
+    )
+    .await;
     audit(
         &state,
         &user,
@@ -223,12 +247,7 @@ pub async fn dismiss_merge_candidate(
     Json(req): Json<DismissRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     user.require(Permission::MergeWrite).await?;
-    let dismissed = tankovault_db::repo::matching::dismiss_merge_candidate(
-        &state.pool,
-        req.id,
-        Some(user.user_id),
-    )
-    .await?;
+    let dismissed = dismiss_and_label(&state, req.id, user.user_id).await?;
     audit(
         &state,
         &user,
@@ -238,6 +257,171 @@ pub async fn dismiss_merge_candidate(
     )
     .await;
     Ok(Json(serde_json::json!({ "dismissed": dismissed })))
+}
+
+/// Dismisses one queue row and, when it was open, labels its pair different.
+async fn dismiss_and_label(
+    state: &AppState,
+    id: Uuid,
+    actor: tankovault_domain::UserId,
+) -> ApiResult<bool> {
+    let dismissed = matching::dismiss_merge_candidate(&state.pool, id, Some(actor)).await?;
+    if !dismissed {
+        return Ok(false);
+    }
+    // The dismissal has committed; a failed lookup must not turn it into an error.
+    match matching::merge_candidate_pair(&state.pool, id).await {
+        Ok(Some(pair)) => {
+            record_label(
+                state,
+                pair,
+                matching::MatchLabel::Different,
+                matching::LabelSource::QueueDismiss,
+                actor,
+            )
+            .await;
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "could not look up a dismissed pair to label"),
+    }
+    Ok(true)
+}
+
+/// Records a label, best-effort: the decision it describes has already been taken.
+async fn record_label(
+    state: &AppState,
+    pair: (SeriesId, SeriesId),
+    label: matching::MatchLabel,
+    source: matching::LabelSource,
+    actor: tankovault_domain::UserId,
+) {
+    if let Err(e) = matching::label_pair(&state.pool, pair, label, source, Some(actor)).await {
+        tracing::warn!(error = %e, "could not record a match label");
+    }
+}
+
+/// Most rows one bulk dismissal takes: one page of the queue.
+const MAX_BULK_DISMISS: usize = 200;
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct BulkDismissRequest {
+    /// Queue rows to dismiss, at most 200.
+    pub ids: Vec<Uuid>,
+}
+
+/// Dismiss several merge candidates
+///
+/// The single dismissal, applied to each row in turn: every pair is suppressed durably and
+/// labelled different for the evaluation set. Rows already resolved are skipped.
+#[utoipa::path(
+    post,
+    path = "/v1/admin/merge-candidates/dismiss-bulk",
+    tag = ADMIN_MATCHING_TAG,
+    request_body = BulkDismissRequest,
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "How many rows were dismissed", body = serde_json::Value, example = json!({"dismissed": 12})),
+        (status = 400, description = "More than 200 ids", body = crate::error::ProblemDetails),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn dismiss_merge_candidates(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<BulkDismissRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    user.require(Permission::MergeWrite).await?;
+    if req.ids.len() > MAX_BULK_DISMISS {
+        return Err(ApiError::BadRequest(format!(
+            "at most {MAX_BULK_DISMISS} ids per request"
+        )));
+    }
+    let mut dismissed = 0_u32;
+    for id in &req.ids {
+        if dismiss_and_label(&state, *id, user.user_id).await? {
+            dismissed += 1;
+        }
+    }
+    audit(
+        &state,
+        &user,
+        "merge_candidate.dismiss_bulk",
+        &dismissed.to_string(),
+        &serde_json::json!({ "requested": req.ids.len(), "dismissed": dismissed }),
+    )
+    .await;
+    Ok(Json(serde_json::json!({ "dismissed": dismissed })))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LabelValue {
+    /// One work.
+    Same,
+    /// Two works.
+    Different,
+    /// Could not tell.
+    Unsure,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct LabelRequest {
+    /// The judgement.
+    pub label: LabelValue,
+}
+
+/// Label a merge candidate
+///
+/// Records a judgement of the pair for the evaluation set without merging or dismissing it.
+#[utoipa::path(
+    post,
+    path = "/v1/admin/merge-candidates/{id}/label",
+    tag = ADMIN_MATCHING_TAG,
+    params(("id" = Uuid, Path, description = "The queue row")),
+    request_body = LabelRequest,
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Whether a label was written; `false` when the journal holds no evidence for the pair", body = serde_json::Value, example = json!({"labelled": true})),
+        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
+        (status = 403, description = "no second factor is enrolled, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
+        (status = 404, description = "No such queue row", body = crate::error::ProblemDetails),
+    )
+)]
+pub async fn label_merge_candidate(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<LabelRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    user.require(Permission::MergeWrite).await?;
+    let pair = matching::merge_candidate_pair(&state.pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let label = match req.label {
+        LabelValue::Same => matching::MatchLabel::Same,
+        LabelValue::Different => matching::MatchLabel::Different,
+        LabelValue::Unsure => matching::MatchLabel::Unsure,
+    };
+    let labelled = matching::label_pair(
+        &state.pool,
+        pair,
+        label,
+        matching::LabelSource::Operator,
+        Some(user.user_id),
+    )
+    .await?;
+    if labelled {
+        audit(
+            &state,
+            &user,
+            "merge_candidate.label",
+            &id.to_string(),
+            &serde_json::json!({ "label": label.as_str() }),
+        )
+        .await;
+    }
+    Ok(Json(serde_json::json!({ "labelled": labelled })))
 }
 
 /// Run the duplicate sweep

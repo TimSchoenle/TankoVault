@@ -683,6 +683,17 @@ pub mod types {
             Default::default()
         }
     }
+    #[doc = "`BulkDismissRequest`"]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct BulkDismissRequest {
+        #[doc = "Queue rows to dismiss, at most 200."]
+        pub ids: ::std::vec::Vec<::uuid::Uuid>,
+    }
+    impl BulkDismissRequest {
+        pub fn builder() -> builder::BulkDismissRequest {
+            Default::default()
+        }
+    }
     #[doc = "Which ids a bulk operation actually acted on, and which it did not.\n\nPer-id, not a count, because the two failure modes are different and the UI has to\ntell them apart: `skipped` means the caller asked about a series it does not track (a stale\nclient, or a title removed in another tab), which is worth reporting, while a transport\nfailure fails the whole call."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct BulkResult {
@@ -2173,6 +2184,71 @@ pub mod types {
             Default::default()
         }
     }
+    #[doc = "`LabelRequest`"]
+    #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+    pub struct LabelRequest {
+        pub label: LabelValue,
+    }
+    impl LabelRequest {
+        pub fn builder() -> builder::LabelRequest {
+            Default::default()
+        }
+    }
+    #[doc = "`LabelValue`"]
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum LabelValue {
+        #[serde(rename = "same")]
+        Same,
+        #[serde(rename = "different")]
+        Different,
+        #[serde(rename = "unsure")]
+        Unsure,
+    }
+    impl ::std::fmt::Display for LabelValue {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Same => f.write_str("same"),
+                Self::Different => f.write_str("different"),
+                Self::Unsure => f.write_str("unsure"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for LabelValue {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "same" => Ok(Self::Same),
+                "different" => Ok(Self::Different),
+                "unsure" => Ok(Self::Unsure),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for LabelValue {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for LabelValue {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
     #[doc = "One document, in the locale that was actually served."]
     #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
     pub struct LegalDocumentView {
@@ -2610,6 +2686,8 @@ pub mod types {
         pub suggested_keep: SeriesId,
         #[doc = "When a sweep last re-scored the row in place."]
         pub updated_at: ::std::string::String,
+        #[doc = "Readers watching either side: what a wrong decision on this row costs."]
+        pub watchers: i64,
     }
     impl MergeCandidateView {
         pub fn builder() -> builder::MergeCandidateView {
@@ -4366,6 +4444,57 @@ pub mod types {
         }
     }
     impl ::std::convert::TryFrom<::std::string::String> for PurgeScope {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    #[doc = "The review queue's order."]
+    #[derive(
+        :: serde :: Deserialize,
+        :: serde :: Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum QueueOrderParam {
+        #[serde(rename = "score")]
+        Score,
+        #[serde(rename = "impact")]
+        Impact,
+    }
+    impl ::std::fmt::Display for QueueOrderParam {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Score => f.write_str("score"),
+                Self::Impact => f.write_str("impact"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for QueueOrderParam {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "score" => Ok(Self::Score),
+                "impact" => Ok(Self::Impact),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for QueueOrderParam {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for QueueOrderParam {
         type Error = self::error::ConversionError;
         fn try_from(
             value: ::std::string::String,
@@ -9316,6 +9445,42 @@ pub mod types {
             }
         }
         #[derive(Clone, Debug)]
+        pub struct BulkDismissRequest {
+            ids: ::std::result::Result<::std::vec::Vec<::uuid::Uuid>, ::std::string::String>,
+        }
+        impl ::std::default::Default for BulkDismissRequest {
+            fn default() -> Self {
+                Self {
+                    ids: Err("no value supplied for ids".to_string()),
+                }
+            }
+        }
+        impl BulkDismissRequest {
+            pub fn ids<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<::std::vec::Vec<::uuid::Uuid>>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.ids = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for ids: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<BulkDismissRequest> for super::BulkDismissRequest {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: BulkDismissRequest,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self { ids: value.ids? })
+            }
+        }
+        impl ::std::convert::From<super::BulkDismissRequest> for BulkDismissRequest {
+            fn from(value: super::BulkDismissRequest) -> Self {
+                Self { ids: Ok(value.ids) }
+            }
+        }
+        #[derive(Clone, Debug)]
         pub struct BulkResult {
             applied: ::std::result::Result<::std::vec::Vec<super::SeriesId>, ::std::string::String>,
             skipped: ::std::result::Result<::std::vec::Vec<super::SeriesId>, ::std::string::String>,
@@ -13418,6 +13583,46 @@ pub mod types {
             }
         }
         #[derive(Clone, Debug)]
+        pub struct LabelRequest {
+            label: ::std::result::Result<super::LabelValue, ::std::string::String>,
+        }
+        impl ::std::default::Default for LabelRequest {
+            fn default() -> Self {
+                Self {
+                    label: Err("no value supplied for label".to_string()),
+                }
+            }
+        }
+        impl LabelRequest {
+            pub fn label<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<super::LabelValue>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.label = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for label: {e}"));
+                self
+            }
+        }
+        impl ::std::convert::TryFrom<LabelRequest> for super::LabelRequest {
+            type Error = super::error::ConversionError;
+            fn try_from(
+                value: LabelRequest,
+            ) -> ::std::result::Result<Self, super::error::ConversionError> {
+                Ok(Self {
+                    label: value.label?,
+                })
+            }
+        }
+        impl ::std::convert::From<super::LabelRequest> for LabelRequest {
+            fn from(value: super::LabelRequest) -> Self {
+                Self {
+                    label: Ok(value.label),
+                }
+            }
+        }
+        #[derive(Clone, Debug)]
         pub struct LegalDocumentView {
             body: ::std::result::Result<::std::string::String, ::std::string::String>,
             format: ::std::result::Result<::std::string::String, ::std::string::String>,
@@ -14391,6 +14596,7 @@ pub mod types {
             >,
             suggested_keep: ::std::result::Result<super::SeriesId, ::std::string::String>,
             updated_at: ::std::result::Result<::std::string::String, ::std::string::String>,
+            watchers: ::std::result::Result<i64, ::std::string::String>,
         }
         impl ::std::default::Default for MergeCandidateView {
             fn default() -> Self {
@@ -14410,6 +14616,7 @@ pub mod types {
                     signals: Err("no value supplied for signals".to_string()),
                     suggested_keep: Err("no value supplied for suggested_keep".to_string()),
                     updated_at: Err("no value supplied for updated_at".to_string()),
+                    watchers: Err("no value supplied for watchers".to_string()),
                 }
             }
         }
@@ -14564,6 +14771,16 @@ pub mod types {
                     .map_err(|e| format!("error converting supplied value for updated_at: {e}"));
                 self
             }
+            pub fn watchers<T>(mut self, value: T) -> Self
+            where
+                T: ::std::convert::TryInto<i64>,
+                T::Error: ::std::fmt::Display,
+            {
+                self.watchers = value
+                    .try_into()
+                    .map_err(|e| format!("error converting supplied value for watchers: {e}"));
+                self
+            }
         }
         impl ::std::convert::TryFrom<MergeCandidateView> for super::MergeCandidateView {
             type Error = super::error::ConversionError;
@@ -14586,6 +14803,7 @@ pub mod types {
                     signals: value.signals?,
                     suggested_keep: value.suggested_keep?,
                     updated_at: value.updated_at?,
+                    watchers: value.watchers?,
                 })
             }
         }
@@ -14607,6 +14825,7 @@ pub mod types {
                     signals: Ok(value.signals),
                     suggested_keep: Ok(value.suggested_keep),
                     updated_at: Ok(value.updated_at),
+                    watchers: Ok(value.watchers),
                 }
             }
         }
@@ -29868,13 +30087,17 @@ impl Client {
     pub fn rebuild_matching_keys(&self) -> builder::RebuildMatchingKeys<'_> {
         builder::RebuildMatchingKeys::new(self)
     }
-    #[doc = "List merge candidates\n\nThe canonicalisation review queue (`docs/ARCHITECTURE.md` §10), highest confidence first.\n\nSends a `GET` request to `/v1/admin/merge-candidates`\n\nArguments:\n- `min_score`: Only return candidates at or above this confidence, in `[0,1]`.\n\nAn operator works a large queue in bands: everything above 0.9 is nearly all genuine\nduplicates and can be actioned quickly, while the 0.6–0.7 band needs real attention per\nrow. Out-of-range values are clamped, not rejected: this narrows a list, so the worst a\nnonsense value can do is return nothing.\n```ignore\nlet response = client.list_merge_candidates()\n    .min_score(min_score)\n    .send()\n    .await;\n```"]
+    #[doc = "List merge candidates\n\nThe canonicalisation review queue (`docs/ARCHITECTURE.md` §10), highest confidence first.\n\nSends a `GET` request to `/v1/admin/merge-candidates`\n\nArguments:\n- `min_score`: Only return candidates at or above this confidence, in `[0,1]`.\n\nAn operator works a large queue in bands: everything above 0.9 is nearly all genuine\nduplicates and can be actioned quickly, while the 0.6–0.7 band needs real attention per\nrow. Out-of-range values are clamped, not rejected: this narrows a list, so the worst a\nnonsense value can do is return nothing.\n- `order`: `score` (the default) or `impact`: most readers affected first, then most chapters.\n```ignore\nlet response = client.list_merge_candidates()\n    .min_score(min_score)\n    .order(order)\n    .send()\n    .await;\n```"]
     pub fn list_merge_candidates(&self) -> builder::ListMergeCandidates<'_> {
         builder::ListMergeCandidates::new(self)
     }
     #[doc = "Dismiss a merge candidate\n\nOperator judged the two works distinct. The judgement is durable: the pair is suppressed\nagainst re-scans and against the standing duplicate sweep, so the next scan that sees it\ncannot re-insert it as a fresh open row.\n\nSends a `POST` request to `/v1/admin/merge-candidates/dismiss`\n\n```ignore\nlet response = client.dismiss_merge_candidate()\n    .body(body)\n    .send()\n    .await;\n```"]
     pub fn dismiss_merge_candidate(&self) -> builder::DismissMergeCandidate<'_> {
         builder::DismissMergeCandidate::new(self)
+    }
+    #[doc = "Dismiss several merge candidates\n\nThe single dismissal, applied to each row in turn: every pair is suppressed durably and\nlabelled different for the evaluation set. Rows already resolved are skipped.\n\nSends a `POST` request to `/v1/admin/merge-candidates/dismiss-bulk`\n\n```ignore\nlet response = client.dismiss_merge_candidates()\n    .body(body)\n    .send()\n    .await;\n```"]
+    pub fn dismiss_merge_candidates(&self) -> builder::DismissMergeCandidates<'_> {
+        builder::DismissMergeCandidates::new(self)
     }
     #[doc = "Run the duplicate sweep\n\nRe-blocks the whole catalogue on the whitespace-insensitive title key, re-scores every\nshortlisted pair with everything now known about both series, merges the certain ones and\nqueues the rest.\n\nForwarded to the control-plane, which owns the schedule and the leader election that keeps\ntwo replicas from racing on the same destructive merge. The scheduled sweep is the normal\npath; this is here so an operator changing a threshold can see the effect on one run.\n\nSends a `POST` request to `/v1/admin/merge-candidates/sweep`\n\n```ignore\nlet response = client.sweep_merge_candidates()\n    .send()\n    .await;\n```"]
     pub fn sweep_merge_candidates(&self) -> builder::SweepMergeCandidates<'_> {
@@ -29887,6 +30110,10 @@ impl Client {
     #[doc = "Run an exhaustive duplicate sweep\n\nThe same sweep as `POST /v1/admin/merge-candidates/sweep`, drawn over and over until a round\nshortlists nothing it has not already judged: one full rotation of the open queue and the\nrecheck set, and every newly-blocked pair besides. A single sweep only covers one budget's\nworth of each and leaves the rest to the schedule; this is the button for \"look at all of it\nnow\", after a normalization change or a policy change that should not wait hours to land.\n\nIt runs to the end: the per-sweep automatic-merge ceiling bounds the *scheduled* sweeps, which\nmerge without anyone watching, and is lifted here because this is an operator asking for the\nwhole catalogue. `scanning.auto_merge` remains the switch for whether it may merge at all.\n\nThe run is detached and takes minutes, so this answers only whether one *started*. Progress,\nthe totals so far and how the last one ended are on `GET` of this same path, which the console\npolls. A request arriving while a run is live answers `started: false`: the claim is what keeps\ntwo runs off the same merges.\n\nSends a `POST` request to `/v1/admin/merge-candidates/sweep-all`\n\n```ignore\nlet response = client.sweep_all_merge_candidates()\n    .send()\n    .await;\n```"]
     pub fn sweep_all_merge_candidates(&self) -> builder::SweepAllMergeCandidates<'_> {
         builder::SweepAllMergeCandidates::new(self)
+    }
+    #[doc = "Label a merge candidate\n\nRecords a judgement of the pair for the evaluation set without merging or dismissing it.\n\nSends a `POST` request to `/v1/admin/merge-candidates/{id}/label`\n\nArguments:\n- `id`: The queue row\n- `body`\n```ignore\nlet response = client.label_merge_candidate()\n    .id(id)\n    .body(body)\n    .send()\n    .await;\n```"]
+    pub fn label_merge_candidate(&self) -> builder::LabelMergeCandidate<'_> {
+        builder::LabelMergeCandidate::new(self)
     }
     #[doc = "List merge decisions\n\nThe automatic-merge journal, newest first: the itemised score behind each decision, the rule\nthat produced the verdict, the guards that overrode it, and whether it can still be undone.\n\nSends a `GET` request to `/v1/admin/merge-decisions`\n\nArguments:\n- `blocked`: Only decisions a guard held back: the near misses.\n- `flagged`: Only decisions an operator has flagged wrong.\n- `limit`\n- `offset`\n- `outcome`: Restrict to one outcome: `merged`, `queued`, `requeued`, `reopened`, `withdrawn`,\n`distinct`, `deferred`.\n- `reverted`: Only merges that have since been undone.\n- `revertible`: Only merges that can still be undone.\n- `search`: A series or decision id matches exactly on any of the three ids; any other text is a\ncase-insensitive substring of either title.\n- `series_id`: Only decisions naming this series on either side. Survives the merge: an absorbed id is\nstill on the row that absorbed it, which is the one you go looking for.\n\nA bare `Uuid`, not `SeriesId`: an optional newtype in a query parameter generates a\none-variant `oneOf` that the client generator cannot render.\n- `trigger`: Restrict to one trigger: `operator`, `sweep_new`, `sweep_requeue`, `sweep_recheck`,\n`sweep_twin`.\n```ignore\nlet response = client.list_merge_decisions()\n    .blocked(blocked)\n    .flagged(flagged)\n    .limit(limit)\n    .offset(offset)\n    .outcome(outcome)\n    .reverted(reverted)\n    .revertible(revertible)\n    .search(search)\n    .series_id(series_id)\n    .trigger(trigger)\n    .send()\n    .await;\n```"]
     pub fn list_merge_decisions(&self) -> builder::ListMergeDecisions<'_> {
@@ -31756,12 +31983,14 @@ pub mod builder {
     pub struct ListMergeCandidates<'a> {
         client: &'a super::Client,
         min_score: Result<Option<f32>, String>,
+        order: Result<Option<types::QueueOrderParam>, String>,
     }
     impl<'a> ListMergeCandidates<'a> {
         pub fn new(client: &'a super::Client) -> Self {
             Self {
                 client: client,
                 min_score: Ok(None),
+                order: Ok(None),
             }
         }
         pub fn min_score<V>(mut self, value: V) -> Self
@@ -31774,6 +32003,16 @@ pub mod builder {
                 .map_err(|_| "conversion to `f32` for min_score failed".to_string());
             self
         }
+        pub fn order<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<types::QueueOrderParam>,
+        {
+            self.order = value
+                .try_into()
+                .map(Some)
+                .map_err(|_| "conversion to `QueueOrderParam` for order failed".to_string());
+            self
+        }
         #[doc = "Sends a `GET` request to `/v1/admin/merge-candidates`"]
         pub async fn send(
             self,
@@ -31781,8 +32020,13 @@ pub mod builder {
             ResponseValue<::std::vec::Vec<types::MergeCandidateView>>,
             Error<types::ProblemDetails>,
         > {
-            let Self { client, min_score } = self;
+            let Self {
+                client,
+                min_score,
+                order,
+            } = self;
             let min_score = min_score.map_err(Error::InvalidRequest)?;
+            let order = order.map_err(Error::InvalidRequest)?;
             let url = format!("{}/v1/admin/merge-candidates", client.baseurl,);
             let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
             header_map.append(
@@ -31798,6 +32042,7 @@ pub mod builder {
                     ::reqwest::header::HeaderValue::from_static("application/json"),
                 )
                 .query(&QueryParam::new("min_score", &min_score))
+                .query(&QueryParam::new("order", &order))
                 .headers(header_map)
                 .build()?;
             let info = OperationInfo {
@@ -31884,6 +32129,86 @@ pub mod builder {
             let response = result?;
             match response.status().as_u16() {
                 200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::dismiss_merge_candidates`]\n\n[`Client::dismiss_merge_candidates`]: super::Client::dismiss_merge_candidates"]
+    #[derive(Debug, Clone)]
+    pub struct DismissMergeCandidates<'a> {
+        client: &'a super::Client,
+        body: Result<types::builder::BulkDismissRequest, String>,
+    }
+    impl<'a> DismissMergeCandidates<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                body: Ok(::std::default::Default::default()),
+            }
+        }
+        pub fn body<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<types::BulkDismissRequest>,
+            <V as std::convert::TryInto<types::BulkDismissRequest>>::Error: std::fmt::Display,
+        {
+            self.body = value
+                .try_into()
+                .map(From::from)
+                .map_err(|s| format!("conversion to `BulkDismissRequest` for body failed: {}", s));
+            self
+        }
+        pub fn body_map<F>(mut self, f: F) -> Self
+        where
+            F: std::ops::FnOnce(
+                    types::builder::BulkDismissRequest,
+                ) -> types::builder::BulkDismissRequest,
+        {
+            self.body = self.body.map(f);
+            self
+        }
+        #[doc = "Sends a `POST` request to `/v1/admin/merge-candidates/dismiss-bulk`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<::serde_json::Value>, Error<types::ProblemDetails>> {
+            let Self { client, body } = self;
+            let body = body
+                .and_then(|v| types::BulkDismissRequest::try_from(v).map_err(|e| e.to_string()))
+                .map_err(Error::InvalidRequest)?;
+            let url = format!("{}/v1/admin/merge-candidates/dismiss-bulk", client.baseurl,);
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .post(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .json(&body)
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "dismiss_merge_candidates",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                400u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
                 401u16 => Err(Error::ErrorResponse(
                     ResponseValue::from_response(response).await?,
                 )),
@@ -32029,6 +32354,100 @@ pub mod builder {
                 .build()?;
             let info = OperationInfo {
                 operation_id: "sweep_all_merge_candidates",
+            };
+            client.pre(&mut request, &info).await?;
+            let result = client.exec(request, &info).await;
+            client.post(&result, &info).await?;
+            let response = result?;
+            match response.status().as_u16() {
+                200u16 => ResponseValue::from_response(response).await,
+                401u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                403u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                404u16 => Err(Error::ErrorResponse(
+                    ResponseValue::from_response(response).await?,
+                )),
+                _ => Err(Error::UnexpectedResponse(response)),
+            }
+        }
+    }
+    #[doc = "Builder for [`Client::label_merge_candidate`]\n\n[`Client::label_merge_candidate`]: super::Client::label_merge_candidate"]
+    #[derive(Debug, Clone)]
+    pub struct LabelMergeCandidate<'a> {
+        client: &'a super::Client,
+        id: Result<::uuid::Uuid, String>,
+        body: Result<types::builder::LabelRequest, String>,
+    }
+    impl<'a> LabelMergeCandidate<'a> {
+        pub fn new(client: &'a super::Client) -> Self {
+            Self {
+                client: client,
+                id: Err("id was not initialized".to_string()),
+                body: Ok(::std::default::Default::default()),
+            }
+        }
+        pub fn id<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<::uuid::Uuid>,
+        {
+            self.id = value
+                .try_into()
+                .map_err(|_| "conversion to `:: uuid :: Uuid` for id failed".to_string());
+            self
+        }
+        pub fn body<V>(mut self, value: V) -> Self
+        where
+            V: std::convert::TryInto<types::LabelRequest>,
+            <V as std::convert::TryInto<types::LabelRequest>>::Error: std::fmt::Display,
+        {
+            self.body = value
+                .try_into()
+                .map(From::from)
+                .map_err(|s| format!("conversion to `LabelRequest` for body failed: {}", s));
+            self
+        }
+        pub fn body_map<F>(mut self, f: F) -> Self
+        where
+            F: std::ops::FnOnce(types::builder::LabelRequest) -> types::builder::LabelRequest,
+        {
+            self.body = self.body.map(f);
+            self
+        }
+        #[doc = "Sends a `POST` request to `/v1/admin/merge-candidates/{id}/label`"]
+        pub async fn send(
+            self,
+        ) -> Result<ResponseValue<::serde_json::Value>, Error<types::ProblemDetails>> {
+            let Self { client, id, body } = self;
+            let id = id.map_err(Error::InvalidRequest)?;
+            let body = body
+                .and_then(|v| types::LabelRequest::try_from(v).map_err(|e| e.to_string()))
+                .map_err(Error::InvalidRequest)?;
+            let url = format!(
+                "{}/v1/admin/merge-candidates/{}/label",
+                client.baseurl,
+                encode_path(&id.to_string()),
+            );
+            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            header_map.append(
+                ::reqwest::header::HeaderName::from_static("api-version"),
+                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+            );
+            #[allow(unused_mut)]
+            let mut request = client
+                .client
+                .post(url)
+                .header(
+                    ::reqwest::header::ACCEPT,
+                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                )
+                .json(&body)
+                .headers(header_map)
+                .build()?;
+            let info = OperationInfo {
+                operation_id: "label_merge_candidate",
             };
             client.pre(&mut request, &info).await?;
             let result = client.exec(request, &info).await;

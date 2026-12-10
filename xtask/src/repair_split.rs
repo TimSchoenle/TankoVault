@@ -164,8 +164,7 @@ async fn split_hubs(
             if leaving.is_empty() {
                 return Ok(false);
             }
-            // `split_series` refuses this, and the error would end the run before it is finished.
-            if leaving.len() > matching::MAX_SPLIT_PARTS {
+            if !fits_one_split(&leaving) {
                 println!(
                     "skip {series}: {} parts, over the {} a split may create",
                     leaving.len(),
@@ -237,6 +236,12 @@ async fn page_until_cap(
         }
     }
     Ok(split)
+}
+
+/// Whether `split_series` takes `leaving` in one split; it refuses more parts, and that error
+/// would end the run before `finish_repair_run`.
+fn fits_one_split(leaving: &[Vec<Uuid>]) -> bool {
+    leaving.len() <= matching::MAX_SPLIT_PARTS
 }
 
 /// The source-id groups a deterministic repair moves off one series.
@@ -402,6 +407,44 @@ async fn revert_run(pool: &tankovault_db::PgPool, run: Uuid) -> anyhow::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A gallery hub over the split-part limit is skipped, and the run goes on.**
+    ///
+    /// 66 galleries of one provider made 65 leaving groups; `split_series` refused them and the
+    /// error ended the run before `finish_repair_run`, which left an applied run blocking the next.
+    #[test]
+    fn a_partition_over_the_part_limit_is_skipped_without_ending_the_run() {
+        let galleries = |n: u128| -> Vec<KeyedSource> {
+            (0..n)
+                .map(|i| KeyedSource {
+                    title_identity: false,
+                    ..source(i + 1, 1, "gallery", None)
+                })
+                .collect()
+        };
+        let at_limit = keyed_leaving_groups(SplitKind::Gallery, &galleries(65));
+        assert_eq!(at_limit.len(), 64);
+        assert!(fits_one_split(&at_limit));
+        let over = keyed_leaving_groups(SplitKind::Gallery, &galleries(66));
+        assert_eq!(over.len(), 65);
+        assert!(!fits_one_split(&over));
+
+        // A skip is a `false` from the split step: the loop moves on and returns normally.
+        let ids: Vec<SeriesId> = (0..3).map(|_| SeriesId::new()).collect();
+        let split = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(page_until_cap(
+                50,
+                false,
+                async |seen: &[SeriesId]| {
+                    Ok(ids.iter().filter(|s| !seen.contains(s)).copied().collect())
+                },
+                async |series| Ok(series != ids[0]),
+            ))
+            .expect("the run finishes");
+        assert_eq!(split, 2);
+    }
 
     /// **A page of candidates that partition into nothing must not hide the ones behind it.**
     ///

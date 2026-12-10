@@ -127,18 +127,43 @@ pub(super) fn kept_apart(
     pairs: &[(DuplicatePair, bool)],
     refused: &mut HashSet<DuplicatePair>,
 ) -> Vec<bool> {
-    let key = |(a, b): DuplicatePair| (a.min(b), a.max(b));
     let out = pairs
         .iter()
-        .map(|&(pair, apart)| apart || refused.contains(&key(pair)))
+        .map(|&(pair, apart)| apart || refused.contains(&refusal_key(pair)))
         .collect();
     refused.extend(
         pairs
             .iter()
             .filter(|(_, apart)| *apart)
-            .map(|&(p, _)| key(p)),
+            .map(|&(p, _)| refusal_key(p)),
     );
     out
+}
+
+/// Moves `absorbed`'s refusals onto `survivor`, which now answers for both.
+pub(super) fn carry_refusals(
+    refused: &mut HashSet<DuplicatePair>,
+    absorbed: SeriesId,
+    survivor: SeriesId,
+) {
+    let carried: Vec<DuplicatePair> = refused
+        .iter()
+        .filter_map(|&(a, b)| {
+            let other = if a == absorbed {
+                b
+            } else if b == absorbed {
+                a
+            } else {
+                return None;
+            };
+            (other != survivor).then(|| refusal_key((survivor, other)))
+        })
+        .collect();
+    refused.extend(carried);
+}
+
+fn refusal_key((a, b): DuplicatePair) -> DuplicatePair {
+    (a.min(b), a.max(b))
 }
 
 /// A pair both scorers judged, for `shadow_verdicts`; an agreement clears the pair's row.
@@ -341,6 +366,14 @@ impl Pass<'_> {
             let (action, reason) = match (verdict.verdict, undo) {
                 (MergeVerdict::Auto, None) => (Action::Deferred, None),
                 (MergeVerdict::Auto, Some(undo)) => {
+                    carry_refusals(
+                        &mut self
+                            .refused
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        drop.series_id,
+                        keep.series_id,
+                    );
                     absorbed.insert(drop.series_id);
                     stale.extend([drop.series_id, keep.series_id]);
                     report.auto_merged += 1;
@@ -420,6 +453,11 @@ impl Pass<'_> {
     ///
     /// Runs on v2's verdicts whatever the model, so shadow mode records what v2 would do.
     fn resolve_clusters(&self, scored: &mut [Scored<'_>]) {
+        let refused = self
+            .refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let mut index: HashMap<SeriesId, usize> = HashMap::new();
         let mut nodes = Vec::new();
         let mut edges = Vec::new();
@@ -441,7 +479,11 @@ impl Pass<'_> {
                 } else {
                     v2.score
                 },
-                blocked: !v2.adjudication.blocked_by.is_empty() || self.cannot.contains(pair),
+                // An earlier pass's refusal binds the graph, not only the pair's own verdict, so
+                // no other edge can pull the two into one cluster.
+                blocked: !v2.adjudication.blocked_by.is_empty()
+                    || self.cannot.contains(pair)
+                    || refused.contains(&refusal_key(*pair)),
             });
         }
         if edges.is_empty() {

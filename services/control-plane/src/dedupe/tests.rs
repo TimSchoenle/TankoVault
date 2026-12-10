@@ -17,7 +17,7 @@ use super::{
     run::{RoundLoop, SweepBudget, SweepRun, accumulate, exhaustive_budget},
 };
 
-fn facts(title: &str, alts: &[&str], sources: i64, chapters: i64) -> SeriesMatchFacts {
+pub(super) fn facts(title: &str, alts: &[&str], sources: i64, chapters: i64) -> SeriesMatchFacts {
     SeriesMatchFacts {
         series_id: SeriesId::new(),
         canonical_title: title.to_owned(),

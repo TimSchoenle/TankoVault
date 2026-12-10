@@ -838,3 +838,127 @@ pub(super) fn best_reading(
 ) -> PairReading {
     read_pair(side(left), side(right), trigram)
 }
+
+#[cfg(test)]
+mod refusal_tests {
+    use tankovault_config::MatchingConfig;
+    use tankovault_matcher::ScorerModel;
+
+    use super::*;
+    use crate::dedupe::tests::facts;
+
+    fn pass(pool: &PgPool, refused: HashSet<DuplicatePair>) -> Pass<'_> {
+        let thresholds = Thresholds {
+            model: ScorerModel::V2,
+            ..MatchingConfig::default().thresholds()
+        };
+        Pass {
+            pool,
+            thresholds,
+            budget: SweepBudget {
+                pairs: 0,
+                requeue: 0,
+                recheck: 0,
+                max_auto_merges: i64::MAX,
+            },
+            triggers: HashMap::new(),
+            ctx: JournalContext {
+                sweep_id: Uuid::now_v7(),
+                actor: None,
+                policy: serde_json::Value::Null,
+            },
+            facts: HashMap::new(),
+            similarity: HashMap::new(),
+            cannot: HashSet::new(),
+            refused: Mutex::new(refused),
+        }
+    }
+
+    /// A pair scored as v2 `Auto` at `score`, whatever the titles would have read.
+    fn auto<'f>(
+        pass: &Pass<'_>,
+        left: &'f SeriesMatchFacts,
+        right: &'f SeriesMatchFacts,
+        score: f32,
+    ) -> Scored<'f> {
+        let (reading, verdict, timing, v2) = Prepared::new(left, right, 1.0, pass.thresholds)
+            .finish(left, right, pass.thresholds, None);
+        let (mut v2, v2_reading, v2_timing) = v2.expect("v2 runs under the v2 model");
+        v2.score = score;
+        v2.adjudication = Adjudication {
+            verdict: if score >= v2::T_AUTO {
+                MergeVerdict::Auto
+            } else {
+                MergeVerdict::Review
+            },
+            reason: "test",
+            blocked_by: Vec::new(),
+        };
+        (
+            (left.series_id, right.series_id),
+            left,
+            right,
+            1.0,
+            reading,
+            verdict,
+            timing,
+            Some((v2, v2_reading, v2_timing)),
+        )
+    }
+
+    fn v2_verdicts(scored: &[Scored<'_>]) -> Vec<MergeVerdict> {
+        scored
+            .iter()
+            .map(|s| s.7.as_ref().expect("v2").0.adjudication.verdict)
+            .collect()
+    }
+
+    /// **A refusal survives a later pass and a merge that changes the refused group's survivor.**
+    ///
+    /// Pass one kept A out of the B/C group by its mean link. B then merged into D, a series the
+    /// first shortlist never held, and D survived. The next pass saw D~A alone at 9.5, which
+    /// cleared `T_AUTO`, and a strong path through E, so A merged into the group the first pass
+    /// had refused.
+    #[tokio::test]
+    async fn a_refusal_holds_across_passes_and_a_changed_survivor() {
+        let pool = PgPool::connect_lazy("postgres://unused@localhost/unused").expect("lazy pool");
+        let [sa, sb, sc, sd, se] = ["A", "B", "C", "D", "E"].map(|t| facts(t, &[], 1, 10));
+
+        let first = pass(&pool, HashSet::new());
+        let mut scored = vec![
+            auto(&first, &sb, &sc, 12.5),
+            auto(&first, &sb, &sa, 9.5),
+            auto(&first, &sc, &sa, 3.0),
+        ];
+        first.resolve_clusters(&mut scored);
+        assert_eq!(
+            v2_verdicts(&scored),
+            vec![
+                MergeVerdict::Auto,
+                MergeVerdict::Review,
+                MergeVerdict::Review
+            ],
+            "sanity: the first pass refuses A",
+        );
+        let mut refused = first.refused.into_inner().expect("lock");
+        carry_refusals(&mut refused, sb.series_id, sd.series_id);
+
+        let second = pass(&pool, refused);
+        let mut scored = vec![
+            auto(&second, &sd, &sa, 9.5),
+            auto(&second, &sd, &se, 12.0),
+            auto(&second, &se, &sa, 12.0),
+        ];
+        second.resolve_clusters(&mut scored);
+        let verdicts = v2_verdicts(&scored);
+        assert_eq!(
+            verdicts[0],
+            MergeVerdict::Review,
+            "the carried refusal holds: {verdicts:?}"
+        );
+        assert!(
+            verdicts[1] != MergeVerdict::Auto || verdicts[2] != MergeVerdict::Auto,
+            "no path through E may put A beside D: {verdicts:?}",
+        );
+    }
+}

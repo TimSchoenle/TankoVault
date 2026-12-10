@@ -4929,6 +4929,156 @@ async fn a_bulk_page_keeps_language_editions_and_galleries_apart() {
     }
 }
 
+/// A provider that reads the language from the first path segment.
+async fn language_provider(db: &TestDb, name: &str) -> ProviderId {
+    seed::provider(db, name)
+        .config(serde_json::json!({ "matching": { "language_from_path": true } }))
+        .create()
+        .await
+}
+
+/// The series a registered source path landed on.
+async fn series_of_path(db: &TestDb, path: &str) -> uuid::Uuid {
+    sqlx::query_scalar("SELECT series_id FROM series_sources WHERE source_path = $1")
+        .bind(path)
+        .fetch_one(&db.pool)
+        .await
+        .expect("registered source")
+}
+
+/// **A third English listing attaches to the English edition, not to a new series.**
+///
+/// With English and French editions on file, both entered the attach decision as equal title
+/// matches, so the decision was ambiguous and the English listing became a third series and a
+/// review row instead of joining its own edition.
+#[tokio::test]
+async fn an_english_listing_joins_the_english_edition_beside_a_french_one() {
+    let db = TestDb::spawn().await;
+    let config = MatchingConfig::default();
+    let toons = language_provider(&db, "toons").await;
+    let mirror = language_provider(&db, "mirror").await;
+    for path in [
+        "/en/action/tower-of-god/list",
+        "/fr/action/tower-of-god/list",
+    ] {
+        register_source_stub(&db.pool, toons, path, "Tower of God", &config)
+            .await
+            .expect("register edition");
+    }
+    register_source_stub(
+        &db.pool,
+        mirror,
+        "/en/tower-of-god",
+        "Tower of God",
+        &config,
+    )
+    .await
+    .expect("register mirror");
+
+    let english = series_of_path(&db, "/en/action/tower-of-god/list").await;
+    assert_ne!(
+        english,
+        series_of_path(&db, "/fr/action/tower-of-god/list").await
+    );
+    assert_eq!(series_of_path(&db, "/en/tower-of-god").await, english);
+}
+
+/// **A registration waits for a concurrent one before judging the series' language.**
+///
+/// The language check and the attach ran without a lock on the series, so an English and a French
+/// registration against a series with no known language both passed and both attached, leaving
+/// one series with two language editions.
+#[tokio::test]
+async fn concurrent_registrations_cannot_attach_two_languages_to_one_series() {
+    let db = TestDb::spawn().await;
+    let toons = language_provider(&db, "toons").await;
+    let series = insert_series_directly(&db, "Tower of God").await;
+
+    // Stands in for the English registration: holds the series lock until its source commits.
+    let mut english = db.pool.begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM series WHERE id = $1 FOR UPDATE")
+        .bind(series.as_uuid())
+        .execute(&mut *english)
+        .await
+        .expect("lock the series");
+    let pool = db.pool.clone();
+    let french = tokio::spawn(async move {
+        register_source_stub(
+            &pool,
+            toons,
+            "/fr/action/tower-of-god/list",
+            "Tower of God",
+            &MatchingConfig::default(),
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    sqlx::query(
+        "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+         provider_title_normalized) \
+         VALUES ($1, $2, '/en/action/tower-of-god/list', 'Tower of God', 'tower of god')",
+    )
+    .bind(series.as_uuid())
+    .bind(toons.as_uuid())
+    .execute(&mut *english)
+    .await
+    .expect("attach the English source");
+    english.commit().await.expect("commit");
+
+    french.await.expect("join").expect("register");
+    assert_ne!(
+        series_of_path(&db, "/fr/action/tower-of-god/list").await,
+        series.as_uuid()
+    );
+}
+
+/// **A merge waits for a concurrent change to its survivor before comparing languages.**
+///
+/// The language check ran before either series was locked, so two merges into one survivor that
+/// had no known language could each pass, one bringing English and one French.
+#[tokio::test]
+async fn concurrent_merges_cannot_bring_two_languages_into_one_survivor() {
+    let db = TestDb::spawn().await;
+    let toons = language_provider(&db, "toons").await;
+    let survivor = insert_series_directly(&db, "Tower of God").await;
+    let french = insert_series_directly(&db, "Tower of God").await;
+    let attach = |series: SeriesId, path: &'static str| {
+        sqlx::query(
+            "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+             provider_title_normalized) VALUES ($1, $2, $3, 'Tower of God', 'tower of god')",
+        )
+        .bind(series.as_uuid())
+        .bind(toons.as_uuid())
+        .bind(path)
+    };
+    attach(french, "/fr/action/tower-of-god/list")
+        .execute(&db.pool)
+        .await
+        .expect("French source");
+
+    // Stands in for the other merge: holds the survivor until its English source has moved in.
+    let mut other = db.pool.begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM series WHERE id = $1 FOR UPDATE")
+        .bind(survivor.as_uuid())
+        .execute(&mut *other)
+        .await
+        .expect("lock the survivor");
+    let pool = db.pool.clone();
+    let merge =
+        tokio::spawn(async move { merge_series(&pool, survivor, french, None, "merged").await });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    attach(survivor, "/en/action/tower-of-god/list")
+        .execute(&mut *other)
+        .await
+        .expect("English source");
+    other.commit().await.expect("commit");
+
+    assert!(
+        matches!(merge.await.expect("join"), Err(DbError::Conflict(_))),
+        "the French series must not merge into an English survivor"
+    );
+}
+
 /// **Flagging an ingest attach succeeds once and stores the flag.**
 ///
 /// An attach journals the series against itself; the flag was committed before `suppress_pair`

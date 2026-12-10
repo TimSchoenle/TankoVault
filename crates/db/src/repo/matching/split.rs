@@ -11,7 +11,13 @@ use super::decisions::{NewMergeDecision, record_merge_decisions};
 use crate::error::{DbError, DbResult};
 
 /// Most source-level cannot-links written between two parts of one split.
-const MAX_CONSTRAINTS_PER_PART_PAIR: i64 = 64;
+const MAX_CONSTRAINTS_PER_PART_PAIR: usize = 64;
+
+/// Most parts one split may create, so its cannot-link writes have a fixed budget.
+pub const MAX_SPLIT_PARTS: usize = 64;
+
+/// Cannot-link rows per insert statement.
+const CONSTRAINT_BATCH: usize = 5_000;
 
 /// Most sources a series may hold for [`partition_facts`] to read it; the pairwise timing query is
 /// quadratic in it.
@@ -26,6 +32,8 @@ pub struct SplitContext<'a> {
     pub actor: Option<UserId>,
     /// The stable slug journalled as the decision's `reason`.
     pub reason: &'a str,
+    /// The operator's own words, kept in the decision's evidence.
+    pub note: Option<&'a str>,
     /// Journal the proposal as `outcome = 'shadow'` and change nothing.
     pub shadow: bool,
 }
@@ -33,21 +41,20 @@ pub struct SplitContext<'a> {
 /// What one split did, or would do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitOutcome {
-    /// The journal row that records the split.
+    /// The journal row that records the split; only an applied split's row can be reverted.
     pub decision_id: Uuid,
     /// The series each leaving group became; empty for a shadow split.
     pub created: Vec<SeriesId>,
 }
 
-/// One part that left, as journalled: everything a revert needs to put it back.
+/// One part that left, as journalled.
+///
+/// Catalogue facts only: `evidence` is shown in the console, so reader rows are never journalled
+/// here. A revert moves the part's live reader rows back instead.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SplitPart {
     series_id: Uuid,
     sources: Vec<Uuid>,
-    /// Watchlist rows that moved with a pinned source, as they were on the parent.
-    watchlist: Json,
-    /// Read progress of the same readers, as it was on the parent.
-    progress: Json,
 }
 
 /// The journalled record of a split, stored in `merge_decisions.evidence`.
@@ -56,6 +63,8 @@ struct SplitRecord {
     parent: Uuid,
     parts: Vec<SplitPart>,
     constraints: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
 }
 
 /// Splits `series` by moving each group of `leaving` source ids onto a series of its own.
@@ -67,8 +76,9 @@ struct SplitRecord {
 ///
 /// # Errors
 /// [`DbError::NotFound`] when the series does not exist. [`DbError::Conflict`] when a group is
-/// empty, names a source the series does not hold or one another group names, or would leave the
-/// series with no source. Otherwise [`DbError::Sqlx`].
+/// empty, names a source the series does not hold or one another group names, would leave the
+/// series with no source, there are more than [`MAX_SPLIT_PARTS`] groups, or the run was
+/// reverted. Otherwise [`DbError::Sqlx`].
 pub async fn split_series(
     pool: &sqlx::PgPool,
     series: SeriesId,
@@ -76,6 +86,19 @@ pub async fn split_series(
     ctx: SplitContext<'_>,
 ) -> DbResult<SplitOutcome> {
     let mut tx = pool.begin().await?;
+    if let Some(run) = ctx.run_id {
+        // Shared with `mark_repair_run_reverted`'s lock: a split never lands in a reverted run.
+        let reverted = sqlx::query_scalar!(
+            "SELECT reverted_at IS NOT NULL AS \"reverted!\" FROM repair_runs WHERE id = $1 FOR SHARE",
+            run
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(DbError::NotFound)?;
+        if reverted {
+            return Err(DbError::Conflict(format!("repair run {run} was reverted")));
+        }
+    }
     let parent = series.as_uuid();
     let title = sqlx::query_scalar!(
         "SELECT canonical_title FROM series WHERE id = $1 FOR UPDATE",
@@ -94,6 +117,7 @@ pub async fn split_series(
         parent,
         parts: Vec::with_capacity(leaving.len()),
         constraints: Vec::new(),
+        note: ctx.note.map(str::to_owned),
     };
     if ctx.shadow {
         record.parts = leaving
@@ -101,8 +125,6 @@ pub async fn split_series(
             .map(|g| SplitPart {
                 series_id: Uuid::nil(),
                 sources: g.clone(),
-                watchlist: Json::Array(Vec::new()),
-                progress: Json::Array(Vec::new()),
             })
             .collect();
     } else {
@@ -179,6 +201,11 @@ fn check_partition(held: &[Uuid], leaving: &[Vec<Uuid>]) -> DbResult<()> {
             "a split must move some sources and leave at least one".to_owned(),
         ));
     }
+    if leaving.len() > MAX_SPLIT_PARTS {
+        return Err(DbError::Conflict(format!(
+            "a split creates at most {MAX_SPLIT_PARTS} parts"
+        )));
+    }
     Ok(())
 }
 
@@ -190,15 +217,20 @@ async fn move_part(
 ) -> DbResult<SplitPart> {
     let id = Uuid::now_v7();
     // Named after the group's best-stocked listing; enrichment renames it if it maps to a tracker.
-    // The adult flags are copied so a split never ungates a part.
+    // A group with no listing title takes the parent's. The adult flags are copied so a split
+    // never ungates a part.
     sqlx::query!(
         "INSERT INTO series (id, canonical_title, normalized_title, content_type, is_adult, \
                              adult_inferred) \
-         SELECT $1, ss.provider_title, ss.provider_title_normalized, p.content_type, p.is_adult, \
-                p.adult_inferred \
+         SELECT $1, \
+                CASE WHEN COALESCE(ss.provider_title_normalized, '') = '' THEN p.canonical_title \
+                     ELSE ss.provider_title END, \
+                CASE WHEN COALESCE(ss.provider_title_normalized, '') = '' THEN p.normalized_title \
+                     ELSE ss.provider_title_normalized END, \
+                p.content_type, p.is_adult, p.adult_inferred \
            FROM series_sources ss JOIN series p ON p.id = $2 \
           WHERE ss.id = ANY($3) \
-          ORDER BY (ss.provider_title_normalized = '') , ss.chapter_count DESC, ss.id \
+          ORDER BY (COALESCE(ss.provider_title_normalized, '') = ''), ss.chapter_count DESC, ss.id \
           LIMIT 1",
         id,
         parent,
@@ -214,66 +246,78 @@ async fn move_part(
     .execute(&mut **tx)
     .await?;
 
-    let watchlist: Vec<Json> = sqlx::query_scalar!(
-        "DELETE FROM watchlist_entries \
-          WHERE series_id = $1 AND pinned_source_id = ANY($2) \
-          RETURNING to_jsonb(watchlist_entries) AS \"row!\"",
-        parent,
-        group,
-    )
-    .fetch_all(&mut **tx)
-    .await?;
-    let readers: Vec<Uuid> = watchlist
-        .iter()
-        .filter_map(|w| w.get("user_id")?.as_str()?.parse().ok())
-        .collect();
-    let progress: Vec<Json> = sqlx::query_scalar!(
-        "DELETE FROM read_progress WHERE series_id = $1 AND user_id = ANY($2) \
-          RETURNING to_jsonb(read_progress) AS \"row!\"",
-        parent,
-        &readers,
-    )
-    .fetch_all(&mut **tx)
-    .await?;
-    let (watchlist, progress) = (Json::Array(watchlist), Json::Array(progress));
-    restore_reader_rows(tx, id, &watchlist, &progress).await?;
+    move_readers(tx, parent, id, Some(group)).await?;
     Ok(SplitPart {
         series_id: id,
         sources: group.to_vec(),
-        watchlist,
-        progress,
     })
 }
 
-/// Inserts journalled watchlist and progress rows under `series`, skipping readers who already
-/// have one there.
-async fn restore_reader_rows(
+/// Moves reader rows from series `from` onto `to`.
+///
+/// With `pinned`, only readers whose watchlist entry pins one of those sources move, with their
+/// progress. Without it every reader moves; where `to` already has a row, the more recently
+/// updated watchlist entry and the further progress win.
+async fn move_readers(
     tx: &mut Transaction<'_, Postgres>,
-    series: Uuid,
-    watchlist: &Json,
-    progress: &Json,
+    from: Uuid,
+    to: Uuid,
+    pinned: Option<&[Uuid]>,
 ) -> DbResult<()> {
+    let readers: Vec<Uuid> = sqlx::query_scalar!(
+        "SELECT user_id FROM watchlist_entries \
+          WHERE series_id = $1 AND ($2::uuid[] IS NULL OR pinned_source_id = ANY($2))",
+        from,
+        pinned as Option<&[Uuid]>,
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    let progress_readers: Option<&[Uuid]> = pinned.map(|_| readers.as_slice());
     sqlx::query!(
         "INSERT INTO watchlist_entries \
             (user_id, series_id, status, notify, added_at, sync_excluded, updated_at, \
              pinned_source_id) \
-         SELECT w.user_id, $1, w.status, w.notify, w.added_at, w.sync_excluded, w.updated_at, \
-                w.pinned_source_id \
-           FROM jsonb_populate_recordset(NULL::watchlist_entries, $2::jsonb) w \
-         ON CONFLICT (user_id, series_id) DO NOTHING",
-        series,
-        watchlist,
+         SELECT user_id, $2, status, notify, added_at, sync_excluded, updated_at, pinned_source_id \
+           FROM watchlist_entries WHERE series_id = $1 AND user_id = ANY($3) \
+         ON CONFLICT (user_id, series_id) DO UPDATE \
+            SET status = EXCLUDED.status, notify = EXCLUDED.notify, \
+                sync_excluded = EXCLUDED.sync_excluded, updated_at = EXCLUDED.updated_at, \
+                pinned_source_id = EXCLUDED.pinned_source_id \
+          WHERE EXCLUDED.updated_at > watchlist_entries.updated_at",
+        from,
+        to,
+        &readers,
     )
     .execute(&mut **tx)
     .await?;
     sqlx::query!(
         "INSERT INTO read_progress \
             (user_id, series_id, last_read_whole_number, last_read_part_number, updated_at) \
-         SELECT r.user_id, $1, r.last_read_whole_number, r.last_read_part_number, r.updated_at \
-           FROM jsonb_populate_recordset(NULL::read_progress, $2::jsonb) r \
-         ON CONFLICT (user_id, series_id) DO NOTHING",
-        series,
-        progress,
+         SELECT user_id, $2, last_read_whole_number, last_read_part_number, updated_at \
+           FROM read_progress WHERE series_id = $1 AND ($3::uuid[] IS NULL OR user_id = ANY($3)) \
+         ON CONFLICT (user_id, series_id) DO UPDATE \
+            SET last_read_whole_number = EXCLUDED.last_read_whole_number, \
+                last_read_part_number = EXCLUDED.last_read_part_number, \
+                updated_at = EXCLUDED.updated_at \
+          WHERE (EXCLUDED.last_read_whole_number, COALESCE(EXCLUDED.last_read_part_number, 0)) \
+              > (read_progress.last_read_whole_number, COALESCE(read_progress.last_read_part_number, 0))",
+        from,
+        to,
+        progress_readers,
+    )
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM read_progress WHERE series_id = $1 AND ($2::uuid[] IS NULL OR user_id = ANY($2))",
+        from,
+        progress_readers,
+    )
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM watchlist_entries WHERE series_id = $1 AND user_id = ANY($2)",
+        from,
+        &readers,
     )
     .execute(&mut **tx)
     .await?;
@@ -295,27 +339,36 @@ async fn write_constraints(
         .collect();
     let mut parts: Vec<&[Uuid]> = vec![&remainder];
     parts.extend(leaving.iter().map(Vec::as_slice));
-    let mut ids = Vec::new();
+    let mut pairs: Vec<(Uuid, Uuid)> = Vec::new();
     for (i, a) in parts.iter().enumerate() {
         for b in &parts[i + 1..] {
-            ids.extend(
-                sqlx::query_scalar!(
-                    "INSERT INTO match_constraints (kind, a_source_id, b_source_id, actor_id, reason) \
-                     SELECT 'cannot', least(x, y), greatest(x, y), $3, $4 \
-                       FROM unnest($1::uuid[]) x CROSS JOIN unnest($2::uuid[]) y \
-                      ORDER BY x, y LIMIT $5 \
-                     ON CONFLICT (kind, a_source_id, b_source_id) DO NOTHING \
-                     RETURNING id",
-                    *a,
-                    *b,
-                    ctx.actor.map(UserId::as_uuid),
-                    format!("split: {}", ctx.reason),
-                    MAX_CONSTRAINTS_PER_PART_PAIR,
-                )
-                .fetch_all(&mut **tx)
-                .await?,
-            );
+            let mut part_pairs: Vec<(Uuid, Uuid)> = a
+                .iter()
+                .flat_map(|x| b.iter().map(move |y| ((*x).min(*y), (*x).max(*y))))
+                .collect();
+            part_pairs.sort_unstable();
+            part_pairs.truncate(MAX_CONSTRAINTS_PER_PART_PAIR);
+            pairs.extend(part_pairs);
         }
+    }
+    let reason = format!("split: {}", ctx.reason);
+    let mut ids = Vec::new();
+    for chunk in pairs.chunks(CONSTRAINT_BATCH) {
+        let (lo, hi): (Vec<Uuid>, Vec<Uuid>) = chunk.iter().copied().unzip();
+        ids.extend(
+            sqlx::query_scalar!(
+                "INSERT INTO match_constraints (kind, a_source_id, b_source_id, actor_id, reason) \
+                 SELECT 'cannot', x, y, $3, $4 FROM unnest($1::uuid[], $2::uuid[]) AS t(x, y) \
+                 ON CONFLICT (kind, a_source_id, b_source_id) DO NOTHING \
+                 RETURNING id",
+                &lo,
+                &hi,
+                ctx.actor.map(UserId::as_uuid),
+                reason,
+            )
+            .fetch_all(&mut **tx)
+            .await?,
+        );
     }
     Ok(ids)
 }
@@ -332,13 +385,19 @@ pub(super) async fn revert_split_in(
 ) -> DbResult<RevertedSplit> {
     let record: SplitRecord = serde_json::from_value(evidence)
         .map_err(|e| DbError::Conflict(format!("split record is unreadable: {e}")))?;
-    let parent_exists = sqlx::query_scalar!(
-        "SELECT EXISTS (SELECT 1 FROM series WHERE id = $1) AS \"e!\"",
-        record.parent
+    // Every series involved, locked in id order before any source set is read: a source moved
+    // onto a part takes a key-share lock on it, so nothing can join a part between this check
+    // and its delete, which would cascade the newcomer away.
+    let mut involved: Vec<Uuid> = record.parts.iter().map(|p| p.series_id).collect();
+    involved.push(record.parent);
+    involved.sort_unstable();
+    let locked: Vec<Uuid> = sqlx::query_scalar!(
+        "SELECT id FROM series WHERE id = ANY($1) ORDER BY id FOR UPDATE",
+        &involved
     )
-    .fetch_one(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    if !parent_exists {
+    if !locked.contains(&record.parent) {
         return Err(DbError::Conflict(
             "the split series has since been merged away".to_owned(),
         ));
@@ -354,13 +413,7 @@ pub(super) async fn revert_split_in(
         let mut expected = part.sources.clone();
         expected.sort_unstable();
         held.sort_unstable();
-        let exists = sqlx::query_scalar!(
-            "SELECT EXISTS (SELECT 1 FROM series WHERE id = $1) AS \"e!\"",
-            part.series_id
-        )
-        .fetch_one(&mut **tx)
-        .await?;
-        if !exists || held != expected {
+        if !locked.contains(&part.series_id) || held != expected {
             return Err(DbError::Conflict(format!(
                 "part {} was changed after the split",
                 part.series_id
@@ -373,7 +426,9 @@ pub(super) async fn revert_split_in(
         )
         .execute(&mut **tx)
         .await?;
-        restore_reader_rows(tx, record.parent, &part.watchlist, &part.progress).await?;
+        // The part's live rows, not the ones it had at split time: a reader who advanced or left
+        // the part since must not be wound back.
+        move_readers(tx, part.series_id, record.parent, None).await?;
         sqlx::query!("DELETE FROM series WHERE id = $1", part.series_id)
             .execute(&mut **tx)
             .await?;
@@ -422,7 +477,8 @@ pub async fn partition_facts(
 ) -> DbResult<Option<PartitionFacts>> {
     let id = series.as_uuid();
     let sources = sqlx::query!(
-        "SELECT id, provider_title_normalized AS \"title!\", chapter_count::bigint AS \"chapters!\" \
+        "SELECT id, COALESCE(provider_title_normalized, '') AS \"title!\", \
+                chapter_count::bigint AS \"chapters!\" \
            FROM series_sources WHERE series_id = $1 ORDER BY id",
         id
     )
@@ -439,13 +495,15 @@ pub async fn partition_facts(
     .fetch_all(pool)
     .await?;
     // The pairwise form of `live_timing`: a chapter is live once both sources had been scanning
-    // for a day.
+    // for a day, and each source counts a whole chapter once, at its first part.
     let timing = sqlx::query!(
         r#"WITH ch AS (
-               SELECT c.series_source_id AS s, c.number_milli / 10000 AS n, c.discovered_at,
-                      min(c.discovered_at) OVER (PARTITION BY c.series_source_id) AS first_seen
+               SELECT c.series_source_id AS s, c.number_milli / 10000 AS n,
+                      min(c.discovered_at) AS discovered_at,
+                      min(min(c.discovered_at)) OVER (PARTITION BY c.series_source_id) AS first_seen
                  FROM chapters c JOIN series_sources ss ON ss.id = c.series_source_id
                 WHERE ss.series_id = $1
+                GROUP BY c.series_source_id, c.number_milli / 10000
            )
            SELECT l.s AS "a!", r.s AS "b!",
                   percentile_cont(0.5) WITHIN GROUP (
@@ -502,31 +560,51 @@ pub async fn split_candidates<'e, E: PgExecutor<'e>>(
 /// Lowest sample precision an applied run must be audited at before the next applied run.
 pub const AUDIT_PRECISION_FLOOR: f64 = 0.99;
 
+/// Most splits the after-the-fact audit samples from one run.
+pub const AUDIT_SAMPLE: i64 = 50;
+
 /// Starts a repair run.
 ///
+/// An applied run is admitted under a transaction-scoped advisory lock and inserts its own row
+/// before releasing it, so two applied runs cannot both pass the gate. Shadow runs skip the gate.
+///
 /// # Errors
-/// [`DbError::Conflict`] for an applied run while an earlier applied run is unreverted and either
-/// unaudited or audited below [`AUDIT_PRECISION_FLOOR`]. Otherwise [`DbError::Sqlx`].
+/// [`DbError::Conflict`] for an applied run while an earlier applied run is unreverted and still
+/// unfinished, or holds a committed split and is unaudited or audited below
+/// [`AUDIT_PRECISION_FLOOR`]. Otherwise [`DbError::Sqlx`].
 pub async fn start_repair_run(
     pool: &sqlx::PgPool,
     shadow: bool,
     cap: i32,
     actor: Option<UserId>,
 ) -> DbResult<Uuid> {
+    let mut tx = pool.begin().await?;
     if !shadow {
+        sqlx::query!(
+            "SELECT pg_advisory_xact_lock(hashtextextended('matching.repair_runs', 0))::text AS \"lock\""
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        // Splits commit one by one, so a run interrupted before `finish_repair_run` is judged by
+        // its committed split decisions, not by its counter.
         let blocking = sqlx::query_scalar!(
-            "SELECT id FROM repair_runs \
-              WHERE mode = 'apply' AND reverted_at IS NULL AND series_split > 0 \
-                AND (audited_at IS NULL \
-                     OR (audit_sampled - audit_wrong)::float8 / audit_sampled < $1) \
-              ORDER BY started_at DESC LIMIT 1",
+            "SELECT r.id FROM repair_runs r \
+              WHERE r.mode = 'apply' AND r.reverted_at IS NULL \
+                AND (r.finished_at IS NULL \
+                     OR (EXISTS (SELECT 1 FROM merge_decisions d \
+                                  WHERE d.sweep_id = r.id AND d.outcome = 'split' \
+                                    AND d.reverted_at IS NULL) \
+                         AND (r.audited_at IS NULL \
+                              OR (r.audit_sampled - r.audit_wrong)::float8 / r.audit_sampled < $1))) \
+              ORDER BY r.started_at DESC LIMIT 1",
             AUDIT_PRECISION_FLOOR,
         )
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
         if let Some(run) = blocking {
             return Err(DbError::Conflict(format!(
-                "repair run {run} is unaudited or below the precision floor; audit or revert it first"
+                "repair run {run} is unfinished, unaudited or below the precision floor; \
+                 audit or revert it first"
             )));
         }
     }
@@ -538,8 +616,9 @@ pub async fn start_repair_run(
         cap,
         actor.map(UserId::as_uuid),
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(id)
 }
 
@@ -586,10 +665,11 @@ pub async fn audit_sample<'e, E: PgExecutor<'e>>(
 /// Records a run's sample audit and returns whether it cleared [`AUDIT_PRECISION_FLOOR`].
 ///
 /// # Errors
-/// [`DbError::NotFound`] for an unknown run; [`DbError::Conflict`] when `wrong > sampled` or
-/// `sampled == 0`. Otherwise [`DbError::Sqlx`].
-pub async fn record_repair_audit<'e, E: PgExecutor<'e>>(
-    exec: E,
+/// [`DbError::NotFound`] for an unknown run; [`DbError::Conflict`] when `wrong > sampled`,
+/// `sampled == 0`, or `sampled` is below the run's split count capped at [`AUDIT_SAMPLE`].
+/// Otherwise [`DbError::Sqlx`].
+pub async fn record_repair_audit(
+    pool: &sqlx::PgPool,
     run: Uuid,
     sampled: i32,
     wrong: i32,
@@ -600,6 +680,19 @@ pub async fn record_repair_audit<'e, E: PgExecutor<'e>>(
             "an audit needs 0 <= wrong <= sampled and sampled > 0".to_owned(),
         ));
     }
+    let splits = sqlx::query_scalar!(
+        "SELECT count(*) AS \"n!\" FROM merge_decisions \
+          WHERE sweep_id = $1 AND trigger = 'repair_split' AND outcome IN ('split', 'shadow')",
+        run,
+    )
+    .fetch_one(pool)
+    .await?;
+    let required = splits.min(AUDIT_SAMPLE);
+    if i64::from(sampled) < required {
+        return Err(DbError::Conflict(format!(
+            "this run's audit must sample {required} split(s), not {sampled}"
+        )));
+    }
     let done = sqlx::query!(
         "UPDATE repair_runs SET audit_sampled = $2, audit_wrong = $3, audited_at = now(), \
                 actor_id = coalesce($4, actor_id) \
@@ -609,7 +702,7 @@ pub async fn record_repair_audit<'e, E: PgExecutor<'e>>(
         wrong,
         actor.map(UserId::as_uuid),
     )
-    .execute(exec)
+    .execute(pool)
     .await?;
     if done.rows_affected() == 0 {
         return Err(DbError::NotFound);
@@ -632,20 +725,28 @@ pub async fn run_split_decisions<'e, E: PgExecutor<'e>>(exec: E, run: Uuid) -> D
     .await?)
 }
 
-/// Marks a run reverted once every split in it has been.
+/// Marks a run reverted once every split in it has been; returns whether it was marked.
+///
+/// The run row is locked first, in its own statement, so the check below sees every split that
+/// committed before the lock, and [`split_series`] cannot commit a split into the run afterwards.
 ///
 /// # Errors
 /// [`DbError::Sqlx`] only.
-pub async fn mark_repair_run_reverted<'e, E: PgExecutor<'e>>(exec: E, run: Uuid) -> DbResult<()> {
-    sqlx::query!(
+pub async fn mark_repair_run_reverted(pool: &sqlx::PgPool, run: Uuid) -> DbResult<bool> {
+    let mut tx = pool.begin().await?;
+    sqlx::query!("SELECT id FROM repair_runs WHERE id = $1 FOR UPDATE", run)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let done = sqlx::query!(
         "UPDATE repair_runs SET reverted_at = now() WHERE id = $1 \
             AND NOT EXISTS (SELECT 1 FROM merge_decisions \
                              WHERE sweep_id = $1 AND outcome = 'split' AND reverted_at IS NULL)",
         run,
     )
-    .execute(exec)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    tx.commit().await?;
+    Ok(done.rows_affected() > 0)
 }
 
 /// Which deterministic repair a run performs; each selects its own suspects.

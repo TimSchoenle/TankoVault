@@ -636,6 +636,29 @@ async fn a_superseded_run_cannot_write_over_its_successor() {
         .await
         .expect("count blocks");
     assert_eq!(blocks, 0);
+    // Nor promote one: a stale run stamping `enrichment_verified` made it matching evidence.
+    let series = a_series(&db, "Monster", 1, &[]).await;
+    sync::upsert_mapping(
+        &db.pool,
+        series,
+        "anilist",
+        "7",
+        sync::MappingOrigin::Unknown,
+    )
+    .await
+    .expect("mapping");
+    assert!(
+        !sync::stamp_mapping_verified(&db.pool, superseded, series, "anilist", "7")
+            .await
+            .expect("stamp")
+    );
+    let origin: String =
+        sqlx::query_scalar("SELECT origin FROM sync_mappings WHERE series_id = $1")
+            .bind(series.as_uuid())
+            .fetch_one(&db.pool)
+            .await
+            .expect("origin");
+    assert_eq!(origin, "unknown");
 
     let state = sync::reverify_state(&db.pool).await.expect("state");
     assert!(state.running, "the successor still holds the claim");

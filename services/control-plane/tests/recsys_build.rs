@@ -138,6 +138,7 @@ async fn ingest(db: &TestDb, provider: ProviderId, fixture: &Fixture) -> SeriesI
                 })
                 .collect(),
             external_ids: Vec::new(),
+            external_ids_seen_at: time::OffsetDateTime::now_utc(),
             content_hash: vec![1],
         },
         &MatchingConfig::default(),

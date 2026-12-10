@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH r AS ( SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::real[], $9::jsonb[]) AS t(lo, hi, ver, v1, v1_reason, v2, v2_reason, score, cmp) ), agreed AS ( DELETE FROM shadow_verdicts sv USING r WHERE r.v1 = r.v2 AND sv.left_id = r.lo AND sv.right_id = r.hi AND sv.model_version = r.ver ) INSERT INTO shadow_verdicts (left_id, right_id, model_version, v1_verdict, v1_reason, v2_verdict, v2_reason, v2_score, comparison) SELECT lo, hi, ver, v1, v1_reason, v2, v2_reason, score, cmp FROM r WHERE v1 <> v2 ON CONFLICT (left_id, right_id, model_version) DO UPDATE SET v1_verdict = EXCLUDED.v1_verdict, v1_reason = EXCLUDED.v1_reason, v2_verdict = EXCLUDED.v2_verdict, v2_reason = EXCLUDED.v2_reason, v2_score = EXCLUDED.v2_score, comparison = EXCLUDED.comparison, judged_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Float4Array",
+        "JsonbArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2248bdfa54fa2fcb431aaaffee1ca992df9a5b86459c0c6ff33cc686455baee7"
+}

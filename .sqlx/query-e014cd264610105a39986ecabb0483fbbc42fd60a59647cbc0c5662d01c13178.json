@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.normalized_title,\n                  ARRAY(SELECT DISTINCT ss.provider_title_normalized\n                          FROM series_sources ss\n                         WHERE ss.series_id = s.id\n                           AND ss.provider_title_normalized IS NOT NULL\n                         ORDER BY 1) AS \"listing_titles!: Vec<String>\",\n                  series_canonical_listed(s.id, s.title_source, s.normalized_title)\n                    AS \"canonical_listed!\"\n             FROM series s\n            WHERE s.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "normalized_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "normalized_title"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "listing_titles!: Vec<String>",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "canonical_listed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "e014cd264610105a39986ecabb0483fbbc42fd60a59647cbc0c5662d01c13178"
+}

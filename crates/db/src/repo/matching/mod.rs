@@ -71,7 +71,10 @@ pub use full_sweep::{
 };
 pub use keys::{KeyRebuildReport, rebuild_normalized_keys};
 pub use labels::{LabelSource, MatchLabel, export_labels, label_pair, merge_candidate_pair};
-pub use merge::{merge_series, resolve_merged_series, resolve_merged_series_batch};
+pub use merge::{
+    merge_series, merge_series_unless_constrained, operator_merge, resolve_merged_series,
+    resolve_merged_series_batch,
+};
 pub use pairs::{
     DistinctVerdict, DuplicatePair, SeriesMatchFacts, cannot_linked_pairs, distinct_merge_pairs,
     find_duplicate_pairs, find_orphan_twins, open_merge_pairs, pair_similarities,
@@ -86,10 +89,11 @@ pub use shadow::{
     ShadowCell, ShadowSample, ShadowVerdict, record_shadow_verdicts, shadow_diff, shadow_sample,
 };
 pub use split::{
-    AUDIT_PRECISION_FLOOR, KeyedSource, MAX_PARTITION_SOURCES, PartitionFacts, RevertedSplit,
-    SplitContext, SplitKind, SplitOutcome, audit_sample, finish_repair_run, keyed_sources,
-    mark_repair_run_reverted, partition_facts, record_repair_audit, run_split_decisions,
-    split_candidates, split_candidates_by_kind, split_series, start_repair_run,
+    AUDIT_PRECISION_FLOOR, AUDIT_SAMPLE, KeyedSource, MAX_PARTITION_SOURCES, MAX_SPLIT_PARTS,
+    PartitionFacts, RevertedSplit, SplitContext, SplitKind, SplitOutcome, audit_sample,
+    finish_repair_run, keyed_sources, mark_repair_run_reverted, partition_facts,
+    record_repair_audit, run_split_decisions, split_candidates, split_candidates_by_kind,
+    split_series, start_repair_run,
 };
 pub use timing::live_timing;
 pub use undo::{MergeUndo, UNDO_VERSION, revert_merge};

@@ -9,3 +9,5 @@ CREATE TABLE source_external_ids (
 );
 -- Blocking: every other source naming the same id.
 CREATE INDEX source_external_ids_id_idx ON source_external_ids (kind, external_id);
+-- When the snapshot those rows came from was fetched: an older scan never replaces a newer one.
+ALTER TABLE series_sources ADD COLUMN external_ids_seen_at timestamptz;

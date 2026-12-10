@@ -120,12 +120,12 @@ const ROMAN: &[&str] = &["ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"]
 ///
 /// Markers are only taken off the end, and the base keeps at least one token, so `Season`
 /// or `Part 2` alone stays a title. Each marker comes back in a canonical spelling
-/// (`season 2`, `ii`, `colored`), in title order.
+/// (`season 2`, `2` for `ii` or `02`, `colored`), in title order.
 ///
 /// ```
 /// use tankovault_domain::title_keys::base_and_markers;
 ///
-/// assert_eq!(base_and_markers("overlord ii"), ("overlord".into(), vec!["ii".into()]));
+/// assert_eq!(base_and_markers("overlord ii"), ("overlord".into(), vec!["2".into()]));
 /// assert_eq!(
 ///     base_and_markers("tower of god season 2 colored"),
 ///     ("tower of god".into(), vec!["season 2".into(), "colored".into()]),
@@ -146,10 +146,14 @@ pub fn base_and_markers(normalized: &str) -> (String, Vec<String>) {
             if end == 2 {
                 break;
             }
-            markers.push(format!("{} {last}", canonical_sequel(tokens[end - 2])));
+            markers.push(format!(
+                "{} {}",
+                canonical_sequel(tokens[end - 2]),
+                canonical_number(last)
+            ));
             end -= 2;
         } else if numeric || ROMAN.contains(&last) {
-            markers.push(last.to_owned());
+            markers.push(canonical_number(last));
             end -= 1;
         } else if EDITION_MARKERS.contains(&last) {
             markers.push(canonical_edition(last).to_owned());
@@ -160,6 +164,15 @@ pub fn base_and_markers(normalized: &str) -> (String, Vec<String>) {
     }
     markers.reverse();
     (tokens[..end].join(" "), markers)
+}
+
+/// A sequel number in one spelling: `02` and `ii` are both `2`, as `numbers_conflict` reads them.
+fn canonical_number(token: &str) -> String {
+    if let Some(i) = ROMAN.iter().position(|r| *r == token) {
+        return (i + 2).to_string();
+    }
+    let trimmed = token.trim_start_matches('0');
+    if trimmed.is_empty() { "0" } else { trimmed }.to_owned()
 }
 
 fn canonical_sequel(word: &str) -> &str {
@@ -187,6 +200,21 @@ mod tests {
         // depends on that.
         assert_eq!(folded_key("ooo"), "oo");
         assert_eq!(folded_key("wo wo"), "o");
+    }
+
+    /// `overlord 02` and `overlord 2` stored `["02"]` and `["2"]`, so v2 read one sequel number
+    /// as two and closed the pair as distinct over a shared trusted id.
+    #[test]
+    fn equal_sequel_numbers_are_one_marker_and_different_ones_stay_apart() {
+        let markers = |t| base_and_markers(t).1;
+        assert_eq!(markers("overlord 02"), markers("overlord 2"));
+        assert_eq!(markers("overlord ii"), markers("overlord 2"));
+        assert_eq!(
+            markers("tower of god season 02"),
+            markers("tower of god season 2")
+        );
+        assert_ne!(markers("overlord 2"), markers("overlord 3"));
+        assert_ne!(markers("overlord iii"), markers("overlord 2"));
     }
 
     #[test]

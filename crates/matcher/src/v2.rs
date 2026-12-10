@@ -75,7 +75,8 @@ pub type Comparison = Vec<(Feature, Level)>;
 
 /// Prior `log2(m/u)` weights, one per (feature, level); a missing entry weighs 0.
 const PRIOR: &[(Feature, Level, f32)] = &[
-    (Feature::Title, Level::Exact, 9.5),
+    // Below `T_AUTO`: an identical title alone is no identity (F3); it needs corroboration.
+    (Feature::Title, Level::Exact, 8.0),
     (Feature::Title, Level::Listing, 5.0),
     (Feature::Title, Level::Folded, 5.0),
     (Feature::Title, Level::Near, 2.0),
@@ -151,9 +152,13 @@ pub fn compare(left: PairSide<'_>, right: PairSide<'_>, reading: &PairReading) -
 }
 
 /// Whether a primary title of each side folds to the same non-empty key.
+///
+/// An unlisted canonical (a tracker rename no source lists) is an alias, as in `read_pair`.
 fn folded_agree(left: PairSide<'_>, right: PairSide<'_>) -> bool {
     let keys = |side: PairSide<'_>| -> Vec<String> {
-        std::iter::once(side.normalized_title)
+        side.canonical_listed
+            .then_some(side.normalized_title)
+            .into_iter()
             .chain(side.source_titles.iter().map(String::as_str))
             .map(folded_key)
             .filter(|k| !k.is_empty())
@@ -316,6 +321,31 @@ mod tests {
             verdict
                 .comparison
                 .contains(&(Feature::Title, Level::Listing))
+        );
+    }
+
+    /// `Exact` weighed 9.5 against a `T_AUTO` of 9, so two identical titles with nothing else
+    /// known merged: the single-title identity F3 showed to be wrong.
+    #[test]
+    fn an_identical_title_alone_is_reviewed_not_merged() {
+        let verdict = judge(side("berserk", &[], &[]), side("berserk", &[], &[]), 1.0);
+        assert!(verdict.comparison.contains(&(Feature::Title, Level::Exact)));
+        assert_eq!(verdict.adjudication.verdict, MergeVerdict::Review);
+    }
+
+    /// An unlisted canonical is an alias in `read_pair`, but the folded key promoted it back to a
+    /// primary title, so two tracker renames plus weak attributes could reach `Auto`.
+    #[test]
+    fn an_unlisted_canonical_does_not_fold_as_a_primary_title() {
+        let unlisted = |title| PairSide {
+            canonical_listed: false,
+            ..side(title, &[], &[])
+        };
+        let verdict = judge(unlisted("koukou no shoujo"), unlisted("koko no shojo"), 0.5);
+        assert!(
+            !verdict
+                .comparison
+                .contains(&(Feature::Title, Level::Folded))
         );
     }
 

@@ -35,8 +35,9 @@ use super::{
 /// each.
 ///
 /// Merges stay inline in the judging phase, for two independent reasons. They mutate the
-/// catalogue, so every later pair naming an absorbed series has stale facts and must be skipped;
-/// and a merge's journal row is the only one carrying an undo record, so batching it would put
+/// catalogue, so every later pair naming an absorbed series or its survivor has stale facts and
+/// must be skipped; and a merge's journal row is the only one carrying an undo record, so batching
+/// it would put
 /// the ability to revert an entire run's merges behind a single best-effort statement.
 ///
 /// # Errors
@@ -81,8 +82,11 @@ pub(super) async fn sweep_once(
 
     let mut report = MergeSweepView::default();
     let mut shadows = Vec::new();
-    let judged = pass.judge(&pairs, &mut report, &mut shadows).await?;
+    let judged = pass.judge(&pairs, &mut report, &mut shadows).await;
+    // Before the error propagates: a merge earlier in the pass is committed, and its comparison
+    // cannot be taken again once one side is gone.
     record_shadows(pool, &shadows).await;
+    let judged = judged?;
     let writes = flush_queue_writes(pool, &judged, &mut report).await?;
     let repeat_deferrals = repeat_deferrals(pool, &judged).await;
 
@@ -105,17 +109,17 @@ type Scored<'f> = (
     PairReading,
     Adjudication,
     Option<LiveTiming>,
-    Option<VerdictV2>,
+    Option<ScoredV2>,
 );
 
-/// A pair where v1 and v2 disagreed, for `shadow_verdicts`.
+/// A pair both scorers judged, for `shadow_verdicts`; an agreement clears the pair's row.
 struct Shadow {
     pair: DuplicatePair,
     v1: (&'static str, &'static str),
     v2: VerdictV2,
 }
 
-/// Writes the pass's disagreements. Best-effort: the shadow record must not fail the sweep.
+/// Writes the pass's comparisons. Best-effort: the shadow record must not fail the sweep.
 async fn record_shadows(pool: &PgPool, shadows: &[Shadow]) {
     let rows: Vec<ShadowVerdict<'_>> = shadows
         .iter()
@@ -140,6 +144,90 @@ async fn record_shadows(pool: &PgPool, shadows: &[Shadow]) {
         .collect();
     if let Err(e) = matching::record_shadow_verdicts(pool, &rows).await {
         tracing::warn!(error = %e, rows = rows.len(), "could not record shadow verdicts");
+    }
+}
+
+/// A v2 verdict with the reading and live timing it was decided on.
+type ScoredV2 = (VerdictV2, PairReading, Option<LiveTiming>);
+
+/// v1's reading, verdict and live timing, and v2's when the model computes it.
+pub(super) type Verdicts = (
+    PairReading,
+    Adjudication,
+    Option<LiveTiming>,
+    Option<ScoredV2>,
+);
+
+/// A pair scored before live timing, with which scorer would turn on it.
+///
+/// Each scorer sees timing only when it asked for it, so shadow mode acts on exactly the v1
+/// verdict that v1 mode would; v2 asking for timing must not change v1's verdict.
+pub(super) struct Prepared {
+    base: PairReading,
+    verdict: Adjudication,
+    v2: Option<VerdictV2>,
+    v1_wants: bool,
+    v2_wants: bool,
+}
+
+impl Prepared {
+    pub(super) fn new(
+        left: &SeriesMatchFacts,
+        right: &SeriesMatchFacts,
+        trigram: f32,
+        thresholds: Thresholds,
+    ) -> Self {
+        let base = best_reading(left, right, trigram);
+        let verdict = adjudicate(base.assessment, thresholds);
+        let v2 = (thresholds.model != ScorerModel::V1)
+            .then(|| adjudicate_v2(side(left), side(right), &base));
+        let v1_wants = wants_live_timing(&base, &verdict);
+        let v2_wants = v2
+            .as_ref()
+            .is_some_and(|v| v.adjudication.verdict == MergeVerdict::Review);
+        Self {
+            base,
+            verdict,
+            v2,
+            v1_wants,
+            v2_wants,
+        }
+    }
+
+    /// Whether live timing could change a verdict: v1's own rule, or a v2 review.
+    pub(super) fn wants_timing(&self) -> bool {
+        self.v1_wants || self.v2_wants
+    }
+
+    /// Folds `timing` into the reading of each scorer that asked for it, and re-adjudicates.
+    pub(super) fn finish(
+        self,
+        left: &SeriesMatchFacts,
+        right: &SeriesMatchFacts,
+        thresholds: Thresholds,
+        timing: Option<LiveTiming>,
+    ) -> Verdicts {
+        let timed = |t: LiveTiming| {
+            let mut reading = self.base.clone();
+            apply_live_timing(&mut reading, t);
+            reading
+        };
+        let v2 = self.v2.map(|v2| match timing.filter(|_| self.v2_wants) {
+            Some(t) => {
+                let reading = timed(t);
+                let judged = adjudicate_v2(side(left), side(right), &reading);
+                (judged, reading, Some(t))
+            }
+            None => (v2, self.base.clone(), None),
+        });
+        match timing.filter(|_| self.v1_wants) {
+            Some(t) => {
+                let reading = timed(t);
+                let verdict = adjudicate(reading.assessment, thresholds);
+                (reading, verdict, Some(t), v2)
+            }
+            None => (self.base, self.verdict, None, v2),
+        }
     }
 }
 
@@ -169,30 +257,22 @@ impl Pass<'_> {
         shadows: &mut Vec<Shadow>,
     ) -> anyhow::Result<Vec<Judged<'_>>> {
         let mut absorbed: HashSet<SeriesId> = HashSet::new();
+        // Absorbed series and their survivors, whose languages, sources and titles changed.
+        let mut stale: HashSet<SeriesId> = HashSet::new();
         let mut judged: Vec<Judged<'_>> = Vec::with_capacity(pairs.len());
 
         let scored = self.score_all(pairs).await?;
 
-        for (pair, left, right, trigram, reading, mut verdict, live_timing, v2) in scored {
+        for (pair, left, right, trigram, reading, verdict, live_timing, v2) in scored {
             let (a, b) = pair;
             // Facts loaded for an already-merged series are stale; skip it for the rest of the
             // pass. `sweep` runs another instead of leaving the chain for the next tick.
-            if absorbed.contains(&a) || absorbed.contains(&b) {
+            if stale.contains(&a) || stale.contains(&b) {
                 report.chains_deferred += 1;
                 continue;
             }
-            if let Some(v2) = v2 {
-                if v2.adjudication.verdict != verdict.verdict {
-                    shadows.push(Shadow {
-                        pair,
-                        v1: (verdict.verdict.as_str(), verdict.reason),
-                        v2: v2.clone(),
-                    });
-                }
-                if self.thresholds.model == ScorerModel::V2 {
-                    verdict = v2.adjudication;
-                }
-            }
+            let (reading, mut verdict, live_timing) =
+                self.choose(pair, (reading, verdict, live_timing, v2), shadows);
             if self.cannot.contains(&pair) {
                 verdict = Adjudication {
                     verdict: MergeVerdict::Distinct,
@@ -204,18 +284,32 @@ impl Pass<'_> {
             let merge = matches!(verdict.verdict, MergeVerdict::Auto)
                 && report.auto_merged < self.budget.max_auto_merges;
 
-            let (action, reason) = match verdict.verdict {
-                MergeVerdict::Auto if !merge => (Action::Deferred, None),
-                MergeVerdict::Auto => {
-                    // Survivor keeps more of the catalogue. The absorbed id stops existing,
-                    // breaking any bookmark, notification or tracker mapping naming it directly.
-                    let (keep, drop) = if left.weight() >= right.weight() {
-                        (left, right)
-                    } else {
-                        (right, left)
+            // Survivor keeps more of the catalogue. The absorbed id stops existing, breaking any
+            // bookmark, notification or tracker mapping naming it directly.
+            let (keep, drop) = if left.weight() >= right.weight() {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            let undo = if merge {
+                let undo = self.merge(keep, drop, &reading, &verdict, &signals).await?;
+                if undo.is_none() {
+                    verdict = Adjudication {
+                        verdict: MergeVerdict::Distinct,
+                        reason: "cannot_link",
+                        blocked_by: vec!["cannot_link"],
                     };
-                    let undo = self.merge(keep, drop, &reading, &verdict, &signals).await?;
+                }
+                undo
+            } else {
+                None
+            };
+
+            let (action, reason) = match (verdict.verdict, undo) {
+                (MergeVerdict::Auto, None) => (Action::Deferred, None),
+                (MergeVerdict::Auto, Some(undo)) => {
                     absorbed.insert(drop.series_id);
+                    stale.extend([drop.series_id, keep.series_id]);
                     report.auto_merged += 1;
 
                     let entry = self.judgement(
@@ -241,8 +335,8 @@ impl Pass<'_> {
                     judged.push(entry);
                     continue;
                 }
-                MergeVerdict::Review => (Action::Review, Some(review_reason(&verdict))),
-                MergeVerdict::Distinct => (Action::Distinct, None),
+                (MergeVerdict::Review, _) => (Action::Review, Some(review_reason(&verdict))),
+                (MergeVerdict::Distinct, _) => (Action::Distinct, None),
             };
 
             judged.push(self.judgement(
@@ -297,7 +391,7 @@ impl Pass<'_> {
         let mut nodes = Vec::new();
         let mut edges = Vec::new();
         for (pair, left, right, _, _, _, _, v2) in scored.iter() {
-            let Some(v2) = v2 else { continue };
+            let Some((v2, _, _)) = v2 else { continue };
             let mut node = |facts: &SeriesMatchFacts| {
                 *index.entry(facts.series_id).or_insert_with(|| {
                     nodes.push(cluster::Node::of(side(facts)));
@@ -322,7 +416,7 @@ impl Pass<'_> {
         }
         let labels = cluster::resolve_groups(&nodes, &edges, v2::T_AUTO, v2::T_REVIEW);
         for (_, left, right, _, _, _, _, v2) in scored.iter_mut() {
-            let Some(v2) = v2 else { continue };
+            let Some((v2, _, _)) = v2 else { continue };
             let apart = labels[index[&left.series_id]] != labels[index[&right.series_id]];
             if apart && v2.adjudication.verdict == MergeVerdict::Auto {
                 v2.adjudication = Adjudication {
@@ -334,41 +428,44 @@ impl Pass<'_> {
         }
     }
 
-    /// Reads and adjudicates one pair under v1, and under v2 unless the model is v1.
-    ///
-    /// Live timing costs a query, so it is read only when a verdict could turn on it: v1's own
-    /// rule, or a v2 verdict short of a merge or a block.
+    /// Reads and adjudicates one pair under v1, and under v2 unless the model is v1, reading
+    /// live timing only when [`Prepared::wants_timing`] says a verdict could turn on it.
     async fn verdicts(
         &self,
         left: &SeriesMatchFacts,
         right: &SeriesMatchFacts,
         trigram: f32,
-    ) -> anyhow::Result<(
-        PairReading,
-        Adjudication,
-        Option<LiveTiming>,
-        Option<VerdictV2>,
-    )> {
-        let mut reading = best_reading(left, right, trigram);
-        let mut verdict = adjudicate(reading.assessment, self.thresholds);
-        let judge_v2 = |reading: &PairReading| {
-            (self.thresholds.model != ScorerModel::V1)
-                .then(|| adjudicate_v2(side(left), side(right), reading))
-        };
-        let mut v2 = judge_v2(&reading);
-        let v2_wants = v2
-            .as_ref()
-            .is_some_and(|v| v.adjudication.verdict == MergeVerdict::Review);
-        let live_timing = if wants_live_timing(&reading, &verdict) || v2_wants {
-            let timing = matching::live_timing(self.pool, left.series_id, right.series_id).await?;
-            apply_live_timing(&mut reading, timing);
-            verdict = adjudicate(reading.assessment, self.thresholds);
-            v2 = judge_v2(&reading);
-            Some(timing)
+    ) -> anyhow::Result<Verdicts> {
+        let prepared = Prepared::new(left, right, trigram, self.thresholds);
+        let timing = if prepared.wants_timing() {
+            Some(matching::live_timing(self.pool, left.series_id, right.series_id).await?)
         } else {
             None
         };
-        Ok((reading, verdict, live_timing, v2))
+        Ok(prepared.finish(left, right, self.thresholds, timing))
+    }
+
+    /// Records the comparison in `shadows` and returns the reading, verdict and timing the model
+    /// acts on.
+    fn choose(
+        &self,
+        pair: DuplicatePair,
+        (reading, verdict, timing, v2): Verdicts,
+        shadows: &mut Vec<Shadow>,
+    ) -> (PairReading, Adjudication, Option<LiveTiming>) {
+        let Some((v2, v2_reading, v2_timing)) = v2 else {
+            return (reading, verdict, timing);
+        };
+        shadows.push(Shadow {
+            pair,
+            v1: (verdict.verdict.as_str(), verdict.reason),
+            v2: v2.clone(),
+        });
+        if self.thresholds.model == ScorerModel::V2 {
+            (v2_reading, v2.adjudication, v2_timing)
+        } else {
+            (reading, verdict, timing)
+        }
     }
 
     /// Merges `drop` into `keep`, logging the decision that deleted a row.
@@ -379,15 +476,20 @@ impl Pass<'_> {
         reading: &PairReading,
         verdict: &Adjudication,
         signals: &[&str],
-    ) -> anyhow::Result<MergeUndo> {
-        let undo = matching::merge_series(
+    ) -> anyhow::Result<Option<MergeUndo>> {
+        // Rechecks the cannot-links against current source ownership: an earlier merge in this
+        // pass can have moved a constrained source onto one of these series.
+        let Some(undo) = matching::merge_series_unless_constrained(
             self.pool,
             keep.series_id,
             drop.series_id,
             self.ctx.actor,
             "auto_merged",
         )
-        .await?;
+        .await?
+        else {
+            return Ok(None);
+        };
         // Info-level with both titles and signals: this is a destructive, human-free action, so
         // the log line must be enough to audit the decision after the fact even for an operator
         // who never opens the console.
@@ -403,7 +505,7 @@ impl Pass<'_> {
             undo_rows = undo.row_count(),
             "auto-merged duplicate series"
         );
-        Ok(undo)
+        Ok(Some(undo))
     }
 
     /// Assemble one judgement, stamping it with the shortlist it came from.

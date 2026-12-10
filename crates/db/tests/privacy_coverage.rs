@@ -40,6 +40,16 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[
         "operator who resolved another subject's request",
     ),
     (
+        "match_labels",
+        "actor_id",
+        "operator whose queue decision labelled a catalogue pair",
+    ),
+    (
+        "match_constraints",
+        "actor_id",
+        "operator whose judgement created a catalogue cannot-link",
+    ),
+    (
         "merge_candidates",
         "resolved_by",
         "operator who resolved a catalogue merge candidate",
@@ -58,6 +68,11 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[
         "merge_decisions",
         "reverted_by",
         "operator who reverted a catalogue merge",
+    ),
+    (
+        "repair_runs",
+        "actor_id",
+        "operator who started a catalogue repair run",
     ),
     (
         "series_merges",

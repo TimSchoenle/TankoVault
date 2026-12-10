@@ -6164,7 +6164,7 @@
             "type": "array"
           },
           "decision_id": {
-            "description": "The journal row that records the split and reverts it.",
+            "description": "The journal row that records the split. Only an applied split can be reverted through it;\na dry run's row records the proposal and moved nothing.",
             "format": "uuid",
             "type": "string"
           }
@@ -13757,7 +13757,7 @@
                 }
               }
             },
-            "description": "a part is empty, names a source the series does not hold or another part names, or the split would leave the series empty"
+            "description": "a part is empty, names a source the series does not hold or another part names, the split would leave the series empty, or it has more than 64 parts"
           }
         },
         "security": [

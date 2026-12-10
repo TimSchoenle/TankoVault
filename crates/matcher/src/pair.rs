@@ -186,6 +186,10 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
             detail: format!("{} name different editions or arcs", canonicals()),
         });
     }
+    if scored.edition_conflict && !signals.edition_conflict {
+        // The uncensored rule cleared the veto; a term left behind would still explain it.
+        explained.terms.retain(|t| t.rule != "edition_conflict");
+    }
     push_id_terms(&mut explained.terms, &signals, query_side, candidate_side);
     explained.assessment.signals = signals;
 

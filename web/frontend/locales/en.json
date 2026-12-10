@@ -1042,7 +1042,10 @@
             },
             "byImpact": "Biggest impact first",
             "dismissShown": "Dismiss shown",
-            "dismissedShown": "Dismissed {count} candidates.",
+            "dismissedShown": {
+                "one": "Dismissed {count} candidate.",
+                "other": "Dismissed {count} candidates."
+            },
             "swap": "Swap",
             "sweep": "Run duplicate sweep",
             "sweepDone": "Swept {examined} pairs: {merged} merged, {queued} added to the queue, {rescored} re-scored, {withdrawn} withdrawn.",

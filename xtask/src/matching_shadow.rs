@@ -17,14 +17,21 @@ use tankovault_matcher::v2::MODEL_VERSION;
 /// Default rows printed by `--sample`.
 const DEFAULT_SAMPLE: i64 = 50;
 
-/// Reads `--model`, `--sample` and `--limit`, each once and each with a value.
-fn parse_flags(args: &[String]) -> anyhow::Result<std::collections::HashMap<&str, &str>> {
+/// Flags `matching-shadow-diff` takes.
+const SHADOW_FLAGS: &[&str] = &["--model", "--sample", "--limit"];
+
+/// Reads each of `allowed` at most once, each with a value; anything else is an error.
+fn parse_flags<'a>(
+    args: &'a [String],
+    allowed: &[&str],
+) -> anyhow::Result<std::collections::HashMap<&'a str, &'a str>> {
     let mut flags = std::collections::HashMap::new();
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
         anyhow::ensure!(
-            matches!(flag.as_str(), "--model" | "--sample" | "--limit"),
-            "unknown argument {flag:?}; expected --model, --sample or --limit"
+            allowed.contains(&flag.as_str()),
+            "unknown argument {flag:?}; expected one of {}",
+            allowed.join(", ")
         );
         let value = rest
             .next()
@@ -43,7 +50,7 @@ fn parse_flags(args: &[String]) -> anyhow::Result<std::collections::HashMap<&str
 /// # Errors
 /// A malformed argument or a database failure.
 pub(crate) async fn run(pool: &tankovault_db::PgPool, args: &[String]) -> anyhow::Result<()> {
-    let flags = parse_flags(args)?;
+    let flags = parse_flags(args, SHADOW_FLAGS)?;
     let value = |flag: &str| flags.get(flag).copied();
     let version = value("--model").unwrap_or(MODEL_VERSION);
     if let Some(cell) = value("--sample") {
@@ -85,12 +92,9 @@ pub(crate) async fn export_labels(
     pool: &tankovault_db::PgPool,
     args: &[String],
 ) -> anyhow::Result<()> {
+    let flags = parse_flags(args, &["--out"])?;
     let rows = tankovault_db::repo::matching::export_labels(pool).await?;
-    let out = args
-        .iter()
-        .position(|a| a == "--out")
-        .and_then(|i| args.get(i + 1));
-    let mut sink: Box<dyn Write> = match out {
+    let mut sink: Box<dyn Write> = match flags.get("--out") {
         Some(path) => Box::new(std::fs::File::create(path)?),
         None => Box::new(std::io::stdout().lock()),
     };
@@ -107,7 +111,7 @@ mod tests {
 
     fn parse(args: &[&str]) -> anyhow::Result<Vec<(String, String)>> {
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-        let mut flags: Vec<_> = parse_flags(&args)?
+        let mut flags: Vec<_> = parse_flags(&args, SHADOW_FLAGS)?
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect();
@@ -133,6 +137,21 @@ mod tests {
                 ("--limit".to_owned(), "5".to_owned()),
                 ("--sample".to_owned(), "auto,review".to_owned())
             ]
+        );
+    }
+
+    /// `matching-labels --out` with no path wrote to stdout and exited 0, and unknown or repeated
+    /// arguments were ignored. Review of PR 852.
+    #[test]
+    fn matching_labels_rejects_a_bare_or_unknown_flag() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(parse_flags(&args(&["--out"]), &["--out"]).is_err());
+        assert!(parse_flags(&args(&["--out", "a", "--out", "b"]), &["--out"]).is_err());
+        assert!(parse_flags(&args(&["--limit", "5"]), &["--out"]).is_err());
+        let ok = args(&["--out", "labels.jsonl"]);
+        assert_eq!(
+            parse_flags(&ok, &["--out"]).expect("flags").get("--out"),
+            Some(&"labels.jsonl")
         );
     }
 }

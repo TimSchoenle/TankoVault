@@ -5576,6 +5576,58 @@ async fn a_queue_decision_is_exported_as_a_labelled_row() {
     assert_eq!(rows[0]["label"], "same");
     assert_eq!(rows[0]["stratum"], "operator_queue_dismiss");
     assert_eq!(rows[0]["evidence"], evidence);
+
+    // The merge route labels only after `operator_merge` succeeds, so the label must still find
+    // the sweep's evidence once the operator's own decision (which carries none) is journalled.
+    tankovault_db::repo::matching::operator_merge(&db.pool, left, right, None, false)
+        .await
+        .expect("merge");
+    assert!(
+        label_pair(
+            &db.pool,
+            pair,
+            MatchLabel::Same,
+            LabelSource::QueueMerge,
+            None
+        )
+        .await
+        .expect("label after merge")
+    );
+    let rows = export_labels(&db.pool).await.expect("export");
+    assert_eq!(rows[0]["stratum"], "operator_queue_merge");
+    assert_eq!(
+        rows[0]["evidence"], evidence,
+        "the merge must not shadow the evidence"
+    );
+}
+
+/// **A reader watching both sides of a pair counts once.**
+///
+/// The impact order counted watchlist entries, so one reader on both series outranked two
+/// readers on one. Review of PR 852.
+#[tokio::test]
+async fn impact_order_counts_a_reader_on_both_sides_once() {
+    use tankovault_db::repo::matching::{
+        QueueOrder, list_open_merge_candidates_by, record_merge_candidate,
+    };
+
+    let db = TestDb::spawn().await;
+    let a = insert_series_directly(&db, "Alpha Saga").await;
+    let b = insert_series_directly(&db, "Alpha Saga Novel").await;
+    let reader = seed::user(&db, "both").create().await;
+    for s in [a, b] {
+        watchlist_upsert(&db.pool, reader, s, WatchStatus::Reading, true)
+            .await
+            .expect("watch");
+    }
+    record_merge_candidate(&db.pool, a, b, 0.7, &[], "test")
+        .await
+        .expect("queue");
+    let rows = list_open_merge_candidates_by(&db.pool, 10, 0.0, QueueOrder::Impact)
+        .await
+        .expect("list");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].watchers, 1);
 }
 
 /// **A pair rejudged into agreement leaves the shadow diff.**

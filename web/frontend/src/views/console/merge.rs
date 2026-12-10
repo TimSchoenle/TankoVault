@@ -160,9 +160,10 @@ pub(super) fn MergeQueue() -> Element {
                                 .get("dismissed")
                                 .and_then(serde_json::Value::as_u64)
                                 .unwrap_or_default();
-                            notice.set(i18n.args(
+                            notice.set(i18n.plural(
                                 "console.merge.dismissedShown",
-                                &[("count", &count.to_string())],
+                                i64::try_from(count).unwrap_or(i64::MAX),
+                                &[],
                             ));
                             reload.bump();
                         }

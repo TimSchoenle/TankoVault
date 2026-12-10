@@ -309,7 +309,7 @@ pub async fn list_open_merge_candidates_by<'e, E: PgExecutor<'e>>(
                             WHERE ss.series_id = s1.id), 0) AS series_chapters, \
                   COALESCE((SELECT sum(ss.chapter_count) FROM series_sources ss \
                             WHERE ss.series_id = s2.id), 0) AS candidate_chapters, \
-                  (SELECT count(*) FROM watchlist_entries w \
+                  (SELECT count(DISTINCT w.user_id) FROM watchlist_entries w \
                     WHERE w.series_id IN (s1.id, s2.id)) AS watchers \
            FROM merge_candidates mc \
            JOIN series s1 ON s1.id = mc.series_id \

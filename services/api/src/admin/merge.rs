@@ -115,27 +115,6 @@ pub async fn merge_series(
     Json(req): Json<MergeRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     user.require(Permission::MergeWrite).await?;
-    // `operator_merge` re-checks under the constraint lock; this early check only keeps a refused
-    // merge from leaving a label behind.
-    let crossed = !matching::cannot_linked_pairs(&state.pool, &[(req.keep, req.merge)])
-        .await?
-        .is_empty();
-    if crossed && !req.force {
-        return Err(ApiError::Conflict(
-            "an operator marked these series different works; set `force` to merge anyway"
-                .to_owned(),
-        ));
-    }
-    // Labelled before the merge: the label copies the pair's journal evidence, which names both
-    // series as they were judged.
-    record_label(
-        &state,
-        (req.keep, req.merge),
-        matching::MatchLabel::Same,
-        matching::LabelSource::QueueMerge,
-        user.user_id,
-    )
-    .await;
     matching::operator_merge(
         &state.pool,
         req.keep,
@@ -144,6 +123,16 @@ pub async fn merge_series(
         req.force,
     )
     .await?;
+    // Only after the merge: a merge refused under the lock must not leave a `same` label. The
+    // operator's own journal row carries no evidence, so the label still copies the sweep's.
+    record_label(
+        &state,
+        (req.keep, req.merge),
+        matching::MatchLabel::Same,
+        matching::LabelSource::QueueMerge,
+        user.user_id,
+    )
+    .await;
     audit(
         &state,
         &user,
@@ -277,17 +266,25 @@ async fn dismiss_and_label(
     actor: tankovault_domain::UserId,
 ) -> ApiResult<bool> {
     let dismissed = matching::dismiss_merge_candidate(&state.pool, id, Some(actor)).await?;
-    if dismissed && let Some(pair) = matching::merge_candidate_pair(&state.pool, id).await? {
-        record_label(
-            state,
-            pair,
-            matching::MatchLabel::Different,
-            matching::LabelSource::QueueDismiss,
-            actor,
-        )
-        .await;
+    if !dismissed {
+        return Ok(false);
     }
-    Ok(dismissed)
+    // The dismissal has committed; a failed lookup must not turn it into an error.
+    match matching::merge_candidate_pair(&state.pool, id).await {
+        Ok(Some(pair)) => {
+            record_label(
+                state,
+                pair,
+                matching::MatchLabel::Different,
+                matching::LabelSource::QueueDismiss,
+                actor,
+            )
+            .await;
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "could not look up a dismissed pair to label"),
+    }
+    Ok(true)
 }
 
 /// Records a label, best-effort: the decision it describes has already been taken.
@@ -414,6 +411,16 @@ pub async fn label_merge_candidate(
         Some(user.user_id),
     )
     .await?;
+    if labelled {
+        audit(
+            &state,
+            &user,
+            "merge_candidate.label",
+            &id.to_string(),
+            &serde_json::json!({ "label": label.as_str() }),
+        )
+        .await;
+    }
     Ok(Json(serde_json::json!({ "labelled": labelled })))
 }
 

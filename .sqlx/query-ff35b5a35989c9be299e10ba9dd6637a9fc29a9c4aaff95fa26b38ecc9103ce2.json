@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (SELECT 1 FROM series WHERE id = $1) AS \"e!\"",
+  "query": "SELECT reverted_at IS NOT NULL AS \"reverted!\" FROM repair_runs WHERE id = $1 FOR SHARE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "e!",
+        "name": "reverted!",
         "type_info": "Bool",
         "origin": "Expression"
       }
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "61e270a9edf025681a414785da8f7e36bf6d8993365a3958679c1556a8b0445c"
+  "hash": "ff35b5a35989c9be299e10ba9dd6637a9fc29a9c4aaff95fa26b38ecc9103ce2"
 }

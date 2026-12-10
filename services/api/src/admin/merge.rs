@@ -149,7 +149,7 @@ pub struct SplitRequest {
         (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
         (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
         (status = 404, description = "no such series", body = crate::error::ProblemDetails),
-        (status = 409, description = "a part is empty, names a source the series does not hold or another part names, or the split would leave the series empty", body = crate::error::ProblemDetails),
+        (status = 409, description = "a part is empty, names a source the series does not hold or another part names, the split would leave the series empty, or it has more than 64 parts", body = crate::error::ProblemDetails),
     )
 )]
 pub async fn split_series(
@@ -171,6 +171,7 @@ pub async fn split_series(
             run_id: None,
             actor: Some(user.user_id),
             reason: "operator_split",
+            note: Some(reason),
             shadow: req.dry_run,
         },
     )

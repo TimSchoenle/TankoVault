@@ -75,7 +75,8 @@ fn doubled_last_letter(long: &str, short: &str) -> bool {
 /// Proposes a partition of one series' sources.
 ///
 /// Sources join when their titles plausibly name one work or their live chapters land within
-/// [`LIVE_AGREEMENT_HOURS`]; a titleless source joins the part that stays. The part that stays is
+/// [`LIVE_AGREEMENT_HOURS`], unless the join would put titles with differing numbers or
+/// editions together. A group holding a titleless source stays. The part that stays is
 /// the one matching an anchor, else the one with the most chapters. A leaving group with no
 /// chapters at all stays as well: it is a dead listing, not a work worth a series.
 ///
@@ -103,18 +104,20 @@ pub fn partition(input: &PartitionInput<'_>) -> Partition {
         }
     }
     for &(i, j, gap) in &input.timing {
-        if i < n && j < n && gap <= LIVE_AGREEMENT_HOURS {
+        // Overlapping releases are no evidence against an explicit sequel or edition marker, and
+        // a join through a third source would carry the conflict in all the same.
+        if i < n
+            && j < n
+            && gap <= LIVE_AGREEMENT_HOURS
+            && !components_conflict(input, &mut parent, i, j)
+        {
             union(&mut parent, i, j);
         }
     }
 
+    // Grouped by root over every source, so a titleless source keeps whatever it is joined to.
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    let mut titleless = Vec::new();
-    for (i, source) in input.sources.iter().enumerate() {
-        if source.title.trim().is_empty() {
-            titleless.push(i);
-            continue;
-        }
+    for i in 0..n {
         let root = find(&mut parent, i);
         if let Some(group) = groups.iter_mut().find(|g| find(&mut parent, g[0]) == root) {
             group.push(i);
@@ -137,6 +140,7 @@ pub fn partition(input: &PartitionInput<'_>) -> Partition {
                 .any(|a| titles_plausibly_same(input.sources[i].title, a))
         })
     };
+    let titleless = |g: &Vec<usize>| g.iter().any(|&i| input.sources[i].title.trim().is_empty());
     let chapters = |g: &Vec<usize>| g.iter().map(|&i| input.sources[i].chapters).sum::<i64>();
     let keep = groups
         .iter()
@@ -151,12 +155,11 @@ pub fn partition(input: &PartitionInput<'_>) -> Partition {
         .unwrap_or(0);
 
     let mut stays = groups.swap_remove(keep);
-    stays.extend(titleless);
     let mut leaves = Vec::new();
     for group in groups {
         // A second anchored group is the tracker's own title under another spelling, not a
-        // stray.
-        if chapters(&group) == 0 || anchored(&group) {
+        // stray; a group holding a titleless source cannot be shown to be another work.
+        if chapters(&group) == 0 || anchored(&group) || titleless(&group) {
             stays.extend(group);
         } else {
             leaves.push(group);
@@ -165,6 +168,32 @@ pub fn partition(input: &PartitionInput<'_>) -> Partition {
     stays.sort_unstable();
     leaves.sort();
     Partition { stays, leaves }
+}
+
+/// Returns whether joining the components of `i` and `j` would put two titles with differing
+/// numbers or editions together.
+fn components_conflict(
+    input: &PartitionInput<'_>,
+    parent: &mut [usize],
+    i: usize,
+    j: usize,
+) -> bool {
+    let (ri, rj) = (find(parent, i), find(parent, j));
+    if ri == rj {
+        return false;
+    }
+    let titles = |root: usize, parent: &mut [usize]| -> Vec<&str> {
+        (0..input.sources.len())
+            .filter(|&k| find(parent, k) == root)
+            .map(|k| input.sources[k].title)
+            .filter(|t| !t.trim().is_empty())
+            .collect()
+    };
+    let (a, b) = (titles(ri, parent), titles(rj, parent));
+    a.iter().any(|x| {
+        b.iter()
+            .any(|y| numeric_signature(x) != numeric_signature(y) || editions_conflict(x, y))
+    })
 }
 
 fn find(parent: &mut [usize], i: usize) -> usize {
@@ -263,6 +292,38 @@ mod tests {
             timing: vec![],
         });
         assert_eq!(split.leaves, vec![vec![1]]);
+    }
+
+    /// **Shared live timing does not join an uncensored listing to its censored twin.**
+    ///
+    /// The timing join ignored explicit markers, so overlapping releases kept the uncensored
+    /// edition (or a numbered sequel) on the hub.
+    #[test]
+    fn live_timing_does_not_override_an_edition_or_sequel() {
+        let split = partition(&PartitionInput {
+            sources: vec![
+                src("secret class", 200),
+                src("secret class uncensored", 150),
+                src("overlord 2", 50),
+            ],
+            anchors: vec!["secret class"],
+            timing: vec![(0, 1, 5.0), (1, 2, 5.0)],
+        });
+        assert_eq!(split.leaves, vec![vec![1], vec![2]]);
+    }
+
+    /// **A titleless source keeps its live-timing partner in place.**
+    ///
+    /// Titleless sources were set aside before grouping, so a listing joined to one by timing
+    /// could leave while its partner stayed.
+    #[test]
+    fn a_titleless_source_keeps_its_timing_group() {
+        let split = partition(&PartitionInput {
+            sources: vec![src("berserk", 300), src("hunter guild", 40), src("", 40)],
+            anchors: vec!["berserk"],
+            timing: vec![(1, 2, 5.0)],
+        });
+        assert_eq!(split.leaves, Vec::<Vec<usize>>::new());
     }
 
     /// Sequels are different works even when the rest of the title is identical.

@@ -82,9 +82,10 @@ pub use queue::{
     list_open_merge_candidates, record_merge_candidate, record_merge_candidates, suppress_pair,
 };
 pub use split::{
-    AUDIT_PRECISION_FLOOR, MAX_PARTITION_SOURCES, PartitionFacts, RevertedSplit, SplitContext,
-    SplitOutcome, audit_sample, finish_repair_run, mark_repair_run_reverted, partition_facts,
-    record_repair_audit, run_split_decisions, split_candidates, split_series, start_repair_run,
+    AUDIT_PRECISION_FLOOR, AUDIT_SAMPLE, MAX_PARTITION_SOURCES, MAX_SPLIT_PARTS, PartitionFacts,
+    RevertedSplit, SplitContext, SplitOutcome, audit_sample, finish_repair_run,
+    mark_repair_run_reverted, partition_facts, record_repair_audit, run_split_decisions,
+    split_candidates, split_series, start_repair_run,
 };
 pub use timing::live_timing;
 pub use undo::{MergeUndo, UNDO_VERSION, revert_merge};

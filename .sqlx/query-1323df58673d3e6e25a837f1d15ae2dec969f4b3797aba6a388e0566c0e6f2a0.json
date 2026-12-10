@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO match_constraints (kind, a_source_id, b_source_id, actor_id, reason) SELECT 'cannot', least(x, y), greatest(x, y), $3, $4 FROM unnest($1::uuid[]) x CROSS JOIN unnest($2::uuid[]) y ORDER BY x, y LIMIT $5 ON CONFLICT (kind, a_source_id, b_source_id) DO NOTHING RETURNING id",
+  "query": "INSERT INTO match_constraints (kind, a_source_id, b_source_id, actor_id, reason) SELECT 'cannot', x, y, $3, $4 FROM unnest($1::uuid[], $2::uuid[]) AS t(x, y) ON CONFLICT (kind, a_source_id, b_source_id) DO NOTHING RETURNING id",
   "describe": {
     "columns": [
       {
@@ -20,13 +20,12 @@
         "UuidArray",
         "UuidArray",
         "Uuid",
-        "Text",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "0c0417e213a896c65bea0b3e59fb3173c17eb115fa1a79c2a76c033e48e98f95"
+  "hash": "1323df58673d3e6e25a837f1d15ae2dec969f4b3797aba6a388e0566c0e6f2a0"
 }

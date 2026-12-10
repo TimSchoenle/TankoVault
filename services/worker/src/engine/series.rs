@@ -25,6 +25,7 @@ impl Engine {
         stage: &StageReporter,
     ) -> anyhow::Result<usize> {
         stage.enter(ScanStage::SeriesMetadata, Some(path)).await;
+        let fetched_at = OffsetDateTime::now_utc();
         let mut meta = adapter.fetch_series(ctx, path).await?;
         stage.enter(ScanStage::SeriesChapters, Some(path)).await;
         let mut chapters = adapter.fetch_chapters(ctx, path).await?;
@@ -68,6 +69,7 @@ impl Engine {
             tags: meta.tags,
             authors: meta.authors,
             external_ids: meta.external_ids,
+            external_ids_seen_at: fetched_at,
             chapters: chapters
                 .into_iter()
                 .map(|c| {

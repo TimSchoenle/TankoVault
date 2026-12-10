@@ -104,7 +104,8 @@ pub async fn upsert_source<'e, E: PgExecutor<'e>>(
 }
 
 /// Replaces the tracker ids a source publishes with `ids`, one per kind; an empty slice clears
-/// them.
+/// them. A snapshot fetched no later than the stored one changes nothing; returns whether it
+/// applied.
 ///
 /// # Errors
 /// [`crate::DbError::Sqlx`] only; an id the table's checks refuse is one too.
@@ -112,32 +113,44 @@ pub async fn replace_source_external_ids<'e, E: PgExecutor<'e>>(
     exec: E,
     source_id: SeriesSourceId,
     ids: &[(ExternalIdKind, String)],
-) -> DbResult<()> {
+    seen_at: time::OffsetDateTime,
+) -> DbResult<bool> {
     let kinds: Vec<&str> = ids.iter().map(|(k, _)| k.as_str()).collect();
     let values: Vec<&str> = ids.iter().map(|(_, v)| v.as_str()).collect();
     // One statement: the delete and the upsert see the same snapshot, so a rescan never leaves
-    // a source briefly without its ids.
-    sqlx::query!(
-        "WITH incoming AS ( \
+    // a source briefly without its ids. `fresh` takes the source row lock, so a concurrent
+    // writer waits, then re-reads the stamp and finds itself stale.
+    let applied = sqlx::query_scalar!(
+        "WITH fresh AS ( \
+           UPDATE series_sources SET external_ids_seen_at = $4 \
+            WHERE id = $1 \
+              AND (external_ids_seen_at IS NULL OR external_ids_seen_at < $4) \
+           RETURNING id \
+         ), incoming AS ( \
            SELECT DISTINCT ON (kind) kind, external_id \
            FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS t(kind, external_id, n) \
+           WHERE EXISTS (SELECT 1 FROM fresh) \
            ORDER BY kind, n \
          ), dropped AS ( \
-           DELETE FROM source_external_ids e WHERE e.series_source_id = $1 \
-             AND NOT EXISTS (SELECT 1 FROM incoming i WHERE i.kind = e.kind) \
+           DELETE FROM source_external_ids e \
+            WHERE e.series_source_id = (SELECT id FROM fresh) \
+              AND NOT EXISTS (SELECT 1 FROM incoming i WHERE i.kind = e.kind) \
+         ), upserted AS ( \
+           INSERT INTO source_external_ids (series_source_id, kind, external_id) \
+           SELECT $1, kind, external_id FROM incoming \
+           ON CONFLICT (series_source_id, kind) DO UPDATE \
+             SET external_id = EXCLUDED.external_id, updated_at = now() \
+             WHERE source_external_ids.external_id <> EXCLUDED.external_id \
          ) \
-         INSERT INTO source_external_ids (series_source_id, kind, external_id) \
-         SELECT $1, kind, external_id FROM incoming \
-         ON CONFLICT (series_source_id, kind) DO UPDATE \
-           SET external_id = EXCLUDED.external_id, updated_at = now() \
-           WHERE source_external_ids.external_id <> EXCLUDED.external_id",
+         SELECT EXISTS (SELECT 1 FROM fresh) AS \"applied!\"",
         source_id.as_uuid(),
         &kinds as &[&str],
         &values as &[&str],
+        seen_at,
     )
-    .execute(exec)
+    .fetch_one(exec)
     .await?;
-    Ok(())
+    Ok(applied)
 }
 
 /// Ensures a series **source** row exists for a catalogue entry.

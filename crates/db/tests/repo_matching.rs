@@ -108,6 +108,7 @@ async fn ingest(db: &TestDb, provider_id: ProviderId, seed: &Seed, chapters: &[f
                 })
                 .collect(),
             external_ids: Vec::new(),
+            external_ids_seen_at: time::OffsetDateTime::now_utc(),
             content_hash: vec![1],
         },
         &MatchingConfig::default(),
@@ -4989,7 +4990,8 @@ async fn every_lookup_agrees_on_canonical_listed() {
 
 /// Tracker ids a provider publishes block a pair with no title in common, and a rescan that no
 /// longer lists them takes them back. Before WP4 they were parsed nowhere, so two listings of
-/// one work under unrelated titles never met. Matching plan v2, WP4.
+/// one work under unrelated titles never met; and a full scan fetched before a fast scan committed
+/// could write its older ids back over the newer ones. Matching plan v2, WP4.
 #[tokio::test]
 async fn a_published_tracker_id_pairs_series_with_no_title_in_common() {
     use tankovault_db::repo::catalog::replace_source_external_ids;
@@ -5019,10 +5021,13 @@ async fn a_published_tracker_id_pairs_series_with_no_title_in_common() {
         }
     };
     let ids = vec![(ExternalIdKind::AniList, "42".to_owned())];
+    let fetched = time::OffsetDateTime::now_utc();
     for series in [english, romaji] {
-        replace_source_external_ids(&db.pool, source_of(series).await, &ids)
-            .await
-            .expect("ids");
+        assert!(
+            replace_source_external_ids(&db.pool, source_of(series).await, &ids, fetched)
+                .await
+                .expect("ids")
+        );
     }
     let pairs = find_duplicate_pairs(&db.pool, 50).await.expect("pairs");
     assert_eq!(pairs, vec![(english.min(romaji), english.max(romaji))]);
@@ -5031,9 +5036,18 @@ async fn a_published_tracker_id_pairs_series_with_no_title_in_common() {
         .expect("facts");
     assert_eq!(facts[0].source_ids, vec!["anilist:42".to_owned()]);
 
-    replace_source_external_ids(&db.pool, source_of(romaji).await, &[])
-        .await
-        .expect("cleared");
+    let later = fetched + time::Duration::seconds(1);
+    assert!(
+        replace_source_external_ids(&db.pool, source_of(romaji).await, &[], later)
+            .await
+            .expect("cleared")
+    );
+    // A slower scan that fetched before the clearing one must not bring the id back.
+    assert!(
+        !replace_source_external_ids(&db.pool, source_of(romaji).await, &ids, fetched)
+            .await
+            .expect("stale")
+    );
     assert_eq!(
         find_duplicate_pairs(&db.pool, 50).await.expect("pairs"),
         Vec::new(),

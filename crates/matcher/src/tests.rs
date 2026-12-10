@@ -1812,6 +1812,11 @@ fn a_source_published_id_agrees_and_conflicts_like_a_mapping() {
         reading.assessment.signals.external_id_conflict,
         "a second tracker naming different entries still holds the pair"
     );
+    let rules: Vec<&str> = reading.terms.iter().map(|t| t.rule).collect();
+    assert!(
+        rules.contains(&"external_id_agreement") && rules.contains(&"external_id_conflict"),
+        "the journal explains both tracker signals: {rules:?}"
+    );
 }
 
 /// Both sides were the uncensored listing, one through its canonical title and one through a

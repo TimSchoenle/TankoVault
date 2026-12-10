@@ -186,22 +186,7 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
             detail: format!("{} name different editions or arcs", canonicals()),
         });
     }
-    if signals.external_id_agreement || signals.external_id_conflict {
-        let (rule, verb) = if signals.external_id_agreement {
-            ("external_id_agreement", "share a tracker id:")
-        } else {
-            ("external_id_conflict", "map to different entries:")
-        };
-        explained.terms.push(ScoreTerm {
-            rule,
-            delta: 0.0,
-            detail: format!(
-                "{verb} {} and {}",
-                id_list(query_side),
-                id_list(candidate_side)
-            ),
-        });
-    }
+    push_id_terms(&mut explained.terms, &signals, query_side, candidate_side);
     explained.assessment.signals = signals;
 
     PairReading {
@@ -212,6 +197,36 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
         matched_candidate_title: explained.matched_candidate_title,
         via_alias: explained.via_alias,
         query_is_left,
+    }
+}
+
+/// One zero-delta term per tracker signal; both fire when one tracker agrees and another differs.
+fn push_id_terms(
+    terms: &mut Vec<ScoreTerm>,
+    signals: &MatchSignals,
+    query: PairSide<'_>,
+    candidate: PairSide<'_>,
+) {
+    for (on, rule, verb) in [
+        (
+            signals.external_id_agreement,
+            "external_id_agreement",
+            "share a tracker id",
+        ),
+        (
+            signals.external_id_conflict,
+            "external_id_conflict",
+            "map to different entries",
+        ),
+    ] {
+        if on {
+            let detail = format!("{verb}: {} and {}", id_list(query), id_list(candidate));
+            terms.push(ScoreTerm {
+                rule,
+                delta: 0.0,
+                detail,
+            });
+        }
     }
 }
 

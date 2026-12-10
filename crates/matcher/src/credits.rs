@@ -268,6 +268,8 @@ mod tests {
         }
     }
 
+    /// Only `forward == backward` was checked, so `Sae-Nal Park` / `Park Saenal` agreed read one
+    /// way and conflicted read the other, and a pair's score depended on its id order.
     #[test]
     fn agreement_does_not_depend_on_which_side_is_read_first() {
         for (a, b) in [
@@ -282,6 +284,8 @@ mod tests {
         }
     }
 
+    /// Splitting `Ito, Junji` and `Ito, Osamu` left the piece `Ito` on both sides, which agreed
+    /// and could lift two different people's works to a merge.
     #[test]
     fn a_shared_surname_split_off_two_credits_does_not_agree() {
         assert_eq!(
@@ -290,6 +294,8 @@ mod tests {
         );
     }
 
+    /// A month-first rule dropped `May Chen` as a date, turning a real disagreement into
+    /// `Missing`, which escapes the review cap.
     #[test]
     fn a_month_name_is_still_a_name() {
         assert_eq!(
@@ -298,6 +304,8 @@ mod tests {
         );
     }
 
+    /// The joined whole credit was counted beside its six pieces, so six people read as seven and
+    /// the list was wrongly treated as a bag.
     #[test]
     fn six_people_in_one_credit_count_as_six() {
         let joined = list(&["A One, B Two, C Three, D Four, E Five, F Six"]);
@@ -307,6 +315,7 @@ mod tests {
         );
     }
 
+    /// Only Latin against native script was caught, so kana against hangul still conflicted.
     #[test]
     fn two_native_scripts_cannot_conflict() {
         assert_eq!(
@@ -315,6 +324,8 @@ mod tests {
         );
     }
 
+    /// Cyrillic and Arabic both classify as `Mixed`, which compared as the same script and so
+    /// conflicted.
     #[test]
     fn unclassifiable_scripts_cannot_conflict() {
         assert_eq!(

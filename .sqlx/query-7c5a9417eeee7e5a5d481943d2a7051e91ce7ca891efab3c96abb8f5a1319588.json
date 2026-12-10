@@ -1,18 +1,17 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"count!\" FROM series WHERE id = $1 OR id = $2",
+  "query": "SELECT count(*) AS \"n!\" FROM merge_decisions WHERE sweep_id = $1 AND trigger = 'repair_split' AND outcome IN ('split', 'shadow')",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "count!",
+        "name": "n!",
         "type_info": "Int8",
         "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
         "Uuid"
       ]
     },
@@ -20,5 +19,5 @@
       null
     ]
   },
-  "hash": "f2b519961e4b88968d4adb1c7f87dbfb8a72c530f5cfa490d36f75ec44b3a0d0"
+  "hash": "7c5a9417eeee7e5a5d481943d2a7051e91ce7ca891efab3c96abb8f5a1319588"
 }

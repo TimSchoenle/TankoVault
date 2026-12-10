@@ -33,8 +33,8 @@ use super::{
 /// each.
 ///
 /// Merges stay inline in the judging phase, for two independent reasons. They mutate the
-/// catalogue, so every later pair naming an absorbed series has stale facts and must be skipped;
-/// and a merge's journal row is the only one carrying an undo record, so batching it would put
+/// catalogue, so every later pair naming an absorbed series or its survivor has stale facts and
+/// must be skipped; and a merge's journal row is the only one carrying an undo record, so batching it would put
 /// the ability to revert an entire run's merges behind a single best-effort statement.
 ///
 /// # Errors
@@ -117,13 +117,15 @@ impl Pass<'_> {
         report: &mut MergeSweepView,
     ) -> anyhow::Result<Vec<Judged<'_>>> {
         let mut absorbed: HashSet<SeriesId> = HashSet::new();
+        // Absorbed series and their survivors, whose languages, sources and titles changed.
+        let mut stale: HashSet<SeriesId> = HashSet::new();
         let mut judged: Vec<Judged<'_>> = Vec::with_capacity(pairs.len());
 
         for &pair in pairs {
             let (a, b) = pair;
             // Facts loaded for an already-merged series are stale; skip it for the rest of the
             // pass. `sweep` runs another instead of leaving the chain for the next tick.
-            if absorbed.contains(&a) || absorbed.contains(&b) {
+            if stale.contains(&a) || stale.contains(&b) {
                 report.chains_deferred += 1;
                 continue;
             }
@@ -154,18 +156,32 @@ impl Pass<'_> {
             let merge = matches!(verdict.verdict, MergeVerdict::Auto)
                 && report.auto_merged < self.budget.max_auto_merges;
 
-            let (action, reason) = match verdict.verdict {
-                MergeVerdict::Auto if !merge => (Action::Deferred, None),
-                MergeVerdict::Auto => {
-                    // Survivor keeps more of the catalogue. The absorbed id stops existing,
-                    // breaking any bookmark, notification or tracker mapping naming it directly.
-                    let (keep, drop) = if left.weight() >= right.weight() {
-                        (left, right)
-                    } else {
-                        (right, left)
+            // Survivor keeps more of the catalogue. The absorbed id stops existing, breaking any
+            // bookmark, notification or tracker mapping naming it directly.
+            let (keep, drop) = if left.weight() >= right.weight() {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            let undo = if merge {
+                let undo = self.merge(keep, drop, &reading, &verdict, &signals).await?;
+                if undo.is_none() {
+                    verdict = Adjudication {
+                        verdict: MergeVerdict::Distinct,
+                        reason: "cannot_link",
+                        blocked_by: vec!["cannot_link"],
                     };
-                    let undo = self.merge(keep, drop, &reading, &verdict, &signals).await?;
+                }
+                undo
+            } else {
+                None
+            };
+
+            let (action, reason) = match (verdict.verdict, undo) {
+                (MergeVerdict::Auto, None) => (Action::Deferred, None),
+                (MergeVerdict::Auto, Some(undo)) => {
                     absorbed.insert(drop.series_id);
+                    stale.extend([drop.series_id, keep.series_id]);
                     report.auto_merged += 1;
 
                     let entry = self.judgement(
@@ -191,8 +207,8 @@ impl Pass<'_> {
                     judged.push(entry);
                     continue;
                 }
-                MergeVerdict::Review => (Action::Review, Some(review_reason(&verdict))),
-                MergeVerdict::Distinct => (Action::Distinct, None),
+                (MergeVerdict::Review, _) => (Action::Review, Some(review_reason(&verdict))),
+                (MergeVerdict::Distinct, _) => (Action::Distinct, None),
             };
 
             judged.push(self.judgement(
@@ -222,15 +238,20 @@ impl Pass<'_> {
         reading: &PairReading,
         verdict: &Adjudication,
         signals: &[&str],
-    ) -> anyhow::Result<MergeUndo> {
-        let undo = matching::merge_series(
+    ) -> anyhow::Result<Option<MergeUndo>> {
+        // Rechecks the cannot-links against current source ownership: an earlier merge in this
+        // pass can have moved a constrained source onto one of these series.
+        let Some(undo) = matching::merge_series_unless_constrained(
             self.pool,
             keep.series_id,
             drop.series_id,
             self.ctx.actor,
             "auto_merged",
         )
-        .await?;
+        .await?
+        else {
+            return Ok(None);
+        };
         // Info-level with both titles and signals: this is a destructive, human-free action, so
         // the log line must be enough to audit the decision after the fact even for an operator
         // who never opens the console.
@@ -246,7 +267,7 @@ impl Pass<'_> {
             undo_rows = undo.row_count(),
             "auto-merged duplicate series"
         );
-        Ok(undo)
+        Ok(Some(undo))
     }
 
     /// Assemble one judgement, stamping it with the shortlist it came from.

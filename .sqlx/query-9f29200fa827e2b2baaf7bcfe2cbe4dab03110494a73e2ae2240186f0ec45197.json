@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM read_progress WHERE series_id = $1 AND ($2::uuid[] IS NULL OR user_id = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9f29200fa827e2b2baaf7bcfe2cbe4dab03110494a73e2ae2240186f0ec45197"
+}

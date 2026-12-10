@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH l AS ( SELECT pg_advisory_xact_lock(hashtextextended('matching.constraints', 0)) ), d AS ( UPDATE merge_candidates SET resolved = true, outcome = 'dismissed', resolved_by = $2, resolved_at = now(), updated_at = now() WHERE id = $1 AND NOT resolved AND EXISTS (SELECT 1 FROM l) RETURNING series_id, candidate_id ), c AS ( INSERT INTO match_constraints (kind, a_source_id, b_source_id, actor_id, reason) SELECT 'cannot', least(x.id, y.id), greatest(x.id, y.id), $2, 'operator dismissed' FROM d JOIN series_sources x ON x.series_id = d.series_id JOIN series_sources y ON y.series_id = d.candidate_id ORDER BY x.id, y.id LIMIT $3 ON CONFLICT (kind, a_source_id, b_source_id) DO NOTHING RETURNING 1 ) SELECT count(*) AS \"n!\" FROM d",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "79b2c36551202ac0471e6425ef4f1bbeb0a0e81d1fb718524a4c31737e8950f8"
+}

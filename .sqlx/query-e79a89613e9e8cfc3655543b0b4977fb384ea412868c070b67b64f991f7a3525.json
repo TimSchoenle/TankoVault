@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH up AS ( SELECT k.series_id, k.provider, to_jsonb(k) AS before, d.origin FROM sync_mappings k JOIN sync_mappings d ON d.series_id = $2 AND d.provider = k.provider AND d.external_id = k.external_id WHERE k.series_id = $1 AND k.origin NOT IN ('enrichment_verified', 'adapter_link', 'operator') AND d.origin IN ('enrichment_verified', 'adapter_link', 'operator') FOR UPDATE OF k ), done AS ( UPDATE sync_mappings m SET origin = up.origin FROM up WHERE m.series_id = up.series_id AND m.provider = up.provider ) SELECT before FROM up",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "before",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e79a89613e9e8cfc3655543b0b4977fb384ea412868c070b67b64f991f7a3525"
+}

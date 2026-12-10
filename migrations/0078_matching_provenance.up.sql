@@ -47,10 +47,14 @@ ON CONFLICT (kind, a_source_id, b_source_id) DO NOTHING;
 
 -- An ingest attach has one series and one source, so its row names the series on both sides.
 -- `split` and `shadow` are written by the split primitive and the shadow mode that follow.
+-- `NOT VALID`: each new check only widens the one it replaces, so every existing row already
+-- satisfies it and a validating scan of the journal under this lock would prove nothing.
 ALTER TABLE merge_decisions DROP CONSTRAINT merge_decisions_pair_order;
 ALTER TABLE merge_decisions ADD CONSTRAINT merge_decisions_pair_order
-  CHECK (left_id < right_id OR (left_id = right_id AND trigger IN ('ingest_attach', 'repair_split')));
+  CHECK (left_id < right_id OR (left_id = right_id AND trigger IN ('ingest_attach', 'repair_split')))
+  NOT VALID;
 ALTER TABLE merge_decisions DROP CONSTRAINT merge_decisions_outcome_check;
 ALTER TABLE merge_decisions ADD CONSTRAINT merge_decisions_outcome_check
   CHECK (outcome IN ('merged', 'queued', 'requeued', 'reopened', 'withdrawn',
-                     'distinct', 'deferred', 'unchanged', 'attached', 'split', 'shadow'));
+                     'distinct', 'deferred', 'unchanged', 'attached', 'split', 'shadow'))
+  NOT VALID;

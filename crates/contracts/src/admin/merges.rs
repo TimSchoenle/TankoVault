@@ -170,6 +170,9 @@ pub struct KeyRebuildView {
     /// Alternative titles dropped because the current rules collapsed them onto a key the same
     /// series already held.
     pub titles_deduplicated: i64,
+    /// Alternative titles deleted as junk: placeholders, language labels and joined title lists.
+    #[serde(default)]
+    pub titles_purged: i64,
     /// Source listing titles read.
     pub sources_scanned: i64,
     /// Of those, the ones whose listing key was missing or changed.

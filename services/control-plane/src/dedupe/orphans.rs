@@ -19,8 +19,9 @@ const TWIN_BATCH: i64 = 500;
 /// Unreferenced orphans deleted per statement of [`clean_up_orphans`].
 const ORPHAN_DELETE_BATCH: i64 = 1_000;
 
-/// Merges every sourceless series into its sourced twin, then deletes the sourceless series nothing
-/// refers to. Returns how many twins were merged.
+/// Merges every sourceless series into its sourced twin, prunes phantom mirror sources
+/// ([`prune_phantom_twins`](tankovault_db::repo::catalog::maintenance::prune_phantom_twins)), then
+/// deletes the sourceless series nothing refers to. Returns how many twins were merged.
 ///
 /// Only the exhaustive run does this. The orphans are tens of thousands of copies left by a fixed
 /// registration bug, and the scheduled run's merge ceiling would take weeks over them; each merge
@@ -63,6 +64,25 @@ pub(super) async fn clean_up_orphans(
         if !progressed {
             break;
         }
+    }
+
+    let mut phantoms = 0_i64;
+    loop {
+        let n = tankovault_db::repo::catalog::maintenance::prune_phantom_twins(
+            pool,
+            ORPHAN_DELETE_BATCH,
+        )
+        .await?;
+        phantoms += n;
+        if n == 0 {
+            break;
+        }
+    }
+    if phantoms > 0 {
+        tracing::info!(
+            phantoms,
+            "pruned phantom mirror sources beside their live twins"
+        );
     }
 
     let mut deleted = 0_i64;

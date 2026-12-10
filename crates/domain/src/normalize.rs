@@ -123,51 +123,152 @@ pub fn compact_key(normalized: &str) -> String {
     normalized.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/// Normalized alternative titles that name no work.
+/// Normalized alternative titles that name no work, compared on their compact key.
 ///
 /// Every entry was a production alias key that joined unrelated series: placeholders scraped from
-/// an empty metadata cell (`unknown`, `none`, `no alternative titles`), words a site template
-/// prints beside the title (`status`, `sorry`, `please`, `delete`, `encode`, `right`), medium and
-/// genre labels, and language names.
+/// an empty metadata cell (`unknown`, `none`, `no alternative titles`, `updating`), words a site
+/// template prints beside the title (`status`, `sorry`, `please`, `delete`, `encode`, `right`),
+/// medium and genre labels, and language names.
 const PLACEHOLDER_ALIASES: &[&str] = &[
     "unknown",
     "status",
     "none",
     "untitled",
-    "no alternative titles",
+    "noalternativetitles",
+    "noalternativetitle",
+    "alternativetitles",
+    "updating",
+    "tba",
+    "tbd",
+    "null",
+    "na",
+    "i",
     "sorry",
     "please",
     "delete",
-    "season 2",
+    "season2",
     "manhwa",
     "manga",
     "fantasy",
     "encode",
     "right",
+];
+
+/// Language names a provider prints in its alternative-title cell, compact, in every script seen
+/// in production (`한국어韓國語` on 139 series, `日本語にほんごにっぽんご` on 17). A title that is
+/// nothing but these is a label, not a title.
+const LANGUAGE_LABELS: &[&str] = &[
     "nihongo",
+    "nihonggo",
     "english",
     "japanese",
     "korean",
     "chinese",
+    "vietnamese",
+    "hangugeo",
+    "zhongwen",
+    "한국어",
+    "한국말",
+    "조선말",
+    "조선어",
+    "韓國語",
+    "韓国語",
+    "朝鮮語",
+    "日本語",
+    "にほんご",
+    "にっぽんご",
+    "ニホンゴ",
+    "中文",
+    "汉语",
+    "漢語",
+    "华语",
+    "華語",
+    "普通话",
+    "普通話",
+    "简体中文",
+    "繁體中文",
+    "繁体中文",
 ];
 
-/// Returns whether an already-[`normalize_title`]d alternative title is placeholder text, not a
-/// title.
+/// Compact length past which an alias is several titles joined into one string, not a title.
+const MAX_ALIAS_COMPACT_CHARS: usize = 160;
+
+/// Returns whether an already-[`normalize_title`]d alternative title is junk, not a title.
 ///
-/// Empty, or one of the scraped placeholders and template words that joined unrelated series in
-/// production. Such a title is never stored.
+/// Empty, one of the scraped placeholders and template words that joined unrelated series in
+/// production, a language label, or several titles concatenated into one cell (too long, or
+/// whole Latin words beside native script). Such a title is never stored, and the key rebuild
+/// purges the rows already stored.
 ///
 /// ```
 /// use tankovault_domain::normalize::alias_is_placeholder;
 ///
 /// assert!(alias_is_placeholder("unknown"));
 /// assert!(alias_is_placeholder("no alternative titles"));
+/// assert!(alias_is_placeholder("noalternativetitles"));
+/// assert!(alias_is_placeholder("updating"));
+/// assert!(alias_is_placeholder("한국어韓國語"));
+/// assert!(alias_is_placeholder("日本語にほんごにっぽんご"));
+/// assert!(alias_is_placeholder("an awkward relationship 불편한관계"));
 /// assert!(alias_is_placeholder(""));
 /// assert!(!alias_is_placeholder("kureimoa"));
+/// assert!(!alias_is_placeholder("sss급으로는 부족했다"));
+/// assert!(!alias_is_placeholder("進撃の巨人"));
+/// assert!(!alias_is_placeholder("機動戦士ガンダム the origin"));
 /// ```
 #[must_use]
 pub fn alias_is_placeholder(normalized: &str) -> bool {
-    normalized.trim().is_empty() || PLACEHOLDER_ALIASES.contains(&normalized)
+    let compact = compact_key(normalized);
+    compact.is_empty()
+        || PLACEHOLDER_ALIASES.contains(&compact.as_str())
+        || is_language_label(&compact)
+        || compact.chars().count() > MAX_ALIAS_COMPACT_CHARS
+        || is_concatenated_across_scripts(normalized)
+}
+
+/// Returns whether `compact` is made only of language names.
+fn is_language_label(compact: &str) -> bool {
+    let mut rest = compact;
+    'strip: while !rest.is_empty() {
+        for label in LANGUAGE_LABELS {
+            if let Some(tail) = rest.strip_prefix(label) {
+                rest = tail;
+                continue 'strip;
+            }
+        }
+        return false;
+    }
+    true
+}
+
+/// Returns whether a title holds three or more whole Latin words beside native-script text: one
+/// provider cell holding an english title and a native one, joined (`an awkward relationship
+/// 불편한관계`). A Latin rank letter or short tag inside a native title (`SSS급`), or a short
+/// Latin subtitle (`機動戦士ガンダム the origin`), is not that: one real title spans both scripts.
+fn is_concatenated_across_scripts(normalized: &str) -> bool {
+    let mut latin_words = 0_usize;
+    let mut latin_letters = 0_usize;
+    let mut native_letters = 0_usize;
+    for word in normalized.split_whitespace() {
+        let latin = word.chars().filter(|&c| is_latin_letter(c)).count();
+        let native = word
+            .chars()
+            .filter(|&c| c.is_alphabetic() && !is_latin_letter(c))
+            .count();
+        if latin >= 2 && native == 0 {
+            latin_words += 1;
+        }
+        latin_letters += latin;
+        native_letters += native;
+    }
+    latin_words >= 3 && latin_letters >= 6 && native_letters >= 2
+}
+
+/// Returns whether `c` is a letter of the Latin script, accented ones (`ș`, `é`, `ạ`) included.
+fn is_latin_letter(c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || (c.is_alphabetic()
+            && matches!(u32::from(c), 0x00C0..=0x024F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F))
 }
 
 /// Shortest compact Latin-script key an alias may have and still identify a work.
@@ -304,6 +405,26 @@ fn fold_into(c: char, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Accented Latin letters counted as a second script, so a Romanian title was refused as an
+    /// english-plus-native concatenation and its alias silently dropped.
+    #[test]
+    fn an_accented_latin_title_is_not_a_cross_script_concatenation() {
+        let romanian = normalize_title("Viața și moartea lui Superman");
+        assert!(!is_concatenated_across_scripts(&romanian), "{romanian}");
+        assert!(is_concatenated_across_scripts(
+            "an awkward relationship 불편한관계"
+        ));
+    }
+
+    /// Two Latin words beside native script counted as two joined titles, so a real title with a
+    /// Latin subtitle was never stored as an alias and the key rebuild deleted it.
+    #[test]
+    fn a_native_title_with_a_short_latin_subtitle_is_one_title() {
+        let gundam = normalize_title("機動戦士ガンダム THE ORIGIN");
+        assert!(!is_concatenated_across_scripts(&gundam), "{gundam}");
+        assert!(!alias_is_placeholder(&gundam), "{gundam}");
+    }
 
     #[test]
     fn lowercases_and_collapses_whitespace() {

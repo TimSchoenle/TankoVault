@@ -339,7 +339,7 @@ by the block naming that crate.
   - either 1.19.0
   - elliptic-curve 0.13.8
   - elliptic-curve 0.14.3
-  - email-encoding 0.4.3
+  - email-encoding 0.4.4
   - email_address 0.2.10
   - equivalent 1.0.3
   - errno 0.3.15
@@ -428,7 +428,7 @@ by the block naming that crate.
   - p256 0.14.0
   - p384 0.13.1
   - p384 0.14.0
-  - p521 0.14.0
+  - p521 0.14.1
   - parking 2.2.1
   - parking_lot 0.12.5
   - parking_lot_core 0.9.12
@@ -446,7 +446,7 @@ by the block naming that crate.
   - phc 0.6.1
   - pin-project 1.1.13
   - pin-project-internal 1.1.13
-  - pin-project-lite 0.2.17
+  - pin-project-lite 0.2.19
   - pkcs1 0.7.5
   - pkcs1 0.8.0
   - pkcs5 0.8.1
@@ -1531,7 +1531,7 @@ limitations under the License.
 … continued, for:
 
   - ecdsa 0.16.9
-  - ecdsa 0.17.0
+  - ecdsa 0.17.1
   - ed25519 2.2.3
   - rfc6979 0.4.0
   - rfc6979 0.6.0
@@ -4351,7 +4351,7 @@ SOFTWARE.
 
 Applies to:
 
-  - lettre 0.11.25
+  - lettre 0.11.26
 
 Copyright (c) 2014-2024 Alexis Mousset <contact@amousset.me>
 Copyright (c) 2019-2025 Paolo Barbolini <paolo@paolo565.org>
@@ -7666,7 +7666,7 @@ by the block naming that crate.
   - ordered-stream 0.2.0
   - p256 0.14.0
   - p384 0.14.0
-  - p521 0.14.0
+  - p521 0.14.1
   - parking 2.2.1
   - parking_lot 0.12.5
   - parking_lot_core 0.9.12
@@ -7678,7 +7678,7 @@ by the block naming that crate.
   - percent-encoding 2.3.2
   - pin-project 1.1.13
   - pin-project-internal 1.1.13
-  - pin-project-lite 0.2.17
+  - pin-project-lite 0.2.19
   - piper 0.2.5
   - pkcs1 0.8.0
   - pkcs5 0.8.1
@@ -8611,7 +8611,7 @@ limitations under the License.
 
 … continued, for:
 
-  - ecdsa 0.17.0
+  - ecdsa 0.17.1
   - rfc6979 0.6.0
 
 APPENDIX: How to apply the Apache License to your work.

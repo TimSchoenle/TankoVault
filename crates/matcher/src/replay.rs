@@ -4,6 +4,10 @@
 //! changed matcher can be measured against every historical verdict without a database. The
 //! input is one row per line as exported by query A10 of `docs/MATCHING_OVERHAUL.md`; the
 //! committed fixtures under `tests/fixtures/` use the same shape.
+//!
+//! A row may also carry a hand label (`same | different | unsure`), a stratum and a weight, which
+//! makes it an eval row: [`Metrics`] turns a labelled set into the precision, recall and review
+//! numbers the matching changes are gated on (`tests/eval.rs`, `xtask matching-eval`).
 
 use std::collections::BTreeMap;
 use std::str::FromStr as _;
@@ -25,10 +29,21 @@ pub struct DecisionRow {
     /// A fixture's note naming the case it stands for. The export does not carry it.
     #[serde(default)]
     pub case: Option<String>,
-    /// `auto` | `review` | `distinct`, as stored.
+    /// `auto` | `review` | `distinct`, as stored. Empty on a labelled row that no sweep decided.
+    #[serde(default)]
     pub verdict: String,
     /// The adjudication slug, as stored.
+    #[serde(default)]
     pub reason: String,
+    /// A human's judgement of the pair, on a labelled row.
+    #[serde(default)]
+    pub label: Option<Label>,
+    /// The sampling stratum a labelled row was drawn from.
+    #[serde(default)]
+    pub stratum: Option<String>,
+    /// How many catalogue pairs a labelled row stands for; 1 when absent.
+    #[serde(default)]
+    pub weight: Option<f64>,
     /// The signal slugs, as stored.
     #[serde(default)]
     pub signals: Vec<String>,
@@ -37,6 +52,18 @@ pub struct DecisionRow {
     /// The thresholds and guards in force when the row was decided.
     #[serde(default)]
     pub policy: Option<Policy>,
+}
+
+/// A human's judgement of a pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Label {
+    /// One work.
+    Same,
+    /// Two works.
+    Different,
+    /// The labeller could not tell; counted nowhere but in the row total.
+    Unsure,
 }
 
 /// The part of `merge_decisions.evidence` a replay reads.
@@ -254,4 +281,193 @@ impl Tally {
             .map(|(_, count)| count)
             .sum()
     }
+}
+
+/// Labelled rows replayed and scored: the numbers a matching change is gated on.
+///
+/// Counts are weighted by [`DecisionRow::weight`], so a stratum sampled at 1 in 50 counts 50
+/// times. Rows without a label are ignored.
+#[derive(Debug, Clone, Default)]
+pub struct Metrics {
+    cells: BTreeMap<(String, Label, &'static str), f64>,
+    rows: BTreeMap<(String, Label, &'static str), u64>,
+    wrong_auto: Vec<String>,
+}
+
+/// One stratum's confusion counts, weighted.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Confusion {
+    /// Labelled same, replayed `auto`.
+    pub same_auto: f64,
+    /// Labelled same, replayed `review`.
+    pub same_review: f64,
+    /// Labelled same, replayed `distinct`.
+    pub same_distinct: f64,
+    /// Labelled different, replayed `auto`.
+    pub different_auto: f64,
+    /// Labelled different, replayed `review`.
+    pub different_review: f64,
+    /// Labelled different, replayed `distinct`.
+    pub different_distinct: f64,
+}
+
+impl Confusion {
+    fn add(&mut self, label: Label, verdict: &str, weight: f64) {
+        let cell = match (label, verdict) {
+            (Label::Same, "auto") => &mut self.same_auto,
+            (Label::Same, "review") => &mut self.same_review,
+            (Label::Same, _) => &mut self.same_distinct,
+            (Label::Different, "auto") => &mut self.different_auto,
+            (Label::Different, "review") => &mut self.different_review,
+            (Label::Different, _) => &mut self.different_distinct,
+            (Label::Unsure, _) => return,
+        };
+        *cell += weight;
+    }
+
+    /// Of the labelled pairs replayed `auto`, the share that are one work; 1 when none are.
+    #[must_use]
+    pub fn auto_precision(&self) -> f64 {
+        let auto = self.same_auto + self.different_auto;
+        if auto == 0.0 {
+            1.0
+        } else {
+            self.same_auto / auto
+        }
+    }
+
+    /// Of the pairs labelled one work, the share replayed `auto`; 1 when none are labelled.
+    #[must_use]
+    pub fn recall(&self) -> f64 {
+        let same = self.same_auto + self.same_review + self.same_distinct;
+        if same == 0.0 {
+            1.0
+        } else {
+            self.same_auto / same
+        }
+    }
+
+    /// Of all labelled pairs, the share replayed `review`; 0 when none are labelled.
+    #[must_use]
+    pub fn review_rate(&self) -> f64 {
+        let total = self.total();
+        if total == 0.0 {
+            0.0
+        } else {
+            (self.same_review + self.different_review) / total
+        }
+    }
+
+    /// Every labelled same or different pair, weighted.
+    #[must_use]
+    pub fn total(&self) -> f64 {
+        self.same_auto
+            + self.same_review
+            + self.same_distinct
+            + self.different_auto
+            + self.different_review
+            + self.different_distinct
+    }
+}
+
+impl Metrics {
+    /// Records one replayed row; an unlabelled row is ignored.
+    pub fn add(&mut self, row: &DecisionRow, replayed: &Replayed) {
+        let Some(label) = row.label else {
+            return;
+        };
+        let stratum = row
+            .stratum
+            .clone()
+            .unwrap_or_else(|| "unstratified".to_owned());
+        let key = (stratum, label, replayed.verdict());
+        *self.cells.entry(key.clone()).or_default() += row.weight.unwrap_or(1.0);
+        *self.rows.entry(key).or_default() += 1;
+        if label == Label::Different && replayed.verdict() == "auto" {
+            self.wrong_auto
+                .push(
+                    row.case
+                        .clone()
+                        .or_else(|| row.id.clone())
+                        .unwrap_or_else(|| {
+                            format!("{} / {}", row.evidence.left.title, row.evidence.right.title)
+                        }),
+                );
+        }
+    }
+
+    /// Returns each stratum's weighted confusion counts, by stratum name.
+    #[must_use]
+    pub fn by_stratum(&self) -> BTreeMap<&str, Confusion> {
+        let mut out: BTreeMap<&str, Confusion> = BTreeMap::new();
+        for ((stratum, label, verdict), weight) in &self.cells {
+            out.entry(stratum.as_str())
+                .or_default()
+                .add(*label, verdict, *weight);
+        }
+        out
+    }
+
+    /// Returns the confusion counts over every stratum.
+    #[must_use]
+    pub fn overall(&self) -> Confusion {
+        let mut out = Confusion::default();
+        for ((_, label, verdict), weight) in &self.cells {
+            out.add(*label, verdict, *weight);
+        }
+        out
+    }
+
+    /// Returns the Wilson 95 % lower bound of auto-band precision, over unweighted rows.
+    ///
+    /// Unweighted on purpose: the bound is a statement about how many labelled pairs back the
+    /// estimate, and a weight is not more evidence.
+    #[must_use]
+    pub fn auto_precision_lower_bound(&self) -> f64 {
+        let (mut same, mut auto) = (0_u64, 0_u64);
+        for ((_, label, verdict), rows) in &self.rows {
+            if *verdict == "auto" && *label != Label::Unsure {
+                auto += rows;
+                if *label == Label::Same {
+                    same += rows;
+                }
+            }
+        }
+        wilson_lower_bound(same, auto)
+    }
+
+    /// Names every pair labelled different that replayed `auto`: the hard gate.
+    #[must_use]
+    pub fn different_but_auto(&self) -> &[String] {
+        &self.wrong_auto
+    }
+}
+
+/// Returns the Wilson score interval's lower bound at 95 % for `successes` of `n`; 0 when `n` is
+/// 0.
+///
+/// ```
+/// use tankovault_matcher::replay::wilson_lower_bound;
+///
+/// // Zero errors in 400 is the smallest sample that clears a 99 % target.
+/// assert!(wilson_lower_bound(400, 400) > 0.99);
+/// assert!(wilson_lower_bound(300, 300) < 0.99);
+/// assert_eq!(wilson_lower_bound(0, 0), 0.0);
+/// ```
+#[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "label counts are far below the range where u64 to f64 loses precision"
+)]
+pub fn wilson_lower_bound(successes: u64, n: u64) -> f64 {
+    if n == 0 {
+        return 0.0;
+    }
+    let z = 1.96_f64;
+    let n = n as f64;
+    let p = successes as f64 / n;
+    let z2 = z * z;
+    let centre = p + z2 / (2.0 * n);
+    let margin = z * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt();
+    (centre - margin) / (1.0 + z2 / n)
 }

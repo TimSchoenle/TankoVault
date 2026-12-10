@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM series_sources WHERE id = ANY($1) AND chapter_count = 0 AND last_scanned_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c8b7f94592c44955fa75f0a35d102a7d040a625ca388655496fb4b663a78061"
+}

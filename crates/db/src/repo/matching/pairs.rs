@@ -31,6 +31,16 @@ use super::MAX_KEY_FANOUT;
 /// The result is a *shortlist*: every pair is re-scored with the tags, authors, years and
 /// alternative titles the create-time path never had before anything is queued.
 ///
+/// A fifth needs no title at all: two series mapped to one tracker id. It is exempt from the
+/// fan-out cap, because one id held by 20-40 series is exactly the duplicate cluster the cap hides
+/// (mirror listings renamed to one `AniList` romaji title and so sharing a key past the cap).
+/// What decides the pair is still the adjudication, under the usual merge ceiling.
+///
+/// A phantom source contributes no listing title: no chapters, never scanned, and filed beside a
+/// live source of the same provider. Mirrors publish such slugs (`…-qishi` beside the live
+/// `…-qishii`), and they are not evidence of anything. A lone unscanned stub still counts, since
+/// a mirror's first listing is what its siblings attach through.
+///
 /// A key held by more than `MAX_KEY_FANOUT` series is dropped. Equality gives no protection
 /// against one key held by thousands of series, an all-pairs clique behind a `LIMIT`; scraped
 /// summary labels such as `Status` or `Genres` produce exactly that, and a title thousands of
@@ -65,7 +75,11 @@ pub async fn find_duplicate_pairs<'e, E: PgExecutor<'e>>(
         // series count without a second pass.
         "WITH listing AS ( \
            SELECT DISTINCT series_id, replace(provider_title_normalized, ' ', '') AS key \
-             FROM series_sources WHERE provider_title_normalized <> '' \
+             FROM series_sources l0 WHERE provider_title_normalized <> '' \
+              AND NOT (l0.chapter_count = 0 AND l0.last_scanned_at IS NULL AND EXISTS ( \
+                    SELECT 1 FROM series_sources sib WHERE sib.series_id = l0.series_id \
+                       AND sib.provider_id = l0.provider_id AND sib.id <> l0.id \
+                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))) \
          ), over_shared AS ( \
            SELECT key FROM ( \
              SELECT replace(normalized_title, ' ', '') AS key, id AS series_id \
@@ -110,11 +124,17 @@ pub async fn find_duplicate_pairs<'e, E: PgExecutor<'e>>(
              SELECT series_id, key FROM listing \
            ) o ON o.key = l.key AND o.series_id <> l.series_id \
            WHERE NOT EXISTS (SELECT 1 FROM over_shared x WHERE x.key = l.key) \
+         ), by_external_id AS ( \
+           SELECT m1.series_id AS lo, m2.series_id AS hi \
+           FROM sync_mappings m1 JOIN sync_mappings m2 \
+             ON m2.provider = m1.provider AND m2.external_id = m1.external_id \
+            AND m1.series_id < m2.series_id \
          ), pairs AS ( \
            SELECT lo, hi FROM by_canonical \
            UNION SELECT lo, hi FROM by_alias \
            UNION SELECT lo, hi FROM by_shared_alias \
            UNION SELECT lo, hi FROM by_listing \
+           UNION SELECT lo, hi FROM by_external_id \
          ) \
          SELECT p.lo AS \"lo!\", p.hi AS \"hi!\" FROM pairs p \
          WHERE NOT EXISTS ( \
@@ -273,7 +293,12 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
                  WHERE st.series_id = s.id), '{}') AS \"alt_titles!\", \
                 COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
                  FROM series_sources ss WHERE ss.series_id = s.id \
-                  AND ss.provider_title_normalized <> ''), '{}') AS \"source_titles!\", \
+                  AND ss.provider_title_normalized <> '' \
+                  AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
+                    SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
+                       AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
+                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') \
+                 AS \"source_titles!\", \
                 (SELECT m.external_id FROM sync_mappings m \
                   WHERE m.series_id = s.id AND m.provider = 'anilist') AS anilist_id, \
                 COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id \

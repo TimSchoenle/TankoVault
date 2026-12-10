@@ -142,11 +142,12 @@ async fn rebuild_keys(pool: &tankovault_db::PgPool, apply: bool) -> anyhow::Resu
         .map_err(anyhow::Error::from)?;
     println!(
         "keys: rewrote {} series, {} alternative titles and {} listing titles, dropped {} that \
-         collided",
+         collided, and purged {} junk alternative titles",
         report.series_updated,
         report.titles_updated,
         report.sources_updated,
-        report.titles_deduplicated
+        report.titles_deduplicated,
+        report.titles_purged
     );
     Ok(())
 }

@@ -4882,6 +4882,93 @@ async fn hub_survivors_are_split_candidates_once() {
     );
 }
 
+/// Each deterministic repair finds the series it fixes, and reads the key it splits on.
+///
+/// Series already holding sources in two languages, an uncensored listing beside the plain one,
+/// or two generated-title galleries of one provider predate the blocks that now keep them apart,
+/// so nothing but a repair run separates them. Matching plan v2, section 4 step 4 and 2.8/2.9.
+#[tokio::test]
+async fn deterministic_repairs_find_the_series_they_fix() {
+    use tankovault_db::repo::matching::{SplitKind, keyed_sources, split_candidates_by_kind};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let hub = ingest(&db, alpha, &plain("Tower of God"), &[1.0]).await;
+    let marked = ingest(&db, alpha, &plain("Tower of God Uncensored"), &[1.0]).await;
+    let other = ingest(&db, beta, &plain("Kami no Tou"), &[1.0]).await;
+    let candidates = |kind| {
+        let pool = db.pool.clone();
+        async move {
+            split_candidates_by_kind(&pool, kind, &[], 10)
+                .await
+                .expect("candidates")
+        }
+    };
+    assert_eq!(
+        candidates(SplitKind::Uncensored).await,
+        Vec::<SeriesId>::new()
+    );
+
+    sqlx::query("UPDATE series_sources SET series_id = $1 WHERE series_id = ANY($2)")
+        .bind(hub.as_uuid())
+        .bind(vec![marked.as_uuid(), other.as_uuid()])
+        .execute(&db.pool)
+        .await
+        .expect("contaminate");
+    assert_eq!(candidates(SplitKind::Uncensored).await, vec![hub]);
+    assert_eq!(
+        split_candidates_by_kind(&db.pool, SplitKind::Uncensored, &[hub], 10)
+            .await
+            .expect("candidates"),
+        Vec::<SeriesId>::new(),
+        "a candidate this run already read is not handed back",
+    );
+    assert_eq!(
+        candidates(SplitKind::Language).await,
+        Vec::<SeriesId>::new()
+    );
+    assert_eq!(candidates(SplitKind::Gallery).await, Vec::<SeriesId>::new());
+
+    sqlx::query(
+        "UPDATE series_sources SET language = CASE WHEN provider_id = $1 THEN 'en' ELSE 'ja' END, \
+                title_identity = provider_id <> $1",
+    )
+    .bind(alpha.as_uuid())
+    .execute(&db.pool)
+    .await
+    .expect("keys");
+    assert_eq!(candidates(SplitKind::Language).await, vec![hub]);
+    assert_eq!(candidates(SplitKind::Gallery).await, vec![hub]);
+
+    let sources = keyed_sources(&db.pool, hub)
+        .await
+        .expect("sources")
+        .expect("under the cap");
+    assert_eq!(sources.len(), 3);
+    let galleries = sources.iter().filter(|s| !s.title_identity).count();
+    assert_eq!(galleries, 2);
+    assert!(sources.iter().any(|s| s.language.as_deref() == Some("ja")));
+    assert!(sources.iter().any(|s| s.title == "tower of god uncensored"));
+
+    // An applied split of another kind leaves the uncensored repair still to do.
+    sqlx::query(
+        "INSERT INTO merge_decisions (id, trigger, left_id, right_id, left_title, right_title, \
+         verdict, reason, outcome, score, base_score) \
+         VALUES (gen_random_uuid(), 'repair_split', $1, $1, 't', 't', 'distinct', \
+         'repair_language_split', 'split', 0, 0)",
+    )
+    .bind(hub.as_uuid())
+    .execute(&db.pool)
+    .await
+    .expect("language split decision");
+    assert_eq!(candidates(SplitKind::Uncensored).await, vec![hub]);
+    assert_eq!(
+        candidates(SplitKind::Language).await,
+        Vec::<SeriesId>::new()
+    );
+}
+
 /// **Language editions never merge, and generated gallery titles are no identity.**
 ///
 /// Owner decisions 2026-12-09: one series per language, and saymanhwa's numbered galleries share

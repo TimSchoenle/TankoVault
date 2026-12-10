@@ -2,6 +2,7 @@
 //! the rest.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 use tankovault_contracts::admin::MergeSweepView;
 use tankovault_db::PgPool;
@@ -11,6 +12,7 @@ use tankovault_db::repo::matching::{
 };
 use tankovault_domain::matching::{LiveTiming, MergeVerdict};
 use tankovault_domain::{SeriesId, UserId};
+use tankovault_matcher::cluster;
 use tankovault_matcher::v2::{self, VerdictV2, adjudicate_v2};
 use tankovault_matcher::{
     Adjudication, PairReading, PairSide, ScorerModel, Thresholds, adjudicate, apply_live_timing,
@@ -35,7 +37,8 @@ use super::{
 ///
 /// Merges stay inline in the judging phase, for two independent reasons. They mutate the
 /// catalogue, so every later pair naming an absorbed series or its survivor has stale facts and
-/// must be skipped; and a merge's journal row is the only one carrying an undo record, so batching it would put
+/// must be skipped; and a merge's journal row is the only one carrying an undo record, so batching
+/// it would put
 /// the ability to revert an entire run's merges behind a single best-effort statement.
 ///
 /// # Errors
@@ -48,6 +51,7 @@ pub(super) async fn sweep_once(
     budget: SweepBudget,
     scope: SweepScope,
     actor: Option<UserId>,
+    refused: &mut HashSet<DuplicatePair>,
 ) -> anyhow::Result<(MergeSweepView, Vec<DuplicatePair>)> {
     let (pairs, triggers) = shortlist(pool, budget, scope).await?;
     if pairs.is_empty() {
@@ -76,11 +80,18 @@ pub(super) async fn sweep_once(
             .await?
             .into_iter()
             .collect(),
+        refused: Mutex::new(std::mem::take(refused)),
     };
 
     let mut report = MergeSweepView::default();
     let mut shadows = Vec::new();
     let judged = pass.judge(&pairs, &mut report, &mut shadows).await;
+    *refused = std::mem::take(
+        &mut *pass
+            .refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
     // Before the error propagates: a merge earlier in the pass is committed, and its comparison
     // cannot be taken again once one side is gone.
     record_shadows(pool, &shadows).await;
@@ -96,6 +107,63 @@ pub(super) async fn sweep_once(
     journal(pool, &decisions).await;
 
     Ok((report, pairs))
+}
+
+/// One pair as scored before any merge of the pass.
+type Scored<'f> = (
+    DuplicatePair,
+    &'f SeriesMatchFacts,
+    &'f SeriesMatchFacts,
+    f32,
+    PairReading,
+    Adjudication,
+    Option<LiveTiming>,
+    Option<ScoredV2>,
+);
+
+/// Which `pairs` (with whether this pass's clustering split them) stay apart, counting the
+/// refusals of earlier passes; records this pass's into `refused`.
+pub(super) fn kept_apart(
+    pairs: &[(DuplicatePair, bool)],
+    refused: &mut HashSet<DuplicatePair>,
+) -> Vec<bool> {
+    let out = pairs
+        .iter()
+        .map(|&(pair, apart)| apart || refused.contains(&refusal_key(pair)))
+        .collect();
+    refused.extend(
+        pairs
+            .iter()
+            .filter(|(_, apart)| *apart)
+            .map(|&(p, _)| refusal_key(p)),
+    );
+    out
+}
+
+/// Moves `absorbed`'s refusals onto `survivor`, which now answers for both.
+pub(super) fn carry_refusals(
+    refused: &mut HashSet<DuplicatePair>,
+    absorbed: SeriesId,
+    survivor: SeriesId,
+) {
+    let carried: Vec<DuplicatePair> = refused
+        .iter()
+        .filter_map(|&(a, b)| {
+            let other = if a == absorbed {
+                b
+            } else if b == absorbed {
+                a
+            } else {
+                return None;
+            };
+            (other != survivor).then(|| refusal_key((survivor, other)))
+        })
+        .collect();
+    refused.extend(carried);
+}
+
+fn refusal_key((a, b): DuplicatePair) -> DuplicatePair {
+    (a.min(b), a.max(b))
 }
 
 /// A pair both scorers judged, for `shadow_verdicts`; an agreement clears the pair's row.
@@ -228,6 +296,10 @@ struct Pass<'a> {
     similarity: HashMap<DuplicatePair, f32>,
     /// Pairs an operator said are different works, whatever the scorer now reads.
     cannot: HashSet<DuplicatePair>,
+    /// Pairs cluster resolution kept apart earlier in this run. A later pass sees a merged
+    /// survivor and only the one edge left, so it would otherwise re-admit what the full group
+    /// refused.
+    refused: Mutex<HashSet<DuplicatePair>>,
 }
 
 impl Pass<'_> {
@@ -247,7 +319,9 @@ impl Pass<'_> {
         let mut stale: HashSet<SeriesId> = HashSet::new();
         let mut judged: Vec<Judged<'_>> = Vec::with_capacity(pairs.len());
 
-        for &pair in pairs {
+        let scored = self.score_all(pairs).await?;
+
+        for (pair, left, right, trigram, reading, verdict, live_timing, v2) in scored {
             let (a, b) = pair;
             // Facts loaded for an already-merged series are stale; skip it for the rest of the
             // pass. `sweep` runs another instead of leaving the chain for the next tick.
@@ -255,13 +329,8 @@ impl Pass<'_> {
                 report.chains_deferred += 1;
                 continue;
             }
-            let (Some(left), Some(right)) = (self.facts.get(&a), self.facts.get(&b)) else {
-                continue;
-            };
-
-            let trigram = self.similarity.get(&pair).copied().unwrap_or_default();
             let (reading, mut verdict, live_timing) =
-                self.verdicts(pair, left, right, trigram, shadows).await?;
+                self.choose(pair, (reading, verdict, live_timing, v2), shadows);
             if self.cannot.contains(&pair) {
                 verdict = Adjudication {
                     verdict: MergeVerdict::Distinct,
@@ -297,6 +366,14 @@ impl Pass<'_> {
             let (action, reason) = match (verdict.verdict, undo) {
                 (MergeVerdict::Auto, None) => (Action::Deferred, None),
                 (MergeVerdict::Auto, Some(undo)) => {
+                    carry_refusals(
+                        &mut self
+                            .refused
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        drop.series_id,
+                        keep.series_id,
+                    );
                     absorbed.insert(drop.series_id);
                     stale.extend([drop.series_id, keep.series_id]);
                     report.auto_merged += 1;
@@ -347,39 +424,137 @@ impl Pass<'_> {
         Ok(judged)
     }
 
+    /// Scores every pair before any merge, so cluster resolution sees the whole batch.
+    async fn score_all(&self, pairs: &[DuplicatePair]) -> anyhow::Result<Vec<Scored<'_>>> {
+        let mut scored = Vec::with_capacity(pairs.len());
+        for &pair in pairs {
+            let (Some(left), Some(right)) = (self.facts.get(&pair.0), self.facts.get(&pair.1))
+            else {
+                continue;
+            };
+            let trigram = self.similarity.get(&pair).copied().unwrap_or_default();
+            let (reading, verdict, live_timing, v2) = self.verdicts(left, right, trigram).await?;
+            scored.push((
+                pair,
+                left,
+                right,
+                trigram,
+                reading,
+                verdict,
+                live_timing,
+                v2,
+            ));
+        }
+        self.resolve_clusters(&mut scored);
+        Ok(scored)
+    }
+
+    /// Downgrades v2 merges that cluster resolution refuses to review (`cluster_linkage`).
+    ///
+    /// Runs on v2's verdicts whatever the model, so shadow mode records what v2 would do.
+    fn resolve_clusters(&self, scored: &mut [Scored<'_>]) {
+        let refused = self
+            .refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let mut index: HashMap<SeriesId, usize> = HashMap::new();
+        let mut nodes = Vec::new();
+        let mut edges = Vec::new();
+        for (pair, left, right, _, _, _, _, v2) in scored.iter() {
+            let Some((v2, _, _)) = v2 else { continue };
+            let mut node = |facts: &SeriesMatchFacts| {
+                *index.entry(facts.series_id).or_insert_with(|| {
+                    nodes.push(cluster::Node::of(side(facts)));
+                    nodes.len() - 1
+                })
+            };
+            let (a, b) = (node(left), node(right));
+            let strong = v2.adjudication.reason == "strong_id_agreement";
+            edges.push(cluster::Edge {
+                a,
+                b,
+                score: if strong {
+                    v2.score.max(v2::T_AUTO)
+                } else {
+                    v2.score
+                },
+                // An earlier pass's refusal binds the graph, not only the pair's own verdict, so
+                // no other edge can pull the two into one cluster.
+                blocked: !v2.adjudication.blocked_by.is_empty()
+                    || self.cannot.contains(pair)
+                    || refused.contains(&refusal_key(*pair)),
+            });
+        }
+        if edges.is_empty() {
+            return;
+        }
+        let labels = cluster::resolve_groups(&nodes, &edges, v2::T_AUTO, v2::T_REVIEW);
+        let pairs: Vec<(DuplicatePair, bool)> = scored
+            .iter()
+            .filter(|s| s.7.is_some())
+            .map(|(_, left, right, ..)| {
+                let apart = labels[index[&left.series_id]] != labels[index[&right.series_id]];
+                ((left.series_id, right.series_id), apart)
+            })
+            .collect();
+        let apart = {
+            let mut refused = self
+                .refused
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            kept_apart(&pairs, &mut refused)
+        };
+        let v2s = scored.iter_mut().filter_map(|s| s.7.as_mut());
+        for ((v2, _, _), apart) in v2s.zip(apart) {
+            if apart && v2.adjudication.verdict == MergeVerdict::Auto {
+                v2.adjudication = Adjudication {
+                    verdict: MergeVerdict::Review,
+                    reason: "cluster_linkage",
+                    blocked_by: vec!["cluster_linkage"],
+                };
+            }
+        }
+    }
+
     /// Reads and adjudicates one pair under v1, and under v2 unless the model is v1, reading
     /// live timing only when [`Prepared::wants_timing`] says a verdict could turn on it.
-    ///
-    /// Returns the reading, verdict and timing the model acts on, and records the comparison in
-    /// `shadows`.
     async fn verdicts(
         &self,
-        pair: DuplicatePair,
         left: &SeriesMatchFacts,
         right: &SeriesMatchFacts,
         trigram: f32,
-        shadows: &mut Vec<Shadow>,
-    ) -> anyhow::Result<(PairReading, Adjudication, Option<LiveTiming>)> {
+    ) -> anyhow::Result<Verdicts> {
         let prepared = Prepared::new(left, right, trigram, self.thresholds);
         let timing = if prepared.wants_timing() {
             Some(matching::live_timing(self.pool, left.series_id, right.series_id).await?)
         } else {
             None
         };
-        let (reading, verdict, timing, v2) = prepared.finish(left, right, self.thresholds, timing);
+        Ok(prepared.finish(left, right, self.thresholds, timing))
+    }
+
+    /// Records the comparison in `shadows` and returns the reading, verdict and timing the model
+    /// acts on.
+    fn choose(
+        &self,
+        pair: DuplicatePair,
+        (reading, verdict, timing, v2): Verdicts,
+        shadows: &mut Vec<Shadow>,
+    ) -> (PairReading, Adjudication, Option<LiveTiming>) {
         let Some((v2, v2_reading, v2_timing)) = v2 else {
-            return Ok((reading, verdict, timing));
+            return (reading, verdict, timing);
         };
         shadows.push(Shadow {
             pair,
             v1: (verdict.verdict.as_str(), verdict.reason),
             v2: v2.clone(),
         });
-        Ok(if self.thresholds.model == ScorerModel::V2 {
+        if self.thresholds.model == ScorerModel::V2 {
             (v2_reading, v2.adjudication, v2_timing)
         } else {
             (reading, verdict, timing)
-        })
+        }
     }
 
     /// Merges `drop` into `keep`, logging the decision that deleted a row.
@@ -662,4 +837,128 @@ pub(super) fn best_reading(
     trigram: f32,
 ) -> PairReading {
     read_pair(side(left), side(right), trigram)
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use tankovault_config::MatchingConfig;
+    use tankovault_matcher::ScorerModel;
+
+    use super::*;
+    use crate::dedupe::tests::facts;
+
+    fn pass(pool: &PgPool, refused: HashSet<DuplicatePair>) -> Pass<'_> {
+        let thresholds = Thresholds {
+            model: ScorerModel::V2,
+            ..MatchingConfig::default().thresholds()
+        };
+        Pass {
+            pool,
+            thresholds,
+            budget: SweepBudget {
+                pairs: 0,
+                requeue: 0,
+                recheck: 0,
+                max_auto_merges: i64::MAX,
+            },
+            triggers: HashMap::new(),
+            ctx: JournalContext {
+                sweep_id: Uuid::now_v7(),
+                actor: None,
+                policy: serde_json::Value::Null,
+            },
+            facts: HashMap::new(),
+            similarity: HashMap::new(),
+            cannot: HashSet::new(),
+            refused: Mutex::new(refused),
+        }
+    }
+
+    /// A pair scored as v2 `Auto` at `score`, whatever the titles would have read.
+    fn auto<'f>(
+        pass: &Pass<'_>,
+        left: &'f SeriesMatchFacts,
+        right: &'f SeriesMatchFacts,
+        score: f32,
+    ) -> Scored<'f> {
+        let (reading, verdict, timing, v2) = Prepared::new(left, right, 1.0, pass.thresholds)
+            .finish(left, right, pass.thresholds, None);
+        let (mut v2, v2_reading, v2_timing) = v2.expect("v2 runs under the v2 model");
+        v2.score = score;
+        v2.adjudication = Adjudication {
+            verdict: if score >= v2::T_AUTO {
+                MergeVerdict::Auto
+            } else {
+                MergeVerdict::Review
+            },
+            reason: "test",
+            blocked_by: Vec::new(),
+        };
+        (
+            (left.series_id, right.series_id),
+            left,
+            right,
+            1.0,
+            reading,
+            verdict,
+            timing,
+            Some((v2, v2_reading, v2_timing)),
+        )
+    }
+
+    fn v2_verdicts(scored: &[Scored<'_>]) -> Vec<MergeVerdict> {
+        scored
+            .iter()
+            .map(|s| s.7.as_ref().expect("v2").0.adjudication.verdict)
+            .collect()
+    }
+
+    /// **A refusal survives a later pass and a merge that changes the refused group's survivor.**
+    ///
+    /// Pass one kept A out of the B/C group by its mean link. B then merged into D, a series the
+    /// first shortlist never held, and D survived. The next pass saw D~A alone at 9.5, which
+    /// cleared `T_AUTO`, and a strong path through E, so A merged into the group the first pass
+    /// had refused.
+    #[tokio::test]
+    async fn a_refusal_holds_across_passes_and_a_changed_survivor() {
+        let pool = PgPool::connect_lazy("postgres://unused@localhost/unused").expect("lazy pool");
+        let [sa, sb, sc, sd, se] = ["A", "B", "C", "D", "E"].map(|t| facts(t, &[], 1, 10));
+
+        let first = pass(&pool, HashSet::new());
+        let mut scored = vec![
+            auto(&first, &sb, &sc, 12.5),
+            auto(&first, &sb, &sa, 9.5),
+            auto(&first, &sc, &sa, 3.0),
+        ];
+        first.resolve_clusters(&mut scored);
+        assert_eq!(
+            v2_verdicts(&scored),
+            vec![
+                MergeVerdict::Auto,
+                MergeVerdict::Review,
+                MergeVerdict::Review
+            ],
+            "sanity: the first pass refuses A",
+        );
+        let mut refused = first.refused.into_inner().expect("lock");
+        carry_refusals(&mut refused, sb.series_id, sd.series_id);
+
+        let second = pass(&pool, refused);
+        let mut scored = vec![
+            auto(&second, &sd, &sa, 9.5),
+            auto(&second, &sd, &se, 12.0),
+            auto(&second, &se, &sa, 12.0),
+        ];
+        second.resolve_clusters(&mut scored);
+        let verdicts = v2_verdicts(&scored);
+        assert_eq!(
+            verdicts[0],
+            MergeVerdict::Review,
+            "the carried refusal holds: {verdicts:?}"
+        );
+        assert!(
+            verdicts[1] != MergeVerdict::Auto || verdicts[2] != MergeVerdict::Auto,
+            "no path through E may put A beside D: {verdicts:?}",
+        );
+    }
 }

@@ -13,11 +13,11 @@ use tankovault_matcher::adjudicate;
 use super::{
     journal::{canonical, journal_payloads},
     judgement::{Action, Judged, Trigger},
-    pass::{best_reading, retract_absorbed},
+    pass::{best_reading, carry_refusals, kept_apart, retract_absorbed},
     run::{RoundLoop, SweepBudget, SweepRun, accumulate, exhaustive_budget},
 };
 
-fn facts(title: &str, alts: &[&str], sources: i64, chapters: i64) -> SeriesMatchFacts {
+pub(super) fn facts(title: &str, alts: &[&str], sources: i64, chapters: i64) -> SeriesMatchFacts {
     SeriesMatchFacts {
         series_id: SeriesId::new(),
         canonical_title: title.to_owned(),
@@ -568,4 +568,38 @@ fn shadow_mode_keeps_v1_s_verdict_when_v2_asks_for_timing() {
     assert_eq!(shadow.verdict, v1.verdict, "{shadow:?}");
     assert_eq!(timing, None);
     assert!(!reading.assessment.signals.live_timing_conflict);
+}
+
+/// **A pair the full group refused stays refused on a later pass of the same run.**
+///
+/// B~C merged, A was kept out of the B/C group by its mean link, and B~A was deferred because
+/// B was stale. The next pass rebuilt the graph from the one B~A edge, which cleared `T_AUTO`
+/// alone, so A merged into the group the first pass had refused.
+#[test]
+fn a_cluster_refusal_outlives_the_pass_that_made_it() {
+    let (a, b, c) = (SeriesId::new(), SeriesId::new(), SeriesId::new());
+    let mut refused = HashSet::new();
+    let first = kept_apart(
+        &[((b, c), false), ((b, a), true), ((c, a), true)],
+        &mut refused,
+    );
+    assert_eq!(first, vec![false, true, true]);
+    // Whichever of B and C survived, its pair with A comes back alone and unsplit.
+    assert_eq!(kept_apart(&[((a, b), false)], &mut refused), vec![true]);
+    assert_eq!(kept_apart(&[((c, a), false)], &mut refused), vec![true]);
+    assert_eq!(kept_apart(&[((b, c), false)], &mut refused), vec![false]);
+}
+
+/// **A refusal follows the refused series' group when a merge changes who survives.**
+///
+/// B~A was refused in one pass. A later pass merged B into D, a series the first shortlist never
+/// held, and D survived; the stored refusal still named B, so D~A merged on the next pass.
+#[test]
+fn a_cluster_refusal_moves_to_the_survivor_of_a_later_merge() {
+    let (a, b, d) = (SeriesId::new(), SeriesId::new(), SeriesId::new());
+    let mut refused = HashSet::new();
+    kept_apart(&[((b, a), true)], &mut refused);
+    carry_refusals(&mut refused, b, d);
+    assert_eq!(kept_apart(&[((d, a), false)], &mut refused), vec![true]);
+    assert_eq!(kept_apart(&[((a, d), false)], &mut refused), vec![true]);
 }

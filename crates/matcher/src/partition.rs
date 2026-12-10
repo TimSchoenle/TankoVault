@@ -217,6 +217,63 @@ fn union(parent: &mut [usize], a: usize, b: usize) {
     }
 }
 
+/// Partitions by a key each source carries: one part per key, an unkeyed source stays.
+///
+/// For the deterministic repairs (language, uncensored, gallery identity), where the key alone
+/// says which work a source lists. The part that stays is `stay` when some source carries it,
+/// else the keyed part with the most chapters. A leaving part with no chapters stays, as in
+/// [`partition`].
+///
+/// ```
+/// use tankovault_matcher::partition::partition_by_key;
+///
+/// let split = partition_by_key(&[Some("en"), Some("de"), None], &[90, 40, 5], None);
+/// assert_eq!(split.stays, vec![0, 2]);
+/// assert_eq!(split.leaves, vec![vec![1]]);
+/// ```
+#[must_use]
+pub fn partition_by_key(keys: &[Option<&str>], chapters: &[i64], stay: Option<&str>) -> Partition {
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (i, key) in keys.iter().enumerate() {
+        let Some(key) = key else { continue };
+        match groups.iter_mut().find(|(k, _)| k == key) {
+            Some((_, members)) => members.push(i),
+            None => groups.push((key, vec![i])),
+        }
+    }
+    let total = |g: &[usize]| {
+        g.iter()
+            .map(|&i| chapters.get(i).copied().unwrap_or(0))
+            .sum::<i64>()
+    };
+    let kept = groups
+        .iter()
+        .position(|(k, _)| Some(*k) == stay)
+        .or_else(|| {
+            (0..groups.len()).max_by(|&x, &y| {
+                total(&groups[x].1)
+                    .cmp(&total(&groups[y].1))
+                    .then_with(|| y.cmp(&x))
+            })
+        });
+    let mut split = Partition::default();
+    for (index, (_, members)) in groups.into_iter().enumerate() {
+        if Some(index) == kept || total(&members) == 0 {
+            split.stays.extend(members);
+        } else {
+            split.leaves.push(members);
+        }
+    }
+    split.stays.extend(
+        keys.iter()
+            .enumerate()
+            .filter(|(_, k)| k.is_none())
+            .map(|(i, _)| i),
+    );
+    split.stays.sort_unstable();
+    split
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,5 +388,29 @@ mod tests {
     fn a_sequel_is_its_own_work() {
         assert!(!titles_plausibly_same("overlord", "overlord 2"));
         assert!(titles_plausibly_same("spyfamily", "spy family"));
+    }
+
+    #[test]
+    fn a_preferred_key_stays_even_with_fewer_chapters() {
+        let split = partition_by_key(
+            &[Some("plain"), Some("uncensored"), Some("plain")],
+            &[10, 400, 5],
+            Some("plain"),
+        );
+        assert_eq!(split.stays, vec![0, 2]);
+        assert_eq!(split.leaves, vec![vec![1]]);
+    }
+
+    #[test]
+    fn one_key_never_splits() {
+        let split = partition_by_key(&[Some("en"), None, Some("en")], &[1, 2, 3], None);
+        assert_eq!(split.leaves, Vec::<Vec<usize>>::new());
+        assert_eq!(split.stays, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn a_dead_part_stays_instead_of_becoming_an_empty_series() {
+        let split = partition_by_key(&[Some("en"), Some("de")], &[10, 0], None);
+        assert_eq!(split.leaves, Vec::<Vec<usize>>::new());
     }
 }

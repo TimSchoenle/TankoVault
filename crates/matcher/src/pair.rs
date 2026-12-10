@@ -419,10 +419,10 @@ fn pair_rules(
 
 /// One tracker id a side holds, from a mapping or a source's own link.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct StrongId<'a> {
-    kind: &'a str,
-    id: &'a str,
-    trusted: bool,
+pub(crate) struct StrongId<'a> {
+    pub(crate) kind: &'a str,
+    pub(crate) id: &'a str,
+    pub(crate) trusted: bool,
 }
 
 impl StrongId<'_> {
@@ -432,7 +432,7 @@ impl StrongId<'_> {
 }
 
 /// The side's `AniList` mapping plus every id its sources publish.
-fn strong_ids(side: PairSide<'_>) -> Vec<StrongId<'_>> {
+pub(crate) fn strong_ids(side: PairSide<'_>) -> Vec<StrongId<'_>> {
     let mapped = side.anilist_id.map(|id| StrongId {
         kind: "anilist",
         id,

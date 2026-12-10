@@ -60,7 +60,7 @@ pub async fn merge_series(
 
 /// [`merge_series`], unless an operator marked sources of the two series as different works.
 ///
-/// The check runs inside the merge transaction under [`lock_constraints`], which every
+/// The check runs inside the merge transaction under the constraint advisory lock, which every
 /// cannot-link writer also takes, so a judgement committed while the caller was deciding is
 /// seen, and a merge earlier in the same pass that moved a constrained source is seen too.
 /// Returns `None`, merging nothing, for a constrained pair.

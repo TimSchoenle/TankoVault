@@ -446,7 +446,10 @@ pub async fn delete_unreferenced_orphans(pool: &PgPool, batch: i64) -> DbResult<
 /// both; the dead one is never scanned and only ever acted as matching evidence. A reader who
 /// pinned it is moved to the live twin first, since `ON DELETE SET NULL` would silently unpin.
 /// A phantom named by an unreverted merge's undo journal stays: reverting that merge moves it back
-/// and restores pins to it, and both fail once it is gone.
+/// and restores pins to it, and both fail once it is gone. A live twin named by one is no
+/// replacement either, since the revert takes it back to the other series along with the pin.
+/// A series that survived a merge in the last hour keeps its phantoms too: the sweep commits the
+/// merge before it writes the journal, and `series_merges` is the only trace visible in between.
 ///
 /// # Errors
 /// [`crate::DbError::Sqlx`] only.
@@ -464,6 +467,7 @@ pub async fn prune_phantom_twins(pool: &PgPool, batch: i64) -> DbResult<i64> {
               WHERE l.series_id = d.series_id AND l.provider_id = d.provider_id \
                 AND l.id <> d.id \
                 AND (l.chapter_count > 0 OR l.last_scanned_at IS NOT NULL) \
+                AND l.id NOT IN (SELECT id FROM held) \
                 AND ( rtrim(l.source_path, '/') \
                         = rtrim(d.source_path, '/') || right(rtrim(d.source_path, '/'), 1) \
                    OR rtrim(d.source_path, '/') \
@@ -473,6 +477,8 @@ pub async fn prune_phantom_twins(pool: &PgPool, batch: i64) -> DbResult<i64> {
           WHERE d.chapter_count = 0 AND d.last_scanned_at IS NULL \
             AND length(rtrim(d.source_path, '/')) > 1 \
             AND d.id NOT IN (SELECT id FROM held) \
+            AND NOT EXISTS (SELECT 1 FROM series_merges m WHERE m.survivor_id = d.series_id \
+                              AND m.merged_at > now() - interval '1 hour') \
           LIMIT $1 FOR UPDATE OF d SKIP LOCKED",
         batch.max(1),
     )

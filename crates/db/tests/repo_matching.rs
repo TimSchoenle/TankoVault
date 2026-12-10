@@ -3955,6 +3955,87 @@ async fn a_phantom_named_by_an_unreverted_merge_is_not_pruned() {
     assert_eq!(prune_phantom_twins(&db.pool, 10).await.expect("prune"), 0);
 }
 
+/// A live source and its phantom twin (the live slug with its last letter doubled).
+async fn seed_phantom_twin(db: &TestDb) -> (SeriesId, uuid::Uuid, uuid::Uuid) {
+    let alpha = seed::provider(db, "alpha").create().await;
+    let series = ingest(db, alpha, &plain("Sheng Qishi"), &[1.0]).await;
+    let (live, path): (uuid::Uuid, String) =
+        sqlx::query_as("SELECT id, source_path FROM series_sources WHERE series_id = $1")
+            .bind(series.as_uuid())
+            .fetch_one(&db.pool)
+            .await
+            .expect("live source");
+    sqlx::query("UPDATE series_sources SET source_path = $2 WHERE id = $1")
+        .bind(live)
+        .bind(format!("{path}xx"))
+        .execute(&db.pool)
+        .await
+        .expect("double the live slug");
+    let phantom: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+         provider_title_normalized) VALUES ($1, $2, $3, 'Sheng Qishi', 'sheng qishi') RETURNING id",
+    )
+    .bind(series.as_uuid())
+    .bind(alpha.as_uuid())
+    .bind(format!("{path}x"))
+    .fetch_one(&db.pool)
+    .await
+    .expect("insert the phantom");
+    (series, live, phantom)
+}
+
+/// **A live twin that an unreverted merge moved in is no replacement for a phantom.**
+///
+/// Pruning the survivor's own phantom re-pinned its readers to the twin the merge brought in;
+/// reverting the merge took that twin back to the other series and left the pin pointing there.
+#[tokio::test]
+async fn a_journal_held_live_twin_does_not_replace_a_phantom() {
+    use tankovault_db::repo::catalog::maintenance::prune_phantom_twins;
+
+    let db = TestDb::spawn().await;
+    let (_, live, _) = seed_phantom_twin(&db).await;
+    let (a, b) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO merge_decisions (id, trigger, left_id, right_id, left_title, right_title, verdict, \
+         reason, outcome, survivor_id, absorbed_id, score, base_score, undo) \
+         VALUES (gen_random_uuid(), 'sweep', $1, $2, 'a', 'b', 'auto', 'test', 'merged', $1, $2, 1, 1, $3)",
+    )
+    .bind(a.min(b))
+    .bind(a.max(b))
+    .bind(serde_json::json!({ "moved_sources": [live] }))
+    .execute(&db.pool)
+    .await
+    .expect("journal");
+
+    assert_eq!(prune_phantom_twins(&db.pool, 10).await.expect("prune"), 0);
+}
+
+/// **A merge whose journal is not written yet still protects the sources it moved.**
+///
+/// The sweep commits a merge and then writes its undo journal. A prune in between saw no journal,
+/// deleted a moved phantom, and the journal then named a source that no longer existed, so the
+/// revert failed its foreign key every time.
+#[tokio::test]
+async fn a_fresh_merge_survivor_keeps_its_phantoms_until_the_journal_can_land() {
+    use tankovault_db::repo::catalog::maintenance::prune_phantom_twins;
+
+    let db = TestDb::spawn().await;
+    let (series, _, _) = seed_phantom_twin(&db).await;
+    sqlx::query("INSERT INTO series_merges (merged_id, survivor_id) VALUES ($1, $2)")
+        .bind(uuid::Uuid::now_v7())
+        .bind(series.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("forwarding row");
+    assert_eq!(prune_phantom_twins(&db.pool, 10).await.expect("prune"), 0);
+
+    sqlx::query("UPDATE series_merges SET merged_at = now() - interval '2 hours'")
+        .execute(&db.pool)
+        .await
+        .expect("age the merge");
+    assert_eq!(prune_phantom_twins(&db.pool, 10).await.expect("prune"), 1);
+}
+
 /// **The key rebuild purges junk aliases stored before the filter knew them.**
 ///
 /// `updating` sat on 165 series and the scraped language label `한국어韓國語` on 139; both were

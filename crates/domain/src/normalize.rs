@@ -214,6 +214,7 @@ const MAX_ALIAS_COMPACT_CHARS: usize = 160;
 /// assert!(!alias_is_placeholder("kureimoa"));
 /// assert!(!alias_is_placeholder("sss급으로는 부족했다"));
 /// assert!(!alias_is_placeholder("進撃の巨人"));
+/// assert!(!alias_is_placeholder("機動戦士ガンダム the origin"));
 /// ```
 #[must_use]
 pub fn alias_is_placeholder(normalized: &str) -> bool {
@@ -240,9 +241,10 @@ fn is_language_label(compact: &str) -> bool {
     true
 }
 
-/// Returns whether a title holds two or more whole Latin words beside native-script text: one
+/// Returns whether a title holds three or more whole Latin words beside native-script text: one
 /// provider cell holding an english title and a native one, joined (`an awkward relationship
-/// 불편한관계`). A Latin rank letter or short tag inside a native title (`SSS급`) is not that.
+/// 불편한관계`). A Latin rank letter or short tag inside a native title (`SSS급`), or a short
+/// Latin subtitle (`機動戦士ガンダム the origin`), is not that: one real title spans both scripts.
 fn is_concatenated_across_scripts(normalized: &str) -> bool {
     let mut latin_words = 0_usize;
     let mut latin_letters = 0_usize;
@@ -259,7 +261,7 @@ fn is_concatenated_across_scripts(normalized: &str) -> bool {
         latin_letters += latin;
         native_letters += native;
     }
-    latin_words >= 2 && latin_letters >= 6 && native_letters >= 2
+    latin_words >= 3 && latin_letters >= 6 && native_letters >= 2
 }
 
 /// Returns whether `c` is a letter of the Latin script, accented ones (`ș`, `é`, `ạ`) included.
@@ -413,6 +415,15 @@ mod tests {
         assert!(is_concatenated_across_scripts(
             "an awkward relationship 불편한관계"
         ));
+    }
+
+    /// Two Latin words beside native script counted as two joined titles, so a real title with a
+    /// Latin subtitle was never stored as an alias and the key rebuild deleted it.
+    #[test]
+    fn a_native_title_with_a_short_latin_subtitle_is_one_title() {
+        let gundam = normalize_title("機動戦士ガンダム THE ORIGIN");
+        assert!(!is_concatenated_across_scripts(&gundam), "{gundam}");
+        assert!(!alias_is_placeholder(&gundam), "{gundam}");
     }
 
     #[test]

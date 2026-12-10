@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
 
       - name: Run jactionlint
-        uses: TimSchoenle/actions/actions/security/jactionlint@0103074813f9108bc51142caa830d66809db4c06 # tag=actions-security-jactionlint-v1.1.8
+        uses: TimSchoenle/actions/actions/security/jactionlint@29c5a7ffacf228e45dd0320c9d83ce776fc08123 # tag=actions-security-jactionlint-v1.1.11
         with:
           online: ${{ github.event_name == 'pull_request' && 'false' || 'true' }}
           strict-exit: 'true'

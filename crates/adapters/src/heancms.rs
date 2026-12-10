@@ -231,6 +231,7 @@ impl SourceAdapter for HeanCmsAdapter {
                 .map_or(SeriesStatus::Unknown, crate::html::map_status),
             content_type: content_type_of(detail.series_type.as_deref()),
             // The field arrives as a number on some rows and a string on others.
+            external_ids: Vec::new(),
             release_year: detail.release_year.as_ref().and_then(|v| {
                 v.as_i64()
                     .and_then(|n| i32::try_from(n).ok())

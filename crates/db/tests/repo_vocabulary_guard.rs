@@ -41,6 +41,8 @@ fn scan(provider_id: ProviderId) -> ScannedSeries {
         tags: vec!["Action".to_owned(), "Updating".to_owned()],
         authors: vec![CREATOR.to_owned(), "Updating".to_owned()],
         chapters: Vec::new(),
+        external_ids: Vec::new(),
+        external_ids_seen_at: time::OffsetDateTime::now_utc(),
         content_hash: vec![1],
     }
 }

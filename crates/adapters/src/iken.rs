@@ -325,6 +325,7 @@ impl SourceAdapter for IkenAdapter {
             authors,
             status: status_of(detail.series_status.as_deref()),
             content_type: content_type_of(detail.series_type.as_deref()),
+            external_ids: Vec::new(),
             release_year: detail
                 .release_date
                 .as_deref()

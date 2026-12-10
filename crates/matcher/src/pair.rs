@@ -30,6 +30,8 @@ pub struct PairSide<'a> {
     /// Whether that mapping comes from a trusted origin. Two ids agree only when both are
     /// trusted; any two differing ids conflict.
     pub anilist_trusted: bool,
+    /// Tracker ids its sources publish, as `kind:id` keys. A provider's own link is trusted.
+    pub source_ids: &'a [String],
     /// Whether the canonical title is a primary identity: listed by a source, or not set by
     /// tracker enrichment. See [`Candidate::canonical_listed`].
     pub canonical_listed: bool,
@@ -188,22 +190,7 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
         // The uncensored rule cleared the veto; a term left behind would still explain it.
         explained.terms.retain(|t| t.rule != "edition_conflict");
     }
-    if signals.external_id_agreement || signals.external_id_conflict {
-        let (rule, verb) = if signals.external_id_agreement {
-            ("external_id_agreement", "both map to")
-        } else {
-            ("external_id_conflict", "map to different entries:")
-        };
-        explained.terms.push(ScoreTerm {
-            rule,
-            delta: 0.0,
-            detail: format!(
-                "{verb} AniList {} and {}",
-                query_side.anilist_id.unwrap_or_default(),
-                candidate_side.anilist_id.unwrap_or_default()
-            ),
-        });
-    }
+    push_id_terms(&mut explained.terms, &signals, query_side, candidate_side);
     explained.assessment.signals = signals;
 
     PairReading {
@@ -214,6 +201,36 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
         matched_candidate_title: explained.matched_candidate_title,
         via_alias: explained.via_alias,
         query_is_left,
+    }
+}
+
+/// One zero-delta term per tracker signal; both fire when one tracker agrees and another differs.
+fn push_id_terms(
+    terms: &mut Vec<ScoreTerm>,
+    signals: &MatchSignals,
+    query: PairSide<'_>,
+    candidate: PairSide<'_>,
+) {
+    for (on, rule, verb) in [
+        (
+            signals.external_id_agreement,
+            "external_id_agreement",
+            "share a tracker id",
+        ),
+        (
+            signals.external_id_conflict,
+            "external_id_conflict",
+            "map to different entries",
+        ),
+    ] {
+        if on {
+            let detail = format!("{verb}: {} and {}", id_list(query), id_list(candidate));
+            terms.push(ScoreTerm {
+                rule,
+                delta: 0.0,
+                detail,
+            });
+        }
     }
 }
 
@@ -394,12 +411,75 @@ fn pair_rules(
             || uncensored_on_one_side(primary_titles(query_side), primary_titles(candidate_side));
     }
     signals.language_conflict |= languages_conflict(query_side.languages, candidate_side.languages);
-    if let (Some(a), Some(b)) = (query_side.anilist_id, candidate_side.anilist_id) {
-        // Agreement needs both mappings trusted: an unverified mapping read as agreement turns an
-        // alias into an automatic merge. Disagreement only ever holds a pair, so any origin counts.
-        signals.external_id_agreement =
-            a == b && query_side.anilist_trusted && candidate_side.anilist_trusted;
-        signals.external_id_conflict = a != b;
-    }
+    let (agreement, conflict) = ids_compare(&strong_ids(query_side), &strong_ids(candidate_side));
+    signals.external_id_agreement = agreement;
+    signals.external_id_conflict = conflict;
     signals
+}
+
+/// One tracker id a side holds, from a mapping or a source's own link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StrongId<'a> {
+    kind: &'a str,
+    id: &'a str,
+    trusted: bool,
+}
+
+impl StrongId<'_> {
+    fn key(&self) -> String {
+        format!("{}:{}", self.kind, self.id)
+    }
+}
+
+/// The side's `AniList` mapping plus every id its sources publish.
+fn strong_ids(side: PairSide<'_>) -> Vec<StrongId<'_>> {
+    let mapped = side.anilist_id.map(|id| StrongId {
+        kind: "anilist",
+        id,
+        trusted: side.anilist_trusted,
+    });
+    let linked = side.source_ids.iter().filter_map(|key| {
+        let (kind, id) = key.split_once(':')?;
+        Some(StrongId {
+            kind,
+            id,
+            trusted: true,
+        })
+    });
+    mapped.into_iter().chain(linked).collect()
+}
+
+/// The side's ids as `kind:id`, comma-separated, for an explanation.
+fn id_list(side: PairSide<'_>) -> String {
+    strong_ids(side)
+        .iter()
+        .map(StrongId::key)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Returns `(agreement, conflict)` over two sides' ids, kind by kind.
+///
+/// Agreement needs a shared id trusted on both sides: an unverified mapping read as agreement
+/// turns an alias into an automatic merge. Conflict is a kind both sides name with no id in
+/// common, whatever the origin, because disagreement only ever holds a pair.
+fn ids_compare(a: &[StrongId<'_>], b: &[StrongId<'_>]) -> (bool, bool) {
+    let mut agreement = false;
+    let mut conflict = false;
+    for kind in a.iter().map(|i| i.kind) {
+        let theirs: Vec<&StrongId<'_>> = b.iter().filter(|i| i.kind == kind).collect();
+        if theirs.is_empty() {
+            continue;
+        }
+        let ours = a.iter().filter(|i| i.kind == kind);
+        let mut shared = false;
+        for mine in ours {
+            for other in theirs.iter().filter(|o| o.id == mine.id) {
+                shared = true;
+                agreement |= mine.trusted && other.trusted;
+            }
+        }
+        conflict |= !shared;
+    }
+    (agreement, conflict)
 }

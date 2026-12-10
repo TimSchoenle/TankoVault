@@ -187,6 +187,7 @@ impl SourceAdapter for WebtoonsAdapter {
                     .map_or(SeriesStatus::Ongoing, |_| SeriesStatus::Completed),
                 // Every title here is a vertical-scroll webtoon by construction.
                 content_type: ContentType::Webtoon,
+                external_ids: Vec::new(),
                 release_year: None,
             })
         })

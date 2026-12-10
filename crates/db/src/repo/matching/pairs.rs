@@ -35,6 +35,8 @@ use super::MAX_KEY_FANOUT;
 /// fan-out cap, because one id held by 20-40 series is exactly the duplicate cluster the cap hides
 /// (mirror listings renamed to one `AniList` romaji title and so sharing a key past the cap).
 /// What decides the pair is still the adjudication, under the usual merge ceiling.
+/// A tracker id a provider publishes for one of its sources blocks the same way, against other
+/// sources' ids and against `AniList` mappings.
 ///
 /// A phantom source contributes no listing title: no chapters, never scanned, and filed beside a
 /// live source of the same provider. Mirrors publish such slugs (`…-qishi` beside the live
@@ -129,12 +131,25 @@ pub async fn find_duplicate_pairs<'e, E: PgExecutor<'e>>(
            FROM sync_mappings m1 JOIN sync_mappings m2 \
              ON m2.provider = m1.provider AND m2.external_id = m1.external_id \
             AND m1.series_id < m2.series_id \
+         ), source_ids AS ( \
+           SELECT ss.series_id, e.kind, e.external_id \
+           FROM source_external_ids e JOIN series_sources ss ON ss.id = e.series_source_id \
+           UNION \
+           SELECT series_id, provider, external_id FROM sync_mappings WHERE provider = 'anilist' \
+         ), by_source_id AS ( \
+           SELECT LEAST(i1.series_id, s2.series_id) AS lo, \
+                  GREATEST(i1.series_id, s2.series_id) AS hi \
+           FROM source_ids i1 JOIN source_external_ids e2 \
+             ON e2.kind = i1.kind AND e2.external_id = i1.external_id \
+           JOIN series_sources s2 ON s2.id = e2.series_source_id \
+           WHERE i1.series_id <> s2.series_id \
          ), pairs AS ( \
            SELECT lo, hi FROM by_canonical \
            UNION SELECT lo, hi FROM by_alias \
            UNION SELECT lo, hi FROM by_shared_alias \
            UNION SELECT lo, hi FROM by_listing \
            UNION SELECT lo, hi FROM by_external_id \
+           UNION SELECT lo, hi FROM by_source_id \
          ) \
          SELECT p.lo AS \"lo!\", p.hi AS \"hi!\" FROM pairs p \
          WHERE NOT EXISTS ( \
@@ -229,6 +244,8 @@ pub struct SeriesMatchFacts {
     pub anilist_id: Option<String>,
     /// Whether that mapping's origin is trusted ([`crate::repo::sync::MappingOrigin::is_trusted`]).
     pub anilist_trusted: bool,
+    /// Tracker ids its sources publish, as `kind:id` keys ([`tankovault_domain::strong_id`]).
+    pub source_ids: Vec<String>,
     /// Whether the canonical title is a primary identity: the series has no source, or a source
     /// whose title identifies the work and either the title was not set by tracker enrichment or a
     /// source lists it.
@@ -282,6 +299,7 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
         source_titles: Vec<String>,
         anilist_id: Option<String>,
         anilist_trusted: bool,
+        source_ids: Vec<String>,
         canonical_listed: bool,
         languages: Vec<String>,
         content_type: ContentType,
@@ -316,6 +334,9 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
                   WHERE m.series_id = s.id AND m.provider = 'anilist' \
                     AND m.origin IN ('enrichment_verified', 'adapter_link', 'operator')) \
                   AS \"anilist_trusted!\", \
+                COALESCE((SELECT array_agg(DISTINCT e.kind || ':' || e.external_id) \
+                 FROM series_sources ss JOIN source_external_ids e ON e.series_source_id = ss.id \
+                 WHERE ss.series_id = s.id), '{}') AS \"source_ids!\", \
                 series_canonical_listed(s.id, s.title_source, s.normalized_title) \
                   AS \"canonical_listed!\", \
                 COALESCE((SELECT array_agg(DISTINCT ss.language ORDER BY ss.language) \
@@ -345,6 +366,7 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
             source_titles: r.source_titles,
             anilist_id: r.anilist_id,
             anilist_trusted: r.anilist_trusted,
+            source_ids: r.source_ids,
             canonical_listed: r.canonical_listed,
             languages: r.languages,
             content_type: r.content_type,

@@ -107,6 +107,8 @@ async fn ingest(db: &TestDb, provider_id: ProviderId, seed: &Seed, chapters: &[f
                     unlocks_at: None,
                 })
                 .collect(),
+            external_ids: Vec::new(),
+            external_ids_seen_at: time::OffsetDateTime::now_utc(),
             content_hash: vec![1],
         },
         &MatchingConfig::default(),
@@ -5316,4 +5318,71 @@ async fn every_lookup_agrees_on_canonical_listed() {
             .expect("series");
         assert_eq!(identity.canonical_listed, expected, "identity {series:?}");
     }
+}
+
+/// Tracker ids a provider publishes block a pair with no title in common, and a rescan that no
+/// longer lists them takes them back. Before WP4 they were parsed nowhere, so two listings of
+/// one work under unrelated titles never met; and a full scan fetched before a fast scan committed
+/// could write its older ids back over the newer ones. Matching plan v2, WP4.
+#[tokio::test]
+async fn a_published_tracker_id_pairs_series_with_no_title_in_common() {
+    use tankovault_db::repo::catalog::replace_source_external_ids;
+    use tankovault_db::repo::matching::{find_duplicate_pairs, series_match_facts};
+    use tankovault_domain::{ExternalIdKind, SeriesSourceId};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let english = ingest(&db, alpha, &plain("Solo Leveling"), &[1.0]).await;
+    let romaji = ingest(&db, beta, &plain("Na Honjaman Level Up"), &[1.0]).await;
+    assert_eq!(
+        find_duplicate_pairs(&db.pool, 50).await.expect("pairs"),
+        Vec::new()
+    );
+
+    let source_of = |series: SeriesId| {
+        let pool = db.pool.clone();
+        async move {
+            let id: uuid::Uuid =
+                sqlx::query_scalar("SELECT id FROM series_sources WHERE series_id = $1")
+                    .bind(series.as_uuid())
+                    .fetch_one(&pool)
+                    .await
+                    .expect("source");
+            SeriesSourceId::from_uuid(id)
+        }
+    };
+    let ids = vec![(ExternalIdKind::AniList, "42".to_owned())];
+    let fetched = time::OffsetDateTime::now_utc();
+    for series in [english, romaji] {
+        assert!(
+            replace_source_external_ids(&db.pool, source_of(series).await, &ids, fetched)
+                .await
+                .expect("ids")
+        );
+    }
+    let pairs = find_duplicate_pairs(&db.pool, 50).await.expect("pairs");
+    assert_eq!(pairs, vec![(english.min(romaji), english.max(romaji))]);
+    let facts = series_match_facts(&db.pool, &[english])
+        .await
+        .expect("facts");
+    assert_eq!(facts[0].source_ids, vec!["anilist:42".to_owned()]);
+
+    let later = fetched + time::Duration::seconds(1);
+    assert!(
+        replace_source_external_ids(&db.pool, source_of(romaji).await, &[], later)
+            .await
+            .expect("cleared")
+    );
+    // A slower scan that fetched before the clearing one must not bring the id back.
+    assert!(
+        !replace_source_external_ids(&db.pool, source_of(romaji).await, &ids, fetched)
+            .await
+            .expect("stale")
+    );
+    assert_eq!(
+        find_duplicate_pairs(&db.pool, 50).await.expect("pairs"),
+        Vec::new(),
+        "an id the provider stopped listing is not evidence"
+    );
 }

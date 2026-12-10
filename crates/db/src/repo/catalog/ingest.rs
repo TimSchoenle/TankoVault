@@ -8,12 +8,14 @@ use super::enrichment::{
 };
 use super::metadata::merge_metadata;
 use super::series::{SeriesUpsert, SourceRef, resolve_canonical_series};
-use super::sources::{attached_series, update_source_scan, upsert_source};
+use super::sources::{
+    attached_series, replace_source_external_ids, update_source_scan, upsert_source,
+};
 use crate::error::{DbError, DbResult};
 use tankovault_domain::matching::Canonicaliser;
 use tankovault_domain::{
-    AdultTagSet, MetadataPriority, MetadataSource, ProviderId, SeriesId, SeriesSourceId,
-    TermBlocklist,
+    AdultTagSet, ExternalIdKind, MetadataPriority, MetadataSource, ProviderId, SeriesId,
+    SeriesSourceId, TermBlocklist,
 };
 
 /// A fully-scanned series ready to persist: canonical metadata, alternative titles,
@@ -33,6 +35,11 @@ pub struct ScannedSeries {
     pub tags: Vec<String>,
     /// Credits to attach, by name.
     pub authors: Vec<String>,
+    /// Tracker ids the provider links this source to; replaces what the source held.
+    pub external_ids: Vec<(ExternalIdKind, String)>,
+    /// When the page carrying `external_ids` was fetched; an older snapshot never replaces a
+    /// newer one (two scan modes, on any replica, can write the same source out of order).
+    pub external_ids_seen_at: time::OffsetDateTime,
     /// Every chapter the page listed, not only the new ones.
     pub chapters: Vec<ChapterUpsert>,
     /// Hash of the metadata and chapter list, so an unchanged page skips the write.
@@ -163,6 +170,13 @@ async fn try_ingest(
         // write above, including a series this attempt created.
         return Ok(None);
     }
+    replace_source_external_ids(
+        &mut *tx,
+        source_id,
+        &scanned.external_ids,
+        scanned.external_ids_seen_at,
+    )
+    .await?;
 
     // One statement, not a per-chapter loop: this transaction holds row locks on shared `tags`
     // and `authors` rows, so per-chapter round trips would stall other providers' ingests.

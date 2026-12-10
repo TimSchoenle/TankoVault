@@ -114,6 +114,9 @@ pub struct SideFacts {
     /// were, which replay as untrusted, as an `unknown` origin does in the sweep.
     #[serde(default)]
     pub anilist_trusted: Option<bool>,
+    /// Tracker ids its sources publish as `kind:id`; absent from decisions recorded before them.
+    #[serde(default)]
+    pub source_ids: Vec<String>,
     /// Whether the canonical title is a primary identity; absent means it is, as it was for every
     /// decision recorded before the rule.
     #[serde(default)]
@@ -192,6 +195,7 @@ impl SideFacts {
             source_titles: &self.source_titles,
             anilist_id: self.anilist_id.as_deref(),
             anilist_trusted: self.anilist_trusted.unwrap_or(false),
+            source_ids: &self.source_ids,
             canonical_listed: self.canonical_listed.unwrap_or(true),
             content_type: ContentType::from_str(&self.content_type).unwrap_or(ContentType::Unknown),
             release_year: self.release_year,

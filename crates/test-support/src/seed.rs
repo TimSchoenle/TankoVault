@@ -339,6 +339,8 @@ impl<'a> SeriesBuilder<'a> {
                         unlocks_at: None,
                     })
                     .collect(),
+                external_ids: Vec::new(),
+                external_ids_seen_at: time::OffsetDateTime::now_utc(),
                 content_hash: self.content_hash,
             },
             &MatchingConfig::default(),

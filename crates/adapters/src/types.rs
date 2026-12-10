@@ -4,7 +4,7 @@ use crate::error::AdapterError;
 use async_trait::async_trait;
 use std::sync::Arc;
 use tankovault_domain::{
-    ChapterAccess as DomainChapterAccess, ContentType, SeriesStatus, resolve_link,
+    ChapterAccess as DomainChapterAccess, ContentType, ExternalIdKind, SeriesStatus, resolve_link,
 };
 use tankovault_fetch::{FetchRequest, FetchResponse, Fetcher};
 use time::OffsetDateTime;
@@ -124,6 +124,9 @@ pub struct SeriesMeta {
     pub content_type: ContentType,
     /// Year of first publication, absent from most providers.
     pub release_year: Option<i32>,
+    /// Tracker ids the provider links the series to, already shape-checked. Empty from every
+    /// adapter whose provider publishes none.
+    pub external_ids: Vec<(ExternalIdKind, String)>,
 }
 
 /// One chapter entry: number, optional title, and the **relative** chapter-page link.

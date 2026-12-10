@@ -210,7 +210,7 @@ jobs:
       # does two independent things, and only tagging may run before the tag exists. The
       # `release-pr` job at the end of this file does the other half, after `desktop-release` has
       # published the draft, and says what goes wrong when the two share one process.
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
           token: ${{ steps.generate_token.outputs.token }}
@@ -2049,7 +2049,7 @@ jobs:
       # re-run the tagging pass. That is harmless while a release pull request already tagged is
       # relabelled `autorelease: tagged` and skipped, but that is the action's bookkeeping and not
       # a property of this workflow.
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.generate_token.outputs.token }}
           config-file: release-please-config.json

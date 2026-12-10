@@ -25,8 +25,8 @@ use proptest::prelude::*;
 use tankovault_domain::matching::MergeVerdict;
 use tankovault_domain::{ContentType, SeriesId};
 use tankovault_matcher::{
-    Candidate, Decision, PairSide, Query, Thresholds, adjudicate_pair, best_assessment, best_match,
-    decide, score,
+    Assessment, Candidate, Decision, PairSide, Query, Thresholds, adjudicate_pair, assess,
+    best_assessment, best_match, decide, score,
 };
 
 /// Titles as the normalizer produces them: lowercase alphanumeric words, single-spaced.
@@ -201,9 +201,23 @@ proptest! {
                     || a.signals.edition_conflict
                     || a.signals.external_id_conflict
                     || a.signals.live_timing_conflict;
+                let attachable = |x: Assessment| {
+                    let v = x.signals.numeric_conflict
+                        || x.signals.edition_conflict
+                        || x.signals.external_id_conflict
+                        || x.signals.live_timing_conflict;
+                    x.signals.is_primary_identity() && !v && x.score >= thresholds.high
+                };
+                // A second attachable series makes the attach contested: `decide` defers it.
+                let contested = candidates
+                    .iter()
+                    .filter(|c| c.series_id != id)
+                    .any(|c| attachable(assess(&q, c)));
                 if a.signals.numeric_conflict {
                     prop_assert_eq!(decision, Decision::Create);
-                } else if a.signals.is_primary_identity() && !veto && a.score >= thresholds.high {
+                } else if a.signals.is_primary_identity() && !veto && a.score >= thresholds.high
+                    && !contested
+                {
                     prop_assert_eq!(decision.attached(), Some(id));
                 } else if a.score >= thresholds.low {
                     prop_assert_eq!(

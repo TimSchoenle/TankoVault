@@ -412,11 +412,14 @@ too, or an alternative-title match corroborated by something that is not a title
 | `TANKOVAULT_MATCHING__LOW` | `0.6` | worker, sync | At or above this, and not attached, the worker creates the series *and* files a merge candidate for review. Sync ignores this band: it declines to map instead of guessing. |
 | `TANKOVAULT_MATCHING__AUTO_MERGE` | `0.97` | control-plane | At or above this, **and** only when a primary identity rule fired (identical titles, or identical modulo whitespace), the duplicate sweep merges two *already-existing* series without asking. A separate knob from `HIGH` because it governs a different act: `HIGH` files an incoming source, this one deletes a series row and the id it carries. A score alone never suffices; see `tankovault_matcher::adjudicate`. |
 | `TANKOVAULT_MATCHING__CANDIDATE_LIMIT` | `10` | worker, sync | Trigram candidates scored per query title. More costs a wider index scan and buys nothing once the true match is in the set. |
-| `TANKOVAULT_MATCHING__MODEL` | `v1` | control-plane | Which scorer the duplicate sweep acts on: `v1` (the rule cascade above), `shadow` (`v1` decides, and every pair where the weighted scorer `v2` would decide differently is recorded for `cargo run -p xtask -- matching-shadow-diff`), or `v2` (the weighted scorer decides). Run `shadow` and read the diff before switching to `v2`: `v2` merges on a trusted tracker-id agreement whatever the titles say. |
+| `TANKOVAULT_MATCHING__MODEL` | `v1` | control-plane | Which scorer the duplicate sweep acts on: `v1` (the rule cascade above), `shadow` (`v1` decides, and every pair where the weighted scorer `v2` would decide differently is recorded for `cargo run -p xtask -- matching-shadow-diff`), or `v2` (the weighted scorer decides). Run `shadow` and read the diff before switching to `v2`: `v2` merges on a trusted tracker-id agreement whatever the titles say. `AUTO_MERGE` and the four guards below govern `v1`, and the `v1` verdict in `shadow`; the `v2` verdict uses its own fixed thresholds (`T_AUTO` 9, `T_REVIEW` 2) and hard blocks (language, edition, number, marker) and ignores them. |
 
 #### These five are a baseline, not the last word
 
-`AUTO_MERGE` and the four guards below are the **automatic-merge policy**, and the operator
+`AUTO_MERGE` and the four guards below are the **automatic-merge policy** of the `v1` scorer
+(under `MODEL=shadow`, of the `v1` verdict the sweep acts on). They do not change a `v2`
+verdict: a conflict a guard holds back under `v1` can merge under `v2` once its score reaches
+`T_AUTO`. The operator
 console overrides them per key at *Console → Merge → Automatic-merge policy*
 (`GET`/`PUT`/`DELETE /v1/admin/matching/policy`, `merge.read` / `merge.write`). What the console
 stores wins; a key nobody has touched there follows the value configured here. Resetting a knob

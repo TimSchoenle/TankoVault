@@ -497,10 +497,10 @@ by the block naming that crate.
   - sec1 0.8.1
   - secrecy 0.10.3
   - semver 1.0.28
-  - serde 1.0.229
+  - serde 1.0.230
   - serde_cbor_2 0.13.0
-  - serde_core 1.0.229
-  - serde_derive 1.0.229
+  - serde_core 1.0.230
+  - serde_derive 1.0.230
   - serde_derive_internals 0.29.1
   - serde_json 1.0.157
   - serde_nanos 0.1.4
@@ -7730,10 +7730,10 @@ by the block naming that crate.
   - secret-service 5.2.0
   - semver 1.0.28
   - send_wrapper 0.6.0
-  - serde 1.0.229
+  - serde 1.0.230
   - serde_cbor_2 0.13.0
-  - serde_core 1.0.229
-  - serde_derive 1.0.229
+  - serde_core 1.0.230
+  - serde_derive 1.0.230
   - serde_json 1.0.157
   - serde_repr 0.1.21
   - serde_urlencoded 0.7.1

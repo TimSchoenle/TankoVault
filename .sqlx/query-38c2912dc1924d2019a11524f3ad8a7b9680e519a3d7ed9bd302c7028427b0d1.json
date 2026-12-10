@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO read_progress (user_id, series_id, last_read_whole_number, last_read_part_number, updated_at) SELECT user_id, $2, last_read_whole_number, last_read_part_number, updated_at FROM read_progress WHERE series_id = $1 AND ($3::uuid[] IS NULL OR user_id = ANY($3)) ON CONFLICT (user_id, series_id) DO UPDATE SET last_read_whole_number = EXCLUDED.last_read_whole_number, last_read_part_number = EXCLUDED.last_read_part_number, updated_at = EXCLUDED.updated_at WHERE (EXCLUDED.last_read_whole_number, COALESCE(EXCLUDED.last_read_part_number, 0)) > (read_progress.last_read_whole_number, COALESCE(read_progress.last_read_part_number, 0))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "38c2912dc1924d2019a11524f3ad8a7b9680e519a3d7ed9bd302c7028427b0d1"
+}

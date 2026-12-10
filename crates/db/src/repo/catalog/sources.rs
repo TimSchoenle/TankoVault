@@ -104,7 +104,8 @@ pub async fn upsert_source<'e, E: PgExecutor<'e>>(
 }
 
 /// Replaces the tracker ids a source publishes with `ids`, one per kind; an empty slice clears
-/// them.
+/// them. A snapshot fetched no later than the stored one changes nothing; returns whether it
+/// applied.
 ///
 /// # Errors
 /// [`crate::DbError::Sqlx`] only; an id the table's checks refuse is one too.
@@ -112,32 +113,44 @@ pub async fn replace_source_external_ids<'e, E: PgExecutor<'e>>(
     exec: E,
     source_id: SeriesSourceId,
     ids: &[(ExternalIdKind, String)],
-) -> DbResult<()> {
+    seen_at: time::OffsetDateTime,
+) -> DbResult<bool> {
     let kinds: Vec<&str> = ids.iter().map(|(k, _)| k.as_str()).collect();
     let values: Vec<&str> = ids.iter().map(|(_, v)| v.as_str()).collect();
     // One statement: the delete and the upsert see the same snapshot, so a rescan never leaves
-    // a source briefly without its ids.
-    sqlx::query!(
-        "WITH incoming AS ( \
+    // a source briefly without its ids. `fresh` takes the source row lock, so a concurrent
+    // writer waits, then re-reads the stamp and finds itself stale.
+    let applied = sqlx::query_scalar!(
+        "WITH fresh AS ( \
+           UPDATE series_sources SET external_ids_seen_at = $4 \
+            WHERE id = $1 \
+              AND (external_ids_seen_at IS NULL OR external_ids_seen_at < $4) \
+           RETURNING id \
+         ), incoming AS ( \
            SELECT DISTINCT ON (kind) kind, external_id \
            FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS t(kind, external_id, n) \
+           WHERE EXISTS (SELECT 1 FROM fresh) \
            ORDER BY kind, n \
          ), dropped AS ( \
-           DELETE FROM source_external_ids e WHERE e.series_source_id = $1 \
-             AND NOT EXISTS (SELECT 1 FROM incoming i WHERE i.kind = e.kind) \
+           DELETE FROM source_external_ids e \
+            WHERE e.series_source_id = (SELECT id FROM fresh) \
+              AND NOT EXISTS (SELECT 1 FROM incoming i WHERE i.kind = e.kind) \
+         ), upserted AS ( \
+           INSERT INTO source_external_ids (series_source_id, kind, external_id) \
+           SELECT $1, kind, external_id FROM incoming \
+           ON CONFLICT (series_source_id, kind) DO UPDATE \
+             SET external_id = EXCLUDED.external_id, updated_at = now() \
+             WHERE source_external_ids.external_id <> EXCLUDED.external_id \
          ) \
-         INSERT INTO source_external_ids (series_source_id, kind, external_id) \
-         SELECT $1, kind, external_id FROM incoming \
-         ON CONFLICT (series_source_id, kind) DO UPDATE \
-           SET external_id = EXCLUDED.external_id, updated_at = now() \
-           WHERE source_external_ids.external_id <> EXCLUDED.external_id",
+         SELECT EXISTS (SELECT 1 FROM fresh) AS \"applied!\"",
         source_id.as_uuid(),
         &kinds as &[&str],
         &values as &[&str],
+        seen_at,
     )
-    .execute(exec)
+    .fetch_one(exec)
     .await?;
-    Ok(())
+    Ok(applied)
 }
 
 /// Ensures a series **source** row exists for a catalogue entry.
@@ -271,7 +284,7 @@ async fn register_chunk(
     let mut created = Vec::new();
     for (path, title) in chunk {
         // Per entry, inside the transaction: entry N must be able to match the series entry N-1
-        // just created.
+        // just created, and see its source (its language, its path identity) when it does.
         let source = SourceRef {
             provider_id,
             source_path: path,
@@ -280,12 +293,40 @@ async fn register_chunk(
         if resolved.created {
             created.push(resolved.series_id.as_uuid());
         }
-        sources.push((resolved.series_id, (*path).to_owned(), (*title).to_owned()));
+        let row = (resolved.series_id, (*path).to_owned(), (*title).to_owned());
+        upsert_sources(&mut tx, provider_id, std::slice::from_ref(&row)).await?;
+        sources.push(row);
     }
-    upsert_sources(&mut tx, provider_id, &sources).await?;
+    drop_unfiled_attaches(&mut tx, provider_id, &sources).await?;
     discard_unsourced(&mut tx, &created).await?;
     tx.commit().await?;
     Ok(chunk.len())
+}
+
+/// Deletes this transaction's attach journal rows whose source was filed under another series.
+///
+/// A page listing one path twice, or a concurrent scan winning the path, leaves only one filing;
+/// the journal must not claim an attach that never took effect.
+async fn drop_unfiled_attaches(
+    conn: &mut sqlx::PgConnection,
+    provider_id: ProviderId,
+    rows: &[(SeriesId, String, String)],
+) -> DbResult<()> {
+    let paths: Vec<&str> = rows.iter().map(|(_, p, _)| p.as_str()).collect();
+    // `decided_at = now()` is this transaction's start: only rows this chunk wrote.
+    sqlx::query!(
+        "DELETE FROM merge_decisions md USING series_sources ss \
+          WHERE md.trigger = 'ingest_attach' AND md.decided_at = now() \
+            AND ss.provider_id = $1 AND ss.source_path = ANY($2) \
+            AND (md.evidence -> 'source' ->> 'provider_id')::uuid = ss.provider_id \
+            AND md.evidence -> 'source' ->> 'source_path' = ss.source_path \
+            AND md.survivor_id IS DISTINCT FROM ss.series_id",
+        provider_id.as_uuid(),
+        &paths as _,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Deletes each series in `created` that holds no source.

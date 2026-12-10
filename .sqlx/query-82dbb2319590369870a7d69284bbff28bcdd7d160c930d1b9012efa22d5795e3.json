@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sync_mappings t SET origin = x.origin FROM jsonb_populate_recordset(NULL::sync_mappings, $1) x WHERE t.series_id = x.series_id AND t.provider = x.provider AND t.external_id = x.external_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82dbb2319590369870a7d69284bbff28bcdd7d160c930d1b9012efa22d5795e3"
+}

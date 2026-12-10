@@ -180,9 +180,7 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
     }
     let rows = sqlx::query_as!(
         Row,
-        // The UNION-of-index-scans shape of `find_candidates`, scored the same way; see the
-        // comment there. Here it runs once per lateral iteration, so each query title avoids
-        // its own sequential scan.
+        // `find_candidates`' UNION-of-index-scans shape, run per lateral row to avoid seq scans.
         "SELECT q.norm AS \"query_title!\", c.id, c.normalized_title, \
                 c.content_type AS \"content_type: ContentType\", c.release_year, \
                 c.sim AS \"sim!\", c.alt_titles AS \"alt_titles!\", \
@@ -196,9 +194,8 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                    FROM series_sources ss WHERE ss.series_id = r.id \
                     AND ss.provider_title_normalized <> '' AND ss.title_identity \
                     AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS (SELECT 1 \
-                    FROM series_sources sib WHERE sib.series_id = ss.series_id \
-                       AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
-                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') AS source_titles, \
+                    FROM series_sources sib WHERE sib.series_id = ss.series_id AND sib.provider_id = ss.provider_id \
+                     AND sib.id <> ss.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') AS source_titles, \
                   COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id \
                    WHERE stg.series_id = r.id), '{}') AS tags, \
                   COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id \

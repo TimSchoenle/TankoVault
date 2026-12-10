@@ -112,6 +112,9 @@ pub struct SeriesIdentityTitles {
     pub normalized_title: String,
     /// Distinct non-null `series_sources.provider_title_normalized`.
     pub listing_titles: Vec<String>,
+    /// Whether the canonical title is an identity rather than a tracker-written alias: not
+    /// written by `AniList`, or listed by a live source, or the series has no sources.
+    pub canonical_listed: bool,
 }
 
 /// What an upstream record has to match before it is trusted as this series.
@@ -128,7 +131,9 @@ pub async fn series_identity_titles<'e, E: PgExecutor<'e>>(
                           FROM series_sources ss
                          WHERE ss.series_id = s.id
                            AND ss.provider_title_normalized IS NOT NULL
-                         ORDER BY 1) AS "listing_titles!: Vec<String>"
+                         ORDER BY 1) AS "listing_titles!: Vec<String>",
+                  series_canonical_listed(s.id, s.title_source, s.normalized_title)
+                    AS "canonical_listed!"
              FROM series s
             WHERE s.id = $1"#,
         series_id.as_uuid(),
@@ -138,6 +143,7 @@ pub async fn series_identity_titles<'e, E: PgExecutor<'e>>(
     Ok(row.map(|r| SeriesIdentityTitles {
         normalized_title: r.normalized_title,
         listing_titles: r.listing_titles,
+        canonical_listed: r.canonical_listed,
     }))
 }
 

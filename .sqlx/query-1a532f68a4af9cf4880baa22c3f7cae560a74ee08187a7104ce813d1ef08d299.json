@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id FROM repair_runs r WHERE r.mode = 'apply' AND r.reverted_at IS NULL AND (r.finished_at IS NULL OR (EXISTS (SELECT 1 FROM merge_decisions d WHERE d.sweep_id = r.id AND d.outcome = 'split' AND d.reverted_at IS NULL) AND (r.audited_at IS NULL OR (r.audit_sampled - r.audit_wrong)::float8 / r.audit_sampled < $1))) ORDER BY r.started_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "repair_runs",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1a532f68a4af9cf4880baa22c3f7cae560a74ee08187a7104ce813d1ef08d299"
+}

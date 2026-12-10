@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM repair_runs WHERE mode = 'apply' AND reverted_at IS NULL AND series_split > 0 AND (audited_at IS NULL OR (audit_sampled - audit_wrong)::float8 / audit_sampled < $1) ORDER BY started_at DESC LIMIT 1",
+  "query": "SELECT id FROM repair_runs WHERE id = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -17,12 +17,12 @@
     ],
     "parameters": {
       "Left": [
-        "Float8"
+        "Uuid"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "a8e53cadf386febd2d2ee36ce343c2bbadba8a8cc23223823e15f36f57ccfd68"
+  "hash": "7079b5b80038a6ed8cc1365534e601bab5d6da59e16dd4ca7c60326c989d251f"
 }

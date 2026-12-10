@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM merge_decisions md USING series_sources ss WHERE md.trigger = 'ingest_attach' AND md.decided_at = now() AND ss.provider_id = $1 AND ss.source_path = ANY($2) AND (md.evidence -> 'source' ->> 'provider_id')::uuid = ss.provider_id AND md.evidence -> 'source' ->> 'source_path' = ss.source_path AND md.survivor_id IS DISTINCT FROM ss.series_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9eb8ca1243429cd406db31f994211274ce9c94405028ab54e0b7240f27d09dfa"
+}

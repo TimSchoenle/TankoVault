@@ -4354,12 +4354,14 @@ async fn a_guarded_merge_sees_a_constraint_an_earlier_merge_moved() {
     let b = ingest(&db, alpha, &plain("Pluto"), &[1.0]).await;
     let c = ingest(&db, alpha, &plain("Vinland Saga"), &[1.0]).await;
     suppress_pair(&db.pool, a, c, None).await.expect("suppress");
+    let empty = serde_json::json!({});
+    let decision = sweep_merge_decision((b, c), &empty);
 
     merge_series(&db.pool, b, a, None, "merged")
         .await
         .expect("merge a into b");
     assert!(
-        merge_series_unless_constrained(&db.pool, b, c, None, "auto_merged")
+        merge_series_unless_constrained(&db.pool, b, c, None, "auto_merged", decision)
             .await
             .expect("guarded")
             .is_none(),
@@ -4374,6 +4376,149 @@ async fn a_guarded_merge_sees_a_constraint_an_earlier_merge_moved() {
             .await
             .expect("forced")
     );
+}
+
+/// A sweep merge's journal row, before the merge supplies its undo.
+fn sweep_merge_decision(
+    pair: (SeriesId, SeriesId),
+    empty: &serde_json::Value,
+) -> tankovault_db::repo::matching::NewMergeDecision<'_> {
+    tankovault_db::repo::matching::NewMergeDecision {
+        sweep_id: None,
+        trigger: "sweep_new",
+        actor: None,
+        pair,
+        titles: ("", ""),
+        verdict: "auto",
+        reason: "compact_identity",
+        blocked_by: &[],
+        outcome: "merged",
+        survivor_id: Some(pair.0),
+        absorbed_id: Some(pair.1),
+        score: 1.0,
+        base_score: 0.9,
+        signals: &[],
+        terms: empty,
+        evidence: empty,
+        policy: empty,
+        undo: None,
+    }
+}
+
+/// **A sweep merge commits only with its undo row.**
+///
+/// The sweep committed the merge, then journalled it in a separate best-effort write that only
+/// logged a failure, so a failed write left a committed automatic merge that nothing could revert.
+#[tokio::test]
+async fn a_sweep_merge_and_its_undo_row_commit_together() {
+    use tankovault_db::repo::matching::{merge_series_journalled, merge_series_unless_constrained};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let a = ingest(&db, alpha, &plain("Monster"), &[1.0]).await;
+    let b = ingest(&db, alpha, &plain("Pluto"), &[1.0]).await;
+    let c = ingest(&db, alpha, &plain("Vinland Saga"), &[1.0]).await;
+    let empty = serde_json::json!({});
+    let undo_rows = |id: SeriesId| {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM merge_decisions WHERE absorbed_id = $1 AND undo IS NOT NULL",
+        )
+        .bind(id.as_uuid())
+        .fetch_one(&db.pool)
+    };
+    let exists = |id: SeriesId| {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM series WHERE id = $1)")
+            .bind(id.as_uuid())
+            .fetch_one(&db.pool)
+    };
+
+    // A row naming one series twice is refused, which stands in for any journal failure.
+    let broken = sweep_merge_decision((a, a), &empty);
+    assert!(
+        merge_series_unless_constrained(&db.pool, a, b, None, "auto_merged", broken)
+            .await
+            .is_err()
+    );
+    assert!(exists(b).await.expect("exists"), "the merge rolled back");
+    let broken = sweep_merge_decision((a, a), &empty);
+    assert!(
+        merge_series_journalled(&db.pool, a, c, None, "auto_merged", broken)
+            .await
+            .is_err()
+    );
+    assert!(exists(c).await.expect("exists"), "the merge rolled back");
+
+    merge_series_unless_constrained(
+        &db.pool,
+        a,
+        b,
+        None,
+        "auto_merged",
+        sweep_merge_decision((a, b), &empty),
+    )
+    .await
+    .expect("merge")
+    .expect("unconstrained");
+    merge_series_journalled(
+        &db.pool,
+        a,
+        c,
+        None,
+        "auto_merged",
+        sweep_merge_decision((a, c), &empty),
+    )
+    .await
+    .expect("merge");
+    assert_eq!(undo_rows(b).await.expect("count"), 1);
+    assert_eq!(undo_rows(c).await.expect("count"), 1);
+}
+
+/// **A merge's journal row is stamped after the merge lock, not when its transaction began.**
+///
+/// Merges journal inside their own transaction after waiting on the constraint lock. The column
+/// default stamped the transaction start, so a merge that began first but committed after a
+/// dependent one sorted before it, and `revert_order` reverted them in the wrong order.
+#[tokio::test]
+async fn a_merge_journal_row_is_stamped_after_the_constraint_lock() {
+    use tankovault_db::repo::matching::{merge_series_unless_constrained, suppress_pair};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let a = ingest(&db, alpha, &plain("Monster"), &[1.0]).await;
+    let b = ingest(&db, alpha, &plain("Pluto"), &[1.0]).await;
+    let c = ingest(&db, alpha, &plain("Vinland Saga"), &[1.0]).await;
+    let empty = serde_json::json!({});
+
+    // Holds the constraint lock so the merge below waits on it, as behind a concurrent merge.
+    let mut holder = db.pool.begin().await.expect("begin holder");
+    suppress_pair(&mut *holder, b, c, None)
+        .await
+        .expect("take the lock");
+    let merge = tokio::spawn({
+        let pool = db.pool.clone();
+        async move {
+            let decision = sweep_merge_decision((a, b), &empty);
+            merge_series_unless_constrained(&pool, a, b, None, "auto_merged", decision)
+                .await
+                .expect("merge")
+                .expect("unconstrained");
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let released: time::OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&mut *holder)
+        .await
+        .expect("clock");
+    holder.commit().await.expect("release");
+    merge.await.expect("merge task");
+
+    let decided: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT decided_at FROM merge_decisions WHERE absorbed_id = $1")
+            .bind(b.as_uuid())
+            .fetch_one(&db.pool)
+            .await
+            .expect("decided_at");
+    assert!(decided > released, "{decided} is not after {released}");
 }
 
 /// **An ingest attach and a console merge leave a journal row.**

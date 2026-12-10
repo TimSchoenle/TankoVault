@@ -145,10 +145,8 @@ fn journal_outcome(
 
 /// Writes a batch of journal rows.
 ///
-/// Best-effort, like the sync history it sits beside: the record of a merge must not be able to
-/// fail the merge. Batching moves what a failure costs (one statement carries a run's review and
-/// distinct decisions, not one apiece), which is why the merges, the only rows
-/// carrying an undo, are written separately as they happen.
+/// Best-effort, like the sync history it sits beside. Merges, the only rows carrying an undo,
+/// never come through here: they are written in the merge's own transaction.
 pub(super) async fn journal(pool: &PgPool, decisions: &[NewMergeDecision<'_>]) {
     if decisions.is_empty() {
         return;

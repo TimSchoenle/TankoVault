@@ -17,7 +17,7 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
 $$;
 
 -- Expression indexes, not stored columns: no table rewrite, and every write path stays as it is.
-CREATE INDEX series_folded_title_idx ON series (title_folded(normalized_title));
-CREATE INDEX series_titles_folded_idx ON series_titles (title_folded(normalized));
-CREATE INDEX series_sources_folded_idx ON series_sources (title_folded(provider_title_normalized))
+CREATE INDEX IF NOT EXISTS series_folded_title_idx ON series (title_folded(normalized_title));
+CREATE INDEX IF NOT EXISTS series_titles_folded_idx ON series_titles (title_folded(normalized));
+CREATE INDEX IF NOT EXISTS series_sources_folded_idx ON series_sources (title_folded(provider_title_normalized))
   WHERE title_identity;

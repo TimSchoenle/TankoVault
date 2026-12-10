@@ -80,8 +80,11 @@ pub(super) async fn sweep_once(
 
     let mut report = MergeSweepView::default();
     let mut shadows = Vec::new();
-    let judged = pass.judge(&pairs, &mut report, &mut shadows).await?;
+    let judged = pass.judge(&pairs, &mut report, &mut shadows).await;
+    // Before the error propagates: a merge earlier in the pass is committed, and its comparison
+    // cannot be taken again once one side is gone.
     record_shadows(pool, &shadows).await;
+    let judged = judged?;
     let writes = flush_queue_writes(pool, &judged, &mut report).await?;
     let repeat_deferrals = repeat_deferrals(pool, &judged).await;
 
@@ -95,14 +98,14 @@ pub(super) async fn sweep_once(
     Ok((report, pairs))
 }
 
-/// A pair where v1 and v2 disagreed, for `shadow_verdicts`.
+/// A pair both scorers judged, for `shadow_verdicts`; an agreement clears the pair's row.
 struct Shadow {
     pair: DuplicatePair,
     v1: (&'static str, &'static str),
     v2: VerdictV2,
 }
 
-/// Writes the pass's disagreements. Best-effort: the shadow record must not fail the sweep.
+/// Writes the pass's comparisons. Best-effort: the shadow record must not fail the sweep.
 async fn record_shadows(pool: &PgPool, shadows: &[Shadow]) {
     let rows: Vec<ShadowVerdict<'_>> = shadows
         .iter()
@@ -127,6 +130,90 @@ async fn record_shadows(pool: &PgPool, shadows: &[Shadow]) {
         .collect();
     if let Err(e) = matching::record_shadow_verdicts(pool, &rows).await {
         tracing::warn!(error = %e, rows = rows.len(), "could not record shadow verdicts");
+    }
+}
+
+/// A v2 verdict with the reading and live timing it was decided on.
+type ScoredV2 = (VerdictV2, PairReading, Option<LiveTiming>);
+
+/// v1's reading, verdict and live timing, and v2's when the model computes it.
+pub(super) type Verdicts = (
+    PairReading,
+    Adjudication,
+    Option<LiveTiming>,
+    Option<ScoredV2>,
+);
+
+/// A pair scored before live timing, with which scorer would turn on it.
+///
+/// Each scorer sees timing only when it asked for it, so shadow mode acts on exactly the v1
+/// verdict that v1 mode would; v2 asking for timing must not change v1's verdict.
+pub(super) struct Prepared {
+    base: PairReading,
+    verdict: Adjudication,
+    v2: Option<VerdictV2>,
+    v1_wants: bool,
+    v2_wants: bool,
+}
+
+impl Prepared {
+    pub(super) fn new(
+        left: &SeriesMatchFacts,
+        right: &SeriesMatchFacts,
+        trigram: f32,
+        thresholds: Thresholds,
+    ) -> Self {
+        let base = best_reading(left, right, trigram);
+        let verdict = adjudicate(base.assessment, thresholds);
+        let v2 = (thresholds.model != ScorerModel::V1)
+            .then(|| adjudicate_v2(side(left), side(right), &base));
+        let v1_wants = wants_live_timing(&base, &verdict);
+        let v2_wants = v2
+            .as_ref()
+            .is_some_and(|v| v.adjudication.verdict == MergeVerdict::Review);
+        Self {
+            base,
+            verdict,
+            v2,
+            v1_wants,
+            v2_wants,
+        }
+    }
+
+    /// Whether live timing could change a verdict: v1's own rule, or a v2 review.
+    pub(super) fn wants_timing(&self) -> bool {
+        self.v1_wants || self.v2_wants
+    }
+
+    /// Folds `timing` into the reading of each scorer that asked for it, and re-adjudicates.
+    pub(super) fn finish(
+        self,
+        left: &SeriesMatchFacts,
+        right: &SeriesMatchFacts,
+        thresholds: Thresholds,
+        timing: Option<LiveTiming>,
+    ) -> Verdicts {
+        let timed = |t: LiveTiming| {
+            let mut reading = self.base.clone();
+            apply_live_timing(&mut reading, t);
+            reading
+        };
+        let v2 = self.v2.map(|v2| match timing.filter(|_| self.v2_wants) {
+            Some(t) => {
+                let reading = timed(t);
+                let judged = adjudicate_v2(side(left), side(right), &reading);
+                (judged, reading, Some(t))
+            }
+            None => (v2, self.base.clone(), None),
+        });
+        match timing.filter(|_| self.v1_wants) {
+            Some(t) => {
+                let reading = timed(t);
+                let verdict = adjudicate(reading.assessment, thresholds);
+                (reading, verdict, Some(t), v2)
+            }
+            None => (self.base, self.verdict, None, v2),
+        }
     }
 }
 
@@ -173,20 +260,8 @@ impl Pass<'_> {
             };
 
             let trigram = self.similarity.get(&pair).copied().unwrap_or_default();
-            let (reading, mut verdict, live_timing, v2) =
-                self.verdicts(left, right, trigram).await?;
-            if let Some(v2) = v2 {
-                if v2.adjudication.verdict != verdict.verdict {
-                    shadows.push(Shadow {
-                        pair,
-                        v1: (verdict.verdict.as_str(), verdict.reason),
-                        v2: v2.clone(),
-                    });
-                }
-                if self.thresholds.model == ScorerModel::V2 {
-                    verdict = v2.adjudication;
-                }
-            }
+            let (reading, mut verdict, live_timing) =
+                self.verdicts(pair, left, right, trigram, shadows).await?;
             if self.cannot.contains(&pair) {
                 verdict = Adjudication {
                     verdict: MergeVerdict::Distinct,
@@ -272,41 +347,39 @@ impl Pass<'_> {
         Ok(judged)
     }
 
-    /// Reads and adjudicates one pair under v1, and under v2 unless the model is v1.
+    /// Reads and adjudicates one pair under v1, and under v2 unless the model is v1, reading
+    /// live timing only when [`Prepared::wants_timing`] says a verdict could turn on it.
     ///
-    /// Live timing costs a query, so it is read only when a verdict could turn on it: v1's own
-    /// rule, or a v2 verdict short of a merge or a block.
+    /// Returns the reading, verdict and timing the model acts on, and records the comparison in
+    /// `shadows`.
     async fn verdicts(
         &self,
+        pair: DuplicatePair,
         left: &SeriesMatchFacts,
         right: &SeriesMatchFacts,
         trigram: f32,
-    ) -> anyhow::Result<(
-        PairReading,
-        Adjudication,
-        Option<LiveTiming>,
-        Option<VerdictV2>,
-    )> {
-        let mut reading = best_reading(left, right, trigram);
-        let mut verdict = adjudicate(reading.assessment, self.thresholds);
-        let judge_v2 = |reading: &PairReading| {
-            (self.thresholds.model != ScorerModel::V1)
-                .then(|| adjudicate_v2(side(left), side(right), reading))
-        };
-        let mut v2 = judge_v2(&reading);
-        let v2_wants = v2
-            .as_ref()
-            .is_some_and(|v| v.adjudication.verdict == MergeVerdict::Review);
-        let live_timing = if wants_live_timing(&reading, &verdict) || v2_wants {
-            let timing = matching::live_timing(self.pool, left.series_id, right.series_id).await?;
-            apply_live_timing(&mut reading, timing);
-            verdict = adjudicate(reading.assessment, self.thresholds);
-            v2 = judge_v2(&reading);
-            Some(timing)
+        shadows: &mut Vec<Shadow>,
+    ) -> anyhow::Result<(PairReading, Adjudication, Option<LiveTiming>)> {
+        let prepared = Prepared::new(left, right, trigram, self.thresholds);
+        let timing = if prepared.wants_timing() {
+            Some(matching::live_timing(self.pool, left.series_id, right.series_id).await?)
         } else {
             None
         };
-        Ok((reading, verdict, live_timing, v2))
+        let (reading, verdict, timing, v2) = prepared.finish(left, right, self.thresholds, timing);
+        let Some((v2, v2_reading, v2_timing)) = v2 else {
+            return Ok((reading, verdict, timing));
+        };
+        shadows.push(Shadow {
+            pair,
+            v1: (verdict.verdict.as_str(), verdict.reason),
+            v2: v2.clone(),
+        });
+        Ok(if self.thresholds.model == ScorerModel::V2 {
+            (v2_reading, v2.adjudication, v2_timing)
+        } else {
+            (reading, verdict, timing)
+        })
     }
 
     /// Merges `drop` into `keep`, logging the decision that deleted a row.

@@ -533,3 +533,39 @@ fn a_merged_pair_carries_its_itemised_score() {
         reading.assessment.score
     );
 }
+
+/// Shadow mode acts on the verdict v1 mode reaches, even when v2 asks for live timing.
+///
+/// Timing fetched for a v2 review was folded into the reading v1 also used: an exact-title pair
+/// v1 merges, with a live gap past `LIVE_CONFLICT_HOURS`, was queued for review in shadow mode
+/// but merged in v1 mode, so turning shadow on changed what the sweep did.
+#[test]
+fn shadow_mode_keeps_v1_s_verdict_when_v2_asks_for_timing() {
+    use super::pass::Prepared;
+    use tankovault_domain::matching::LiveTiming;
+    use tankovault_matcher::{LIVE_CONFLICT_HOURS, ScorerModel, Thresholds};
+
+    let (left, right) = (facts("Berserk", &[], 1, 10), facts("Berserk", &[], 1, 10));
+    let conflict = LiveTiming {
+        shared_live_chapters: 12,
+        median_gap_hours: Some(LIVE_CONFLICT_HOURS * 4.0),
+    };
+    let decide = |model| {
+        let thresholds = Thresholds {
+            model,
+            ..MatchingConfig::default().thresholds()
+        };
+        let prepared = Prepared::new(&left, &right, 1.0, thresholds);
+        let timing = prepared.wants_timing().then_some(conflict);
+        prepared.finish(&left, &right, thresholds, timing)
+    };
+    let (_, v1, _, _) = decide(ScorerModel::V1);
+    let (reading, shadow, timing, v2) = decide(ScorerModel::Shadow);
+    assert_eq!(v1.verdict, MergeVerdict::Auto, "{v1:?}");
+    let (v2, _, v2_timing) = v2.expect("shadow computes v2");
+    assert_eq!(v2.adjudication.verdict, MergeVerdict::Review, "{v2:?}");
+    assert_eq!(v2_timing, Some(conflict), "v2 gets the timing it asked for");
+    assert_eq!(shadow.verdict, v1.verdict, "{shadow:?}");
+    assert_eq!(timing, None);
+    assert!(!reading.assessment.signals.live_timing_conflict);
+}

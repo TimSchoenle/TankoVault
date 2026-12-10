@@ -19,12 +19,23 @@ const DEFAULT_SAMPLE: i64 = 50;
 /// # Errors
 /// A malformed argument or a database failure.
 pub(crate) async fn run(pool: &tankovault_db::PgPool, args: &[String]) -> anyhow::Result<()> {
-    let value = |flag: &str| -> Option<&str> {
-        args.iter()
-            .position(|a| a == flag)
-            .and_then(|i| args.get(i + 1))
-            .map(String::as_str)
-    };
+    let mut flags = std::collections::HashMap::new();
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        anyhow::ensure!(
+            matches!(flag.as_str(), "--model" | "--sample" | "--limit"),
+            "unknown argument {flag:?}; expected --model, --sample or --limit"
+        );
+        let value = rest
+            .next()
+            .filter(|v| !v.starts_with("--"))
+            .ok_or_else(|| anyhow::anyhow!("{flag} needs a value"))?;
+        anyhow::ensure!(
+            flags.insert(flag.as_str(), value.as_str()).is_none(),
+            "{flag} given twice"
+        );
+    }
+    let value = |flag: &str| flags.get(flag).copied();
     let version = value("--model").unwrap_or(MODEL_VERSION);
     if let Some(cell) = value("--sample") {
         let (v1, v2) = cell

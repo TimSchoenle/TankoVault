@@ -5166,3 +5166,35 @@ async fn shadow_verdicts_keep_one_row_per_pair_and_survive_a_merge() {
     );
     assert!(sample[0].titles.0.is_none() || sample[0].titles.1.is_none());
 }
+
+/// **A pair rejudged into agreement leaves the shadow diff.**
+///
+/// Agreements were never written, so a pair that disagreed once and then agreed kept its old row,
+/// and `shadow_diff` reported a disagreement that no longer held.
+#[tokio::test]
+async fn an_agreeing_rejudgement_removes_the_shadow_row() {
+    use tankovault_db::repo::matching::{ShadowVerdict, record_shadow_verdicts, shadow_diff};
+
+    let db = TestDb::spawn().await;
+    let a = insert_series_directly(&db, "Koukou no Shoujo").await;
+    let b = insert_series_directly(&db, "Koko no Shojo").await;
+    let row = |v2: &'static str| ShadowVerdict {
+        pair: (a, b),
+        model_version: "test",
+        v1: ("review", "near_identical"),
+        v2: (v2, "v2_score_review"),
+        v2_score: 5.0,
+        comparison: serde_json::json!({ "title": "folded" }),
+    };
+    record_shadow_verdicts(&db.pool, &[row("distinct")])
+        .await
+        .expect("disagreement");
+    assert_eq!(shadow_diff(&db.pool, "test").await.expect("diff").len(), 1);
+    record_shadow_verdicts(&db.pool, &[row("review")])
+        .await
+        .expect("agreement");
+    assert_eq!(
+        shadow_diff(&db.pool, "test").await.expect("diff"),
+        Vec::<tankovault_db::repo::matching::ShadowCell>::new()
+    );
+}

@@ -7666,7 +7666,7 @@ by the block naming that crate.
   - ordered-stream 0.2.0
   - p256 0.14.0
   - p384 0.14.0
-  - p521 0.14.0
+  - p521 0.14.1
   - parking 2.2.1
   - parking_lot 0.12.5
   - parking_lot_core 0.9.12
@@ -8611,7 +8611,7 @@ limitations under the License.
 
 … continued, for:
 
-  - ecdsa 0.17.0
+  - ecdsa 0.17.1
   - rfc6979 0.6.0
 
 APPENDIX: How to apply the Apache License to your work.

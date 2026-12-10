@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use tankovault_domain::normalize_name;
+use tankovault_domain::title_keys::{Script, title_script};
 
 /// Distinct names past which a credit list is a bag merged from many listings, not a credit.
 ///
@@ -27,22 +28,6 @@ const PLACEHOLDER_CREDITS: &[&str] = &[
     "null",
 ];
 
-/// Month names, which reach credit lists as halves of a scraped date (`November 27, 2026`).
-const MONTHS: &[&str] = &[
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-];
-
 /// How two credit lists compare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Credits {
@@ -56,15 +41,27 @@ pub(crate) enum Credits {
     Missing,
 }
 
+/// Where a candidate name came from within its credit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// The credit as written, which held no delimiter.
+    Whole,
+    /// The credit as written, which also split into pieces: a candidate, not a person.
+    Joined,
+    /// One delimited piece of a credit.
+    Piece,
+}
+
 /// One cleaned name: its folded parts, and the parts run together in both orders.
 struct Name {
     parts: BTreeSet<String>,
     forward: String,
     backward: String,
+    origin: Origin,
 }
 
 impl Name {
-    fn parse(raw: &str) -> Option<Self> {
+    fn parse(raw: &str, origin: Origin) -> Option<Self> {
         let normalized = normalize_name(raw);
         let parts: Vec<String> = normalized.split_whitespace().map(fold_part).collect();
         let forward: String = parts.concat();
@@ -76,20 +73,32 @@ impl Name {
             parts: parts.into_iter().collect(),
             forward,
             backward,
+            origin,
         })
     }
 
-    fn is_latin(&self) -> bool {
-        self.forward.is_ascii()
+    fn script(&self) -> Script {
+        title_script(&self.forward)
     }
 
     /// The same person: equal part sets (`Oda Eiichiro`, `Eiichiro Oda`), the same letters
     /// across a hyphen or space in either order (`Sae-Nal Park`, `PARK Saenal`), or one
-    /// multi-part name inside another.
+    /// multi-part name inside another. Symmetric, so the side a pair is read from cannot change
+    /// the answer.
     fn same_as(&self, other: &Self) -> bool {
+        // `Ito, Junji` and `Ito, Osamu` both yield the piece `Ito`; a lone surname split off two
+        // credits is no evidence that the people are one.
+        if self.parts.len() == 1
+            && other.parts.len() == 1
+            && self.origin == Origin::Piece
+            && other.origin == Origin::Piece
+        {
+            return false;
+        }
         self.parts == other.parts
             || self.forward == other.forward
             || self.forward == other.backward
+            || self.backward == other.forward
             || (self.parts.len() >= 2
                 && other.parts.len() >= 2
                 && (self.parts.is_subset(&other.parts) || other.parts.is_subset(&self.parts)))
@@ -117,15 +126,25 @@ impl CreditList {
         for credit in raw {
             // The whole credit and each delimited piece are candidates: `Ito, Junji` is one
             // person, `Atenmaru, nicoliedc` is two, and only agreement can tell them apart.
-            let pieces = std::iter::once(credit.as_str()).chain(
-                credit
-                    .split([',', '/', ';', '|', '(', ')', '[', ']', '、', '・'])
-                    .filter(|p| !p.trim().is_empty()),
+            let pieces: Vec<&str> = credit
+                .split([',', '/', ';', '|', '(', ')', '[', ']', '、', '・'])
+                .filter(|p| !p.trim().is_empty())
+                .collect();
+            let whole = if pieces.len() > 1 {
+                Origin::Joined
+            } else {
+                Origin::Whole
+            };
+            let candidates = std::iter::once((credit.as_str(), whole)).chain(
+                pieces
+                    .iter()
+                    .filter(|_| pieces.len() > 1)
+                    .map(|p| (*p, Origin::Piece)),
             );
-            for piece in pieces {
-                if is_junk(piece) {
+            for (candidate, origin) in candidates {
+                if is_junk(candidate) {
                     noisy = true;
-                } else if let Some(name) = Name::parse(piece) {
+                } else if let Some(name) = Name::parse(candidate, origin) {
                     names.push(name);
                 }
             }
@@ -133,25 +152,53 @@ impl CreditList {
         Self { names, noisy }
     }
 
-    /// Distinct people, counted on the run-together key.
+    /// Distinct people, counted on the run-together key; a joined credit is not a person.
     fn distinct(&self) -> usize {
         self.names
             .iter()
+            .filter(|n| n.origin != Origin::Joined)
             .map(|n| n.forward.as_str())
             .collect::<BTreeSet<_>>()
             .len()
     }
 
-    fn all_latin(&self) -> bool {
-        self.names.iter().all(Name::is_latin)
+    fn scripts(&self) -> BTreeSet<ScriptKey> {
+        self.names.iter().map(|n| ScriptKey(n.script())).collect()
     }
+}
 
-    fn none_latin(&self) -> bool {
-        !self.names.iter().any(Name::is_latin)
+/// [`Script`] with an order, so a list's scripts can be collected into a set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ScriptKey(Script);
+
+impl ScriptKey {
+    const fn rank(self) -> u8 {
+        match self.0 {
+            Script::Latin => 0,
+            Script::Kana => 1,
+            Script::Han => 2,
+            Script::Hangul => 3,
+            Script::Mixed => 4,
+        }
+    }
+}
+
+impl PartialOrd for ScriptKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ScriptKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank().cmp(&other.rank())
     }
 }
 
 /// A credit that is a date, a truncation or a placeholder rather than a name.
+///
+/// Dates are caught by their digits (`November 27, 2026` and both its halves); a month name alone
+/// is not junk, since `May Chen` is a name.
 fn is_junk(piece: &str) -> bool {
     let trimmed = piece.trim();
     if trimmed.ends_with("...") || trimmed.ends_with('…') {
@@ -163,18 +210,14 @@ fn is_junk(piece: &str) -> bool {
     let normalized = normalize_name(trimmed);
     let compact: String = normalized.split_whitespace().collect();
     PLACEHOLDER_CREDITS.contains(&compact.as_str())
-        || normalized
-            .split_whitespace()
-            .next()
-            .is_some_and(|w| MONTHS.contains(&w))
 }
 
 /// Compares two credit lists for scorer v2.
 ///
 /// Agreement is taken from any name, however noisy the list. A disagreement counts as a
 /// [`Credits::Conflict`] only between two clean lists of comparable script: a list that carried
-/// a junk credit, holds more than [`MAX_CLEAN_NAMES`] people, or is written in a different script
-/// from the other is [`Credits::Unverified`].
+/// a junk credit, holds more than [`MAX_CLEAN_NAMES`] people, or shares no script with the other
+/// is [`Credits::Unverified`].
 pub(crate) fn compare_credits(a: &[String], b: &[String]) -> Credits {
     let (a, b) = (CreditList::parse(a), CreditList::parse(b));
     if a.names.is_empty() || b.names.is_empty() {
@@ -183,7 +226,7 @@ pub(crate) fn compare_credits(a: &[String], b: &[String]) -> Credits {
     if a.names.iter().any(|x| b.names.iter().any(|y| x.same_as(y))) {
         return Credits::Agree;
     }
-    let mixed_script = (a.all_latin() && b.none_latin()) || (a.none_latin() && b.all_latin());
+    let mixed_script = a.scripts().is_disjoint(&b.scripts());
     if a.noisy
         || b.noisy
         || a.distinct() > MAX_CLEAN_NAMES
@@ -218,6 +261,53 @@ mod tests {
                 "{a} / {b}"
             );
         }
+    }
+
+    #[test]
+    fn agreement_does_not_depend_on_which_side_is_read_first() {
+        for (a, b) in [
+            ("Sae-Nal Park", "Park Saenal"),
+            ("Park Saenal", "Sae-Nal Park"),
+        ] {
+            assert_eq!(
+                compare_credits(&list(&[a]), &list(&[b])),
+                Credits::Agree,
+                "{a} / {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shared_surname_split_off_two_credits_does_not_agree() {
+        assert_eq!(
+            compare_credits(&list(&["Ito, Junji"]), &list(&["Ito, Osamu"])),
+            Credits::Conflict
+        );
+    }
+
+    #[test]
+    fn a_month_name_is_still_a_name() {
+        assert_eq!(
+            compare_credits(&list(&["May Chen"]), &list(&["Junji Ito"])),
+            Credits::Conflict
+        );
+    }
+
+    #[test]
+    fn six_people_in_one_credit_count_as_six() {
+        let joined = list(&["A One, B Two, C Three, D Four, E Five, F Six"]);
+        assert_eq!(
+            compare_credits(&joined, &list(&["Someone Else"])),
+            Credits::Conflict
+        );
+    }
+
+    #[test]
+    fn two_native_scripts_cannot_conflict() {
+        assert_eq!(
+            compare_credits(&list(&["たなかひろし"]), &list(&["다나카히로시"])),
+            Credits::Unverified
+        );
     }
 
     #[test]

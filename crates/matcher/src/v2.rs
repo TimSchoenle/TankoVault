@@ -545,22 +545,30 @@ mod tests {
         );
     }
 
-    /// A reworded translation scored "no title match" (-6) and was withdrawn from the queue.
+    /// A reworded translation scored "no title match" (-6) and was withdrawn from the queue;
+    /// the production pair also agreed on year and tags.
     #[test]
     fn a_reworded_title_is_similar_and_reviewed() {
+        let tags = ["romance".to_owned()];
+        let dated = |title| PairSide {
+            release_year: Some(2026),
+            tags: &tags,
+            ..side(title, &[], &[])
+        };
         let verdict = judge(
-            side(
-                "will you still love me even if im a lying villainess",
-                &[],
-                &[],
-            ),
-            side("would you still love a lying villainess", &[], &[]),
+            dated("will you still love me even if im a lying villainess"),
+            dated("would you still love a lying villainess"),
             0.4,
         );
         assert!(
             verdict
                 .comparison
                 .contains(&(Feature::Title, Level::Similar)),
+            "{verdict:?}"
+        );
+        assert_eq!(
+            verdict.adjudication.verdict,
+            MergeVerdict::Review,
             "{verdict:?}"
         );
         let unrelated = judge(

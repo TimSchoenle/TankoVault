@@ -428,7 +428,7 @@ by the block naming that crate.
   - p256 0.14.0
   - p384 0.13.1
   - p384 0.14.0
-  - p521 0.14.0
+  - p521 0.14.1
   - parking 2.2.1
   - parking_lot 0.12.5
   - parking_lot_core 0.9.12
@@ -1531,7 +1531,7 @@ limitations under the License.
 … continued, for:
 
   - ecdsa 0.16.9
-  - ecdsa 0.17.0
+  - ecdsa 0.17.1
   - ed25519 2.2.3
   - rfc6979 0.4.0
   - rfc6979 0.6.0

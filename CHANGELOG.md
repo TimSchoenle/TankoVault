@@ -12,6 +12,33 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [15.2.0](https://github.com/TimSchoenle/TankoVault/compare/v15.1.0...v15.2.0) (2026-12-10)
+
+
+### Features
+
+* **api:** order the review queue by impact, bulk dismiss, and record labels ([#852](https://github.com/TimSchoenle/TankoVault/issues/852)) ([eb9a82a](https://github.com/TimSchoenle/TankoVault/commit/eb9a82a67598b22036865c530f0e4f45ac5c4094))
+* **matcher:** add normalization keys v2 and scorer v2 in shadow mode ([#851](https://github.com/TimSchoenle/TankoVault/issues/851)) ([72cecaa](https://github.com/TimSchoenle/TankoVault/commit/72cecaa2bc4996c42ac57e76de3898a73019b695))
+* **matcher:** resolve sweep merges by cluster and add deterministic repair splits ([#853](https://github.com/TimSchoenle/TankoVault/issues/853)) ([fcda73d](https://github.com/TimSchoenle/TankoVault/commit/fcda73dda4236fe9d8952c032339cf1dfd86dc1e))
+* **matcher:** treat language as a hard block and honour path identity ([#849](https://github.com/TimSchoenle/TankoVault/issues/849)) ([ef95b6d](https://github.com/TimSchoenle/TankoVault/commit/ef95b6d701e933eedc408f47ef013120eb56a5db))
+* **matcher:** use provider-published tracker ids as matching evidence ([#850](https://github.com/TimSchoenle/TankoVault/issues/850)) ([69d43c4](https://github.com/TimSchoenle/TankoVault/commit/69d43c4cdb4094d8794cc288f6b0044fd2705be1))
+* **matching:** add the labelled eval gate and the first accuracy fixes ([#842](https://github.com/TimSchoenle/TankoVault/issues/842)) ([6cec294](https://github.com/TimSchoenle/TankoVault/commit/6cec2948a07bb1c6ecdff22365072a025e8a9e87))
+* **matching:** record mapping provenance and make operator judgements durable ([#846](https://github.com/TimSchoenle/TankoVault/issues/846)) ([77a7a8e](https://github.com/TimSchoenle/TankoVault/commit/77a7a8ee46f25d85cf194a9373817e3fcd8e1162))
+* **matching:** split contaminated series by source in capped, audited runs ([#848](https://github.com/TimSchoenle/TankoVault/issues/848)) ([132410d](https://github.com/TimSchoenle/TankoVault/commit/132410d9a4642b27cfb1d086c185b16c8de05284))
+
+
+### Bug Fixes
+
+* **matching:** journal sweep merges in the merge transaction ([#856](https://github.com/TimSchoenle/TankoVault/issues/856)) ([79840d3](https://github.com/TimSchoenle/TankoVault/commit/79840d314ae13d7c22beab544e54ae0f15f55074))
+
+
+### Dependencies
+
+* **deps:** update rust crate serde to v1.0.230 ([#843](https://github.com/TimSchoenle/TankoVault/issues/843)) ([0059193](https://github.com/TimSchoenle/TankoVault/commit/00591938cdfaef8d1e8df163e3d0251dd73d3e18))
+* **deps:** update rust:1.100.1-trixie docker digest to df62ac7 ([#826](https://github.com/TimSchoenle/TankoVault/issues/826)) ([0b229ab](https://github.com/TimSchoenle/TankoVault/commit/0b229abb993888228b2848d48304675838b81604))
+* **deps:** update tailwind toolchain ([6a92317](https://github.com/TimSchoenle/TankoVault/commit/6a923175500bfa8c99884889b419e802b8d9fe5c))
+* **deps:** update tailwind toolchain ([#855](https://github.com/TimSchoenle/TankoVault/issues/855)) ([6a92317](https://github.com/TimSchoenle/TankoVault/commit/6a923175500bfa8c99884889b419e802b8d9fe5c))
+
 ## [15.1.0](https://github.com/TimSchoenle/TankoVault/compare/v15.0.0...v15.1.0) (2026-12-09)
 
 

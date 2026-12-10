@@ -38,7 +38,7 @@ use tankovault_db::repo::catalog::{
     register_source_stub,
 };
 use tankovault_db::repo::matching::{
-    MergeCandidateView, dismiss_merge_candidate, find_candidates, find_candidates_multi,
+    MergeCandidateView, Reverted, dismiss_merge_candidate, find_candidates, find_candidates_multi,
     list_open_merge_candidates, merge_series, resolve_merged_series, resolve_merged_series_batch,
     revert_merge,
 };
@@ -3156,9 +3156,13 @@ async fn an_unmerge_returns_the_sources_the_shared_name_attracted() {
         .expect("merge");
     let decision = journal_merge(&db, (keep, drop), &undo).await;
 
-    let (_, cleaned) = revert_merge_decision(&db.pool, decision, None, "different works")
-        .await
-        .expect("revert");
+    let Reverted::Merge(_, cleaned) =
+        revert_merge_decision(&db.pool, decision, None, "different works")
+            .await
+            .expect("revert")
+    else {
+        panic!("a merge decision reverts as a merge")
+    };
 
     assert_eq!(
         cleaned.sources_returned, 1,
@@ -3238,9 +3242,13 @@ async fn an_unmerge_clears_pins_on_the_sources_it_returns() {
         .await
         .expect("merge");
     let decision = journal_merge(&db, (keep, drop), &undo).await;
-    let (_, cleaned) = revert_merge_decision(&db.pool, decision, None, "different works")
-        .await
-        .expect("revert");
+    let Reverted::Merge(_, cleaned) =
+        revert_merge_decision(&db.pool, decision, None, "different works")
+            .await
+            .expect("revert")
+    else {
+        panic!("a merge decision reverts as a merge")
+    };
     assert_eq!(cleaned.sources_returned, 1, "sanity: the stray moved");
 
     let pin: Option<uuid::Uuid> = sqlx::query_scalar(
@@ -3296,9 +3304,13 @@ async fn an_unmerge_takes_the_shared_name_off_the_survivor_only() {
         .expect("merge");
     let decision = journal_merge(&db, (keep, drop), &undo).await;
 
-    let (_, cleaned) = revert_merge_decision(&db.pool, decision, None, "different works")
-        .await
-        .expect("revert");
+    let Reverted::Merge(_, cleaned) =
+        revert_merge_decision(&db.pool, decision, None, "different works")
+            .await
+            .expect("revert")
+    else {
+        panic!("a merge decision reverts as a merge")
+    };
 
     assert_eq!(cleaned.titles_removed, 1, "the shared alias, and only it");
     let survivor_titles = list_series_titles(&db.pool, keep).await.expect("titles");
@@ -3361,9 +3373,13 @@ async fn an_unmerge_never_takes_the_survivors_own_title() {
         .expect("merge");
     let decision = journal_merge(&db, (keep, drop), &undo).await;
 
-    let (_, cleaned) = revert_merge_decision(&db.pool, decision, None, "different works")
-        .await
-        .expect("revert");
+    let Reverted::Merge(_, cleaned) =
+        revert_merge_decision(&db.pool, decision, None, "different works")
+            .await
+            .expect("revert")
+    else {
+        panic!("a merge decision reverts as a merge")
+    };
 
     assert!(
         cleaned.is_empty(),
@@ -3403,9 +3419,12 @@ async fn an_unmerge_of_an_unrelated_pair_changes_nothing_extra() {
         .expect("merge");
     let decision = journal_merge(&db, (keep, drop), &undo).await;
 
-    let (_, cleaned) = revert_merge_decision(&db.pool, decision, None, "precaution")
+    let Reverted::Merge(_, cleaned) = revert_merge_decision(&db.pool, decision, None, "precaution")
         .await
-        .expect("revert");
+        .expect("revert")
+    else {
+        panic!("a merge decision reverts as a merge")
+    };
 
     assert!(
         cleaned.is_empty(),
@@ -4407,6 +4426,458 @@ async fn attaches_and_operator_merges_are_journalled() {
     assert_eq!(merged.0, "operator_merge");
     assert!(merged.1.contains("Berserk") && merged.1.contains("Vagabond"));
     assert!(merged.2, "an operator merge carries its undo");
+}
+
+/// A hub with one stray source merged in, returning the hub and the stray's source id.
+async fn hub_with_a_stray(db: &TestDb, suffix: &str) -> (SeriesId, uuid::Uuid) {
+    let alpha = seed::provider(db, &format!("alpha{suffix}")).create().await;
+    let beta = seed::provider(db, &format!("beta{suffix}")).create().await;
+    let (hub_title, stray_title) = match suffix {
+        "a" => ("Sheng Qishi a", "Hunter Guild a"),
+        "b" => ("Sheng Qishi b", "Hunter Guild b"),
+        "t" => ("Sheng Qishi t", "Hunter Guild t"),
+        _ => ("Sheng Qishi x", "Hunter Guild x"),
+    };
+    let hub = ingest(db, alpha, &plain(hub_title), &[1.0]).await;
+    let stray = ingest(db, beta, &plain(stray_title), &[1.0]).await;
+    merge_series(&db.pool, hub, stray, None, "merged")
+        .await
+        .expect("merge the stray in");
+    let source: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM series_sources WHERE series_id = $1 AND provider_title LIKE 'Hunter Guild%'",
+    )
+    .bind(hub.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("stray source");
+    (hub, source)
+}
+
+/// **A split journals no reader, and its revert keeps reading done since.**
+///
+/// The split journalled pinned readers' rows in `evidence`, which the console shows, and the
+/// revert put those stale rows back, winding back a reader who had read on.
+#[tokio::test]
+async fn a_split_journals_no_reader_and_its_revert_keeps_later_progress() {
+    use tankovault_db::repo::matching::{SplitContext, revert_merge_decision, split_series};
+
+    let db = TestDb::spawn().await;
+    let (hub, source) = hub_with_a_stray(&db, "x").await;
+    let reader = seed::user(&db, "pinned").create().await;
+    watchlist_upsert(&db.pool, reader, hub, WatchStatus::Reading, true)
+        .await
+        .expect("watch");
+    sqlx::query("UPDATE watchlist_entries SET pinned_source_id = $1 WHERE user_id = $2")
+        .bind(source)
+        .bind(reader.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("pin");
+    progress_set(&db.pool, reader, hub, 1.0)
+        .await
+        .expect("progress");
+    let outcome = split_series(
+        &db.pool,
+        hub,
+        &[vec![source]],
+        SplitContext {
+            run_id: None,
+            actor: None,
+            reason: "test",
+            note: None,
+            shadow: false,
+        },
+    )
+    .await
+    .expect("split");
+    let evidence: serde_json::Value =
+        sqlx::query_scalar("SELECT evidence FROM merge_decisions WHERE id = $1")
+            .bind(outcome.decision_id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("evidence");
+    assert!(
+        !evidence.to_string().contains(&reader.as_uuid().to_string()),
+        "{evidence}"
+    );
+    progress_set(&db.pool, reader, outcome.created[0], 2.0)
+        .await
+        .expect("read on");
+    revert_merge_decision(&db.pool, outcome.decision_id, None, "test")
+        .await
+        .expect("revert");
+    let progress: ReadProgress = progress_get_full(&db.pool, reader, hub)
+        .await
+        .expect("progress")
+        .expect("kept");
+    assert!(
+        (progress.last_read_whole_number - 2.0).abs() < f64::EPSILON,
+        "{progress:?}"
+    );
+}
+
+/// **A split moves sources and pinned readers off a series, and its revert puts both back.**
+///
+/// Sources an unjournalled attach or a pre-journal merge filed under a hub could not be undone at
+/// all: no merge row held them. Matching plan v2, traced case point 5.
+#[tokio::test]
+async fn a_split_moves_pinned_readers_and_reverts_exactly() {
+    use tankovault_db::repo::matching::{
+        SplitContext, cannot_linked_pairs, revert_merge_decision, split_series,
+    };
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let hub = ingest(&db, alpha, &plain("Sheng Qishi"), &[1.0, 2.0]).await;
+    let stray = ingest(&db, beta, &plain("Hunter Guild"), &[1.0]).await;
+    merge_series(&db.pool, hub, stray, None, "merged")
+        .await
+        .expect("merge the stray in");
+    let stray_source: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM series_sources WHERE series_id = $1 AND provider_title = 'Hunter Guild'",
+    )
+    .bind(hub.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("stray source");
+    let reader = seed::user(&db, "pinned").create().await;
+    watchlist_upsert(&db.pool, reader, hub, WatchStatus::Reading, true)
+        .await
+        .expect("watch");
+    sqlx::query("UPDATE watchlist_entries SET pinned_source_id = $1 WHERE user_id = $2")
+        .bind(stray_source)
+        .bind(reader.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("pin");
+    progress_set(&db.pool, reader, hub, 1.0)
+        .await
+        .expect("progress");
+    let other = seed::user(&db, "unpinned").create().await;
+    watchlist_upsert(&db.pool, other, hub, WatchStatus::Reading, true)
+        .await
+        .expect("watch");
+
+    let ctx = SplitContext {
+        run_id: None,
+        actor: None,
+        reason: "test",
+        note: None,
+        shadow: false,
+    };
+    let outcome = split_series(&db.pool, hub, &[vec![stray_source]], ctx)
+        .await
+        .expect("split");
+    let part = outcome.created[0];
+    let watched_by = |series: SeriesId| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>(
+                "SELECT user_id FROM watchlist_entries WHERE series_id = $1 ORDER BY user_id",
+            )
+            .bind(series.as_uuid())
+            .fetch_all(&pool)
+            .await
+            .expect("watchers")
+        }
+    };
+    assert_eq!(watched_by(part).await, vec![reader.as_uuid()]);
+    assert_eq!(watched_by(hub).await, vec![other.as_uuid()]);
+    assert_eq!(
+        cannot_linked_pairs(&db.pool, &[(hub, part)])
+            .await
+            .expect("constraints"),
+        vec![(hub, part)],
+        "the sweep must not merge the parts back"
+    );
+    let empty = split_series(&db.pool, hub, &[vec![uuid::Uuid::now_v7()]], ctx).await;
+    assert!(matches!(empty, Err(DbError::Conflict(_))), "{empty:?}");
+
+    let Reverted::Split(back) = revert_merge_decision(&db.pool, outcome.decision_id, None, "test")
+        .await
+        .expect("revert")
+    else {
+        panic!("a split decision reverts as a split")
+    };
+    assert_eq!(back.sources_returned, 1);
+    let mut both = vec![reader.as_uuid(), other.as_uuid()];
+    both.sort_unstable();
+    assert_eq!(watched_by(hub).await, both);
+    let part_left: i64 = sqlx::query_scalar("SELECT count(*) FROM series WHERE id = $1")
+        .bind(part.as_uuid())
+        .fetch_one(&db.pool)
+        .await
+        .expect("count");
+    assert_eq!(part_left, 0, "the created part is deleted");
+    let constraints: i64 = sqlx::query_scalar("SELECT count(*) FROM match_constraints")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count");
+    assert_eq!(constraints, 0, "the split's cannot-links go with it");
+}
+
+/// **An applied repair run is blocked until the previous one is audited at 99 %.**
+///
+/// Owner guardrail 2026-12-09: runs are capped, audited on a 50-row sample, and a run below 99 %
+/// stops the campaign. Review of PR3: an interrupted run (splits committed, never finished) passed
+/// the gate on its zero counter, and a one-row audit of a 50-split run counted as 100 %.
+#[tokio::test]
+async fn an_unaudited_repair_run_blocks_the_next() {
+    use tankovault_db::repo::matching::{
+        SplitContext, finish_repair_run, record_repair_audit, split_series, start_repair_run,
+    };
+
+    let db = TestDb::spawn().await;
+    let first = start_repair_run(&db.pool, false, 50, None)
+        .await
+        .expect("first run");
+    assert!(
+        matches!(
+            start_repair_run(&db.pool, false, 50, None).await,
+            Err(DbError::Conflict(_))
+        ),
+        "an unfinished applied run holds the slot"
+    );
+    let mut sources = Vec::new();
+    for k in ["a", "b"] {
+        let (hub, source) = hub_with_a_stray(&db, k).await;
+        split_series(
+            &db.pool,
+            hub,
+            &[vec![source]],
+            SplitContext {
+                run_id: Some(first),
+                actor: None,
+                reason: "test",
+                note: None,
+                shadow: false,
+            },
+        )
+        .await
+        .expect("split");
+        sources.push(source);
+    }
+    // Interrupted: the splits committed, the counter was never written.
+    finish_repair_run(&db.pool, first, 0).await.expect("finish");
+    assert!(matches!(
+        start_repair_run(&db.pool, false, 50, None).await,
+        Err(DbError::Conflict(_))
+    ));
+    start_repair_run(&db.pool, true, 50, None)
+        .await
+        .expect("a shadow run is never blocked");
+    assert!(
+        matches!(
+            record_repair_audit(&db.pool, first, 1, 0, None).await,
+            Err(DbError::Conflict(_))
+        ),
+        "a two-split run needs both sampled"
+    );
+    assert!(
+        !record_repair_audit(&db.pool, first, 2, 1, None)
+            .await
+            .expect("audit")
+    );
+    assert!(matches!(
+        start_repair_run(&db.pool, false, 50, None).await,
+        Err(DbError::Conflict(_))
+    ));
+    assert!(
+        record_repair_audit(&db.pool, first, 2, 0, None)
+            .await
+            .expect("audit")
+    );
+    start_repair_run(&db.pool, false, 50, None)
+        .await
+        .expect("cleared");
+}
+
+/// **No split commits into a reverted run.**
+///
+/// `--revert-run` read the run's splits and marked it reverted while the apply loop could still
+/// commit another split under the same run, which then stayed applied under a closed run.
+#[tokio::test]
+async fn a_reverted_run_takes_no_more_splits() {
+    use tankovault_db::repo::matching::{
+        SplitContext, mark_repair_run_reverted, split_series, start_repair_run,
+    };
+
+    let db = TestDb::spawn().await;
+    let run = start_repair_run(&db.pool, false, 50, None)
+        .await
+        .expect("run");
+    assert!(mark_repair_run_reverted(&db.pool, run).await.expect("mark"));
+    let (hub, source) = hub_with_a_stray(&db, "x").await;
+    let late = split_series(
+        &db.pool,
+        hub,
+        &[vec![source]],
+        SplitContext {
+            run_id: Some(run),
+            actor: None,
+            reason: "test",
+            note: None,
+            shadow: false,
+        },
+    )
+    .await;
+    assert!(matches!(late, Err(DbError::Conflict(_))), "{late:?}");
+}
+
+/// **A group with no listing title becomes a part named after the parent.**
+///
+/// The part copied the listing's NULL title into the series' required title columns, so an
+/// operator's split failed with a database error that its dry run had accepted.
+#[tokio::test]
+async fn a_titleless_group_splits_under_the_parents_name() {
+    use tankovault_db::repo::matching::{SplitContext, split_series};
+
+    let db = TestDb::spawn().await;
+    let (hub, source) = hub_with_a_stray(&db, "t").await;
+    sqlx::query(
+        "UPDATE series_sources SET provider_title = NULL, provider_title_normalized = NULL \
+          WHERE id = $1",
+    )
+    .bind(source)
+    .execute(&db.pool)
+    .await
+    .expect("drop the title");
+    let outcome = split_series(
+        &db.pool,
+        hub,
+        &[vec![source]],
+        SplitContext {
+            run_id: None,
+            actor: None,
+            reason: "test",
+            note: Some("wrong work"),
+            shadow: false,
+        },
+    )
+    .await
+    .expect("split");
+    let (title, note): (String, Option<String>) = sqlx::query_as(
+        "SELECT s.canonical_title, d.evidence ->> 'note' FROM series s, merge_decisions d \
+          WHERE s.id = $1 AND d.id = $2",
+    )
+    .bind(outcome.created[0].as_uuid())
+    .bind(outcome.decision_id)
+    .fetch_one(&db.pool)
+    .await
+    .expect("part");
+    assert_eq!(title, "Sheng Qishi t");
+    assert_eq!(
+        note.as_deref(),
+        Some("wrong work"),
+        "the operator's reason is journalled"
+    );
+}
+
+/// **Both live-timing queries count a whole chapter once per source, and agree.**
+///
+/// Parts `10.1`/`10.2` on one source and `10.3`/`10.4` on another joined as four live rows for
+/// one chapter, enough on their own to call two unrelated works simultaneous. `live_timing` and
+/// the partitioner's pairwise copy share the predicate.
+#[tokio::test]
+async fn live_timing_counts_whole_chapters_once_in_both_queries() {
+    use tankovault_db::repo::matching::{live_timing, partition_facts};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let left = ingest(&db, alpha, &plain("Left Work"), &[1.0, 10.1, 10.2]).await;
+    let right = ingest(&db, beta, &plain("Right Work"), &[1.0, 10.3, 10.4]).await;
+    // Chapter 1 is back catalogue; the parts arrive ten days later, two hours apart.
+    for (series, offset) in [(left, "0 hours"), (right, "2 hours")] {
+        sqlx::query(
+            "UPDATE chapters c SET discovered_at = CASE WHEN c.number_milli < 20000 \
+                    THEN now() - interval '10 days' ELSE now() + $2::interval END \
+               FROM series_sources ss WHERE ss.id = c.series_source_id AND ss.series_id = $1",
+        )
+        .bind(series.as_uuid())
+        .bind(offset)
+        .execute(&db.pool)
+        .await
+        .expect("date the chapters");
+    }
+    let between = live_timing(&db.pool, left, right).await.expect("timing");
+    assert_eq!(between.median_gap_hours, None, "{between:?}");
+    merge_series(&db.pool, left, right, None, "merged")
+        .await
+        .expect("merge");
+    let facts = partition_facts(&db.pool, left)
+        .await
+        .expect("facts")
+        .expect("under the cap");
+    assert!(facts.timing.is_empty(), "{:?}", facts.timing);
+}
+
+/// A hub survivor is a split candidate until an applied split touches it, and its partition facts
+/// carry every source and the canonical title as an anchor.
+#[tokio::test]
+async fn hub_survivors_are_split_candidates_once() {
+    use tankovault_db::repo::matching::{
+        SplitContext, partition_facts, split_candidates, split_series,
+    };
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let hub = ingest(&db, alpha, &plain("Sheng Qishi"), &[1.0]).await;
+    let stray = ingest(&db, beta, &plain("Hunter Guild"), &[1.0]).await;
+    let undo = merge_series(&db.pool, hub, stray, None, "merged")
+        .await
+        .expect("merge");
+    journal_merge(&db, (hub, stray), &undo).await;
+
+    assert_eq!(
+        split_candidates(&db.pool, 1, 10).await.expect("candidates"),
+        vec![hub]
+    );
+    let facts = partition_facts(&db.pool, hub)
+        .await
+        .expect("facts")
+        .expect("under the source cap");
+    assert_eq!(facts.sources.len(), 2);
+    assert!(facts.anchors.contains(&"sheng qishi".to_owned()));
+
+    let stray_source = facts
+        .sources
+        .iter()
+        .find(|(_, title, _)| title == "hunter guild")
+        .map(|(id, ..)| *id)
+        .expect("stray source");
+    let ctx = SplitContext {
+        run_id: None,
+        actor: None,
+        reason: "test",
+        note: None,
+        shadow: true,
+    };
+    split_series(&db.pool, hub, &[vec![stray_source]], ctx)
+        .await
+        .expect("shadow split");
+    assert_eq!(
+        split_candidates(&db.pool, 1, 10).await.expect("candidates"),
+        vec![hub],
+        "a shadow split changes nothing"
+    );
+    split_series(
+        &db.pool,
+        hub,
+        &[vec![stray_source]],
+        SplitContext {
+            shadow: false,
+            ..ctx
+        },
+    )
+    .await
+    .expect("split");
+    assert_eq!(
+        split_candidates(&db.pool, 1, 10).await.expect("candidates"),
+        Vec::<SeriesId>::new()
+    );
 }
 
 /// **Flagging an ingest attach succeeds once and stores the flag.**

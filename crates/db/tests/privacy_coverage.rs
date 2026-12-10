@@ -65,6 +65,11 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[
         "operator who reverted a catalogue merge",
     ),
     (
+        "repair_runs",
+        "actor_id",
+        "operator who started a catalogue repair run",
+    ),
+    (
         "series_merges",
         "merged_by",
         "operator who merged two series",

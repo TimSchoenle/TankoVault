@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO series (id, canonical_title, normalized_title, content_type, is_adult, adult_inferred) SELECT $1, CASE WHEN COALESCE(ss.provider_title_normalized, '') = '' THEN p.canonical_title ELSE ss.provider_title END, CASE WHEN COALESCE(ss.provider_title_normalized, '') = '' THEN p.normalized_title ELSE ss.provider_title_normalized END, p.content_type, p.is_adult, p.adult_inferred FROM series_sources ss JOIN series p ON p.id = $2 WHERE ss.id = ANY($3) ORDER BY (COALESCE(ss.provider_title_normalized, '') = ''), ss.chapter_count DESC, ss.id LIMIT 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "11186c417846512d6de859e721d469ba76efd69b65f2c49b1cec4ca5ccaa374d"
+}

@@ -36,6 +36,7 @@ mod keys;
 mod merge;
 mod pairs;
 mod queue;
+mod split;
 mod timing;
 mod undo;
 
@@ -56,9 +57,9 @@ pub(super) const MAX_KEY_FANOUT: i64 = 16;
 
 pub use candidates::{find_candidates, find_candidates_multi};
 pub use decisions::{
-    MergeDecisionFilter, MergeDecisionRow, NewMergeDecision, RevertReadiness, UndoSegment,
-    flag_merge_decision, get_merge_decision, journal_operator_merge, list_merge_decisions,
-    pairs_already_deferred, purge_deferred_decisions, record_merge_decisions,
+    MergeDecisionFilter, MergeDecisionRow, NewMergeDecision, RevertReadiness, Reverted,
+    UndoSegment, flag_merge_decision, get_merge_decision, journal_operator_merge,
+    list_merge_decisions, pairs_already_deferred, purge_deferred_decisions, record_merge_decisions,
     revert_merge_decision, revert_order,
 };
 pub use disentangle::Disentangled;
@@ -79,6 +80,12 @@ pub use pairs::{
 pub use queue::{
     MergeCandidateView, NewMergeCandidate, QueueOutcome, dismiss_merge_candidate,
     list_open_merge_candidates, record_merge_candidate, record_merge_candidates, suppress_pair,
+};
+pub use split::{
+    AUDIT_PRECISION_FLOOR, AUDIT_SAMPLE, MAX_PARTITION_SOURCES, MAX_SPLIT_PARTS, PartitionFacts,
+    RevertedSplit, SplitContext, SplitOutcome, audit_sample, finish_repair_run,
+    mark_repair_run_reverted, partition_facts, record_repair_audit, run_split_decisions,
+    split_candidates, split_series, start_repair_run,
 };
 pub use timing::live_timing;
 pub use undo::{MergeUndo, UNDO_VERSION, revert_merge};

@@ -3284,7 +3284,7 @@
             "type": "string"
           },
           "pair_suppressed": {
-            "description": "Always true: a revert also suppresses the pair, or the next sweep would merge it again.",
+            "description": "True for a merge revert, which also suppresses the pair so the next sweep does not merge it\nagain. False for a split revert, where the restored and the surviving series are one row.",
             "type": "boolean"
           },
           "restored_id": {
@@ -6103,6 +6103,28 @@
         "format": "uuid",
         "type": "string"
       },
+      "SeriesSplit": {
+        "description": "What a series split did, or would do.",
+        "properties": {
+          "created": {
+            "description": "The series each part became, in request order; empty for a dry run.",
+            "items": {
+              "$ref": "#/components/schemas/SeriesId"
+            },
+            "type": "array"
+          },
+          "decision_id": {
+            "description": "The journal row that records the split. Only an applied split can be reverted through it;\na dry run's row records the proposal and moved nothing.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision_id",
+          "created"
+        ],
+        "type": "object"
+      },
       "SeriesStatus": {
         "description": "Publication status of a canonical series.",
         "enum": [
@@ -6478,6 +6500,34 @@
         },
         "required": [
           "provider_ids"
+        ],
+        "type": "object"
+      },
+      "SplitRequest": {
+        "properties": {
+          "dry_run": {
+            "description": "Journal the proposal without moving anything.",
+            "type": "boolean"
+          },
+          "parts": {
+            "description": "Each group of source ids leaves for a series of its own; the rest stay.",
+            "items": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "description": "Why. Required, and journalled with the split.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parts",
+          "reason"
         ],
         "type": "object"
       },
@@ -13404,6 +13454,104 @@
           }
         ],
         "summary": "Merge two series",
+        "tags": [
+          "admin-matching"
+        ]
+      }
+    },
+    "/v1/admin/series/{id}/split": {
+      "post": {
+        "description": "Moves each group of sources onto a series of its own, journalled and revertible like a merge.\nReaders whose watchlist entry pins a moved source follow it; everyone else stays. The parts\nare marked different works at source level, so the sweep does not merge them back.",
+        "operationId": "split_series",
+        "parameters": [
+          {
+            "description": "The series to split",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SeriesId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesSplit"
+                }
+              }
+            },
+            "description": "The journal row and the created series"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no reason given"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no such series"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "a part is empty, names a source the series does not hold or another part names, the split would leave the series empty, or it has more than 64 parts"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Split a series",
         "tags": [
           "admin-matching"
         ]

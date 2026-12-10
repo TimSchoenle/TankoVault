@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO watchlist_entries (user_id, series_id, status, notify, added_at, sync_excluded, updated_at, pinned_source_id) SELECT user_id, $2, status, notify, added_at, sync_excluded, updated_at, pinned_source_id FROM watchlist_entries WHERE series_id = $1 AND user_id = ANY($3) ON CONFLICT (user_id, series_id) DO UPDATE SET status = EXCLUDED.status, notify = EXCLUDED.notify, sync_excluded = EXCLUDED.sync_excluded, updated_at = EXCLUDED.updated_at, pinned_source_id = EXCLUDED.pinned_source_id WHERE EXCLUDED.updated_at > watchlist_entries.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "03d44b207dca3a3977a1dd3313b9b181192a7772d3a560d85162e071ff123aa9"
+}

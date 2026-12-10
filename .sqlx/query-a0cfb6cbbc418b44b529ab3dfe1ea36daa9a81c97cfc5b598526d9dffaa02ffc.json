@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, reverted_at IS NOT NULL AS \"reverted!\", undo IS NOT NULL AS \"has_undo!\"\n             FROM merge_decisions\n            WHERE id = ANY($1)\n            ORDER BY decided_at DESC, id DESC",
+  "query": "SELECT id, reverted_at IS NOT NULL AS \"reverted!\",\n                  (undo IS NOT NULL OR outcome = 'split') AS \"has_undo!\"\n             FROM merge_decisions\n            WHERE id = ANY($1)\n            ORDER BY decided_at DESC, id DESC",
   "describe": {
     "columns": [
       {
@@ -38,5 +38,5 @@
       null
     ]
   },
-  "hash": "9afff8c0bc81ae0a754bcff1b9206671f516f195a072785ee394fa077c91b941"
+  "hash": "a0cfb6cbbc418b44b529ab3dfe1ea36daa9a81c97cfc5b598526d9dffaa02ffc"
 }

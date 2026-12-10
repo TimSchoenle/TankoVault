@@ -16,7 +16,7 @@ mod users;
 pub use merges::{
     KeyRebuildView, MergeCandidateView, MergeDecisionView, MergeFullSweepView, MergePolicyView,
     MergeRevertBatchItemView, MergeRevertBatchOutcomeView, MergeRevertBatchView, MergeRevertedView,
-    MergeSweepView, UndoSegmentView,
+    MergeSweepView, SeriesSplitView, UndoSegmentView,
 };
 pub use privacy::{
     AdminErasureJobView, AdminErasureStepStatus, AdminErasureStepView, AdminExportJobView,

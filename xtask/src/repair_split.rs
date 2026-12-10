@@ -139,24 +139,16 @@ async fn split_hubs(
         Some(SplitKind::Uncensored) => "repair_uncensored_split",
         Some(SplitKind::Gallery) => "repair_gallery_split",
     };
-    let mut split = 0;
-    // A keyed candidate can partition into nothing; reading on past those, instead of stopping
-    // at the first page, keeps them from hiding repairable series behind them on every run.
-    let mut seen: Vec<SeriesId> = Vec::new();
-    while split < cap {
-        let candidates = match kind {
-            None if seen.is_empty() => matching::split_candidates(pool, min_pairs, read).await?,
-            None => Vec::new(),
-            Some(kind) => matching::split_candidates_by_kind(pool, kind, &seen, read).await?,
-        };
-        if candidates.is_empty() {
-            break;
-        }
-        seen.extend(candidates.iter().copied());
-        for series in candidates {
-            if split >= cap {
-                break;
-            }
+    let split = page_until_cap(
+        cap,
+        kind.is_none(),
+        async |seen: &[SeriesId]| -> anyhow::Result<Vec<SeriesId>> {
+            Ok(match kind {
+                None => matching::split_candidates(pool, min_pairs, read).await?,
+                Some(kind) => matching::split_candidates_by_kind(pool, kind, seen, read).await?,
+            })
+        },
+        async |series: SeriesId| -> anyhow::Result<bool> {
             let leaving = match kind {
                 None => matching::partition_facts(pool, series)
                     .await?
@@ -167,10 +159,10 @@ async fn split_hubs(
             };
             let Some(leaving) = leaving else {
                 println!("skip {series}: more sources than the partitioner reads");
-                continue;
+                return Ok(false);
             };
             if leaving.is_empty() {
-                continue;
+                return Ok(false);
             }
             // `split_series` refuses this, and the error would end the run before it is finished.
             if leaving.len() > matching::MAX_SPLIT_PARTS {
@@ -179,7 +171,7 @@ async fn split_hubs(
                     leaving.len(),
                     matching::MAX_SPLIT_PARTS
                 );
-                continue;
+                return Ok(false);
             }
             let outcome = matching::split_series(
                 pool,
@@ -194,21 +186,57 @@ async fn split_hubs(
                 },
             )
             .await?;
-            split += 1;
             println!(
                 "{} {series}: {} part(s) leave, decision {}",
                 if apply { "split" } else { "would split" },
                 leaving.len(),
                 outcome.decision_id
             );
-        }
-    }
+            Ok(true)
+        },
+    )
+    .await?;
     matching::finish_repair_run(pool, run, split).await?;
     println!(
         "\nrun {run}: {split} series {}. Audit with `repair-split --audit {run}`.",
         if apply { "split" } else { "proposed (shadow)" }
     );
     Ok(())
+}
+
+/// Feeds candidates to `try_split` until `cap` of them split or `fetch` runs dry; returns how
+/// many split.
+///
+/// `fetch` is handed every candidate already read and must not return them again. A candidate
+/// can partition into nothing, so stopping after the first page let a page of those hide
+/// repairable series behind them on every run. `single_page` keeps the hub mode's one read.
+async fn page_until_cap(
+    cap: i32,
+    single_page: bool,
+    mut fetch: impl AsyncFnMut(&[SeriesId]) -> anyhow::Result<Vec<SeriesId>>,
+    mut try_split: impl AsyncFnMut(SeriesId) -> anyhow::Result<bool>,
+) -> anyhow::Result<i32> {
+    let mut split = 0;
+    let mut seen: Vec<SeriesId> = Vec::new();
+    while split < cap {
+        let page = fetch(&seen).await?;
+        if page.is_empty() {
+            break;
+        }
+        seen.extend(page.iter().copied());
+        for series in page {
+            if split >= cap {
+                break;
+            }
+            if try_split(series).await? {
+                split += 1;
+            }
+        }
+        if single_page {
+            break;
+        }
+    }
+    Ok(split)
 }
 
 /// The source-id groups a deterministic repair moves off one series.
@@ -374,6 +402,48 @@ async fn revert_run(pool: &tankovault_db::PgPool, run: Uuid) -> anyhow::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A page of candidates that partition into nothing must not hide the ones behind it.**
+    ///
+    /// The keyed repair read one page of `cap * 8` candidates and stopped. When all of them split
+    /// into nothing (two English sources beside a zero-chapter French one), a repairable series
+    /// sorted after them was never reached, on this run or any later one.
+    #[test]
+    fn a_page_of_unsplittable_candidates_does_not_hide_the_next() {
+        let page = 400;
+        let all: Vec<SeriesId> = (0..1000).map(|_| SeriesId::new()).collect();
+        let splittable: Vec<SeriesId> = all[page..].iter().step_by(7).copied().collect();
+        let run = |cap, single_page| {
+            let (all, splittable) = (all.clone(), splittable.clone());
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("runtime")
+                .block_on(page_until_cap(
+                    cap,
+                    single_page,
+                    async |seen: &[SeriesId]| {
+                        Ok(all
+                            .iter()
+                            .filter(|s| !seen.contains(s))
+                            .take(page)
+                            .copied()
+                            .collect())
+                    },
+                    async |series| Ok(splittable.contains(&series)),
+                ))
+                .expect("paging")
+        };
+        assert_eq!(
+            run(50, false),
+            50,
+            "reads past the unsplittable first page up to the cap"
+        );
+        assert_eq!(
+            run(500, false),
+            i32::try_from(splittable.len()).expect("fits")
+        );
+        assert_eq!(run(50, true), 0, "the hub mode still reads one page");
+    }
 
     fn source(n: u128, provider: u128, title: &str, language: Option<&str>) -> KeyedSource {
         KeyedSource {

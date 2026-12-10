@@ -3244,9 +3244,13 @@ async fn an_unmerge_clears_pins_on_the_sources_it_returns() {
         .await
         .expect("merge");
     let decision = journal_merge(&db, (keep, drop), &undo).await;
-    let (_, cleaned) = revert_merge_decision(&db.pool, decision, None, "different works")
-        .await
-        .expect("revert");
+    let Reverted::Merge(_, cleaned) =
+        revert_merge_decision(&db.pool, decision, None, "different works")
+            .await
+            .expect("revert")
+    else {
+        panic!("a merge decision reverts as a merge")
+    };
     assert_eq!(cleaned.sources_returned, 1, "sanity: the stray moved");
 
     let pin: Option<uuid::Uuid> = sqlx::query_scalar(

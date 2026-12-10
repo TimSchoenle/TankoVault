@@ -184,6 +184,10 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
             detail: format!("{} name different editions or arcs", canonicals()),
         });
     }
+    if scored.edition_conflict && !signals.edition_conflict {
+        // The uncensored rule cleared the veto; a term left behind would still explain it.
+        explained.terms.retain(|t| t.rule != "edition_conflict");
+    }
     if signals.external_id_agreement || signals.external_id_conflict {
         let (rule, verb) = if signals.external_id_agreement {
             ("external_id_agreement", "both map to")

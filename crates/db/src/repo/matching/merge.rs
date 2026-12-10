@@ -59,21 +59,46 @@ pub async fn merge_series(
     Ok(undo)
 }
 
-/// [`merge_series`], unless an operator marked sources of the two series as different works.
+/// [`merge_series`] journalled as `decision` in the same transaction.
+///
+/// `decision.undo` is replaced by the merge's own undo. The row commits with the merge or not at
+/// all: a merge committed without its undo row could never be reverted.
+///
+/// # Errors
+/// As [`merge_series`] and [`record_merge_decisions`](super::record_merge_decisions); a journal
+/// failure rolls the merge back.
+pub async fn merge_series_journalled(
+    pool: &sqlx::PgPool,
+    keep_id: SeriesId,
+    drop_id: SeriesId,
+    actor: Option<tankovault_domain::UserId>,
+    outcome: &str,
+    decision: super::NewMergeDecision<'_>,
+) -> DbResult<MergeUndo> {
+    let mut tx = pool.begin().await?;
+    let undo = merge_series_in(&mut tx, keep_id, drop_id, actor, outcome).await?;
+    journal_in(&mut tx, decision, &undo).await?;
+    tx.commit().await?;
+    Ok(undo)
+}
+
+/// [`merge_series_journalled`], unless an operator marked sources of the two series as different
+/// works.
 ///
 /// The check runs inside the merge transaction under the constraint advisory lock, which every
 /// cannot-link writer also takes, so a judgement committed while the caller was deciding is
 /// seen, and a merge earlier in the same pass that moved a constrained source is seen too.
-/// Returns `None`, merging nothing, for a constrained pair.
+/// Returns `None`, merging and journalling nothing, for a constrained pair.
 ///
 /// # Errors
-/// As [`merge_series`].
+/// As [`merge_series_journalled`].
 pub async fn merge_series_unless_constrained(
     pool: &sqlx::PgPool,
     keep_id: SeriesId,
     drop_id: SeriesId,
     actor: Option<tankovault_domain::UserId>,
     outcome: &str,
+    decision: super::NewMergeDecision<'_>,
 ) -> DbResult<Option<MergeUndo>> {
     let mut tx = pool.begin().await?;
     lock_constraints(&mut tx).await?;
@@ -84,8 +109,23 @@ pub async fn merge_series_unless_constrained(
         return Ok(None);
     }
     let undo = merge_series_in(&mut tx, keep_id, drop_id, actor, outcome).await?;
+    journal_in(&mut tx, decision, &undo).await?;
     tx.commit().await?;
     Ok(Some(undo))
+}
+
+/// Writes `decision` with `undo` inside `tx`.
+async fn journal_in(
+    tx: &mut Transaction<'_, Postgres>,
+    decision: super::NewMergeDecision<'_>,
+    undo: &MergeUndo,
+) -> DbResult<()> {
+    let decision = super::NewMergeDecision {
+        undo: Some(undo),
+        ..decision
+    };
+    super::record_merge_decisions(&mut **tx, &[decision]).await?;
+    Ok(())
 }
 
 /// An operator's merge, journalled in the same transaction so it can always be reverted.

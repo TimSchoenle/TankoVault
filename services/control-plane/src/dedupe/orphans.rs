@@ -9,7 +9,7 @@ use tankovault_matcher::Thresholds;
 use uuid::Uuid;
 
 use super::{
-    journal::{JournalContext, JournalPayload, evidence_json, journal, policy_json, terms_json},
+    journal::{JournalContext, JournalPayload, evidence_json, policy_json, terms_json},
     pass::{best_reading, load_facts},
 };
 
@@ -110,14 +110,6 @@ async fn merge_twin(
     keep: &SeriesMatchFacts,
     drop: &SeriesMatchFacts,
 ) -> anyhow::Result<()> {
-    let undo = matching::merge_series(
-        pool,
-        keep.series_id,
-        drop.series_id,
-        ctx.actor,
-        "auto_merged",
-    )
-    .await?;
     let reading = best_reading(keep, drop, 1.0);
     let signals = reading.assessment.signals.labels();
     let payload = JournalPayload {
@@ -125,16 +117,13 @@ async fn merge_twin(
         terms: terms_json(&reading),
         evidence: evidence_json(keep, drop, 1.0, &reading, None, Some((keep, drop))),
     };
-    tracing::info!(
-        keep = %keep.series_id,
-        dropped = %drop.series_id,
-        title = %keep.canonical_title,
-        undo_rows = undo.row_count(),
-        "merged a sourceless series into its twin"
-    );
-    journal(
+    let undo = matching::merge_series_journalled(
         pool,
-        &[NewMergeDecision {
+        keep.series_id,
+        drop.series_id,
+        ctx.actor,
+        "auto_merged",
+        NewMergeDecision {
             sweep_id: Some(ctx.sweep_id),
             trigger: "sweep_twin",
             actor: ctx.actor,
@@ -152,9 +141,16 @@ async fn merge_twin(
             terms: &payload.terms,
             evidence: &payload.evidence,
             policy: &ctx.policy,
-            undo: Some(&undo),
-        }],
+            undo: None,
+        },
     )
-    .await;
+    .await?;
+    tracing::info!(
+        keep = %keep.series_id,
+        dropped = %drop.series_id,
+        title = %keep.canonical_title,
+        undo_rows = undo.row_count(),
+        "merged a sourceless series into its twin"
+    );
     Ok(())
 }

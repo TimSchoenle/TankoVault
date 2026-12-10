@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use tankovault_contracts::admin::MergeSweepView;
 use tankovault_db::PgPool;
 use tankovault_db::repo::matching::{
-    self, DistinctVerdict, DuplicatePair, MergeUndo, NewMergeCandidate, NewMergeDecision,
-    QueueOutcome, SeriesMatchFacts, ShadowVerdict,
+    self, DistinctVerdict, DuplicatePair, NewMergeCandidate, NewMergeDecision, QueueOutcome,
+    SeriesMatchFacts, ShadowVerdict,
 };
 use tankovault_domain::matching::{LiveTiming, MergeVerdict};
 use tankovault_domain::{SeriesId, UserId};
@@ -37,9 +37,8 @@ use super::{
 ///
 /// Merges stay inline in the judging phase, for two independent reasons. They mutate the
 /// catalogue, so every later pair naming an absorbed series or its survivor has stale facts and
-/// must be skipped; and a merge's journal row is the only one carrying an undo record, so batching
-/// it would put
-/// the ability to revert an entire run's merges behind a single best-effort statement.
+/// must be skipped; and a merge's journal row is the only one carrying an undo record, so it is
+/// written in the merge's own transaction, never batched or best-effort.
 ///
 /// # Errors
 ///
@@ -349,23 +348,35 @@ impl Pass<'_> {
             } else {
                 (right, left)
             };
-            let undo = if merge {
-                let undo = self.merge(keep, drop, &reading, &verdict, &signals).await?;
-                if undo.is_none() {
+            let merged = if merge {
+                let entry = self.judgement(
+                    pair,
+                    left,
+                    right,
+                    trigram,
+                    reading.clone(),
+                    live_timing,
+                    verdict.clone(),
+                    signals.clone(),
+                    None,
+                    Action::Merged { keep, drop },
+                );
+                let merged = self.merge(&entry, keep, drop).await?;
+                if !merged {
                     verdict = Adjudication {
                         verdict: MergeVerdict::Distinct,
                         reason: "cannot_link",
                         blocked_by: vec!["cannot_link"],
                     };
                 }
-                undo
+                merged.then_some(entry)
             } else {
                 None
             };
 
-            let (action, reason) = match (verdict.verdict, undo) {
+            let (action, reason) = match (verdict.verdict, merged) {
                 (MergeVerdict::Auto, None) => (Action::Deferred, None),
-                (MergeVerdict::Auto, Some(undo)) => {
+                (MergeVerdict::Auto, Some(entry)) => {
                     carry_refusals(
                         &mut self
                             .refused
@@ -377,27 +388,6 @@ impl Pass<'_> {
                     absorbed.insert(drop.series_id);
                     stale.extend([drop.series_id, keep.series_id]);
                     report.auto_merged += 1;
-
-                    let entry = self.judgement(
-                        pair,
-                        left,
-                        right,
-                        trigram,
-                        reading,
-                        live_timing,
-                        verdict,
-                        signals,
-                        None,
-                        Action::Merged { keep, drop },
-                    );
-                    // Written immediately, alone: this row carries the undo record, and it is the
-                    // only thing standing between a wrong automatic merge and an unrecoverable one.
-                    let payload = entry.payload("merged");
-                    journal(
-                        self.pool,
-                        &[entry.journal(&self.ctx, &payload, Some(&undo))],
-                    )
-                    .await;
                     judged.push(entry);
                     continue;
                 }
@@ -557,15 +547,18 @@ impl Pass<'_> {
         }
     }
 
-    /// Merges `drop` into `keep`, logging the decision that deleted a row.
+    /// Merges `drop` into `keep` as `entry` decided, and journals it with its undo in the same transaction,
+    /// returning `false` when a cannot-link refused it.
+    ///
+    /// The undo row is the only thing standing between a wrong automatic merge and an
+    /// unrecoverable one, so a journal failure fails the merge instead of being logged past.
     async fn merge(
         &self,
+        entry: &Judged<'_>,
         keep: &SeriesMatchFacts,
         drop: &SeriesMatchFacts,
-        reading: &PairReading,
-        verdict: &Adjudication,
-        signals: &[&str],
-    ) -> anyhow::Result<Option<MergeUndo>> {
+    ) -> anyhow::Result<bool> {
+        let payload = entry.payload("merged");
         // Rechecks the cannot-links against current source ownership: an earlier merge in this
         // pass can have moved a constrained source onto one of these series.
         let Some(undo) = matching::merge_series_unless_constrained(
@@ -574,10 +567,11 @@ impl Pass<'_> {
             drop.series_id,
             self.ctx.actor,
             "auto_merged",
+            entry.journal(&self.ctx, &payload, None),
         )
         .await?
         else {
-            return Ok(None);
+            return Ok(false);
         };
         // Info-level with both titles and signals: this is a destructive, human-free action, so
         // the log line must be enough to audit the decision after the fact even for an operator
@@ -587,14 +581,14 @@ impl Pass<'_> {
             keep_title = %keep.canonical_title,
             dropped = %drop.series_id,
             dropped_title = %drop.canonical_title,
-            score = reading.assessment.score,
-            reason = verdict.reason,
-            signals = ?signals,
-            matched_title = %reading.matched_candidate_title,
+            score = entry.reading.assessment.score,
+            reason = entry.verdict.reason,
+            signals = ?entry.signals,
+            matched_title = %entry.reading.matched_candidate_title,
             undo_rows = undo.row_count(),
             "auto-merged duplicate series"
         );
-        Ok(Some(undo))
+        Ok(true)
     }
 
     /// Assemble one judgement, stamping it with the shortlist it came from.

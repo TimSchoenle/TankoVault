@@ -72,8 +72,8 @@ pub use full_sweep::{
 pub use keys::{KeyRebuildReport, rebuild_normalized_keys};
 pub use labels::{LabelSource, MatchLabel, export_labels, label_pair, merge_candidate_pair};
 pub use merge::{
-    merge_series, merge_series_unless_constrained, operator_merge, resolve_merged_series,
-    resolve_merged_series_batch,
+    merge_series, merge_series_journalled, merge_series_unless_constrained, operator_merge,
+    resolve_merged_series, resolve_merged_series_batch,
 };
 pub use pairs::{
     DistinctVerdict, DuplicatePair, SeriesMatchFacts, cannot_linked_pairs, distinct_merge_pairs,

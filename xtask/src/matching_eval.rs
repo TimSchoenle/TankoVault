@@ -11,7 +11,6 @@
 //! ```
 
 use std::fmt::Write as _;
-use std::io::BufRead as _;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
@@ -38,8 +37,15 @@ pub(crate) fn parse(args: &[String]) -> anyhow::Result<PathBuf> {
 pub(crate) fn run(input: &PathBuf) -> anyhow::Result<()> {
     let file =
         std::fs::File::open(input).with_context(|| format!("opening {}", input.display()))?;
+    let metrics = score(std::io::BufReader::new(file))?;
+    print!("{}", render(&metrics));
+    Ok(())
+}
+
+/// Replays every labelled row of `lines` into weighted metrics.
+fn score(lines: impl std::io::BufRead) -> anyhow::Result<Metrics> {
     let mut metrics = Metrics::default();
-    for (index, line) in std::io::BufReader::new(file).lines().enumerate() {
+    for (index, line) in lines.lines().enumerate() {
         let line = line.with_context(|| format!("reading line {}", index + 1))?;
         if line.trim().is_empty() {
             continue;
@@ -55,18 +61,17 @@ pub(crate) fn run(input: &PathBuf) -> anyhow::Result<()> {
         }
         metrics.add(&row, &replay(&row));
     }
-    print!("{}", render(&metrics));
-    Ok(())
+    Ok(metrics)
 }
 
 fn render(metrics: &Metrics) -> String {
     let mut out = String::from(
-        "| stratum | pairs | auto precision | recall | review rate |\n|---|---|---|---|---|\n",
+        "| stratum | weighted pairs | auto precision | recall | review rate |\n|---|---|---|---|---|\n",
     );
     let mut line = |name: &str, c: tankovault_matcher::replay::Confusion| {
         let _ = writeln!(
             out,
-            "| {name} | {:.0} | {:.3} | {:.3} | {:.3} |",
+            "| {name} | {:.2} | {:.3} | {:.3} | {:.3} |",
             c.total(),
             c.auto_precision(),
             c.recall(),
@@ -106,5 +111,41 @@ mod tests {
         assert!(args(&[]).is_err());
         assert!(args(&["--input"]).is_err());
         assert!(args(&["--out", "a"]).is_err());
+    }
+
+    const FIXTURE: &str = include_str!("../../crates/matcher/tests/fixtures/labelled.jsonl");
+
+    fn weighted(weight: Option<serde_json::Value>) -> String {
+        let mut row: serde_json::Value =
+            serde_json::from_str(FIXTURE.lines().next().expect("a fixture row")).expect("json");
+        match weight {
+            Some(w) => row["weight"] = w,
+            None => {
+                row.as_object_mut().expect("object").remove("weight");
+            }
+        }
+        row.to_string()
+    }
+
+    /// A negative weight was only refused by a check nothing tested; without it the row would
+    /// subtract from the totals and make precision look better than it is.
+    #[test]
+    fn a_negative_weight_is_refused_before_it_is_counted() {
+        let err = score(weighted(Some((-1.0).into())).as_bytes()).unwrap_err();
+        assert!(err.to_string().contains("line 1"), "{err:#}");
+        for ok in [Some(0.0.into()), Some(2.5.into()), None] {
+            score(weighted(ok).as_bytes()).expect("an accepted weight");
+        }
+    }
+
+    /// A row weighted 0.25 printed as `0` pairs: the column is a weighted sum, not a count.
+    #[test]
+    fn the_report_keeps_fractional_weights() {
+        let metrics = score(weighted(Some(0.25.into())).as_bytes()).expect("score");
+        assert!(
+            render(&metrics).contains("| 0.25 |"),
+            "{}",
+            render(&metrics)
+        );
     }
 }

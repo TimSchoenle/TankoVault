@@ -1843,3 +1843,20 @@ fn an_uncensored_marker_on_both_sides_is_no_edition_conflict() {
     assert!(reading.assessment.signals.edition_conflict, "{reading:?}");
     assert_eq!(verdict.verdict, MergeVerdict::Distinct);
 }
+
+/// The uncensored rule cleared the edition veto, but the scorer's `edition_conflict` term stayed
+/// in the journal, so the console said the pair named a different edition when nothing did.
+#[test]
+fn a_cleared_uncensored_veto_leaves_no_edition_term() {
+    let listings = vec!["the man who devours uncensored".to_owned()];
+    let reading = read_pair(
+        sourced("the man who devours uncensored", &[], &[], None),
+        sourced("ne mogeul biteuneun saebyeok", &listings, &[], None),
+        1.0,
+    );
+    assert!(!reading.assessment.signals.edition_conflict, "{reading:?}");
+    assert!(
+        reading.terms.iter().all(|t| t.rule != "edition_conflict"),
+        "{reading:?}"
+    );
+}

@@ -33,7 +33,8 @@ pub(crate) fn parse(args: &[String]) -> anyhow::Result<PathBuf> {
 /// Scores every labelled row of `input` and prints the report.
 ///
 /// # Errors
-/// An unreadable input or a line that is not a decision row (named by line number).
+/// An unreadable input, a line that is not a decision row, or a negative weight (named by line
+/// number).
 pub(crate) fn run(input: &PathBuf) -> anyhow::Result<()> {
     let file =
         std::fs::File::open(input).with_context(|| format!("opening {}", input.display()))?;
@@ -44,6 +45,14 @@ pub(crate) fn run(input: &PathBuf) -> anyhow::Result<()> {
             continue;
         }
         let row = parse_row(&line).with_context(|| format!("line {}", index + 1))?;
+        if let Some(weight) = row.weight
+            && !(weight.is_finite() && weight >= 0.0)
+        {
+            anyhow::bail!(
+                "line {}: weight {weight} is not a non-negative number",
+                index + 1
+            );
+        }
         metrics.add(&row, &replay(&row));
     }
     print!("{}", render(&metrics));

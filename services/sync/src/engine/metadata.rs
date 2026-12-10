@@ -49,7 +49,8 @@ impl MetadataWriter {
         Ok(catalog::series_needing_metadata(&self.pool, &ids, stale_before).await?)
     }
 
-    /// Persists resolved provider metadata for `row`: caches the external-id mapping, offers every
+    /// Persists resolved provider metadata for `row`: stamps the mapping verified when the record's
+    /// own titles identify the series, offers every
     /// prioritised field to the merge, and records the upstream-only signals and every
     /// alternative title/synonym, genre and credit.
     pub(crate) async fn apply(
@@ -58,14 +59,18 @@ impl MetadataWriter {
         slug: &str,
         meta: &RemoteMetadata,
     ) -> anyhow::Result<()> {
-        sync::upsert_mapping(
-            &self.pool,
-            row.id,
-            slug,
-            &meta.external_id,
-            sync::MappingOrigin::EnrichmentVerified,
-        )
-        .await?;
+        // A record fetched by a stored id or matched by the list resolver is not yet an identity:
+        // promoting it unchecked would make a wrong mapping corroborate automatic merges.
+        if super::verify::record_identifies(&self.pool, row.id, meta).await? == Some(true) {
+            sync::upsert_mapping(
+                &self.pool,
+                row.id,
+                slug,
+                &meta.external_id,
+                sync::MappingOrigin::EnrichmentVerified,
+            )
+            .await?;
+        }
 
         // Every alternative title the provider tracks (english/native/synonyms), normalized for
         // the trigram/merge/search indexes; blanks and duplicates are dropped downstream.

@@ -14,7 +14,7 @@ const MIN_SHARED_LIVE_CHAPTERS: i64 = 3;
 /// A chapter is live on a source when that source discovered it more than a day after the later
 /// of the two sources' first discoveries. Before then it is back catalogue, found in bulk by the
 /// first scan, and its timing measures when scanning started. Chapters join on their whole
-/// number, so `10` and `10.5` both count as chapter 10.
+/// number, so `10` and `10.5` both count as chapter 10, once, at the earlier discovery.
 ///
 /// Only `discovered_at`: provider publication dates are mirror upload dates and say nothing.
 ///
@@ -35,9 +35,10 @@ pub async fn live_timing<'e, E: PgExecutor<'e>>(
                SELECT true, id FROM series_sources WHERE series_id = $2
            ), ch AS (
                SELECT src.is_right, src.id AS source_id,
-                      c.number_milli / 10000 AS n, c.discovered_at,
-                      min(c.discovered_at) OVER (PARTITION BY src.id) AS first_seen
+                      c.number_milli / 10000 AS n, min(c.discovered_at) AS discovered_at,
+                      min(min(c.discovered_at)) OVER (PARTITION BY src.id) AS first_seen
                  FROM src JOIN chapters c ON c.series_source_id = src.id
+                GROUP BY src.is_right, src.id, c.number_milli / 10000
            ), pair AS (
                SELECT count(*) AS live_n,
                       percentile_cont(0.5) WITHIN GROUP (

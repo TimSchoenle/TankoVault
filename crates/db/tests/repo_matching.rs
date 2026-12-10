@@ -2272,6 +2272,46 @@ async fn a_merge_and_its_revert_leave_the_database_exactly_as_it_was() {
     assert_eq!(before, after_revert, "the revert must restore everything");
 }
 
+/// **A merge keeps the trusted origin of a tracker id both sides carry, and a revert undoes it.**
+///
+/// The survivor's `unknown` mapping won the conflict over the absorbed side's `operator` mapping
+/// for the same `AniList` id, and the trusted row was deleted with the absorbed series, so the
+/// merged series stopped counting as id-verified.
+#[tokio::test]
+async fn a_merge_keeps_a_trusted_origin_for_the_same_tracker_id() {
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let keep = ingest(&db, alpha, &BERSERK, &[1.0]).await;
+    let drop = ingest(&db, beta, &VINLAND, &[1.0]).await;
+    sync::upsert_mapping(&db.pool, keep, "anilist", "12345", MappingOrigin::Unknown)
+        .await
+        .expect("survivor mapping");
+    sync::upsert_mapping(&db.pool, drop, "anilist", "12345", MappingOrigin::Operator)
+        .await
+        .expect("absorbed mapping");
+    let before = snapshot(&db).await;
+
+    let undo = merge_series(&db.pool, keep, drop, None, "auto_merged")
+        .await
+        .expect("merge");
+    let origin: String = sqlx::query_scalar(
+        "SELECT origin FROM sync_mappings WHERE series_id = $1 AND provider = 'anilist'",
+    )
+    .bind(keep.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("origin");
+    assert_eq!(origin, "operator");
+
+    revert_merge(&db.pool, &undo).await.expect("revert");
+    assert_eq!(
+        before,
+        snapshot(&db).await,
+        "the revert must restore the origin"
+    );
+}
+
 /// The absorbed series comes back under its **original id**, not a new one.
 ///
 /// Every bookmark, external mapping and shared link names an id. A revert that re-created the
@@ -3836,6 +3876,207 @@ async fn a_phantom_source_is_no_evidence_and_is_pruned_beside_its_live_twin() {
     assert_eq!(left, 1, "the live twin stays");
 }
 
+/// **Pruning a phantom keeps the cannot-link it carried.**
+///
+/// A migrated dismissal records at most 64 source pairs, so a series' only recorded edge could
+/// start at a phantom; deleting the phantom cascaded the judgement away although both works kept
+/// their live sources. Review of matching plan v2, PR2.
+#[tokio::test]
+async fn pruning_a_phantom_keeps_the_cannot_link_it_carried() {
+    use tankovault_db::repo::catalog::maintenance::prune_phantom_twins;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let live = ingest(&db, alpha, &plain("Sheng Qishi"), &[1.0, 2.0]).await;
+    let other = ingest(&db, beta, &plain("Hunter Guild"), &[1.0]).await;
+    let (live_source, live_path): (uuid::Uuid, String) =
+        sqlx::query_as("SELECT id, source_path FROM series_sources WHERE series_id = $1")
+            .bind(live.as_uuid())
+            .fetch_one(&db.pool)
+            .await
+            .expect("live source");
+    sqlx::query("UPDATE series_sources SET source_path = $2 WHERE id = $1")
+        .bind(live_source)
+        .bind(format!("{live_path}xx"))
+        .execute(&db.pool)
+        .await
+        .expect("double the live slug");
+    let phantom: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+         provider_title_normalized) VALUES ($1, $2, $3, 'Sheng Qishi', 'sheng qishi') \
+         RETURNING id",
+    )
+    .bind(live.as_uuid())
+    .bind(alpha.as_uuid())
+    .bind(format!("{live_path}x"))
+    .fetch_one(&db.pool)
+    .await
+    .expect("insert the phantom");
+    let other_source: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM series_sources WHERE series_id = $1")
+            .bind(other.as_uuid())
+            .fetch_one(&db.pool)
+            .await
+            .expect("other source");
+    sqlx::query(
+        "INSERT INTO match_constraints (kind, a_source_id, b_source_id, reason) \
+         VALUES ('cannot', least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid), 'test')",
+    )
+    .bind(phantom)
+    .bind(other_source)
+    .execute(&db.pool)
+    .await
+    .expect("constraint on the phantom");
+
+    assert_eq!(prune_phantom_twins(&db.pool, 10).await.expect("prune"), 1);
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM match_constraints WHERE kind = 'cannot' \
+            AND a_source_id = least($1::uuid, $2::uuid) AND b_source_id = greatest($1::uuid, $2::uuid)",
+    )
+    .bind(live_source)
+    .bind(other_source)
+    .fetch_one(&db.pool)
+    .await
+    .expect("count");
+    assert_eq!(kept, 1, "the judgement moves to the live twin");
+}
+
+/// **The four lookups that read listing titles agree on which sources are evidence.**
+///
+/// The phantom predicate is copied into `find_candidates`, `find_candidates_multi`,
+/// `find_duplicate_pairs` and `series_match_facts`. A copy that lost it would let a dead mirror
+/// slug act as identity on one path only. A lone stub and a scanned empty source stay evidence.
+#[tokio::test]
+async fn every_listing_lookup_drops_the_same_phantoms() {
+    use tankovault_db::repo::matching::{find_duplicate_pairs, series_match_facts};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let live = ingest(&db, alpha, &plain("Sheng Qishi"), &[1.0]).await;
+    let insert = |series: SeriesId, path: String, title: &'static str, scanned: bool| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+                 provider_title_normalized, last_scanned_at) \
+                 VALUES ($1, $2, $3, $4, lower($4), CASE WHEN $5 THEN now() END)",
+            )
+            .bind(series.as_uuid())
+            .bind(alpha.as_uuid())
+            .bind(path)
+            .bind(title)
+            .bind(scanned)
+            .execute(&pool)
+            .await
+            .expect("insert source");
+        }
+    };
+    insert(live, "/phantom-a".into(), "Hunter Guild", false).await;
+    let stub = insert_series_directly(&db, "Lone Stub").await;
+    insert(stub, "/stub".into(), "Iron Archive", false).await;
+    insert(live, "/scanned".into(), "Glass Harbor", true).await;
+
+    for (query, expect_live, expect_stub) in [
+        ("hunter guild", false, false),
+        ("iron archive", false, true),
+        ("glass harbor", true, false),
+    ] {
+        let single = find_candidates(&db.pool, query, 10).await.expect("single");
+        let batched = find_candidates_multi(&db.pool, &[query.to_owned()], 10)
+            .await
+            .expect("batched");
+        let ids = |cs: &[tankovault_domain::matching::Candidate]| {
+            cs.iter()
+                .filter(|c| c.similarity >= 0.99)
+                .map(|c| c.series_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&single), ids(&batched[0].1), "{query}");
+        assert_eq!(ids(&single).contains(&live), expect_live, "{query}");
+        assert_eq!(ids(&single).contains(&stub), expect_stub, "{query}");
+        for c in single.iter().chain(&batched[0].1) {
+            assert!(
+                !c.source_titles.contains(&"hunter guild".to_owned()),
+                "{query}"
+            );
+        }
+    }
+    let facts = series_match_facts(&db.pool, &[live, stub])
+        .await
+        .expect("facts");
+    let titles: Vec<&Vec<String>> = facts.iter().map(|f| &f.source_titles).collect();
+    assert!(
+        titles
+            .iter()
+            .all(|t| !t.contains(&"hunter guild".to_owned()))
+    );
+    assert!(
+        titles
+            .iter()
+            .any(|t| t.contains(&"iron archive".to_owned()))
+    );
+    assert!(
+        titles
+            .iter()
+            .any(|t| t.contains(&"glass harbor".to_owned()))
+    );
+    let other = insert_series_directly(&db, "Hunter Guild").await;
+    let pairs = find_duplicate_pairs(&db.pool, 50).await.expect("pairs");
+    assert!(!pairs.contains(&(live.min(other), live.max(other))));
+}
+
+/// **Pruning a phantom must not break the revert of the merge that moved it.**
+///
+/// A merge saves the absorbed series' sources in its undo journal. Pruning one of them as a
+/// phantom left the revert unable to move it back or restore a pin to it, and the whole revert
+/// rolled back every time it was retried.
+#[tokio::test]
+async fn a_phantom_named_by_an_unreverted_merge_is_not_pruned() {
+    use tankovault_db::repo::catalog::maintenance::prune_phantom_twins;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let live = ingest(&db, alpha, &plain("Sheng Qishi"), &[1.0]).await;
+    let live_path: String =
+        sqlx::query_scalar("SELECT source_path FROM series_sources WHERE series_id = $1")
+            .bind(live.as_uuid())
+            .fetch_one(&db.pool)
+            .await
+            .expect("live path");
+    let phantom: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+         provider_title_normalized) VALUES ($1, $2, $3, 'Sheng Qishi', 'sheng qishi') RETURNING id",
+    )
+    .bind(live.as_uuid())
+    .bind(alpha.as_uuid())
+    .bind(format!("{live_path}x"))
+    .fetch_one(&db.pool)
+    .await
+    .expect("insert the phantom");
+    sqlx::query("UPDATE series_sources SET source_path = $2 WHERE series_id = $1 AND id <> $3")
+        .bind(live.as_uuid())
+        .bind(format!("{live_path}xx"))
+        .bind(phantom)
+        .execute(&db.pool)
+        .await
+        .expect("double the live slug");
+    let (a, b) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO merge_decisions (id, trigger, left_id, right_id, left_title, right_title, verdict, \
+         reason, outcome, survivor_id, absorbed_id, score, base_score, undo) \
+         VALUES (gen_random_uuid(), 'sweep', $1, $2, 'a', 'b', 'auto', 'test', 'merged', $1, $2, 1, 1, $3)",
+    )
+    .bind(a.min(b))
+    .bind(a.max(b))
+    .bind(serde_json::json!({ "moved_sources": [phantom] }))
+    .execute(&db.pool)
+    .await
+    .expect("journal");
+
+    assert_eq!(prune_phantom_twins(&db.pool, 10).await.expect("prune"), 0);
+}
+
 /// **The key rebuild purges junk aliases stored before the filter knew them.**
 ///
 /// `updating` sat on 165 series and the scraped language label `한국어韓國語` on 139; both were
@@ -3895,13 +4136,89 @@ async fn a_dismissal_outlives_a_merge_of_either_side() {
     );
 }
 
+/// **Rolling back migration 0078 keeps the cannot-links made since.**
+///
+/// The down script dropped `match_constraints`; after a merge the legacy dismissal had already
+/// cascaded away, so the rollback silently erased the operator's judgement.
+#[tokio::test]
+async fn rolling_back_0078_keeps_cannot_links_as_dismissals() {
+    use tankovault_db::repo::matching::suppress_pair;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let a = ingest(&db, alpha, &plain("Monster"), &[1.0]).await;
+    let b = ingest(&db, alpha, &plain("Pluto"), &[1.0]).await;
+    let c = ingest(&db, alpha, &plain("Vinland Saga"), &[1.0]).await;
+    suppress_pair(&db.pool, a, b, None).await.expect("suppress");
+    merge_series(&db.pool, c, b, None, "merged")
+        .await
+        .expect("merge");
+    // Later migrations may depend on 0078; this suite runs against the stack's top schema, so
+    // only the statements that touch the constraint table are replayed.
+    let down = include_str!("../../../migrations/0078_matching_provenance.down.sql");
+    let start = down.find("-- Fold every cannot-link").expect("fold step");
+    let end = down
+        .find("DROP TABLE IF EXISTS match_constraints;")
+        .expect("drop");
+    sqlx::raw_sql(&down[start..end])
+        .execute(&db.pool)
+        .await
+        .expect("fold back");
+    let dismissed: Vec<(uuid::Uuid, uuid::Uuid)> = sqlx::query_as(
+        "SELECT series_id, candidate_id FROM merge_candidates WHERE outcome = 'dismissed'",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .expect("dismissals");
+    let (lo, hi) = (a.as_uuid().min(c.as_uuid()), a.as_uuid().max(c.as_uuid()));
+    assert!(dismissed.contains(&(lo, hi)), "{dismissed:?}");
+}
+
+/// **A merge rechecks cannot-links against where the sources are now.**
+///
+/// The sweep loaded the constraint set once per pass. Merging A into B moved A's constrained
+/// source onto B, and the pass then merged B with C, the series an operator had ruled out for A.
+#[tokio::test]
+async fn a_guarded_merge_sees_a_constraint_an_earlier_merge_moved() {
+    use tankovault_db::repo::matching::{
+        merge_series_unless_constrained, operator_merge, suppress_pair,
+    };
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let a = ingest(&db, alpha, &plain("Monster"), &[1.0]).await;
+    let b = ingest(&db, alpha, &plain("Pluto"), &[1.0]).await;
+    let c = ingest(&db, alpha, &plain("Vinland Saga"), &[1.0]).await;
+    suppress_pair(&db.pool, a, c, None).await.expect("suppress");
+
+    merge_series(&db.pool, b, a, None, "merged")
+        .await
+        .expect("merge a into b");
+    assert!(
+        merge_series_unless_constrained(&db.pool, b, c, None, "auto_merged")
+            .await
+            .expect("guarded")
+            .is_none(),
+        "b now holds a's constrained source"
+    );
+    assert!(matches!(
+        operator_merge(&db.pool, b, c, None, false).await,
+        Err(DbError::Conflict(_))
+    ));
+    assert!(
+        operator_merge(&db.pool, b, c, None, true)
+            .await
+            .expect("forced")
+    );
+}
+
 /// **An ingest attach and a console merge leave a journal row.**
 ///
 /// Neither was journalled, so a wrong attach or operator merge could be neither listed nor
 /// reverted beside the sweep's own merges. Matching plan v2, F9.
 #[tokio::test]
 async fn attaches_and_operator_merges_are_journalled() {
-    use tankovault_db::repo::matching::journal_operator_merge;
+    use tankovault_db::repo::matching::operator_merge;
 
     let db = TestDb::spawn().await;
     let alpha = seed::provider(&db, "alpha").create().await;
@@ -3933,12 +4250,10 @@ async fn attaches_and_operator_merges_are_journalled() {
 
     let other = ingest(&db, alpha, &plain("Vagabond"), &[1.0]).await;
     let actor = seed::user(&db, "operator").create().await;
-    let undo = merge_series(&db.pool, existing, other, Some(actor), "merged")
+    let crossed = operator_merge(&db.pool, existing, other, Some(actor), false)
         .await
         .expect("merge");
-    journal_operator_merge(&db.pool, &undo, Some(actor), false)
-        .await
-        .expect("journal");
+    assert!(!crossed);
     let merged: (String, String, bool) = sqlx::query_as(
         "SELECT reason, left_title || '|' || right_title, undo IS NOT NULL \
            FROM merge_decisions WHERE trigger = 'operator'",
@@ -3949,6 +4264,94 @@ async fn attaches_and_operator_merges_are_journalled() {
     assert_eq!(merged.0, "operator_merge");
     assert!(merged.1.contains("Berserk") && merged.1.contains("Vagabond"));
     assert!(merged.2, "an operator merge carries its undo");
+}
+
+/// A hub with one stray source merged in, returning the hub and the stray's source id.
+async fn hub_with_a_stray(db: &TestDb, suffix: &str) -> (SeriesId, uuid::Uuid) {
+    let alpha = seed::provider(db, &format!("alpha{suffix}")).create().await;
+    let beta = seed::provider(db, &format!("beta{suffix}")).create().await;
+    let (hub_title, stray_title) = match suffix {
+        "a" => ("Sheng Qishi a", "Hunter Guild a"),
+        "b" => ("Sheng Qishi b", "Hunter Guild b"),
+        "t" => ("Sheng Qishi t", "Hunter Guild t"),
+        _ => ("Sheng Qishi x", "Hunter Guild x"),
+    };
+    let hub = ingest(db, alpha, &plain(hub_title), &[1.0]).await;
+    let stray = ingest(db, beta, &plain(stray_title), &[1.0]).await;
+    merge_series(&db.pool, hub, stray, None, "merged")
+        .await
+        .expect("merge the stray in");
+    let source: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM series_sources WHERE series_id = $1 AND provider_title LIKE 'Hunter Guild%'",
+    )
+    .bind(hub.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("stray source");
+    (hub, source)
+}
+
+/// **A split journals no reader, and its revert keeps reading done since.**
+///
+/// The split journalled pinned readers' rows in `evidence`, which the console shows, and the
+/// revert put those stale rows back, winding back a reader who had read on.
+#[tokio::test]
+async fn a_split_journals_no_reader_and_its_revert_keeps_later_progress() {
+    use tankovault_db::repo::matching::{SplitContext, revert_merge_decision, split_series};
+
+    let db = TestDb::spawn().await;
+    let (hub, source) = hub_with_a_stray(&db, "x").await;
+    let reader = seed::user(&db, "pinned").create().await;
+    watchlist_upsert(&db.pool, reader, hub, WatchStatus::Reading, true)
+        .await
+        .expect("watch");
+    sqlx::query("UPDATE watchlist_entries SET pinned_source_id = $1 WHERE user_id = $2")
+        .bind(source)
+        .bind(reader.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("pin");
+    progress_set(&db.pool, reader, hub, 1.0)
+        .await
+        .expect("progress");
+    let outcome = split_series(
+        &db.pool,
+        hub,
+        &[vec![source]],
+        SplitContext {
+            run_id: None,
+            actor: None,
+            reason: "test",
+            note: None,
+            shadow: false,
+        },
+    )
+    .await
+    .expect("split");
+    let evidence: serde_json::Value =
+        sqlx::query_scalar("SELECT evidence FROM merge_decisions WHERE id = $1")
+            .bind(outcome.decision_id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("evidence");
+    assert!(
+        !evidence.to_string().contains(&reader.as_uuid().to_string()),
+        "{evidence}"
+    );
+    progress_set(&db.pool, reader, outcome.created[0], 2.0)
+        .await
+        .expect("read on");
+    revert_merge_decision(&db.pool, outcome.decision_id, None, "test")
+        .await
+        .expect("revert");
+    let progress: ReadProgress = progress_get_full(&db.pool, reader, hub)
+        .await
+        .expect("progress")
+        .expect("kept");
+    assert!(
+        (progress.last_read_whole_number - 2.0).abs() < f64::EPSILON,
+        "{progress:?}"
+    );
 }
 
 /// **A split moves sources and pinned readers off a series, and its revert puts both back.**
@@ -3998,6 +4401,7 @@ async fn a_split_moves_pinned_readers_and_reverts_exactly() {
         run_id: None,
         actor: None,
         reason: "test",
+        note: None,
         shadow: false,
     };
     let outcome = split_series(&db.pool, hub, &[vec![stray_source]], ctx)
@@ -4054,16 +4458,46 @@ async fn a_split_moves_pinned_readers_and_reverts_exactly() {
 /// **An applied repair run is blocked until the previous one is audited at 99 %.**
 ///
 /// Owner guardrail 2026-12-09: runs are capped, audited on a 50-row sample, and a run below 99 %
-/// stops the campaign.
+/// stops the campaign. Review of PR3: an interrupted run (splits committed, never finished) passed
+/// the gate on its zero counter, and a one-row audit of a 50-split run counted as 100 %.
 #[tokio::test]
 async fn an_unaudited_repair_run_blocks_the_next() {
-    use tankovault_db::repo::matching::{finish_repair_run, record_repair_audit, start_repair_run};
+    use tankovault_db::repo::matching::{
+        SplitContext, finish_repair_run, record_repair_audit, split_series, start_repair_run,
+    };
 
     let db = TestDb::spawn().await;
     let first = start_repair_run(&db.pool, false, 50, None)
         .await
         .expect("first run");
-    finish_repair_run(&db.pool, first, 3).await.expect("finish");
+    assert!(
+        matches!(
+            start_repair_run(&db.pool, false, 50, None).await,
+            Err(DbError::Conflict(_))
+        ),
+        "an unfinished applied run holds the slot"
+    );
+    let mut sources = Vec::new();
+    for k in ["a", "b"] {
+        let (hub, source) = hub_with_a_stray(&db, k).await;
+        split_series(
+            &db.pool,
+            hub,
+            &[vec![source]],
+            SplitContext {
+                run_id: Some(first),
+                actor: None,
+                reason: "test",
+                note: None,
+                shadow: false,
+            },
+        )
+        .await
+        .expect("split");
+        sources.push(source);
+    }
+    // Interrupted: the splits committed, the counter was never written.
+    finish_repair_run(&db.pool, first, 0).await.expect("finish");
     assert!(matches!(
         start_repair_run(&db.pool, false, 50, None).await,
         Err(DbError::Conflict(_))
@@ -4072,7 +4506,14 @@ async fn an_unaudited_repair_run_blocks_the_next() {
         .await
         .expect("a shadow run is never blocked");
     assert!(
-        !record_repair_audit(&db.pool, first, 50, 1, None)
+        matches!(
+            record_repair_audit(&db.pool, first, 1, 0, None).await,
+            Err(DbError::Conflict(_))
+        ),
+        "a two-split run needs both sampled"
+    );
+    assert!(
+        !record_repair_audit(&db.pool, first, 2, 1, None)
             .await
             .expect("audit")
     );
@@ -4081,13 +4522,133 @@ async fn an_unaudited_repair_run_blocks_the_next() {
         Err(DbError::Conflict(_))
     ));
     assert!(
-        record_repair_audit(&db.pool, first, 50, 0, None)
+        record_repair_audit(&db.pool, first, 2, 0, None)
             .await
             .expect("audit")
     );
     start_repair_run(&db.pool, false, 50, None)
         .await
         .expect("cleared");
+}
+
+/// **No split commits into a reverted run.**
+///
+/// `--revert-run` read the run's splits and marked it reverted while the apply loop could still
+/// commit another split under the same run, which then stayed applied under a closed run.
+#[tokio::test]
+async fn a_reverted_run_takes_no_more_splits() {
+    use tankovault_db::repo::matching::{
+        SplitContext, mark_repair_run_reverted, split_series, start_repair_run,
+    };
+
+    let db = TestDb::spawn().await;
+    let run = start_repair_run(&db.pool, false, 50, None)
+        .await
+        .expect("run");
+    assert!(mark_repair_run_reverted(&db.pool, run).await.expect("mark"));
+    let (hub, source) = hub_with_a_stray(&db, "x").await;
+    let late = split_series(
+        &db.pool,
+        hub,
+        &[vec![source]],
+        SplitContext {
+            run_id: Some(run),
+            actor: None,
+            reason: "test",
+            note: None,
+            shadow: false,
+        },
+    )
+    .await;
+    assert!(matches!(late, Err(DbError::Conflict(_))), "{late:?}");
+}
+
+/// **A group with no listing title becomes a part named after the parent.**
+///
+/// The part copied the listing's NULL title into the series' required title columns, so an
+/// operator's split failed with a database error that its dry run had accepted.
+#[tokio::test]
+async fn a_titleless_group_splits_under_the_parents_name() {
+    use tankovault_db::repo::matching::{SplitContext, split_series};
+
+    let db = TestDb::spawn().await;
+    let (hub, source) = hub_with_a_stray(&db, "t").await;
+    sqlx::query(
+        "UPDATE series_sources SET provider_title = NULL, provider_title_normalized = NULL \
+          WHERE id = $1",
+    )
+    .bind(source)
+    .execute(&db.pool)
+    .await
+    .expect("drop the title");
+    let outcome = split_series(
+        &db.pool,
+        hub,
+        &[vec![source]],
+        SplitContext {
+            run_id: None,
+            actor: None,
+            reason: "test",
+            note: Some("wrong work"),
+            shadow: false,
+        },
+    )
+    .await
+    .expect("split");
+    let (title, note): (String, Option<String>) = sqlx::query_as(
+        "SELECT s.canonical_title, d.evidence ->> 'note' FROM series s, merge_decisions d \
+          WHERE s.id = $1 AND d.id = $2",
+    )
+    .bind(outcome.created[0].as_uuid())
+    .bind(outcome.decision_id)
+    .fetch_one(&db.pool)
+    .await
+    .expect("part");
+    assert_eq!(title, "Sheng Qishi t");
+    assert_eq!(
+        note.as_deref(),
+        Some("wrong work"),
+        "the operator's reason is journalled"
+    );
+}
+
+/// **Both live-timing queries count a whole chapter once per source, and agree.**
+///
+/// Parts `10.1`/`10.2` on one source and `10.3`/`10.4` on another joined as four live rows for
+/// one chapter, enough on their own to call two unrelated works simultaneous. `live_timing` and
+/// the partitioner's pairwise copy share the predicate.
+#[tokio::test]
+async fn live_timing_counts_whole_chapters_once_in_both_queries() {
+    use tankovault_db::repo::matching::{live_timing, partition_facts};
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let left = ingest(&db, alpha, &plain("Left Work"), &[1.0, 10.1, 10.2]).await;
+    let right = ingest(&db, beta, &plain("Right Work"), &[1.0, 10.3, 10.4]).await;
+    // Chapter 1 is back catalogue; the parts arrive ten days later, two hours apart.
+    for (series, offset) in [(left, "0 hours"), (right, "2 hours")] {
+        sqlx::query(
+            "UPDATE chapters c SET discovered_at = CASE WHEN c.number_milli < 20000 \
+                    THEN now() - interval '10 days' ELSE now() + $2::interval END \
+               FROM series_sources ss WHERE ss.id = c.series_source_id AND ss.series_id = $1",
+        )
+        .bind(series.as_uuid())
+        .bind(offset)
+        .execute(&db.pool)
+        .await
+        .expect("date the chapters");
+    }
+    let between = live_timing(&db.pool, left, right).await.expect("timing");
+    assert_eq!(between.median_gap_hours, None, "{between:?}");
+    merge_series(&db.pool, left, right, None, "merged")
+        .await
+        .expect("merge");
+    let facts = partition_facts(&db.pool, left)
+        .await
+        .expect("facts")
+        .expect("under the cap");
+    assert!(facts.timing.is_empty(), "{:?}", facts.timing);
 }
 
 /// A hub survivor is a split candidate until an applied split touches it, and its partition facts
@@ -4129,6 +4690,7 @@ async fn hub_survivors_are_split_candidates_once() {
         run_id: None,
         actor: None,
         reason: "test",
+        note: None,
         shadow: true,
     };
     split_series(&db.pool, hub, &[vec![stray_source]], ctx)
@@ -4230,4 +4792,144 @@ async fn language_editions_and_generated_titles_do_not_merge_on_title() {
         .expect("facts");
     assert!(!facts[0].canonical_listed);
     assert_eq!(facts[0].source_titles, Vec::<String>::new());
+}
+
+/// **Flagging an ingest attach succeeds once and stores the flag.**
+///
+/// An attach journals the series against itself; the flag was committed before `suppress_pair`
+/// rejected the equal ids, so the first click answered 409 and a retry reported "already flagged".
+#[tokio::test]
+async fn flagging_an_ingest_attach_succeeds() {
+    use tankovault_db::repo::matching::flag_merge_decision;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    ingest(&db, alpha, &plain("Berserk"), &[1.0]).await;
+    register_source_stub(
+        &db.pool,
+        beta,
+        "/manga/berserk",
+        "BERSERK",
+        &MatchingConfig::default(),
+    )
+    .await
+    .expect("register stub");
+    let id: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM merge_decisions WHERE trigger = 'ingest_attach'")
+            .fetch_one(&db.pool)
+            .await
+            .expect("attach row");
+    assert!(
+        flag_merge_decision(&db.pool, id, None, "wrong work")
+            .await
+            .expect("flag")
+    );
+    assert!(
+        !flag_merge_decision(&db.pool, id, None, "wrong work")
+            .await
+            .expect("second flag")
+    );
+}
+
+/// **A batch registration journals only the attach that was filed.**
+///
+/// A page listing `/same` as both "Berserk" and "Vagabond" journalled an attach to each series,
+/// but the insert keeps one row per path, so one journal row described an attach that never
+/// happened.
+#[tokio::test]
+async fn a_batch_registration_journals_only_the_filed_attach() {
+    use tankovault_db::repo::catalog::register_source_stubs;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    ingest(&db, alpha, &plain("Berserk"), &[1.0]).await;
+    ingest(&db, alpha, &plain("Vagabond"), &[1.0]).await;
+    register_source_stubs(
+        &db.pool,
+        beta,
+        &[("/same", "Berserk"), ("/same", "Vagabond")],
+        &MatchingConfig::default(),
+    )
+    .await
+    .expect("register");
+    let journalled: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT survivor_id FROM merge_decisions WHERE trigger = 'ingest_attach'",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .expect("attach rows");
+    let filed: uuid::Uuid = sqlx::query_scalar(
+        "SELECT series_id FROM series_sources WHERE provider_id = $1 AND source_path = '/same'",
+    )
+    .bind(beta.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("filed source");
+    assert_eq!(journalled, vec![filed]);
+}
+
+/// **The three lookups agree on whether a tracker-written canonical is listed.**
+///
+/// `canonical_listed` is computed in `find_candidates`, `find_candidates_multi`,
+/// `series_match_facts` and `series_identity_titles`. A phantom source whose listing equals the `AniList` canonical made that
+/// canonical a primary identity on any copy that forgot the phantom rule.
+#[tokio::test]
+async fn every_lookup_agrees_on_canonical_listed() {
+    use tankovault_db::repo::matching::series_match_facts;
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let renamed = ingest(&db, alpha, &plain("Actual Work"), &[1.0]).await;
+    let listed = ingest(&db, alpha, &plain("Wrong Work Two"), &[1.0]).await;
+    for (series, title) in [(renamed, "Wrong Work"), (listed, "Wrong Work Two")] {
+        sqlx::query(
+            "UPDATE series SET canonical_title = $2, normalized_title = lower($2), \
+             title_source = 'anilist' WHERE id = $1",
+        )
+        .bind(series.as_uuid())
+        .bind(title)
+        .execute(&db.pool)
+        .await
+        .expect("rename");
+    }
+    sqlx::query(
+        "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+         provider_title_normalized) VALUES ($1, $2, '/phantom', 'Wrong Work', 'wrong work')",
+    )
+    .bind(renamed.as_uuid())
+    .bind(alpha.as_uuid())
+    .execute(&db.pool)
+    .await
+    .expect("phantom");
+
+    let facts = series_match_facts(&db.pool, &[renamed, listed])
+        .await
+        .expect("facts");
+    for (series, expected) in [(renamed, false), (listed, true)] {
+        let fact = facts.iter().find(|f| f.series_id == series).expect("fact");
+        assert_eq!(fact.canonical_listed, expected, "facts {series:?}");
+        let query = if expected {
+            "wrong work two"
+        } else {
+            "wrong work"
+        };
+        let single = find_candidates(&db.pool, query, 10).await.expect("single");
+        let batched = find_candidates_multi(&db.pool, &[query.to_owned()], 10)
+            .await
+            .expect("batched");
+        for cs in [&single, &batched[0].1] {
+            let c = cs
+                .iter()
+                .find(|c| c.series_id == series)
+                .expect("candidate");
+            assert_eq!(c.canonical_listed, expected, "candidates {query}");
+        }
+        let identity = tankovault_db::repo::catalog::series_identity_titles(&db.pool, series)
+            .await
+            .expect("identity")
+            .expect("series");
+        assert_eq!(identity.canonical_listed, expected, "identity {series:?}");
+    }
 }

@@ -86,6 +86,16 @@ pub(crate) fn editions_conflict(a: &str, b: &str) -> bool {
     markers(a) != markers(b)
 }
 
+/// [`editions_conflict`] without the `uncensored` marker, for a pair whose sides both carry it.
+pub(crate) fn editions_conflict_besides_uncensored(a: &str, b: &str) -> bool {
+    let strip = |t| {
+        let mut m = markers(t);
+        m.remove(&Marker::Word("uncensored"));
+        m
+    };
+    strip(a) != strip(b)
+}
+
 /// Returns whether any of `a` carries the `uncensored` marker while none of `b` does, or the
 /// reverse.
 ///
@@ -96,10 +106,14 @@ pub(crate) fn uncensored_on_one_side<'a>(
     a: impl IntoIterator<Item = &'a str>,
     b: impl IntoIterator<Item = &'a str>,
 ) -> bool {
-    fn carries<'t>(mut titles: impl Iterator<Item = &'t str>) -> bool {
-        titles.any(|t| t.split_whitespace().any(|w| w == "uncensored"))
-    }
-    carries(a.into_iter()) != carries(b.into_iter())
+    carries_uncensored(a) != carries_uncensored(b)
+}
+
+/// Returns whether any of `titles` carries the `uncensored` marker.
+pub(crate) fn carries_uncensored<'a>(titles: impl IntoIterator<Item = &'a str>) -> bool {
+    titles
+        .into_iter()
+        .any(|t| t.split_whitespace().any(|w| w == "uncensored"))
 }
 
 #[cfg(test)]

@@ -30,7 +30,15 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
           AND (title_source IS DISTINCT FROM 'anilist'
                OR EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = sid
                            AND replace(ss.provider_title_normalized, ' ', '')
-                               = replace(normalized, ' ', ''))))
+                               = replace(normalized, ' ', '')
+                           -- A phantom mirror listing is no evidence (see `prune_phantom_twins`).
+                           AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL
+                                    AND EXISTS (SELECT 1 FROM series_sources sib
+                                                 WHERE sib.series_id = ss.series_id
+                                                   AND sib.provider_id = ss.provider_id
+                                                   AND sib.id <> ss.id
+                                                   AND (sib.chapter_count > 0
+                                                        OR sib.last_scanned_at IS NOT NULL))))))
 $$;
 
 CREATE FUNCTION series_sources_matching_defaults() RETURNS trigger

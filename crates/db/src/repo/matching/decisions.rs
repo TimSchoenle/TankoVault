@@ -119,7 +119,7 @@ pub async fn record_merge_decisions<'e, E: PgExecutor<'e>>(
 /// # Errors
 /// [`DbError::Sqlx`] only, including a failure to serialise the undo journal.
 pub async fn journal_operator_merge(
-    pool: &sqlx::PgPool,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     undo: &MergeUndo,
     actor: Option<UserId>,
     forced: bool,
@@ -128,7 +128,7 @@ pub async fn journal_operator_merge(
         "SELECT canonical_title FROM series WHERE id = $1",
         undo.survivor_id,
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut **tx)
     .await?
     .unwrap_or_default();
     let absorbed_title = undo
@@ -142,7 +142,7 @@ pub async fn journal_operator_merge(
     let evidence = serde_json::json!({ "forced": forced });
     let policy = Json::Object(serde_json::Map::new());
     let ids = record_merge_decisions(
-        pool,
+        &mut **tx,
         &[NewMergeDecision {
             sweep_id: None,
             trigger: "operator",
@@ -765,6 +765,7 @@ pub async fn flag_merge_decision(
     actor: Option<UserId>,
     reason: &str,
 ) -> DbResult<bool> {
+    let mut tx = pool.begin().await?;
     let row = sqlx::query!(
         "UPDATE merge_decisions \
             SET flagged_at = now(), flagged_by = $2, flag_reason = $3 \
@@ -774,7 +775,7 @@ pub async fn flag_merge_decision(
         actor.map(UserId::as_uuid),
         reason,
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some(row) = row else {
@@ -783,7 +784,7 @@ pub async fn flag_merge_decision(
             "SELECT count(*) AS \"count!\" FROM merge_decisions WHERE id = $1",
             id,
         )
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
         return if exists > 0 {
             Ok(false)
@@ -792,12 +793,16 @@ pub async fn flag_merge_decision(
         };
     };
 
-    super::suppress_pair(
-        pool,
-        SeriesId::from_uuid(row.left_id),
-        SeriesId::from_uuid(row.right_id),
-        actor,
-    )
-    .await?;
+    // An ingest attach journals the series against itself: nothing to keep apart.
+    if row.left_id != row.right_id {
+        super::suppress_pair(
+            &mut *tx,
+            SeriesId::from_uuid(row.left_id),
+            SeriesId::from_uuid(row.right_id),
+            actor,
+        )
+        .await?;
+    }
+    tx.commit().await?;
     Ok(true)
 }

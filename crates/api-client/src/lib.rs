@@ -5526,7 +5526,7 @@ pub mod types {
     pub struct SeriesSplit {
         #[doc = "The series each part became, in request order; empty for a dry run."]
         pub created: ::std::vec::Vec<SeriesId>,
-        #[doc = "The journal row that records the split and reverts it."]
+        #[doc = "The journal row that records the split. Only an applied split can be reverted through it;\na dry run's row records the proposal and moved nothing."]
         pub decision_id: ::uuid::Uuid,
     }
     impl SeriesSplit {

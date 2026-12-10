@@ -154,17 +154,30 @@ impl Pass<'_> {
             let merge = matches!(verdict.verdict, MergeVerdict::Auto)
                 && report.auto_merged < self.budget.max_auto_merges;
 
-            let (action, reason) = match verdict.verdict {
-                MergeVerdict::Auto if !merge => (Action::Deferred, None),
-                MergeVerdict::Auto => {
-                    // Survivor keeps more of the catalogue. The absorbed id stops existing,
-                    // breaking any bookmark, notification or tracker mapping naming it directly.
-                    let (keep, drop) = if left.weight() >= right.weight() {
-                        (left, right)
-                    } else {
-                        (right, left)
+            // Survivor keeps more of the catalogue. The absorbed id stops existing, breaking any
+            // bookmark, notification or tracker mapping naming it directly.
+            let (keep, drop) = if left.weight() >= right.weight() {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            let undo = if merge {
+                let undo = self.merge(keep, drop, &reading, &verdict, &signals).await?;
+                if undo.is_none() {
+                    verdict = Adjudication {
+                        verdict: MergeVerdict::Distinct,
+                        reason: "cannot_link",
+                        blocked_by: vec!["cannot_link"],
                     };
-                    let undo = self.merge(keep, drop, &reading, &verdict, &signals).await?;
+                }
+                undo
+            } else {
+                None
+            };
+
+            let (action, reason) = match (verdict.verdict, undo) {
+                (MergeVerdict::Auto, None) => (Action::Deferred, None),
+                (MergeVerdict::Auto, Some(undo)) => {
                     absorbed.insert(drop.series_id);
                     report.auto_merged += 1;
 
@@ -191,8 +204,8 @@ impl Pass<'_> {
                     judged.push(entry);
                     continue;
                 }
-                MergeVerdict::Review => (Action::Review, Some(review_reason(&verdict))),
-                MergeVerdict::Distinct => (Action::Distinct, None),
+                (MergeVerdict::Review, _) => (Action::Review, Some(review_reason(&verdict))),
+                (MergeVerdict::Distinct, _) => (Action::Distinct, None),
             };
 
             judged.push(self.judgement(
@@ -222,15 +235,20 @@ impl Pass<'_> {
         reading: &PairReading,
         verdict: &Adjudication,
         signals: &[&str],
-    ) -> anyhow::Result<MergeUndo> {
-        let undo = matching::merge_series(
+    ) -> anyhow::Result<Option<MergeUndo>> {
+        // Rechecks the cannot-links against current source ownership: an earlier merge in this
+        // pass can have moved a constrained source onto one of these series.
+        let Some(undo) = matching::merge_series_unless_constrained(
             self.pool,
             keep.series_id,
             drop.series_id,
             self.ctx.actor,
             "auto_merged",
         )
-        .await?;
+        .await?
+        else {
+            return Ok(None);
+        };
         // Info-level with both titles and signals: this is a destructive, human-free action, so
         // the log line must be enough to audit the decision after the fact even for an operator
         // who never opens the console.
@@ -246,7 +264,7 @@ impl Pass<'_> {
             undo_rows = undo.row_count(),
             "auto-merged duplicate series"
         );
-        Ok(undo)
+        Ok(Some(undo))
     }
 
     /// Assemble one judgement, stamping it with the shortlist it came from.

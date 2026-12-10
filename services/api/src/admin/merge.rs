@@ -101,30 +101,14 @@ pub async fn merge_series(
     Json(req): Json<MergeRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     user.require(Permission::MergeWrite).await?;
-    let crossed = !matching::cannot_linked_pairs(&state.pool, &[(req.keep, req.merge)])
-        .await?
-        .is_empty();
-    if crossed && !req.force {
-        return Err(ApiError::Conflict(
-            "an operator marked these series different works; set `force` to merge anyway"
-                .to_owned(),
-        ));
-    }
-    let undo = matching::merge_series(
+    matching::operator_merge(
         &state.pool,
         req.keep,
         req.merge,
         Some(user.user_id),
-        "merged",
+        req.force,
     )
     .await?;
-    // The merge is committed; a journal failure only costs the one-click revert, so it is logged
-    // rather than reported as a failed merge.
-    if let Err(e) =
-        matching::journal_operator_merge(&state.pool, &undo, Some(user.user_id), crossed).await
-    {
-        tracing::error!(error = %e, "could not journal an operator merge");
-    }
     audit(
         &state,
         &user,
@@ -165,7 +149,7 @@ pub struct SplitRequest {
         (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
         (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
         (status = 404, description = "no such series", body = crate::error::ProblemDetails),
-        (status = 409, description = "a part is empty, names a source the series does not hold or another part names, or the split would leave the series empty", body = crate::error::ProblemDetails),
+        (status = 409, description = "a part is empty, names a source the series does not hold or another part names, the split would leave the series empty, or it has more than 64 parts", body = crate::error::ProblemDetails),
     )
 )]
 pub async fn split_series(
@@ -187,6 +171,7 @@ pub async fn split_series(
             run_id: None,
             actor: Some(user.user_id),
             reason: "operator_split",
+            note: Some(reason),
             shadow: req.dry_run,
         },
     )

@@ -169,7 +169,7 @@ pub(crate) fn name_set_overlap(a: &[String], b: &[String]) -> Option<f32> {
 #[must_use]
 pub(crate) fn shares_a_name(a: &[String], b: &[String]) -> bool {
     let parts = |name: &str| -> std::collections::BTreeSet<String> {
-        tankovault_domain::normalize_title(name)
+        tankovault_domain::normalize_name(name)
             .split_whitespace()
             .map(str::to_owned)
             .collect()

@@ -124,7 +124,22 @@ async fn journal_in(
         undo: Some(undo),
         ..decision
     };
-    super::record_merge_decisions(&mut **tx, &[decision]).await?;
+    let ids = super::record_merge_decisions(&mut **tx, &[decision]).await?;
+    stamp_after_lock(tx, &ids).await
+}
+
+/// Restamps journal rows `tx` wrote with the clock instead of the transaction start.
+///
+/// A merge waits on the constraint lock before it writes, and `revert_order` sorts by
+/// `decided_at`, so a merge that began first but committed second must sort second. The column
+/// default stays the transaction start because `drop_unfiled_attaches` relies on it.
+async fn stamp_after_lock(tx: &mut Transaction<'_, Postgres>, ids: &[Uuid]) -> DbResult<()> {
+    sqlx::query!(
+        "UPDATE merge_decisions SET decided_at = clock_timestamp() WHERE id = ANY($1)",
+        ids,
+    )
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -154,7 +169,8 @@ pub async fn operator_merge(
         ));
     }
     let undo = merge_series_in(&mut tx, keep_id, drop_id, actor, "merged").await?;
-    super::journal_operator_merge(&mut tx, &undo, actor, crossed).await?;
+    let id = super::journal_operator_merge(&mut tx, &undo, actor, crossed).await?;
+    stamp_after_lock(&mut tx, &[id]).await?;
     tx.commit().await?;
     Ok(crossed)
 }

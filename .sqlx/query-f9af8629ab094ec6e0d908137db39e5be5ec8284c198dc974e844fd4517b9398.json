@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE merge_decisions SET decided_at = clock_timestamp() WHERE id = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f9af8629ab094ec6e0d908137db39e5be5ec8284c198dc974e844fd4517b9398"
+}

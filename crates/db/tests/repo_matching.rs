@@ -3184,6 +3184,83 @@ async fn an_unmerge_returns_the_sources_the_shared_name_attracted() {
     );
 }
 
+/// **An unmerge must not leave a reader pinned to a source it moved to the other series.**
+///
+/// The disentangle step re-parents sources by title without looking at `watchlist_entries`, so
+/// a survivor's reader pinned to one of them (by hand, or by the phantom-twin prune) ended up
+/// following the restored series' chapters from the survivor's watchlist entry.
+#[tokio::test]
+async fn an_unmerge_clears_pins_on_the_sources_it_returns() {
+    use tankovault_db::repo::matching::revert_merge_decision;
+
+    const GHOST: &str = "Star Armor Soul General";
+    const KEEP: Seed = Seed {
+        title: "Berserk",
+        content_type: ContentType::Manhua,
+        release_year: Some(2023),
+        tags: &["Action"],
+        authors: &["Joooker"],
+        alt_titles: &[GHOST],
+    };
+    const DROP: Seed = Seed {
+        title: "Vinland Saga",
+        content_type: ContentType::Manhua,
+        release_year: Some(2021),
+        tags: &["Action"],
+        authors: &["Joooker"],
+        alt_titles: &[GHOST],
+    };
+
+    let db = TestDb::spawn().await;
+    let alpha = seed::provider(&db, "alpha").create().await;
+    let beta = seed::provider(&db, "beta").create().await;
+    let gamma = seed::provider(&db, "gamma").create().await;
+    let keep = ingest(&db, alpha, &KEEP, &[1.0]).await;
+    let drop = ingest(&db, beta, &DROP, &[1.0]).await;
+    plant_stray(&db, gamma, &MONSTER, &[1.0], GHOST, keep).await;
+    let stray: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM series_sources WHERE series_id = $1 AND provider_id = $2",
+    )
+    .bind(keep.as_uuid())
+    .bind(gamma.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("stray source");
+    let reader = seed::user(&db, "reader").create().await;
+    sqlx::query(
+        "INSERT INTO watchlist_entries (user_id, series_id, notify, pinned_source_id) \
+         VALUES ($1, $2, true, $3)",
+    )
+    .bind(reader.as_uuid())
+    .bind(keep.as_uuid())
+    .bind(stray)
+    .execute(&db.pool)
+    .await
+    .expect("pinned watchlist entry");
+
+    let undo = merge_series(&db.pool, keep, drop, None, "auto_merged")
+        .await
+        .expect("merge");
+    let decision = journal_merge(&db, (keep, drop), &undo).await;
+    let (_, cleaned) = revert_merge_decision(&db.pool, decision, None, "different works")
+        .await
+        .expect("revert");
+    assert_eq!(cleaned.sources_returned, 1, "sanity: the stray moved");
+
+    let pin: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT pinned_source_id FROM watchlist_entries WHERE user_id = $1 AND series_id = $2",
+    )
+    .bind(reader.as_uuid())
+    .bind(keep.as_uuid())
+    .fetch_one(&db.pool)
+    .await
+    .expect("entry");
+    assert_eq!(
+        pin, None,
+        "the pin must not follow the source to the restored series"
+    );
+}
+
 /// **An unmerge must take the shared name off the survivor, or the next scan re-attaches.**
 ///
 /// Suppressing the pair stops only the *duplicate sweep* re-proposing it. `find_candidates`, the

@@ -8,9 +8,9 @@
     "css:watch": "tailwindcss -i ./input.css -o ./assets/main.css --watch"
   },
   "devDependencies": {
-    "@fontsource-variable/bricolage-grotesque": "5.3.0",
-    "@fontsource/ibm-plex-mono": "5.3.0",
-    "@fontsource/ibm-plex-sans": "5.3.0",
+    "@fontsource-variable/bricolage-grotesque": "5.3.1",
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/ibm-plex-sans": "5.3.1",
     "@tailwindcss/cli": "4.3.5",
     "tailwindcss": "4.3.5"
   }

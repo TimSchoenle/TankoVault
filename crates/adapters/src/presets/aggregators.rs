@@ -450,6 +450,9 @@ fn saymanhwa() -> BuiltinPreset {
         base_url: "https://saymanhwa.com",
         adapter: GENERIC,
         config: json!({
+            // Numbered galleries share one generated title, so the path is the identity
+            // (matching plan v2, 2.9).
+            "matching": { "identity": "path", "language_from_path": true },
             "catalog": {
                 // The language prefix is part of every path this site serves.
                 "path": "/en/series?page={page}",

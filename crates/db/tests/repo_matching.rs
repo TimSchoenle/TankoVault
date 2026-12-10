@@ -4880,6 +4880,304 @@ async fn hub_survivors_are_split_candidates_once() {
     );
 }
 
+/// **Language editions never merge, and generated gallery titles are no identity.**
+///
+/// Owner decisions 2026-12-09: one series per language, and saymanhwa's numbered galleries share
+/// one generated title on 40 series, so its path, not its title, identifies a gallery. Matching
+/// plan v2, 2.8 and 2.9.
+#[tokio::test]
+async fn language_editions_and_generated_titles_do_not_merge_on_title() {
+    use tankovault_db::repo::matching::series_match_facts;
+
+    let db = TestDb::spawn().await;
+    let config = MatchingConfig::default();
+    let toons = seed::provider(&db, "toons")
+        .config(serde_json::json!({ "matching": { "language_from_path": true } }))
+        .create()
+        .await;
+    for path in [
+        "/en/action/tower-of-god/list",
+        "/fr/action/tower-of-god/list",
+    ] {
+        register_source_stub(&db.pool, toons, path, "Tower of God", &config)
+            .await
+            .expect("register");
+    }
+    let editions: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT series_id FROM series_sources WHERE provider_id = $1 ORDER BY language",
+    )
+    .bind(toons.as_uuid())
+    .fetch_all(&db.pool)
+    .await
+    .expect("editions");
+    assert_ne!(
+        editions[0], editions[1],
+        "the French edition must not attach"
+    );
+    let (en, fr) = (
+        SeriesId::from_uuid(editions[0]),
+        SeriesId::from_uuid(editions[1]),
+    );
+    let facts = series_match_facts(&db.pool, &[en]).await.expect("facts");
+    assert_eq!(facts[0].languages, vec!["en".to_owned()]);
+    let refused = merge_series(&db.pool, en, fr, None, "merged").await;
+    assert!(matches!(refused, Err(DbError::Conflict(_))), "{refused:?}");
+
+    let galleries = seed::provider(&db, "galleries")
+        .config(serde_json::json!({ "matching": { "identity": "path" } }))
+        .create()
+        .await;
+    for path in ["/g/1759", "/g/1760"] {
+        register_source_stub(
+            &db.pool,
+            galleries,
+            path,
+            "Chinese 3D Adult Images",
+            &config,
+        )
+        .await
+        .expect("register");
+    }
+    let parts: Vec<uuid::Uuid> =
+        sqlx::query_scalar("SELECT DISTINCT series_id FROM series_sources WHERE provider_id = $1")
+            .bind(galleries.as_uuid())
+            .fetch_all(&db.pool)
+            .await
+            .expect("galleries");
+    assert_eq!(
+        parts.len(),
+        2,
+        "a generated title must not attach a gallery"
+    );
+    let facts = series_match_facts(&db.pool, &[SeriesId::from_uuid(parts[0])])
+        .await
+        .expect("facts");
+    assert!(!facts[0].canonical_listed);
+    assert_eq!(facts[0].source_titles, Vec::<String>::new());
+}
+
+/// **A catalogue page registers language editions and galleries apart, as single stubs do.**
+///
+/// A page is resolved entry by entry but its sources were written after the loop, so the French
+/// entry saw the English series with no source, hence no language, and attached to it; and a
+/// gallery attached by its generated title before the policy was checked.
+#[tokio::test]
+async fn a_bulk_page_keeps_language_editions_and_galleries_apart() {
+    use tankovault_db::repo::catalog::register_source_stubs;
+
+    let db = TestDb::spawn().await;
+    let config = MatchingConfig::default();
+    let toons = seed::provider(&db, "toons")
+        .config(serde_json::json!({ "matching": { "language_from_path": true } }))
+        .create()
+        .await;
+    let galleries = seed::provider(&db, "galleries")
+        .config(serde_json::json!({ "matching": { "identity": "path" } }))
+        .create()
+        .await;
+    for (provider, entries) in [
+        (
+            toons,
+            vec![
+                ("/en/action/tower-of-god/list", "Tower of God"),
+                ("/fr/action/tower-of-god/list", "Tower of God"),
+            ],
+        ),
+        (
+            galleries,
+            vec![
+                ("/g/1759", "Chinese 3D Adult Images"),
+                ("/g/1760", "Chinese 3D Adult Images"),
+            ],
+        ),
+    ] {
+        assert_eq!(
+            register_source_stubs(&db.pool, provider, &entries, &config)
+                .await
+                .expect("register"),
+            2
+        );
+        let series: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT series_id) FROM series_sources WHERE provider_id = $1",
+        )
+        .bind(provider.as_uuid())
+        .fetch_one(&db.pool)
+        .await
+        .expect("series");
+        assert_eq!(series, 2, "{entries:?} must land on two series");
+    }
+}
+
+/// A provider that reads the language from the first path segment.
+async fn language_provider(db: &TestDb, name: &str) -> ProviderId {
+    seed::provider(db, name)
+        .config(serde_json::json!({ "matching": { "language_from_path": true } }))
+        .create()
+        .await
+}
+
+/// The series a registered source path landed on.
+async fn series_of_path(db: &TestDb, path: &str) -> uuid::Uuid {
+    sqlx::query_scalar("SELECT series_id FROM series_sources WHERE source_path = $1")
+        .bind(path)
+        .fetch_one(&db.pool)
+        .await
+        .expect("registered source")
+}
+
+/// Waits until another session of this test's database is waiting on a lock.
+///
+/// Panics after ten seconds: the operation under test never blocked, so it ran without the lock.
+async fn wait_until_a_backend_blocks(db: &TestDb) {
+    for _ in 0..200 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+              WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .expect("pg_stat_activity");
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the operation under test never waited for the series lock");
+}
+
+/// **A third English listing attaches to the English edition, not to a new series.**
+///
+/// With English and French editions on file, both entered the attach decision as equal title
+/// matches, so the decision was ambiguous and the English listing became a third series and a
+/// review row instead of joining its own edition.
+#[tokio::test]
+async fn an_english_listing_joins_the_english_edition_beside_a_french_one() {
+    let db = TestDb::spawn().await;
+    let config = MatchingConfig::default();
+    let toons = language_provider(&db, "toons").await;
+    let mirror = language_provider(&db, "mirror").await;
+    for path in [
+        "/en/action/tower-of-god/list",
+        "/fr/action/tower-of-god/list",
+    ] {
+        register_source_stub(&db.pool, toons, path, "Tower of God", &config)
+            .await
+            .expect("register edition");
+    }
+    register_source_stub(
+        &db.pool,
+        mirror,
+        "/en/tower-of-god",
+        "Tower of God",
+        &config,
+    )
+    .await
+    .expect("register mirror");
+
+    let english = series_of_path(&db, "/en/action/tower-of-god/list").await;
+    assert_ne!(
+        english,
+        series_of_path(&db, "/fr/action/tower-of-god/list").await
+    );
+    assert_eq!(series_of_path(&db, "/en/tower-of-god").await, english);
+}
+
+/// **A registration waits for a concurrent one before judging the series' language.**
+///
+/// The language check and the attach ran without a lock on the series, so an English and a French
+/// registration against a series with no known language both passed and both attached, leaving
+/// one series with two language editions.
+#[tokio::test]
+async fn concurrent_registrations_cannot_attach_two_languages_to_one_series() {
+    let db = TestDb::spawn().await;
+    let toons = language_provider(&db, "toons").await;
+    let series = insert_series_directly(&db, "Tower of God").await;
+
+    // Stands in for the English registration: holds the series lock until its source commits.
+    let mut english = db.pool.begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM series WHERE id = $1 FOR UPDATE")
+        .bind(series.as_uuid())
+        .execute(&mut *english)
+        .await
+        .expect("lock the series");
+    let pool = db.pool.clone();
+    let french = tokio::spawn(async move {
+        register_source_stub(
+            &pool,
+            toons,
+            "/fr/action/tower-of-god/list",
+            "Tower of God",
+            &MatchingConfig::default(),
+        )
+        .await
+    });
+    wait_until_a_backend_blocks(&db).await;
+    sqlx::query(
+        "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+         provider_title_normalized) \
+         VALUES ($1, $2, '/en/action/tower-of-god/list', 'Tower of God', 'tower of god')",
+    )
+    .bind(series.as_uuid())
+    .bind(toons.as_uuid())
+    .execute(&mut *english)
+    .await
+    .expect("attach the English source");
+    english.commit().await.expect("commit");
+
+    french.await.expect("join").expect("register");
+    assert_ne!(
+        series_of_path(&db, "/fr/action/tower-of-god/list").await,
+        series.as_uuid()
+    );
+}
+
+/// **A merge waits for a concurrent change to its survivor before comparing languages.**
+///
+/// The language check ran before either series was locked, so two merges into one survivor that
+/// had no known language could each pass, one bringing English and one French.
+#[tokio::test]
+async fn concurrent_merges_cannot_bring_two_languages_into_one_survivor() {
+    let db = TestDb::spawn().await;
+    let toons = language_provider(&db, "toons").await;
+    let survivor = insert_series_directly(&db, "Tower of God").await;
+    let french = insert_series_directly(&db, "Tower of God").await;
+    let attach = |series: SeriesId, path: &'static str| {
+        sqlx::query(
+            "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
+             provider_title_normalized) VALUES ($1, $2, $3, 'Tower of God', 'tower of god')",
+        )
+        .bind(series.as_uuid())
+        .bind(toons.as_uuid())
+        .bind(path)
+    };
+    attach(french, "/fr/action/tower-of-god/list")
+        .execute(&db.pool)
+        .await
+        .expect("French source");
+
+    // Stands in for the other merge: holds the survivor until its English source has moved in.
+    let mut other = db.pool.begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM series WHERE id = $1 FOR UPDATE")
+        .bind(survivor.as_uuid())
+        .execute(&mut *other)
+        .await
+        .expect("lock the survivor");
+    let pool = db.pool.clone();
+    let merge =
+        tokio::spawn(async move { merge_series(&pool, survivor, french, None, "merged").await });
+    wait_until_a_backend_blocks(&db).await;
+    attach(survivor, "/en/action/tower-of-god/list")
+        .execute(&mut *other)
+        .await
+        .expect("English source");
+    other.commit().await.expect("commit");
+
+    assert!(
+        matches!(merge.await.expect("join"), Err(DbError::Conflict(_))),
+        "the French series must not merge into an English survivor"
+    );
+}
+
 /// **Flagging an ingest attach succeeds once and stores the flag.**
 ///
 /// An attach journals the series against itself; the flag was committed before `suppress_pair`

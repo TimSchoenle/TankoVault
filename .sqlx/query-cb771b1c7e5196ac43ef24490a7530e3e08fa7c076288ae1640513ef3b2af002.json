@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS ( SELECT 1 FROM providers p CROSS JOIN LATERAL (SELECT source_language(p.config, $2) AS lang) l WHERE p.id = $1 AND l.lang IS NOT NULL AND EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = $3 AND ss.language IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = $3 AND ss.language = l.lang)) AS \"differs!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "differs!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cb771b1c7e5196ac43ef24490a7530e3e08fa7c076288ae1640513ef3b2af002"
+}

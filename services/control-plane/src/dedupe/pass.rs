@@ -33,8 +33,8 @@ use super::{
 /// each.
 ///
 /// Merges stay inline in the judging phase, for two independent reasons. They mutate the
-/// catalogue, so every later pair naming an absorbed series has stale facts and must be skipped;
-/// and a merge's journal row is the only one carrying an undo record, so batching it would put
+/// catalogue, so every later pair naming an absorbed series or its survivor has stale facts and
+/// must be skipped; and a merge's journal row is the only one carrying an undo record, so batching it would put
 /// the ability to revert an entire run's merges behind a single best-effort statement.
 ///
 /// # Errors
@@ -117,13 +117,15 @@ impl Pass<'_> {
         report: &mut MergeSweepView,
     ) -> anyhow::Result<Vec<Judged<'_>>> {
         let mut absorbed: HashSet<SeriesId> = HashSet::new();
+        // Absorbed series and their survivors, whose languages, sources and titles changed.
+        let mut stale: HashSet<SeriesId> = HashSet::new();
         let mut judged: Vec<Judged<'_>> = Vec::with_capacity(pairs.len());
 
         for &pair in pairs {
             let (a, b) = pair;
             // Facts loaded for an already-merged series are stale; skip it for the rest of the
             // pass. `sweep` runs another instead of leaving the chain for the next tick.
-            if absorbed.contains(&a) || absorbed.contains(&b) {
+            if stale.contains(&a) || stale.contains(&b) {
                 report.chains_deferred += 1;
                 continue;
             }
@@ -179,6 +181,7 @@ impl Pass<'_> {
                 (MergeVerdict::Auto, None) => (Action::Deferred, None),
                 (MergeVerdict::Auto, Some(undo)) => {
                     absorbed.insert(drop.series_id);
+                    stale.extend([drop.series_id, keep.series_id]);
                     report.auto_merged += 1;
 
                     let entry = self.judgement(
@@ -495,6 +498,7 @@ pub(super) fn side(facts: &SeriesMatchFacts) -> PairSide<'_> {
         release_year: facts.release_year,
         tags: &facts.tags,
         authors: &facts.authors,
+        languages: &facts.languages,
     }
 }
 

@@ -119,6 +119,7 @@ pub fn adjudicate(assessment: Assessment, thresholds: Thresholds) -> Adjudicatio
             "numeric_conflict",
         ),
         (signals.edition_conflict, "edition_conflict"),
+        (signals.language_conflict, "language_conflict"),
     ] {
         if fired {
             return Adjudication {
@@ -325,6 +326,7 @@ fn attachable(a: Assessment, thresholds: Thresholds) -> bool {
 pub(crate) const fn has_veto(signals: MatchSignals) -> bool {
     signals.numeric_conflict
         || signals.edition_conflict
+        || signals.language_conflict
         || signals.external_id_conflict
         || signals.live_timing_conflict
 }

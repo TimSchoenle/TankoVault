@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH l AS (SELECT series_id, array_agg(DISTINCT language ORDER BY language) AS langs FROM series_sources WHERE series_id IN ($1, $2) AND language IS NOT NULL GROUP BY series_id) SELECT count(*) = 2 AND count(DISTINCT langs) = 2 AS \"differ!\" FROM l",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "differ!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4b04e3582d562e8c72d6b95d1f0d986d9186a0301f7815d7048d3ee541d7f21a"
+}

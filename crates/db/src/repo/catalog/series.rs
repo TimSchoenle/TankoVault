@@ -106,12 +106,39 @@ pub async fn resolve_canonical_series(
     source: SourceRef<'_>,
     canonicaliser: &dyn Canonicaliser,
 ) -> DbResult<Resolution> {
-    let candidates = crate::repo::matching::find_candidates(
+    let policy = source_policy(conn, source).await?;
+    let created = |series_id| Resolution {
+        series_id,
+        created: true,
+    };
+    // A provider whose path is the identity (saymanhwa's generated gallery titles) never attaches
+    // by title, whatever an ordinary provider already filed under that title.
+    if !policy.title_identity {
+        return create_series(conn, meta).await.map(created);
+    }
+    let mut candidates = crate::repo::matching::find_candidates(
         &mut *conn,
         &meta.normalized_title,
         canonicaliser.candidate_limit(),
     )
     .await?;
+    // Language editions are separate series: a candidate of another language is not one, so it
+    // can neither win the attach nor make a same-language attach contested.
+    if let Some(lang) = policy.language.as_deref() {
+        let ids: Vec<uuid::Uuid> = candidates.iter().map(|c| c.series_id.as_uuid()).collect();
+        let other: Vec<uuid::Uuid> = sqlx::query_scalar!(
+            "SELECT s.id AS \"id!\" FROM unnest($1::uuid[]) AS s(id) \
+              WHERE EXISTS (SELECT 1 FROM series_sources ss \
+                             WHERE ss.series_id = s.id AND ss.language IS NOT NULL) \
+                AND NOT EXISTS (SELECT 1 FROM series_sources ss \
+                                 WHERE ss.series_id = s.id AND ss.language = $2)",
+            &ids,
+            lang,
+        )
+        .fetch_all(&mut *conn)
+        .await?;
+        candidates.retain(|c| !other.contains(&c.series_id.as_uuid()));
+    }
 
     // Tags/authors aren't threaded into `SeriesUpsert` (written separately in
     // `ingest_series`), so that scoring bonus never fires here.
@@ -123,11 +150,12 @@ pub async fn resolve_canonical_series(
         authors: Vec::new(),
     };
 
-    let created = |series_id| Resolution {
-        series_id,
-        created: true,
-    };
     match canonicaliser.canonicalise(&query, &candidates) {
+        Decision::Attach { series, .. }
+            if policy.language.is_some() && language_differs(conn, source, series).await? =>
+        {
+            create_series(conn, meta).await.map(created)
+        }
         Decision::Attach {
             series,
             score,
@@ -161,6 +189,71 @@ pub async fn resolve_canonical_series(
         }
         Decision::Create => create_series(conn, meta).await.map(created),
     }
+}
+
+/// How the incoming source's provider identifies it: its path's language, and whether its title
+/// is an identity at all.
+struct SourcePolicy {
+    language: Option<String>,
+    title_identity: bool,
+}
+
+async fn source_policy(
+    conn: &mut sqlx::PgConnection,
+    source: SourceRef<'_>,
+) -> DbResult<SourcePolicy> {
+    let row = sqlx::query!(
+        "SELECT source_language(config, $2) AS language, \
+                source_title_identity(config) AS \"title_identity!\" \
+           FROM providers WHERE id = $1",
+        source.provider_id.as_uuid(),
+        source.source_path,
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map_or(
+        SourcePolicy {
+            language: None,
+            title_identity: true,
+        },
+        |r| SourcePolicy {
+            language: r.language,
+            title_identity: r.title_identity,
+        },
+    ))
+}
+
+/// Returns whether `source` has a known language that none of `series`' known languages match.
+///
+/// Language editions are separate series (matching plan v2, 2.8); an unknown language on either
+/// side blocks nothing. Locks `series` first and holds it to the caller's commit, so a concurrent
+/// registration of another language waits and then sees this source.
+async fn language_differs(
+    conn: &mut sqlx::PgConnection,
+    source: SourceRef<'_>,
+    series: SeriesId,
+) -> DbResult<bool> {
+    sqlx::query!(
+        "SELECT id FROM series WHERE id = $1 FOR UPDATE",
+        series.as_uuid()
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(sqlx::query_scalar!(
+        "SELECT EXISTS ( \
+           SELECT 1 FROM providers p \
+            CROSS JOIN LATERAL (SELECT source_language(p.config, $2) AS lang) l \
+            WHERE p.id = $1 AND l.lang IS NOT NULL \
+              AND EXISTS (SELECT 1 FROM series_sources ss \
+                           WHERE ss.series_id = $3 AND ss.language IS NOT NULL) \
+              AND NOT EXISTS (SELECT 1 FROM series_sources ss \
+                               WHERE ss.series_id = $3 AND ss.language = l.lang)) AS \"differs!\"",
+        source.provider_id.as_uuid(),
+        source.source_path,
+        series.as_uuid(),
+    )
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 /// The provider source a resolution is for, as the attach journal names it.

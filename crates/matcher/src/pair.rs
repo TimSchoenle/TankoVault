@@ -41,6 +41,8 @@ pub struct PairSide<'a> {
     pub tags: &'a [String],
     /// Its credits.
     pub authors: &'a [String],
+    /// The distinct known languages of its sources; empty when none is known.
+    pub languages: &'a [String],
 }
 
 /// The winning reading of a pair: which title on which side was scored against which, the
@@ -288,6 +290,21 @@ fn candidate_of(side: PairSide<'_>, similarity: f32) -> Candidate {
     }
 }
 
+/// Returns whether both sides know their languages and the sets differ.
+///
+/// An unknown language blocks nothing; two known, different sets mean a merge would put two
+/// language editions in one series (matching plan v2, 2.8).
+fn languages_conflict(a: &[String], b: &[String]) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let (sa, sb): (
+        std::collections::BTreeSet<&String>,
+        std::collections::BTreeSet<&String>,
+    ) = (a.iter().collect(), b.iter().collect());
+    sa != sb
+}
+
 /// A canonical title no source lists came from a tracker mapping, and reads as an alias.
 const fn canonical_origin(side: PairSide<'_>) -> Origin {
     if side.canonical_listed {
@@ -376,6 +393,7 @@ fn pair_rules(
         signals.edition_conflict |= editions_conflict(canonicals[0], canonicals[1])
             || uncensored_on_one_side(primary_titles(query_side), primary_titles(candidate_side));
     }
+    signals.language_conflict |= languages_conflict(query_side.languages, candidate_side.languages);
     if let (Some(a), Some(b)) = (query_side.anilist_id, candidate_side.anilist_id) {
         // Agreement needs both mappings trusted: an unverified mapping read as agreement turns an
         // alias into an automatic merge. Disagreement only ever holds a pair, so any origin counts.

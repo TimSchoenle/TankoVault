@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.canonical_title, s.normalized_title, s.content_type AS \"content_type: ContentType\", s.release_year, COALESCE((SELECT array_agg(st.normalized) FROM series_titles st WHERE st.series_id = s.id), '{}') AS \"alt_titles!\", COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) FROM series_sources ss WHERE ss.series_id = s.id AND ss.provider_title_normalized <> '' AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id AND sib.provider_id = ss.provider_id AND sib.id <> ss.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') AS \"source_titles!\", (SELECT m.external_id FROM sync_mappings m WHERE m.series_id = s.id AND m.provider = 'anilist') AS anilist_id, EXISTS (SELECT 1 FROM sync_mappings m WHERE m.series_id = s.id AND m.provider = 'anilist' AND m.origin IN ('enrichment_verified', 'adapter_link', 'operator')) AS \"anilist_trusted!\", (s.title_source IS DISTINCT FROM 'anilist' OR NOT EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id) OR EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id AND replace(ss.provider_title_normalized, ' ', '') = replace(s.normalized_title, ' ', '') AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id AND sib.provider_id = ss.provider_id AND sib.id <> ss.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))))) AS \"canonical_listed!\", COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id WHERE stg.series_id = s.id), '{}') AS \"tags!\", COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id WHERE sa.series_id = s.id), '{}') AS \"authors!\", (SELECT count(*) FROM series_sources ss WHERE ss.series_id = s.id) AS \"source_count!\", COALESCE((SELECT sum(ss.chapter_count) FROM series_sources ss WHERE ss.series_id = s.id), 0) AS \"chapter_count!\", (SELECT count(*) FROM watchlist_entries w WHERE w.series_id = s.id) AS \"watcher_count!\" FROM series s WHERE s.id = ANY($1)",
+  "query": "SELECT s.id, s.canonical_title, s.normalized_title, s.content_type AS \"content_type: ContentType\", s.release_year, COALESCE((SELECT array_agg(st.normalized) FROM series_titles st WHERE st.series_id = s.id), '{}') AS \"alt_titles!\", COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) FROM series_sources ss WHERE ss.series_id = s.id AND ss.provider_title_normalized <> '' AND ss.title_identity AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id AND sib.provider_id = ss.provider_id AND sib.id <> ss.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') AS \"source_titles!\", (SELECT m.external_id FROM sync_mappings m WHERE m.series_id = s.id AND m.provider = 'anilist') AS anilist_id, EXISTS (SELECT 1 FROM sync_mappings m WHERE m.series_id = s.id AND m.provider = 'anilist' AND m.origin IN ('enrichment_verified', 'adapter_link', 'operator')) AS \"anilist_trusted!\", series_canonical_listed(s.id, s.title_source, s.normalized_title) AS \"canonical_listed!\", COALESCE((SELECT array_agg(DISTINCT ss.language ORDER BY ss.language) FROM series_sources ss WHERE ss.series_id = s.id AND ss.language IS NOT NULL), '{}') AS \"languages!\", COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id WHERE stg.series_id = s.id), '{}') AS \"tags!\", COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id WHERE sa.series_id = s.id), '{}') AS \"authors!\", (SELECT count(*) FROM series_sources ss WHERE ss.series_id = s.id) AS \"source_count!\", COALESCE((SELECT sum(ss.chapter_count) FROM series_sources ss WHERE ss.series_id = s.id), 0) AS \"chapter_count!\", (SELECT count(*) FROM watchlist_entries w WHERE w.series_id = s.id) AS \"watcher_count!\" FROM series s WHERE s.id = ANY($1)",
   "describe": {
     "columns": [
       {
@@ -103,30 +103,36 @@
       },
       {
         "ordinal": 10,
-        "name": "tags!",
+        "name": "languages!",
         "type_info": "TextArray",
         "origin": "Expression"
       },
       {
         "ordinal": 11,
-        "name": "authors!",
+        "name": "tags!",
         "type_info": "TextArray",
         "origin": "Expression"
       },
       {
         "ordinal": 12,
+        "name": "authors!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
         "name": "source_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "chapter_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "watcher_count!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -152,8 +158,9 @@
       null,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "a76d0c662a6510e2da8a38dd60a77ffa02961972d4dc5ad1bfce579c380d2d1e"
+  "hash": "7a4763879daadedb9dc10016c3488453303941f732a34a02d96a2b06f1ad2c1b"
 }

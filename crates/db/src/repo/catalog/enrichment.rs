@@ -132,14 +132,7 @@ pub async fn series_identity_titles<'e, E: PgExecutor<'e>>(
                          WHERE ss.series_id = s.id
                            AND ss.provider_title_normalized IS NOT NULL
                          ORDER BY 1) AS "listing_titles!: Vec<String>",
-                  (s.title_source IS DISTINCT FROM 'anilist'
-                   OR NOT EXISTS (SELECT 1 FROM series_sources x WHERE x.series_id = s.id)
-                   OR EXISTS (SELECT 1 FROM series_sources x WHERE x.series_id = s.id
-                      AND replace(x.provider_title_normalized, ' ', '') = replace(s.normalized_title, ' ', '')
-                      AND NOT (x.chapter_count = 0 AND x.last_scanned_at IS NULL AND EXISTS (SELECT 1
-                        FROM series_sources sib WHERE sib.series_id = x.series_id
-                         AND sib.provider_id = x.provider_id AND sib.id <> x.id
-                         AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))))
+                  series_canonical_listed(s.id, s.title_source, s.normalized_title)
                     AS "canonical_listed!"
              FROM series s
             WHERE s.id = $1"#,

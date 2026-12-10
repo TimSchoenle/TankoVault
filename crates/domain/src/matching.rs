@@ -124,6 +124,9 @@ pub struct MatchSignals {
     pub live_timing_agreement: bool,
     /// Those chapters arrived weeks apart. A veto.
     pub live_timing_conflict: bool,
+    /// Both series hold sources of known languages, and the languages differ. Language editions
+    /// are separate series, so this is a veto no id agreement overrides.
+    pub language_conflict: bool,
 }
 
 impl MatchSignals {
@@ -174,6 +177,7 @@ impl MatchSignals {
             (self.external_id_conflict, "external_id_conflict"),
             (self.live_timing_agreement, "live_timing_agreement"),
             (self.live_timing_conflict, "live_timing_conflict"),
+            (self.language_conflict, "language_conflict"),
         ] {
             if fired {
                 out.push(label);

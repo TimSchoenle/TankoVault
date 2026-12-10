@@ -141,7 +141,8 @@ pub(super) fn custom_code() -> Vec<BuiltinPreset> {
             name: "WEBTOON",
             base_url: "https://www.webtoons.com",
             adapter: AdapterKind::Custom,
-            config: json!({}),
+            // Each language edition is a separate series (matching plan v2, 2.8).
+            config: json!({ "matching": { "language_from_path": true } }),
             politeness: Politeness::default(),
         },
     ]

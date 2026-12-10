@@ -4946,6 +4946,26 @@ async fn series_of_path(db: &TestDb, path: &str) -> uuid::Uuid {
         .expect("registered source")
 }
 
+/// Waits until another session of this test's database is waiting on a lock.
+///
+/// Panics after ten seconds: the operation under test never blocked, so it ran without the lock.
+async fn wait_until_a_backend_blocks(db: &TestDb) {
+    for _ in 0..200 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+              WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .expect("pg_stat_activity");
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the operation under test never waited for the series lock");
+}
+
 /// **A third English listing attaches to the English edition, not to a new series.**
 ///
 /// With English and French editions on file, both entered the attach decision as equal title
@@ -5012,7 +5032,7 @@ async fn concurrent_registrations_cannot_attach_two_languages_to_one_series() {
         )
         .await
     });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    wait_until_a_backend_blocks(&db).await;
     sqlx::query(
         "INSERT INTO series_sources (series_id, provider_id, source_path, provider_title, \
          provider_title_normalized) \
@@ -5066,7 +5086,7 @@ async fn concurrent_merges_cannot_bring_two_languages_into_one_survivor() {
     let pool = db.pool.clone();
     let merge =
         tokio::spawn(async move { merge_series(&pool, survivor, french, None, "merged").await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    wait_until_a_backend_blocks(&db).await;
     attach(survivor, "/en/action/tower-of-god/list")
         .execute(&mut *other)
         .await

@@ -336,18 +336,41 @@ pub async fn dismiss_merge_candidate<'e, E: PgExecutor<'e>>(
     id: Uuid,
     resolved_by: Option<tankovault_domain::UserId>,
 ) -> DbResult<bool> {
-    let result = sqlx::query!(
-        "UPDATE merge_candidates \
-         SET resolved = true, outcome = 'dismissed', resolved_by = $2, resolved_at = now(), \
-             updated_at = now() \
-         WHERE id = $1 AND NOT resolved",
+    // The source-level constraints are what make the judgement durable: the candidate row
+    // cascades away when either series is merged (matching plan v2, F8). The advisory lock is
+    // `merge::lock_constraints`, so a guarded merge either sees this judgement or ran before it.
+    let dismissed = sqlx::query_scalar!(
+        "WITH l AS ( \
+           SELECT pg_advisory_xact_lock(hashtextextended('matching.constraints', 0)) \
+         ), d AS ( \
+           UPDATE merge_candidates \
+           SET resolved = true, outcome = 'dismissed', resolved_by = $2, resolved_at = now(), \
+               updated_at = now() \
+           WHERE id = $1 AND NOT resolved AND EXISTS (SELECT 1 FROM l) \
+           RETURNING series_id, candidate_id \
+         ), c AS ( \
+           INSERT INTO match_constraints (kind, a_source_id, b_source_id, actor_id, reason) \
+           SELECT 'cannot', least(x.id, y.id), greatest(x.id, y.id), $2, 'operator dismissed' \
+             FROM d JOIN series_sources x ON x.series_id = d.series_id \
+                    JOIN series_sources y ON y.series_id = d.candidate_id \
+            ORDER BY x.id, y.id LIMIT $3 \
+           ON CONFLICT (kind, a_source_id, b_source_id) DO NOTHING \
+           RETURNING 1 \
+         ) \
+         SELECT count(*) AS \"n!\" FROM d",
         id,
         resolved_by.map(tankovault_domain::UserId::as_uuid),
+        MAX_CONSTRAINTS_PER_PAIR,
     )
-    .execute(exec)
+    .fetch_one(exec)
     .await?;
-    Ok(result.rows_affected() > 0)
+    Ok(dismissed > 0)
 }
+
+/// The most source-level cannot-links one operator judgement writes. A cross product of two
+/// large clusters would otherwise write thousands; 64 is far past what any constraint check needs
+/// to see one.
+const MAX_CONSTRAINTS_PER_PAIR: i64 = 64;
 
 /// Suppresses a pair permanently without an existing queue row.
 ///
@@ -372,19 +395,33 @@ pub async fn suppress_pair<'e, E: PgExecutor<'e>>(
         ));
     }
     sqlx::query!(
-        "INSERT INTO merge_candidates \
-            (id, series_id, candidate_id, score, reason, resolved, outcome, resolved_by, resolved_at) \
-         SELECT $1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 0, \
-                'operator marked distinct', true, 'dismissed', $4, now() \
-          WHERE EXISTS (SELECT 1 FROM series WHERE id = $2::uuid) \
-            AND EXISTS (SELECT 1 FROM series WHERE id = $3::uuid) \
-         ON CONFLICT (series_id, candidate_id) DO UPDATE \
-            SET resolved = true, outcome = 'dismissed', resolved_by = $4, resolved_at = now(), \
-                updated_at = now()",
+        "WITH l AS ( \
+           SELECT pg_advisory_xact_lock(hashtextextended('matching.constraints', 0)) \
+         ), d AS ( \
+           INSERT INTO merge_candidates \
+              (id, series_id, candidate_id, score, reason, resolved, outcome, resolved_by, \
+               resolved_at) \
+           SELECT $1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 0, \
+                  'operator marked distinct', true, 'dismissed', $4, now() \
+            WHERE EXISTS (SELECT 1 FROM series WHERE id = $2::uuid) \
+              AND EXISTS (SELECT 1 FROM series WHERE id = $3::uuid) \
+              AND EXISTS (SELECT 1 FROM l) \
+           ON CONFLICT (series_id, candidate_id) DO UPDATE \
+              SET resolved = true, outcome = 'dismissed', resolved_by = $4, resolved_at = now(), \
+                  updated_at = now() \
+           RETURNING series_id, candidate_id \
+         ) \
+         INSERT INTO match_constraints (kind, a_source_id, b_source_id, actor_id, reason) \
+         SELECT 'cannot', least(x.id, y.id), greatest(x.id, y.id), $4, 'operator marked distinct' \
+           FROM d JOIN series_sources x ON x.series_id = d.series_id \
+                  JOIN series_sources y ON y.series_id = d.candidate_id \
+          ORDER BY x.id, y.id LIMIT $5 \
+         ON CONFLICT (kind, a_source_id, b_source_id) DO NOTHING",
         Uuid::now_v7(),
         a.as_uuid(),
         b.as_uuid(),
         resolved_by.map(tankovault_domain::UserId::as_uuid),
+        MAX_CONSTRAINTS_PER_PAIR,
     )
     .execute(exec)
     .await?;

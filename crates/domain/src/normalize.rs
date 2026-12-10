@@ -101,6 +101,26 @@ pub fn normalize_title(title: &str) -> String {
     tokens.join(" ")
 }
 
+/// Folds a person or studio name like [`normalize_title`], but keeps every word.
+///
+/// The title noise list (`manga`, `comic`, `raw`, ...) are real name parts in a credit: dropping
+/// them made `Manga Studio` and `Studio` the same author.
+///
+/// ```
+/// use tankovault_domain::normalize_name;
+///
+/// assert_eq!(normalize_name("Manga Studio"), "manga studio");
+/// assert_eq!(normalize_name("Oda, Eiichirō"), "oda eiichiro");
+/// ```
+#[must_use]
+pub fn normalize_name(name: &str) -> String {
+    let mut folded = String::with_capacity(name.len());
+    for c in name.chars().flat_map(char::to_lowercase) {
+        fold_into(widen(c), &mut folded);
+    }
+    folded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Returns the whitespace-insensitive form of an already-[`normalize_title`]d key.
 ///
 /// A missing space between two inline elements is the most common way one provider's listing

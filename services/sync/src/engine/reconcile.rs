@@ -465,7 +465,13 @@ impl Reconciler {
                     .map(|id| (id, entry.external_id().to_owned()))
             })
             .collect();
-        sync::upsert_mappings(&self.pool, run.slug, &mappings).await?;
+        sync::upsert_mappings(
+            &self.pool,
+            run.slug,
+            &mappings,
+            sync::MappingOrigin::UserResolver,
+        )
+        .await?;
         Ok(())
     }
 

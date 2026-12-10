@@ -478,6 +478,7 @@ pub(super) fn MergeRow(
                         .body(MergeRequest {
                             keep: keep_id,
                             merge: drop_id,
+                            force: None,
                         })
                         .send()
                         .await

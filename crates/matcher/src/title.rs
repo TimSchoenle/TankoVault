@@ -76,7 +76,14 @@ pub(crate) fn best_title_match<'a>(
         ..TitleMatch::default()
     };
     // Primary titles first, so a tie goes to the stronger claim.
-    let titles = std::iter::once((&candidate.normalized_title, Kind::Canonical))
+    // A canonical title no source lists was asserted by tracker enrichment alone, and weighs
+    // only as much as any other alternative title.
+    let canonical_kind = if candidate.canonical_listed {
+        Kind::Canonical
+    } else {
+        Kind::Alias
+    };
+    let titles = std::iter::once((&candidate.normalized_title, canonical_kind))
         .chain(candidate.source_titles.iter().map(|t| (t, Kind::Source)))
         .chain(
             candidate

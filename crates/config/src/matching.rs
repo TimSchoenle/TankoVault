@@ -29,6 +29,7 @@ use tankovault_domain::matching::{Candidate, Canonicaliser, Decision, Query};
 ///     similarity,
 ///     alt_normalized_titles: Vec::new(),
 ///     source_titles: Vec::new(),
+///     canonical_listed: true,
 ///     content_type: ContentType::Unknown,
 ///     release_year: None,
 ///     tags: Vec::new(),
@@ -38,7 +39,7 @@ use tankovault_domain::matching::{Candidate, Canonicaliser, Decision, Query};
 ///
 /// let policy = MatchingConfig::default();
 /// // Only an identical title attaches.
-/// assert_eq!(policy.canonicalise(&query, &[titled("solo leveling", 0.2)]), Decision::Attach(existing));
+/// assert_eq!(policy.canonicalise(&query, &[titled("solo leveling", 0.2)]).attached(), Some(existing));
 /// assert_eq!(policy.canonicalise(&query, &[scoring(0.3)]), Decision::Create);
 ///
 /// // Similarity alone, however high, creates the series *and* queues the pair for review.
@@ -56,7 +57,7 @@ use tankovault_domain::matching::{Candidate, Canonicaliser, Decision, Query};
 /// // Boundaries are inclusive on the lower side of each band: an identity scoring exactly
 /// // `high` attaches.
 /// let exact = MatchingConfig { high: 1.0, ..MatchingConfig::default() };
-/// assert_eq!(exact.canonicalise(&query, &[titled("solo leveling", 0.2)]), Decision::Attach(existing));
+/// assert_eq!(exact.canonicalise(&query, &[titled("solo leveling", 0.2)]).attached(), Some(existing));
 ///
 /// // No candidates is the same answer as no good candidate.
 /// assert_eq!(policy.canonicalise(&query, &[]), Decision::Create);
@@ -198,6 +199,7 @@ mod tests {
             similarity,
             alt_normalized_titles: Vec::new(),
             source_titles: Vec::new(),
+            canonical_listed: true,
             content_type: ContentType::Unknown,
             release_year: None,
             tags: Vec::new(),
@@ -224,7 +226,7 @@ mod tests {
 
         let attach = titled("solo leveling", 0.2);
         let id = attach.series_id;
-        assert_eq!(cfg.canonicalise(&q, &[attach]), Decision::Attach(id));
+        assert_eq!(cfg.canonicalise(&q, &[attach]).attached(), Some(id));
 
         let ambiguous = scoring(0.7);
         let ambiguous_id = ambiguous.series_id;
@@ -253,8 +255,9 @@ mod tests {
                 high: 1.0,
                 ..MatchingConfig::default()
             }
-            .canonicalise(&q, &[at_high]),
-            Decision::Attach(at_high_id),
+            .canonicalise(&q, &[at_high])
+            .attached(),
+            Some(at_high_id),
             "score == high must attach"
         );
 

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sync_mappings (series_id, provider, external_id, origin) VALUES ($1,$2,$3,$4) ON CONFLICT (series_id, provider) DO UPDATE SET origin = CASE WHEN sync_mappings.external_id = EXCLUDED.external_id AND sync_mappings.origin IN ('enrichment_verified', 'adapter_link', 'operator') THEN sync_mappings.origin ELSE EXCLUDED.origin END, external_id = EXCLUDED.external_id, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5cae1d596437371c5aa30a063e1c9b437b5f94fff1aec814a14c51892cf54692"
+}

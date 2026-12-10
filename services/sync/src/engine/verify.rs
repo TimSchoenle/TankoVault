@@ -37,6 +37,7 @@ pub(super) async fn record_identifies(
         .map(|identity| {
             titles_identify(
                 &identity.normalized_title,
+                identity.canonical_listed,
                 &identity.listing_titles,
                 &meta.titles[..meta.own_titles.min(meta.titles.len())],
             )
@@ -126,9 +127,26 @@ impl MappingVerifier {
                         Ok(None) => MappingReverifyReason::NotALibraryRecord,
                         Ok(Some(meta)) => {
                             match record_identifies(&self.pool, series_id, &meta).await? {
-                                // Verified, or the series was deleted since the page was read
-                                // and its mapping with it.
-                                Some(true) | None => continue,
+                                // Verified: from here on the mapping is matching evidence.
+                                Some(true) => {
+                                    if !dry_run {
+                                        anyhow::ensure!(
+                                            sync::stamp_mapping_verified(
+                                                &self.pool,
+                                                run,
+                                                series_id,
+                                                slug,
+                                                &external_id,
+                                            )
+                                            .await?,
+                                            "the claim was taken over by another run"
+                                        );
+                                    }
+                                    continue;
+                                }
+                                // The series was deleted since the page was read, and its
+                                // mapping with it.
+                                None => continue,
                                 Some(false) => MappingReverifyReason::TitlesDiffer,
                             }
                         }

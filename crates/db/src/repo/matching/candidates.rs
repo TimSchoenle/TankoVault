@@ -36,6 +36,7 @@ pub async fn find_candidates<'e, E: PgExecutor<'e>>(
         normalized_title: String,
         alt_titles: Vec<String>,
         source_titles: Vec<String>,
+        canonical_listed: bool,
         content_type: ContentType,
         release_year: Option<i32>,
         sim: f32,
@@ -97,6 +98,16 @@ pub async fn find_candidates<'e, E: PgExecutor<'e>>(
          SELECT s.id, s.normalized_title, \
                 s.content_type AS \"content_type: ContentType\", s.release_year, \
                 r.sim AS \"sim!\", \
+                (s.title_source IS DISTINCT FROM 'anilist' \
+                 OR NOT EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id) \
+                 OR EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id \
+                    AND replace(ss.provider_title_normalized, ' ', '') \
+                        = replace(s.normalized_title, ' ', '') \
+                    AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
+                      SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
+                         AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
+                         AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))))) \
+                 AS \"canonical_listed!\", \
                 COALESCE((SELECT array_agg(st.normalized) FROM series_titles st \
                  WHERE st.series_id = r.id), '{}') AS \"alt_titles!\", \
                 COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
@@ -128,6 +139,7 @@ pub async fn find_candidates<'e, E: PgExecutor<'e>>(
             similarity: r.sim,
             alt_normalized_titles: r.alt_titles,
             source_titles: r.source_titles,
+            canonical_listed: r.canonical_listed,
             content_type: r.content_type,
             release_year: r.release_year,
             tags: r.tags,
@@ -164,6 +176,7 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
         normalized_title: String,
         alt_titles: Vec<String>,
         source_titles: Vec<String>,
+        canonical_listed: bool,
         content_type: ContentType,
         release_year: Option<i32>,
         sim: f32,
@@ -175,33 +188,35 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
     }
     let rows = sqlx::query_as!(
         Row,
-        // The UNION-of-index-scans shape of `find_candidates`, scored the same way; see the
-        // comment there. Here it runs once per lateral iteration, so each query title avoids
-        // its own sequential scan.
+        // `find_candidates`' UNION-of-index-scans shape, run per lateral row to avoid seq scans.
         "SELECT q.norm AS \"query_title!\", c.id, c.normalized_title, \
                 c.content_type AS \"content_type: ContentType\", c.release_year, \
                 c.sim AS \"sim!\", c.alt_titles AS \"alt_titles!\", \
-                c.source_titles AS \"source_titles!\", \
+                c.canonical_listed AS \"canonical_listed!\", c.source_titles AS \"source_titles!\", \
                 c.tags AS \"tags!\", c.authors AS \"authors!\" \
-         FROM UNNEST($1::text[]) AS q(norm) \
-         CROSS JOIN LATERAL ( \
-           SELECT r.id, r.normalized_title, r.content_type, r.release_year, r.sim, \
+         FROM UNNEST($1::text[]) AS q(norm) CROSS JOIN LATERAL ( \
+           SELECT r.id, r.normalized_title, r.content_type, r.release_year, r.sim, r.canonical_listed, \
                   COALESCE((SELECT array_agg(st.normalized) FROM series_titles st \
                    WHERE st.series_id = r.id), '{}') AS alt_titles, \
                   COALESCE((SELECT array_agg(DISTINCT ss.provider_title_normalized) \
-                   FROM series_sources ss WHERE ss.series_id = r.id \
-                    AND ss.provider_title_normalized <> '' \
-                    AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
-                    SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
-                       AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
-                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') \
-                   AS source_titles, \
+                   FROM series_sources ss WHERE ss.series_id = r.id AND ss.provider_title_normalized <> '' \
+                    AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS (SELECT 1 \
+                    FROM series_sources sib WHERE sib.series_id = ss.series_id AND sib.provider_id = ss.provider_id \
+                     AND sib.id <> ss.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL)))), '{}') AS source_titles, \
                   COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id \
                    WHERE stg.series_id = r.id), '{}') AS tags, \
                   COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id \
                    WHERE sa.series_id = r.id), '{}') AS authors \
            FROM ( \
-             SELECT s.id, s.normalized_title, s.content_type, s.release_year, m.sim \
+             SELECT s.id, s.normalized_title, s.content_type, s.release_year, m.sim, \
+                    (s.title_source IS DISTINCT FROM 'anilist' \
+                     OR NOT EXISTS (SELECT 1 FROM series_sources x WHERE x.series_id = s.id) \
+                     OR EXISTS (SELECT 1 FROM series_sources x WHERE x.series_id = s.id AND \
+                        replace(x.provider_title_normalized, ' ', '') = replace(s.normalized_title, ' ', '') \
+                        AND NOT (x.chapter_count = 0 AND x.last_scanned_at IS NULL AND EXISTS (SELECT 1 \
+                          FROM series_sources sib WHERE sib.series_id = x.series_id AND sib.provider_id = x.provider_id \
+                           AND sib.id <> x.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))))) \
+                    AS canonical_listed \
              FROM ( SELECT u.id, max(u.sim) AS sim \
                     FROM ( SELECT s2.id, similarity(s2.normalized_title, q.norm) AS sim \
                              FROM series s2 WHERE s2.normalized_title % q.norm \
@@ -217,16 +232,13 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                                FROM series_sources ss2 \
                               WHERE replace(ss2.provider_title_normalized, ' ', '') \
                                     = replace(q.norm, ' ', '') \
-                                AND NOT (ss2.chapter_count = 0 AND ss2.last_scanned_at IS NULL AND EXISTS ( \
-                    SELECT 1 FROM series_sources sib WHERE sib.series_id = ss2.series_id \
-                       AND sib.provider_id = ss2.provider_id AND sib.id <> ss2.id \
-                       AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))) \
+                                AND NOT (ss2.chapter_count = 0 AND ss2.last_scanned_at IS NULL AND EXISTS (SELECT 1 \
+                    FROM series_sources sib WHERE sib.series_id = ss2.series_id AND sib.provider_id = ss2.provider_id \
+                     AND sib.id <> ss2.id AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))) \
                               GROUP BY ss2.series_id \
                            ) l WHERE l.fanout <= $3 \
                          ) u \
-                    GROUP BY u.id \
-                    ORDER BY sim DESC \
-                    LIMIT $2 \
+                    GROUP BY u.id ORDER BY sim DESC LIMIT $2 \
                   ) m \
              JOIN series s ON s.id = m.id \
            ) r \
@@ -250,6 +262,7 @@ pub async fn find_candidates_multi<'e, E: PgExecutor<'e>>(
                 similarity: row.sim,
                 alt_normalized_titles: row.alt_titles,
                 source_titles: row.source_titles,
+                canonical_listed: row.canonical_listed,
                 content_type: row.content_type,
                 release_year: row.release_year,
                 tags: row.tags,

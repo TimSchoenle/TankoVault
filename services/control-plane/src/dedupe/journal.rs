@@ -209,6 +209,8 @@ pub(super) fn evidence_json(
             "alt_normalized_titles": f.alt_normalized_titles,
             "source_titles": f.source_titles,
             "anilist_id": f.anilist_id,
+            "anilist_trusted": f.anilist_trusted,
+            "canonical_listed": f.canonical_listed,
             "content_type": f.content_type.as_str(),
             "release_year": f.release_year,
             "tags": f.tags,

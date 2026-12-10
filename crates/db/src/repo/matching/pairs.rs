@@ -227,6 +227,11 @@ pub struct SeriesMatchFacts {
     pub source_titles: Vec<String>,
     /// Its `AniList` id from `sync_mappings`, which agrees with or vetoes the other side's.
     pub anilist_id: Option<String>,
+    /// Whether that mapping's origin is trusted ([`crate::repo::sync::MappingOrigin::is_trusted`]).
+    pub anilist_trusted: bool,
+    /// Whether the canonical title is a primary identity: not set by tracker enrichment, listed by
+    /// one of its sources, or the series has no source to list it.
+    pub canonical_listed: bool,
     /// Its medium, which a guard can refuse a merge on.
     pub content_type: ContentType,
     /// Its year, `None` when the catalogue has none. A guard refuses on a mismatch,
@@ -273,6 +278,8 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
         alt_titles: Vec<String>,
         source_titles: Vec<String>,
         anilist_id: Option<String>,
+        anilist_trusted: bool,
+        canonical_listed: bool,
         content_type: ContentType,
         release_year: Option<i32>,
         tags: Vec<String>,
@@ -301,6 +308,20 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
                  AS \"source_titles!\", \
                 (SELECT m.external_id FROM sync_mappings m \
                   WHERE m.series_id = s.id AND m.provider = 'anilist') AS anilist_id, \
+                EXISTS (SELECT 1 FROM sync_mappings m \
+                  WHERE m.series_id = s.id AND m.provider = 'anilist' \
+                    AND m.origin IN ('enrichment_verified', 'adapter_link', 'operator')) \
+                  AS \"anilist_trusted!\", \
+                (s.title_source IS DISTINCT FROM 'anilist' \
+                 OR NOT EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id) \
+                 OR EXISTS (SELECT 1 FROM series_sources ss WHERE ss.series_id = s.id \
+                    AND replace(ss.provider_title_normalized, ' ', '') \
+                        = replace(s.normalized_title, ' ', '') \
+                    AND NOT (ss.chapter_count = 0 AND ss.last_scanned_at IS NULL AND EXISTS ( \
+                      SELECT 1 FROM series_sources sib WHERE sib.series_id = ss.series_id \
+                         AND sib.provider_id = ss.provider_id AND sib.id <> ss.id \
+                         AND (sib.chapter_count > 0 OR sib.last_scanned_at IS NOT NULL))))) \
+                 AS \"canonical_listed!\", \
                 COALESCE((SELECT array_agg(t.name) FROM series_tags stg JOIN tags t ON t.id = stg.tag_id \
                  WHERE stg.series_id = s.id), '{}') AS \"tags!\", \
                 COALESCE((SELECT array_agg(a.name) FROM series_authors sa JOIN authors a ON a.id = sa.author_id \
@@ -324,6 +345,8 @@ pub async fn series_match_facts<'e, E: PgExecutor<'e>>(
             alt_normalized_titles: r.alt_titles,
             source_titles: r.source_titles,
             anilist_id: r.anilist_id,
+            anilist_trusted: r.anilist_trusted,
+            canonical_listed: r.canonical_listed,
             content_type: r.content_type,
             release_year: r.release_year,
             tags: r.tags,
@@ -619,5 +642,41 @@ pub async fn distinct_merge_pairs<'e, E: PgExecutor<'e>>(
                 SeriesId::from_uuid(r.candidate_id),
             )
         })
+        .collect())
+}
+
+/// Returns the pairs of `pairs` an operator constraint says are different works.
+///
+/// The constraint is keyed by source, not series, so it survives either side being merged into
+/// something else (matching plan v2, F8).
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only.
+pub async fn cannot_linked_pairs<'e, E: PgExecutor<'e>>(
+    exec: E,
+    pairs: &[DuplicatePair],
+) -> DbResult<Vec<DuplicatePair>> {
+    let (left, right): (Vec<Uuid>, Vec<Uuid>) = pairs
+        .iter()
+        .map(|(a, b)| (a.as_uuid(), b.as_uuid()))
+        .unzip();
+    let rows = sqlx::query!(
+        "SELECT p.a AS \"a!\", p.b AS \"b!\" \
+           FROM unnest($1::uuid[], $2::uuid[]) AS p(a, b) \
+          WHERE EXISTS ( \
+            SELECT 1 FROM series_sources x \
+              JOIN match_constraints c ON c.kind = 'cannot' \
+                   AND (c.a_source_id = x.id OR c.b_source_id = x.id) \
+              JOIN series_sources y ON y.id = CASE WHEN c.a_source_id = x.id \
+                                                   THEN c.b_source_id ELSE c.a_source_id END \
+             WHERE x.series_id = p.a AND y.series_id = p.b)",
+        &left,
+        &right,
+    )
+    .fetch_all(exec)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (SeriesId::from_uuid(r.a), SeriesId::from_uuid(r.b)))
         .collect())
 }

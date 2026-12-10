@@ -48,7 +48,8 @@ pub fn best_assessment(query: &Query, candidates: &[Candidate]) -> Option<(Serie
 /// 4. A primary identity ([`MatchSignals::is_primary_identity`](crate::MatchSignals::is_primary_identity))
 ///    at or above [`Thresholds::auto_merge`] merges, as does a corroborated alias
 ///    ([`MatchSignals::is_corroborated_alias`](crate::MatchSignals::is_corroborated_alias)),
-///    unless an enabled [`MergeGuards`](crate::MergeGuards) guard fired.
+///    unless an enabled [`MergeGuards`](crate::MergeGuards) guard fired. A guard does not hold
+///    a primary identity that external-id agreement or live timing corroborates.
 /// 5. An alias on its own, a primary identity below the threshold, and a fuzzy score with no
 ///    identity at all are each reviewed, under their own reason.
 ///
@@ -167,7 +168,14 @@ pub fn adjudicate(assessment: Assessment, thresholds: Thresholds) -> Adjudicatio
     } else {
         return verdict(MergeVerdict::Review, "no_structural_identity");
     };
-    if let Some(guard) = blocked_by.first().copied() {
+    // Soft guards: an author, year or medium disagreement is unreliable metadata, and a primary
+    // identity that a trusted id or live timing corroborates outweighs it. A corroborated alias
+    // still answers to the guards, since there the title evidence is the weaker part.
+    let corroborated_identity = signals.is_primary_identity()
+        && (signals.external_id_agreement || signals.live_timing_agreement);
+    if let Some(guard) = blocked_by.first().copied()
+        && !corroborated_identity
+    {
         return verdict(MergeVerdict::Review, guard);
     }
     verdict(MergeVerdict::Auto, merged)
@@ -186,7 +194,8 @@ pub fn adjudicate(assessment: Assessment, thresholds: Thresholds) -> Adjudicatio
 /// not attach either, and any veto (numeric, edition, external id, live timing) refuses it.
 ///
 /// Only the best candidate is considered (see [`best_assessment`]), so a long candidate list
-/// cannot outvote it.
+/// cannot outvote it, except that a second candidate which would also attach makes the attach
+/// contested: the source is created and queued against the best instead.
 ///
 /// The same work listed by a second provider attaches:
 ///
@@ -211,14 +220,15 @@ pub fn adjudicate(assessment: Assessment, thresholds: Thresholds) -> Adjudicatio
 ///     similarity: 0.2,
 ///     alt_normalized_titles: Vec::new(),
 ///     source_titles: Vec::new(),
+///     canonical_listed: true,
 ///     content_type: ContentType::Manhwa,
 ///     release_year: Some(2018),
 ///     tags: Vec::new(),
 ///     authors: Vec::new(),
 /// };
 /// assert_eq!(
-///     decide(&query, &[same_work], Thresholds::default()),
-///     Decision::Attach(existing),
+///     decide(&query, &[same_work], Thresholds::default()).attached(),
+///     Some(existing),
 /// );
 /// ```
 ///
@@ -243,6 +253,7 @@ pub fn adjudicate(assessment: Assessment, thresholds: Thresholds) -> Adjudicatio
 ///     similarity,
 ///     alt_normalized_titles: Vec::new(),
 ///     source_titles: Vec::new(),
+///     canonical_listed: true,
 ///     content_type: ContentType::Unknown,
 ///     release_year: None,
 ///     tags: Vec::new(),
@@ -278,8 +289,21 @@ pub fn decide(query: &Query, candidates: &[Candidate], thresholds: Thresholds) -
     if a.signals.numeric_conflict {
         return Decision::Create;
     }
-    if a.signals.is_primary_identity() && !has_veto(a.signals) && a.score >= thresholds.high {
-        return Decision::Attach(id);
+    if attachable(a, thresholds) {
+        // Two existing series that each clear the attach bar are a homonym or an unmerged
+        // duplicate, and picking one would be arbitrary: the source gets a series of its own
+        // and the pair goes to the queue. Before this, ties resolved to whichever came last.
+        let contested = candidates
+            .iter()
+            .filter(|c| c.series_id != id)
+            .any(|c| attachable(assess(query, c), thresholds));
+        if !contested {
+            return Decision::Attach {
+                series: id,
+                score: a.score,
+                signals: a.signals,
+            };
+        }
     }
     if a.score >= thresholds.low {
         return Decision::Ambiguous {
@@ -289,6 +313,12 @@ pub fn decide(query: &Query, candidates: &[Candidate], thresholds: Thresholds) -
         };
     }
     Decision::Create
+}
+
+/// Returns whether an assessment alone would attach: a primary identity at or above
+/// [`Thresholds::high`] with no veto.
+fn attachable(a: Assessment, thresholds: Thresholds) -> bool {
+    a.signals.is_primary_identity() && !has_veto(a.signals) && a.score >= thresholds.high
 }
 
 /// Returns whether any signal fired that says the two are different works.

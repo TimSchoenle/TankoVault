@@ -17,7 +17,8 @@ use tankovault_domain::{SeriesId, UserId};
 pub struct NewMergeDecision<'a> {
     /// Groups every decision of one sweep run; `None` for an operator's console merge.
     pub sweep_id: Option<Uuid>,
-    /// `sweep_new` | `sweep_requeue` | `sweep_recheck` | `sweep_twin` | `operator`.
+    /// `sweep_new` | `sweep_requeue` | `sweep_recheck` | `sweep_twin` | `operator` |
+    /// `ingest_attach` | `repair_split`.
     pub trigger: &'a str,
     /// The operator behind an `operator` trigger, `None` for a sweep.
     pub actor: Option<UserId>,
@@ -107,6 +108,69 @@ pub async fn record_merge_decisions<'e, E: PgExecutor<'e>>(
     Ok(ids)
 }
 
+/// Journals an operator's console merge, with its undo, so it can be read and reverted beside the
+/// sweep's (matching plan v2, F9).
+///
+/// The verdict is `review`: an operator merge resolves a pair the matcher left to a human, and the
+/// matcher's own reading of a pair it never adjudicated is not recorded as one. `forced` marks a
+/// merge an operator pushed through a cannot-link constraint.
+///
+/// # Errors
+/// [`DbError::Sqlx`] only, including a failure to serialise the undo journal.
+pub async fn journal_operator_merge(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    undo: &MergeUndo,
+    actor: Option<UserId>,
+    forced: bool,
+) -> DbResult<Uuid> {
+    let survivor_title = sqlx::query_scalar!(
+        "SELECT canonical_title FROM series WHERE id = $1",
+        undo.survivor_id,
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or_default();
+    let absorbed_title = undo
+        .series
+        .get("canonical_title")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    let survivor = SeriesId::from_uuid(undo.survivor_id);
+    let absorbed = SeriesId::from_uuid(undo.absorbed_id);
+    let empty = Json::Array(Vec::new());
+    let evidence = serde_json::json!({ "forced": forced });
+    let policy = Json::Object(serde_json::Map::new());
+    let ids = record_merge_decisions(
+        &mut **tx,
+        &[NewMergeDecision {
+            sweep_id: None,
+            trigger: "operator",
+            actor,
+            pair: (survivor, absorbed),
+            titles: (&survivor_title, absorbed_title),
+            verdict: "review",
+            reason: if forced {
+                "operator_forced_merge"
+            } else {
+                "operator_merge"
+            },
+            blocked_by: if forced { &["cannot_link"] } else { &[] },
+            outcome: "merged",
+            survivor_id: Some(survivor),
+            absorbed_id: Some(absorbed),
+            score: 0.0,
+            base_score: 0.0,
+            signals: &[],
+            terms: &empty,
+            evidence: &evidence,
+            policy: &policy,
+            undo: Some(undo),
+        }],
+    )
+    .await?;
+    Ok(ids.into_iter().next().unwrap_or_default())
+}
+
 /// Of `pairs`, those whose most recent journal row is already a `deferred` one.
 ///
 /// The sweep journals a deferral only for a pair outside this set. Without the check the merge
@@ -173,14 +237,16 @@ pub async fn purge_deferred_decisions<'e, E: PgExecutor<'e>>(
 /// Returns one decision as the row the batch insert reads back out of its `jsonb` payload.
 fn decision_row(id: Uuid, decision: &NewMergeDecision<'_>) -> DbResult<Json> {
     let (a, b) = decision.pair;
-    if a == b {
+    // An attach or a split concerns one series and is the only decision allowed to name it twice
+    // (`merge_decisions_pair_order`).
+    if a == b && !matches!(decision.trigger, "ingest_attach" | "repair_split") {
         return Err(DbError::Conflict(
             "cannot record a merge decision about one series".to_owned(),
         ));
     }
     // Canonical order, with the titles travelling with their ids, not their argument position,
     // so a swapped pair keeps the right title on each side.
-    let ((left, left_title), (right, right_title)) = if a < b {
+    let ((left, left_title), (right, right_title)) = if a <= b {
         ((a, decision.titles.0), (b, decision.titles.1))
     } else {
         ((b, decision.titles.1), (a, decision.titles.0))
@@ -670,6 +736,7 @@ pub async fn flag_merge_decision(
     actor: Option<UserId>,
     reason: &str,
 ) -> DbResult<bool> {
+    let mut tx = pool.begin().await?;
     let row = sqlx::query!(
         "UPDATE merge_decisions \
             SET flagged_at = now(), flagged_by = $2, flag_reason = $3 \
@@ -679,7 +746,7 @@ pub async fn flag_merge_decision(
         actor.map(UserId::as_uuid),
         reason,
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some(row) = row else {
@@ -688,7 +755,7 @@ pub async fn flag_merge_decision(
             "SELECT count(*) AS \"count!\" FROM merge_decisions WHERE id = $1",
             id,
         )
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
         return if exists > 0 {
             Ok(false)
@@ -697,12 +764,16 @@ pub async fn flag_merge_decision(
         };
     };
 
-    super::suppress_pair(
-        pool,
-        SeriesId::from_uuid(row.left_id),
-        SeriesId::from_uuid(row.right_id),
-        actor,
-    )
-    .await?;
+    // An ingest attach journals the series against itself: nothing to keep apart.
+    if row.left_id != row.right_id {
+        super::suppress_pair(
+            &mut *tx,
+            SeriesId::from_uuid(row.left_id),
+            SeriesId::from_uuid(row.right_id),
+            actor,
+        )
+        .await?;
+    }
+    tx.commit().await?;
     Ok(true)
 }

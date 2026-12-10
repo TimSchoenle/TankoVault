@@ -263,7 +263,14 @@ impl SeriesResolver {
             if blocked.contains(&(id.clone(), series_id)) {
                 return Ok(None);
             }
-            sync::upsert_mapping(&self.pool, series_id, slug, &id).await?;
+            sync::upsert_mapping(
+                &self.pool,
+                series_id,
+                slug,
+                &id,
+                sync::MappingOrigin::PushSearch,
+            )
+            .await?;
             return Ok(Some(id));
         }
         Ok(None)

@@ -27,6 +27,12 @@ pub struct PairSide<'a> {
     pub source_titles: &'a [String],
     /// Its `AniList` id, when a tracker mapping names one.
     pub anilist_id: Option<&'a str>,
+    /// Whether that mapping comes from a trusted origin. Two ids agree only when both are
+    /// trusted; any two differing ids conflict.
+    pub anilist_trusted: bool,
+    /// Whether the canonical title is a primary identity: listed by a source, or not set by
+    /// tracker enrichment. See [`Candidate::canonical_listed`].
+    pub canonical_listed: bool,
     /// Its recorded medium.
     pub content_type: ContentType,
     /// Its recorded year.
@@ -108,7 +114,7 @@ pub fn read_pair(left: PairSide<'_>, right: PairSide<'_>, trigram: f32) -> PairR
 
         // The canonical title goes first and the comparison is strict, so a pair that a
         // canonical title and an alias explain in the same class keeps the canonical reading.
-        let titles = std::iter::once((query_side.normalized_title, Origin::Canonical))
+        let titles = std::iter::once((query_side.normalized_title, canonical_origin(query_side)))
             .chain(
                 query_side
                     .source_titles
@@ -274,10 +280,20 @@ fn candidate_of(side: PairSide<'_>, similarity: f32) -> Candidate {
         similarity,
         alt_normalized_titles: side.alt_normalized_titles.to_vec(),
         source_titles: side.source_titles.to_vec(),
+        canonical_listed: side.canonical_listed,
         content_type: side.content_type,
         release_year: side.release_year,
         tags: side.tags.to_vec(),
         authors: side.authors.to_vec(),
+    }
+}
+
+/// A canonical title no source lists came from a tracker mapping, and reads as an alias.
+const fn canonical_origin(side: PairSide<'_>) -> Origin {
+    if side.canonical_listed {
+        Origin::Canonical
+    } else {
+        Origin::Alias
     }
 }
 
@@ -361,7 +377,10 @@ fn pair_rules(
             || uncensored_on_one_side(primary_titles(query_side), primary_titles(candidate_side));
     }
     if let (Some(a), Some(b)) = (query_side.anilist_id, candidate_side.anilist_id) {
-        signals.external_id_agreement = a == b;
+        // Agreement needs both mappings trusted: an unverified mapping read as agreement turns an
+        // alias into an automatic merge. Disagreement only ever holds a pair, so any origin counts.
+        signals.external_id_agreement =
+            a == b && query_side.anilist_trusted && candidate_side.anilist_trusted;
         signals.external_id_conflict = a != b;
     }
     signals

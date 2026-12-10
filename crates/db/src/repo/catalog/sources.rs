@@ -1,7 +1,7 @@
 //! Provider sources: the per-provider rows attached to a canonical series, their scan
 //! bookkeeping, and the stub registration a catalogue crawl performs before any deep scan.
 
-use super::series::{Resolution, SeriesUpsert, resolve_canonical_series};
+use super::series::{Resolution, SeriesUpsert, SourceRef, resolve_canonical_series};
 use crate::error::{DbError, DbResult};
 use sqlx::{FromRow, PgExecutor};
 use tankovault_domain::matching::Canonicaliser;
@@ -128,7 +128,11 @@ pub async fn register_source_stub(
         return Ok(());
     }
 
-    let series_id = resolve_stub_series(&mut tx, title, canonicaliser)
+    let source = SourceRef {
+        provider_id,
+        source_path,
+    };
+    let series_id = resolve_stub_series(&mut tx, title, source, canonicaliser)
         .await?
         .series_id;
     let (_, filed_under) =
@@ -149,6 +153,7 @@ pub async fn register_source_stub(
 async fn resolve_stub_series(
     conn: &mut sqlx::PgConnection,
     title: &str,
+    source: SourceRef<'_>,
     canonicaliser: &dyn Canonicaliser,
 ) -> DbResult<Resolution> {
     let meta = SeriesUpsert {
@@ -160,7 +165,7 @@ async fn resolve_stub_series(
         status: SeriesStatus::Unknown,
         release_year: None,
     };
-    resolve_canonical_series(conn, &meta, canonicaliser).await
+    resolve_canonical_series(conn, &meta, source, canonicaliser).await
 }
 
 /// Upserts several `(provider, path)` sources in one statement. Idempotent on `(provider_id,
@@ -230,16 +235,47 @@ async fn register_chunk(
     for (path, title) in chunk {
         // Per entry, inside the transaction: entry N must be able to match the series entry N-1
         // just created.
-        let resolved = resolve_stub_series(&mut tx, title, canonicaliser).await?;
+        let source = SourceRef {
+            provider_id,
+            source_path: path,
+        };
+        let resolved = resolve_stub_series(&mut tx, title, source, canonicaliser).await?;
         if resolved.created {
             created.push(resolved.series_id.as_uuid());
         }
         sources.push((resolved.series_id, (*path).to_owned(), (*title).to_owned()));
     }
     upsert_sources(&mut tx, provider_id, &sources).await?;
+    drop_unfiled_attaches(&mut tx, provider_id, &sources).await?;
     discard_unsourced(&mut tx, &created).await?;
     tx.commit().await?;
     Ok(chunk.len())
+}
+
+/// Deletes this transaction's attach journal rows whose source was filed under another series.
+///
+/// A page listing one path twice, or a concurrent scan winning the path, leaves only one filing;
+/// the journal must not claim an attach that never took effect.
+async fn drop_unfiled_attaches(
+    conn: &mut sqlx::PgConnection,
+    provider_id: ProviderId,
+    rows: &[(SeriesId, String, String)],
+) -> DbResult<()> {
+    let paths: Vec<&str> = rows.iter().map(|(_, p, _)| p.as_str()).collect();
+    // `decided_at = now()` is this transaction's start: only rows this chunk wrote.
+    sqlx::query!(
+        "DELETE FROM merge_decisions md USING series_sources ss \
+          WHERE md.trigger = 'ingest_attach' AND md.decided_at = now() \
+            AND ss.provider_id = $1 AND ss.source_path = ANY($2) \
+            AND (md.evidence -> 'source' ->> 'provider_id')::uuid = ss.provider_id \
+            AND md.evidence -> 'source' ->> 'source_path' = ss.source_path \
+            AND md.survivor_id IS DISTINCT FROM ss.series_id",
+        provider_id.as_uuid(),
+        &paths as _,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Deletes each series in `created` that holds no source.

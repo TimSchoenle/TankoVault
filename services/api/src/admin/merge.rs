@@ -14,6 +14,7 @@ use tankovault_contracts::admin::{
 };
 use tankovault_contracts::internal::{MergePolicyRequest, MergeSweepRequest};
 use tankovault_contracts::routes::control_plane::{MERGE_POLICY, MERGE_SWEEP, MERGE_SWEEP_ALL};
+use tankovault_db::repo::matching;
 use tankovault_domain::{Permission, SeriesId, Tunable};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -71,6 +72,9 @@ pub struct MergeRequest {
     pub keep: SeriesId,
     /// The series merged into `keep` and then deleted.
     pub merge: SeriesId,
+    /// Merge even though an operator earlier marked sources of the two series as different works.
+    #[serde(default)]
+    pub force: bool,
 }
 
 /// Merge two series
@@ -87,7 +91,7 @@ pub struct MergeRequest {
         (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
         (status = 403, description = "no second factor is enrolled, a step-up is required, or the caller does not hold the required permission", body = crate::error::ProblemDetails),
         (status = 404, description = "One or both series not found", body = crate::error::ProblemDetails),
-        (status = 409, description = "`keep` and `merge` are the same series", body = crate::error::ProblemDetails),
+        (status = 409, description = "`keep` and `merge` are the same series, or an operator marked them different works and `force` is not set", body = crate::error::ProblemDetails),
     )
 )]
 pub async fn merge_series(
@@ -96,12 +100,12 @@ pub async fn merge_series(
     Json(req): Json<MergeRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     user.require(Permission::MergeWrite).await?;
-    tankovault_db::repo::matching::merge_series(
+    matching::operator_merge(
         &state.pool,
         req.keep,
         req.merge,
         Some(user.user_id),
-        "merged",
+        req.force,
     )
     .await?;
     audit(

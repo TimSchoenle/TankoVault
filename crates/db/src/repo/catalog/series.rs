@@ -6,7 +6,7 @@ use sqlx::{FromRow, PgExecutor};
 use std::collections::{HashMap, HashSet};
 use tankovault_domain::matching::{Canonicaliser, Decision, Query};
 use tankovault_domain::{
-    ContentType, MetadataSource, MetadataValue, Series, SeriesId, SeriesStatus,
+    ContentType, MetadataSource, MetadataValue, ProviderId, Series, SeriesId, SeriesStatus,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -103,6 +103,7 @@ pub struct Resolution {
 pub async fn resolve_canonical_series(
     conn: &mut sqlx::PgConnection,
     meta: &SeriesUpsert,
+    source: SourceRef<'_>,
     canonicaliser: &dyn Canonicaliser,
 ) -> DbResult<Resolution> {
     let candidates = crate::repo::matching::find_candidates(
@@ -127,10 +128,17 @@ pub async fn resolve_canonical_series(
         created: true,
     };
     match canonicaliser.canonicalise(&query, &candidates) {
-        Decision::Attach(series_id) => Ok(Resolution {
-            series_id,
-            created: false,
-        }),
+        Decision::Attach {
+            series,
+            score,
+            signals,
+        } => {
+            journal_attach(conn, meta, source, &candidates, series, score, signals).await?;
+            Ok(Resolution {
+                series_id: series,
+                created: false,
+            })
+        }
         Decision::Ambiguous {
             candidate,
             score,
@@ -153,6 +161,73 @@ pub async fn resolve_canonical_series(
         }
         Decision::Create => create_series(conn, meta).await.map(created),
     }
+}
+
+/// The provider source a resolution is for, as the attach journal names it.
+#[derive(Debug, Clone, Copy)]
+pub struct SourceRef<'a> {
+    /// The provider listing the source.
+    pub provider_id: ProviderId,
+    /// The source's path on that provider.
+    pub source_path: &'a str,
+}
+
+/// Journals an ingest attach as a `merge_decisions` row (`trigger = 'ingest_attach'`, outcome
+/// `attached`), in the caller's transaction.
+///
+/// Attaching is the majority write path and was unjournalled, so the half of all sources held by
+/// something other than the canonical title could not be traced to how they got there
+/// (matching plan v2, F9). The row carries no undo: taking an attach back is a detach.
+async fn journal_attach(
+    conn: &mut sqlx::PgConnection,
+    meta: &SeriesUpsert,
+    source: SourceRef<'_>,
+    candidates: &[tankovault_domain::matching::Candidate],
+    series: SeriesId,
+    score: f32,
+    signals: tankovault_domain::matching::MatchSignals,
+) -> DbResult<()> {
+    let matched = candidates.iter().find(|c| c.series_id == series);
+    let matched_title = matched.map_or("", |c| c.normalized_title.as_str());
+    let labels = signals.labels();
+    let evidence = serde_json::json!({
+        "source": {
+            "provider_id": source.provider_id,
+            "source_path": source.source_path,
+            "listing_title": meta.canonical_title,
+            "normalized_title": meta.normalized_title,
+        },
+        "matched_series_title": matched_title,
+        "matched_source_titles": matched.map(|c| &c.source_titles),
+        "candidates": candidates.len(),
+    });
+    let empty = serde_json::json!({});
+    let terms = serde_json::json!([]);
+    crate::repo::matching::record_merge_decisions(
+        &mut *conn,
+        &[crate::repo::matching::NewMergeDecision {
+            sweep_id: None,
+            trigger: "ingest_attach",
+            actor: None,
+            pair: (series, series),
+            titles: (matched_title, &meta.canonical_title),
+            verdict: "auto",
+            reason: "ingest_attach",
+            blocked_by: &[],
+            outcome: "attached",
+            survivor_id: Some(series),
+            absorbed_id: None,
+            score,
+            base_score: score,
+            signals: &labels,
+            terms: &terms,
+            evidence: &evidence,
+            policy: &empty,
+            undo: None,
+        }],
+    )
+    .await?;
+    Ok(())
 }
 
 /// Inserts a fresh canonical series from scanned metadata, returning its new id.

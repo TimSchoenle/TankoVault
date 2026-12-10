@@ -2,6 +2,7 @@
 //! the rest.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 use tankovault_contracts::admin::MergeSweepView;
 use tankovault_db::PgPool;
@@ -50,6 +51,7 @@ pub(super) async fn sweep_once(
     budget: SweepBudget,
     scope: SweepScope,
     actor: Option<UserId>,
+    refused: &mut HashSet<DuplicatePair>,
 ) -> anyhow::Result<(MergeSweepView, Vec<DuplicatePair>)> {
     let (pairs, triggers) = shortlist(pool, budget, scope).await?;
     if pairs.is_empty() {
@@ -78,11 +80,18 @@ pub(super) async fn sweep_once(
             .await?
             .into_iter()
             .collect(),
+        refused: Mutex::new(std::mem::take(refused)),
     };
 
     let mut report = MergeSweepView::default();
     let mut shadows = Vec::new();
     let judged = pass.judge(&pairs, &mut report, &mut shadows).await;
+    *refused = std::mem::take(
+        &mut *pass
+            .refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
     // Before the error propagates: a merge earlier in the pass is committed, and its comparison
     // cannot be taken again once one side is gone.
     record_shadows(pool, &shadows).await;
@@ -111,6 +120,26 @@ type Scored<'f> = (
     Option<LiveTiming>,
     Option<ScoredV2>,
 );
+
+/// Which `pairs` (with whether this pass's clustering split them) stay apart, counting the
+/// refusals of earlier passes; records this pass's into `refused`.
+pub(super) fn kept_apart(
+    pairs: &[(DuplicatePair, bool)],
+    refused: &mut HashSet<DuplicatePair>,
+) -> Vec<bool> {
+    let key = |(a, b): DuplicatePair| (a.min(b), a.max(b));
+    let out = pairs
+        .iter()
+        .map(|&(pair, apart)| apart || refused.contains(&key(pair)))
+        .collect();
+    refused.extend(
+        pairs
+            .iter()
+            .filter(|(_, apart)| *apart)
+            .map(|&(p, _)| key(p)),
+    );
+    out
+}
 
 /// A pair both scorers judged, for `shadow_verdicts`; an agreement clears the pair's row.
 struct Shadow {
@@ -242,6 +271,10 @@ struct Pass<'a> {
     similarity: HashMap<DuplicatePair, f32>,
     /// Pairs an operator said are different works, whatever the scorer now reads.
     cannot: HashSet<DuplicatePair>,
+    /// Pairs cluster resolution kept apart earlier in this run. A later pass sees a merged
+    /// survivor and only the one edge left, so it would otherwise re-admit what the full group
+    /// refused.
+    refused: Mutex<HashSet<DuplicatePair>>,
 }
 
 impl Pass<'_> {
@@ -415,9 +448,23 @@ impl Pass<'_> {
             return;
         }
         let labels = cluster::resolve_groups(&nodes, &edges, v2::T_AUTO, v2::T_REVIEW);
-        for (_, left, right, _, _, _, _, v2) in scored.iter_mut() {
-            let Some((v2, _, _)) = v2 else { continue };
-            let apart = labels[index[&left.series_id]] != labels[index[&right.series_id]];
+        let pairs: Vec<(DuplicatePair, bool)> = scored
+            .iter()
+            .filter(|s| s.7.is_some())
+            .map(|(_, left, right, ..)| {
+                let apart = labels[index[&left.series_id]] != labels[index[&right.series_id]];
+                ((left.series_id, right.series_id), apart)
+            })
+            .collect();
+        let apart = {
+            let mut refused = self
+                .refused
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            kept_apart(&pairs, &mut refused)
+        };
+        let v2s = scored.iter_mut().filter_map(|s| s.7.as_mut());
+        for ((v2, _, _), apart) in v2s.zip(apart) {
             if apart && v2.adjudication.verdict == MergeVerdict::Auto {
                 v2.adjudication = Adjudication {
                     verdict: MergeVerdict::Review,

@@ -64,11 +64,11 @@ impl Node {
     /// Whether `self` and `other` together break the hub guard.
     fn guard_trips(&self, other: &Self) -> bool {
         let keys = self.keys.union(&other.keys).count();
-        let ids_split = self.ids.iter().any(|(kind, mine)| {
-            other
-                .ids
-                .get(kind)
-                .is_some_and(|theirs| mine.union(theirs).count() > 1)
+        // A kind held on one side only still counts: a node can already carry two ids.
+        let ids_split = self.ids.keys().chain(other.ids.keys()).any(|kind| {
+            let mine = self.ids.get(kind).into_iter().flatten();
+            let theirs = other.ids.get(kind).into_iter().flatten();
+            mine.chain(theirs).collect::<BTreeSet<_>>().len() > 1
         });
         keys > HUB_MAX_KEYS || ids_split
     }
@@ -225,6 +225,26 @@ mod tests {
         Node {
             keys: BTreeSet::new(),
             ids: BTreeMap::from([(kind.to_owned(), BTreeSet::from([id.to_owned()]))]),
+        }
+    }
+
+    /// A node that already holds two ids of a kind must not join one that holds none.
+    ///
+    /// The guard compared only kinds present on both sides, so a contaminated hub with two
+    /// anilist ids kept absorbing id-less series.
+    #[test]
+    fn a_node_with_two_ids_of_a_kind_joins_nothing_in_either_order() {
+        let mut hub = with_id("anilist", "1");
+        hub.ids
+            .get_mut("anilist")
+            .expect("kind")
+            .insert("2".to_owned());
+        for nodes in [
+            vec![hub.clone(), Node::default()],
+            vec![Node::default(), hub.clone()],
+        ] {
+            let labels = resolve(&nodes, &[edge(0, 1, 12.0)], 9.0);
+            assert_ne!(labels[0], labels[1]);
         }
     }
 

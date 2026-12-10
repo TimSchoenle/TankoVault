@@ -74,8 +74,10 @@ pub(crate) async fn sweep(
     let mut remaining = budget;
     let mut total = MergeSweepView::default();
     let mut shortlisted = Vec::new();
+    let mut refused = HashSet::new();
     for pass in 0..MAX_PASSES {
-        let (report, pairs) = sweep_once(pool, policy, remaining, scope, actor).await?;
+        let (report, pairs) =
+            sweep_once(pool, policy, remaining, scope, actor, &mut refused).await?;
         accumulate(&mut total, &report);
         shortlisted.extend(pairs);
         // Spent against the run, not the pass: the ceiling is what stands between a bad

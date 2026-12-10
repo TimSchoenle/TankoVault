@@ -777,15 +777,18 @@ pub struct KeyedSource {
     pub title_identity: bool,
 }
 
-/// Series suspected for `kind`, most sources first, that no applied, unreverted split has touched.
+/// Series suspected for `kind`, most sources first, other than `skip` and those an applied,
+/// unreverted split of the same kind has touched.
 ///
 /// # Errors
 /// [`DbError::Sqlx`] only.
 pub async fn split_candidates_by_kind<'e, E: PgExecutor<'e>>(
     exec: E,
     kind: SplitKind,
+    skip: &[SeriesId],
     limit: i64,
 ) -> DbResult<Vec<SeriesId>> {
+    let skip: Vec<Uuid> = skip.iter().map(|s| s.as_uuid()).collect();
     let kind = match kind {
         SplitKind::Language => "language",
         SplitKind::Uncensored => "uncensored",
@@ -813,13 +816,18 @@ pub async fn split_candidates_by_kind<'e, E: PgExecutor<'e>>(
                      WHEN 'uncensored' THEN p.marked AND p.plain
                      ELSE p.series_id IN (SELECT series_id FROM galleries)
                  END
+             AND p.series_id <> ALL($3)
+             -- Per kind: a language split leaves each language's plain and uncensored
+             -- editions together, which the uncensored repair still has to separate.
              AND NOT EXISTS (SELECT 1 FROM merge_decisions sp
                               WHERE sp.trigger = 'repair_split' AND sp.outcome = 'split'
+                                AND sp.reason = 'repair_' || $1 || '_split'
                                 AND sp.left_id = p.series_id AND sp.reverted_at IS NULL)
            ORDER BY p.sources DESC, p.series_id
            LIMIT $2"#,
         kind,
         limit,
+        &skip,
     )
     .fetch_all(exec)
     .await?;

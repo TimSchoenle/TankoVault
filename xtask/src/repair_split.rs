@@ -22,6 +22,7 @@
 use tankovault_db::repo::matching::{
     self, KeyedSource, PartitionFacts, Reverted, SplitContext, SplitKind,
 };
+use tankovault_domain::SeriesId;
 use tankovault_matcher::partition::{PartitionInput, PartitionSource, partition, partition_by_key};
 use uuid::Uuid;
 
@@ -132,10 +133,6 @@ async fn split_hubs(
     let run = matching::start_repair_run(pool, !apply, cap, None).await?;
     // Most hubs turn out to be one work under many spellings, so far more are read than split.
     let read = i64::from(cap) * 8;
-    let candidates = match kind {
-        None => matching::split_candidates(pool, min_pairs, read).await?,
-        Some(kind) => matching::split_candidates_by_kind(pool, kind, read).await?,
-    };
     let reason = match kind {
         None => "repair_hub_split",
         Some(SplitKind::Language) => "repair_language_split",
@@ -143,45 +140,68 @@ async fn split_hubs(
         Some(SplitKind::Gallery) => "repair_gallery_split",
     };
     let mut split = 0;
-    for series in candidates {
-        if split >= cap {
+    // A keyed candidate can partition into nothing; reading on past those, instead of stopping
+    // at the first page, keeps them from hiding repairable series behind them on every run.
+    let mut seen: Vec<SeriesId> = Vec::new();
+    while split < cap {
+        let candidates = match kind {
+            None if seen.is_empty() => matching::split_candidates(pool, min_pairs, read).await?,
+            None => Vec::new(),
+            Some(kind) => matching::split_candidates_by_kind(pool, kind, &seen, read).await?,
+        };
+        if candidates.is_empty() {
             break;
         }
-        let leaving = match kind {
-            None => matching::partition_facts(pool, series)
-                .await?
-                .map(|facts| leaving_groups(&facts)),
-            Some(kind) => matching::keyed_sources(pool, series)
-                .await?
-                .map(|sources| keyed_leaving_groups(kind, &sources)),
-        };
-        let Some(leaving) = leaving else {
-            println!("skip {series}: more sources than the partitioner reads");
-            continue;
-        };
-        if leaving.is_empty() {
-            continue;
+        seen.extend(candidates.iter().copied());
+        for series in candidates {
+            if split >= cap {
+                break;
+            }
+            let leaving = match kind {
+                None => matching::partition_facts(pool, series)
+                    .await?
+                    .map(|facts| leaving_groups(&facts)),
+                Some(kind) => matching::keyed_sources(pool, series)
+                    .await?
+                    .map(|sources| keyed_leaving_groups(kind, &sources)),
+            };
+            let Some(leaving) = leaving else {
+                println!("skip {series}: more sources than the partitioner reads");
+                continue;
+            };
+            if leaving.is_empty() {
+                continue;
+            }
+            // `split_series` refuses this, and the error would end the run before it is finished.
+            if leaving.len() > matching::MAX_SPLIT_PARTS {
+                println!(
+                    "skip {series}: {} parts, over the {} a split may create",
+                    leaving.len(),
+                    matching::MAX_SPLIT_PARTS
+                );
+                continue;
+            }
+            let outcome = matching::split_series(
+                pool,
+                series,
+                &leaving,
+                SplitContext {
+                    run_id: Some(run),
+                    actor: None,
+                    reason,
+                    note: None,
+                    shadow: !apply,
+                },
+            )
+            .await?;
+            split += 1;
+            println!(
+                "{} {series}: {} part(s) leave, decision {}",
+                if apply { "split" } else { "would split" },
+                leaving.len(),
+                outcome.decision_id
+            );
         }
-        let outcome = matching::split_series(
-            pool,
-            series,
-            &leaving,
-            SplitContext {
-                run_id: Some(run),
-                actor: None,
-                reason,
-                note: None,
-                shadow: !apply,
-            },
-        )
-        .await?;
-        split += 1;
-        println!(
-            "{} {series}: {} part(s) leave, decision {}",
-            if apply { "split" } else { "would split" },
-            leaving.len(),
-            outcome.decision_id
-        );
     }
     matching::finish_repair_run(pool, run, split).await?;
     println!(

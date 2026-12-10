@@ -4900,7 +4900,7 @@ async fn deterministic_repairs_find_the_series_they_fix() {
     let candidates = |kind| {
         let pool = db.pool.clone();
         async move {
-            split_candidates_by_kind(&pool, kind, 10)
+            split_candidates_by_kind(&pool, kind, &[], 10)
                 .await
                 .expect("candidates")
         }
@@ -4917,6 +4917,13 @@ async fn deterministic_repairs_find_the_series_they_fix() {
         .await
         .expect("contaminate");
     assert_eq!(candidates(SplitKind::Uncensored).await, vec![hub]);
+    assert_eq!(
+        split_candidates_by_kind(&db.pool, SplitKind::Uncensored, &[hub], 10)
+            .await
+            .expect("candidates"),
+        Vec::<SeriesId>::new(),
+        "a candidate this run already read is not handed back",
+    );
     assert_eq!(
         candidates(SplitKind::Language).await,
         Vec::<SeriesId>::new()
@@ -4943,6 +4950,23 @@ async fn deterministic_repairs_find_the_series_they_fix() {
     assert_eq!(galleries, 2);
     assert!(sources.iter().any(|s| s.language.as_deref() == Some("ja")));
     assert!(sources.iter().any(|s| s.title == "tower of god uncensored"));
+
+    // An applied split of another kind leaves the uncensored repair still to do.
+    sqlx::query(
+        "INSERT INTO merge_decisions (id, trigger, left_id, right_id, left_title, right_title, \
+         verdict, reason, outcome, score, base_score) \
+         VALUES (gen_random_uuid(), 'repair_split', $1, $1, 't', 't', 'distinct', \
+         'repair_language_split', 'split', 0, 0)",
+    )
+    .bind(hub.as_uuid())
+    .execute(&db.pool)
+    .await
+    .expect("language split decision");
+    assert_eq!(candidates(SplitKind::Uncensored).await, vec![hub]);
+    assert_eq!(
+        candidates(SplitKind::Language).await,
+        Vec::<SeriesId>::new()
+    );
 }
 
 /// **Language editions never merge, and generated gallery titles are no identity.**

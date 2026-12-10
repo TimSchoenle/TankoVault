@@ -155,6 +155,16 @@ pub(super) async fn disentangle(
     )
     .execute(&mut **tx)
     .await?;
+    // A reader of the survivor pinned to a source that just left it would otherwise follow
+    // another series' chapters; with the pin cleared they fall back to the default source.
+    sqlx::query!(
+        "UPDATE watchlist_entries SET pinned_source_id = NULL \
+          WHERE pinned_source_id = ANY($1) AND series_id <> $2",
+        &moved,
+        back,
+    )
+    .execute(&mut **tx)
+    .await?;
 
     Ok(Disentangled {
         titles_removed,

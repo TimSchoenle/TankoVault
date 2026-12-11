@@ -69,6 +69,9 @@ pub async fn forget_recsys_derived(conn: &mut PgConnection, user: UserId) -> DbR
 /// Deletes up to `limit` of `user`'s restriction rows, in force, lifted or not yet imported, for
 /// the erasure of their account. Returns how many went.
 ///
+/// Carried-over rows go first; tabula's are touched only once none is left, so one batch never
+/// exceeds `limit`.
+///
 /// # Errors
 /// The statement's.
 pub(crate) async fn delete_batch(
@@ -85,7 +88,10 @@ pub(crate) async fn delete_batch(
     .execute(&mut *conn)
     .await?
     .rows_affected();
-    Ok(carried + sqlx::query!(
+    if carried > 0 {
+        return Ok(carried);
+    }
+    Ok(sqlx::query!(
         "DELETE FROM tabula.processing_restrictions WHERE id IN ( \
            SELECT id FROM tabula.processing_restrictions WHERE tenant_id = 'default' AND subject_ref = $1 LIMIT $2)",
         user.to_string(),
@@ -272,4 +278,86 @@ pub async fn schedule_lift(
 pub async fn history(store: &PgJobStore, user: UserId) -> DbResult<Vec<Restriction>> {
     let subject = SubjectRef::new(user.as_uuid().to_string()).map_err(invalid)?;
     Ok(store.history_for(&subject).await?)
+}
+
+/// What [`import_carryover`] moved into tabula.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CarryoverImport {
+    /// Restrictions recorded.
+    pub recorded: usize,
+    /// Of those, the ones with a lift scheduled.
+    pub scheduled: usize,
+}
+
+/// One carried-over restriction.
+#[derive(sqlx::FromRow)]
+struct Carried {
+    id: i64,
+    subject_ref: String,
+    purpose: String,
+    basis: String,
+    since: OffsetDateTime,
+    lift_due_at: Option<OffsetDateTime>,
+    lift_note: Option<String>,
+    external_ref: Option<String>,
+}
+
+/// Records every row of `privacy_restriction_carryover` in tabula, keeping its start time and any
+/// scheduled lift, and deletes it in the same transaction.
+///
+/// Each row is claimed with `DELETE … RETURNING` inside that transaction before it is recorded: a
+/// second import running at the same time, or one working from an older list after upkeep lifted
+/// an imported restriction, finds the row gone and records nothing.
+///
+/// # Errors
+/// [`DbError::JobStore`] when a row does not parse or the store fails, [`DbError::Sqlx`] when a
+/// statement fails. Rows recorded before the failure are gone from the table; the failed row and
+/// the rest stay, and stay in force.
+pub async fn import_carryover(
+    pool: &sqlx::PgPool,
+    store: &PgJobStore,
+) -> DbResult<CarryoverImport> {
+    let ids: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM privacy_restriction_carryover ORDER BY id")
+            .fetch_all(pool)
+            .await?;
+    let mut done = CarryoverImport::default();
+    for id in ids {
+        let mut tx = RestrictionStore::begin(store).await?;
+        let host = tabula_store_pg::transaction(&mut *tx)
+            .ok_or_else(|| invalid("the store opened a transaction of another kind"))?;
+        let Some(row) = sqlx::query_as::<_, Carried>(
+            "DELETE FROM privacy_restriction_carryover WHERE id = $1 \
+             RETURNING id, subject_ref, purpose, basis, since, lift_due_at, lift_note, external_ref",
+        )
+        .bind(id)
+        .fetch_optional(&mut **host)
+        .await?
+        else {
+            continue;
+        };
+        // Row ids only: an error must not echo a subject id into the operator's log.
+        let basis = RestrictionBasis::parse(&row.basis)
+            .ok_or_else(|| invalid(format!("carried-over row {}: unknown basis", row.id)))?;
+        let mut new = NewRestriction::new(
+            SubjectRef::new(row.subject_ref)
+                .map_err(|_| invalid(format!("carried-over row {}: not a subject", row.id)))?,
+            Purpose::new(row.purpose)
+                .map_err(|_| invalid(format!("carried-over row {}: not a purpose", row.id)))?,
+            basis,
+        );
+        new.external_ref = row.external_ref;
+        let restriction = store.restrict(&mut *tx, &new, row.since).await?;
+        if let (Some(due), Some(note)) = (row.lift_due_at, row.lift_note.as_deref())
+            && store
+                .schedule_lift(&mut *tx, restriction, note, due, OffsetDateTime::now_utc())
+                .await?
+                .is_some()
+        {
+            done.scheduled += 1;
+        }
+        RestrictionStore::commit(store, tx).await?;
+        done.recorded += 1;
+    }
+    Ok(done)
 }

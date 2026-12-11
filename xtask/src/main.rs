@@ -220,7 +220,10 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
             let args: Vec<String> = std::env::args().skip(3).collect();
             match sub.as_deref() {
                 Some("reapply-erasures") => reapply_erasures(&pool, &args).await?,
-                Some("import-restrictions") => restrictions_cut::import(&pool).await?,
+                Some("import-restrictions") => {
+                    anyhow::ensure!(args.is_empty(), "import-restrictions takes no arguments");
+                    restrictions_cut::import(&pool).await?;
+                }
                 _ => anyhow::bail!(
                     "usage: xtask privacy <reapply-erasures --blob-root <dir> \
                      (with TANKOVAULT_PRIVACY__LEDGER_KEY set)|import-restrictions>"

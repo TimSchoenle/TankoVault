@@ -1227,8 +1227,8 @@ async fn a_range_is_served_as_the_matching_slice_of_the_archive() {
     ] {
         // Each ticket counts a download; this test is about the bytes, not the allowance.
         setup
-        .sql("UPDATE tabula.artifacts SET downloads = 0, last_download_at = now()")
-        .await;
+            .sql("UPDATE tabula.artifacts SET downloads = 0, last_download_at = now()")
+            .await;
         let ticket = setup.ticket(&owner, &job, 1).await;
         let (status, headers, body) = setup.redeem_range(&ticket, &range).await;
         assert_eq!(status, StatusCode::PARTIAL_CONTENT, "{range}");

@@ -146,7 +146,6 @@
                     "one": "{count} download left",
                     "other": "{count} downloads left"
                 },
-                "purged": "Deleted",
                 "checksum": "SHA-256 {sha256}",
                 "download": "Download",
                 "downloadStarted": "Download started.",

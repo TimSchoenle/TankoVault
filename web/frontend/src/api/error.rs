@@ -171,6 +171,39 @@ pub(crate) fn guarded_error(i18n: Translator, err: ApiOpError<ProblemDetails>) -
     }
 }
 
+/// The refusal and the sentence for a failure of a route whose error bodies the client does not
+/// decode: tabula-axum's routes publish `application/problem+json`, which progenitor leaves raw.
+///
+/// The elevation demand on those routes is the host's own `403`, which tabula does not document,
+/// so it arrives as an unexpected response; its body is read here to tell "confirm it is you"
+/// from "enrol a second factor first", the distinction [`Refusal`] exists for.
+pub(crate) async fn undecoded_failure<E>(
+    i18n: Translator,
+    err: ApiOpError<E>,
+) -> (Refusal, String) {
+    match err {
+        ApiOpError::UnexpectedResponse(response) => {
+            let status = response.status().as_u16();
+            let refusal = if status == 403 {
+                match response.bytes().await {
+                    Ok(body) => serde_json::from_slice::<ProblemDetails>(&body)
+                        .map_or(Refusal::Other, |problem| Refusal::from_kind(problem.title)),
+                    Err(_) => Refusal::Other,
+                }
+            } else {
+                Refusal::Other
+            };
+            let message = if refusal == Refusal::MfaEnrolment {
+                i18n.t("error.mfaEnrolmentRequired")
+            } else {
+                status_message(i18n, status)
+            };
+            (refusal, message)
+        }
+        other => (Refusal::Other, friendly_error(i18n, other)),
+    }
+}
+
 /// Maps an HTTP status onto the sentence shown to the reader.
 fn status_message(i18n: Translator, status: u16) -> String {
     match status_key(status) {

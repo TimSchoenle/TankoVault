@@ -363,8 +363,12 @@ impl TestApp {
         let stream_tickets = Arc::new(MemoryStreamTickets::new());
 
         let export_jobs =
-            tankovault_api::ExportJobs::new(db.pool.clone(), &test_privacy(cfg.export_blob_root))
-                .expect("the harness export key set validates");
+            tankovault_api::ExportJobs::new(
+                db.pool.clone(),
+                &test_privacy(cfg.export_blob_root),
+                &tokio_util::sync::CancellationToken::new(),
+            )
+            .expect("the harness export key set validates");
         let (sessions, access_gate) =
             session_system(&db, &audit, &export_jobs, cfg.revocation_feed);
         let state = AppState {

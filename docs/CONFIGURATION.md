@@ -674,7 +674,7 @@ that can disagree.
 | `TANKOVAULT_STATEMENT_TIMEOUTS__INTERACTIVE_SECS` | `5` | Server-side `statement_timeout` for every route outside `/v1/admin`: the reader's Home and watchlist, the public catalogue, sign-in. `0` removes it. A statement past it fails with `504 upstream_timeout` and a `WARN` line instead of running on after its request has been abandoned; without it, a query cut off by `SECURITY__REQUEST_TIMEOUT_SECS` keeps executing and keeps its pooled connection busy. Keep it well under that request timeout. |
 | `TANKOVAULT_STATEMENT_TIMEOUTS__ADMIN_SECS` | `15` | The same ceiling for `/v1/admin` routes and the API's background sweeps (audit retention, credential cleanup), which run on a pool of their own because the ceiling is fixed per connection. `0` removes it. |
 | `TANKOVAULT_STATEMENT_TIMEOUTS__ADMIN_MAX_CONNECTIONS` | `4` | Size of that admin pool, **on top of** `DATABASE__MAX_CONNECTIONS`. Count it when sizing Postgres's `max_connections`: an API replica holds up to both. A slow console aggregate queues behind other console requests here, never behind a reader's. |
-| `TANKOVAULT_PRIVACY__*` | | The same `privacy` block the `privacy` service reads, documented under [`privacy`](#privacy). `api` needs `KEYS__*`, `BLOB__*` and `TICKET_KEY`, and reads `HOST__MAX_ATTEMPTS`, `HOST__TICKET_TTL_SECS`, `HOST__RESTRICTION_LIFT_NOTICE_DAYS`, `STORE__*` and `DELIVERY__*`; the rest is ignored here. |
+| `TANKOVAULT_PRIVACY__*` | | The same `privacy` block the `privacy` service reads, documented under [`privacy`](#privacy). `api` needs `KEYS__*`, `BLOB__*` and `TICKET_KEY`, and reads `HOST__MAX_ATTEMPTS`, `HOST__TICKET_TTL_SECS`, `HOST__RESTRICTION_LIFT_NOTICE_DAYS`, `STORE__*`, and refuses any `ARCHIVE__FORMAT` but `sealed` and any `DELIVERY__CHANNEL` but `host_stream`; the rest is ignored here. |
 | `TANKOVAULT_WORKER_URL` | `http://worker:8085` | The worker's ops listener, which also serves the internally-authenticated adapter dry-run behind `POST /v1/admin/providers/{id}/test`. The API does not reach the challenge solver: running the dry-run in-process would make the API binary link the whole `wreq`/BoringSSL crawl stack. Only the **worker** talks to the challenge solver. |
 | `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY` | *(required in production)* | The Ed25519 key that signs access tokens: base64 (standard alphabet) PKCS#8 DER, the first line `cargo run -p xtask -- keygen` prints. Every replica holds the same one. Or set `SIGNING_KEY_PATH` below. `TOKEN_SIGNING_KEY_FILE` reads it from a mounted file instead ([§7.2](#72-from-files-kubernetes-and-anything-else-that-mounts-secrets)). |
 | `TANKOVAULT_AUTH__SIGNING_KEY_PATH` | *(unset)* | A file holding the signing key instead, PKCS#8 as PEM (what cert-manager writes to `tls.key`) or DER, reread every 10 seconds. A renewed key verifies at once and signs `SIGNING_KEY_STAGE_SECS` later; the key it replaced keeps verifying until its tokens have expired. Excludes `TOKEN_SIGNING_KEY` and the two public-key settings below. See [OPERATIONS.md](./OPERATIONS.md#rotating-with-cert-manager). |
@@ -800,18 +800,18 @@ blocks, so `TANKOVAULT_INTERNAL__IDENTITY=off` refuses to boot in production her
 | `TANKOVAULT_PRIVACY__BLOB__S3__ACCESS_KEY_ID` | *(required with `s3`)* | Secret. Scope it to this bucket: read, write, list and delete. `api` only reads, so it can have a read-only key. |
 | `TANKOVAULT_PRIVACY__BLOB__S3__SECRET_ACCESS_KEY` | *(required with `s3`)* | Secret. |
 | `TANKOVAULT_PRIVACY__BLOB__S3__PREFIX` | *(none)* | Key prefix everything is stored under, so one bucket can serve several deployments. |
-| `TANKOVAULT_PRIVACY__KEYS__DIR` | *(required, or `KEYS`)* | The mounted key ring: see [§2](#2-required-values). Rotate by adding a key file, pointing `current` at it, and removing the old file once nothing it wrapped remains (`TERMS__TTL` after the switch). |
+| `TANKOVAULT_PRIVACY__KEYS__DIR` | *(required, or `KEYS`)* | The mounted key ring: see [§2](#2-required-values). Rotate in two steps: add the key file and wait until every `api` and `privacy` replica has reloaded the ring (30 s, its watch interval), then point `current` at it. Pointed at sooner, the worker can seal volumes an `api` replica cannot open yet. Remove the old file once nothing it wrapped remains (`TERMS__TTL` after the switch). |
 | `TANKOVAULT_PRIVACY__KEYS__CURRENT` | *(unset)* | With `KEYS` instead of `DIR`: id of the key that wraps new data keys. For local development. |
 | `TANKOVAULT_PRIVACY__KEYS__KEYS` | *(unset)* | Secret. With `CURRENT`: the keys, one variable per id as `…__KEYS__<ID>`, 32 bytes of standard base64 each. Excludes `DIR`. |
 | `TANKOVAULT_PRIVACY__ARCHIVE__PREFIX` | `tankovault` | Start of every volume's file name. |
 | `TANKOVAULT_PRIVACY__ARCHIVE__VOLUME_MAX_BYTES` | `1073741824` (1 GiB) | Most bytes in one volume. At least four times `HOST__PART_BYTES`, or the boot fails. |
 | `TANKOVAULT_PRIVACY__ARCHIVE__COMPRESSION_LEVEL` | `6` | DEFLATE level, 0 to 9. |
-| `TANKOVAULT_PRIVACY__ARCHIVE__FORMAT` | `sealed` | `sealed` volumes are opened and streamed by `api`. `aes_zip` is not supported by `api`'s download route yet. |
+| `TANKOVAULT_PRIVACY__ARCHIVE__FORMAT` | `sealed` | `sealed` volumes are opened and streamed by `api`. `aes_zip` is refused at boot: `api`'s download route does not serve it yet. |
 | `TANKOVAULT_PRIVACY__ARCHIVE__PARALLEL_ENTRIES` | `1` | Parts of a volume compressed at once, each on a blocking thread. |
 | `TANKOVAULT_PRIVACY__ARCHIVE__COMPRESSION_MEMORY` | `67108864` (64 MiB) | About how much memory compression may hold: at least 3 MiB per parallel entry. |
 | `TANKOVAULT_PRIVACY__ARCHIVE__ENCODING` | `ndjson` | `ndjson`, `json` (one array per part) or `csv`. |
-| `TANKOVAULT_PRIVACY__DELIVERY__CHANNEL` | `host_stream` | How `api` hands a volume over. Keep `host_stream`: `presigned_redirect` needs `aes_zip` volumes. |
-| `TANKOVAULT_PRIVACY__DELIVERY__REDIRECT_TTL` | `5m` | Lifetime of a redirect URL, with `presigned_redirect`. |
+| `TANKOVAULT_PRIVACY__DELIVERY__CHANNEL` | `host_stream` | How `api` hands a volume over. Only `host_stream` for now; `presigned_redirect` is refused at boot. |
+| `TANKOVAULT_PRIVACY__DELIVERY__REDIRECT_TTL` | `5m` | Not read yet: lifetime of a redirect URL, for `presigned_redirect`. |
 | `TANKOVAULT_PRIVACY__TERMS__TTL` | `7d` | How long a finished export stays downloadable. At most a year. |
 | `TANKOVAULT_PRIVACY__TERMS__MAX_DOWNLOADS` | `5` | Downloads each volume allows. |
 | `TANKOVAULT_PRIVACY__SWEEPER__INTERVAL` | `5m` | Time between sweeps for expired, used-up and orphaned blobs. Safe on every replica. |
@@ -820,7 +820,7 @@ blocks, so `TANKOVAULT_INTERNAL__IDENTITY=off` refuses to boot in production her
 | `TANKOVAULT_PRIVACY__SWEEPER__CLAIM_LEASE` | `5m` | How long a claimed purge may take before another replica takes it over. |
 | `TANKOVAULT_PRIVACY__SWEEPER__BATCH` | `32` | Volumes claimed per pass. |
 | `TANKOVAULT_PRIVACY__SWEEPER__TEMP_GRACE` | `1h` | Age at which a temporary file from an interrupted write is deleted. |
-| `TANKOVAULT_PRIVACY__SWEEPER__JOB_RETENTION` | `90d` | Age after its end at which a job's row is deleted. Failed erasures are kept until retried. |
+| `TANKOVAULT_PRIVACY__SWEEPER__JOB_RETENTION` | `90d` | Age after its end at which a job's row is deleted, also when this key alone is omitted. Failed erasures are kept until retried. |
 | `TANKOVAULT_PRIVACY__LEDGER_KEY` | *(required)* | Secret. Base64 of at least 32 bytes: the key the erasure ledger digests erased subjects under (HMAC-SHA-256), so the ledger names nobody. Never reuse the password pepper. Losing it stops `reapply-erasures` recognising the accounts a restore brings back; keep it with the backups' own secrets. |
 | `TANKOVAULT_PRIVACY__TICKET_KEY` | *(required on `api`)* | Secret. See [§2](#2-required-values). |
 | `TANKOVAULT_PRIVACY__HOST__PART_ROWS` | `10000` | Most rows in one part file. |

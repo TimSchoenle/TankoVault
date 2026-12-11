@@ -48,6 +48,9 @@ tabula-core = { workspace = true, optional = true, features = ["describe"] }
 tabula-store-pg = { workspace = true, optional = true, features = ["describe"] }
 tabula-blob = { workspace = true, optional = true, features = ["describe", "s3"] }
 tabula-archive = { workspace = true, optional = true, features = ["describe"] }
+# A partial `privacy` section is merged over TankoVault's default through a JSON value, so a key
+# set alone keeps its siblings' defaults instead of failing on the ones tabula requires.
+serde_json = { workspace = true, optional = true }
 tabula-runtime = { workspace = true, optional = true, features = ["describe"] }
 
 [features]
@@ -57,6 +60,7 @@ privacy = [
     "dep:tabula-blob",
     "dep:tabula-archive",
     "dep:tabula-runtime",
+    "dep:serde_json",
 ]
 
 [dev-dependencies]

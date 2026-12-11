@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use tabula_archive::{ArchiveSettings, DeliverySettings, KeyRingSettings, Terms};
+use tabula_archive::{ArchiveSettings, ChannelKind, DeliverySettings, KeyRingSettings, Terms};
 use tabula_blob::BlobStoreSettings;
-use tabula_core::{TaskClass, WorkerProfile};
+use tabula_core::{DeliveryFormat, TaskClass, WorkerProfile};
 use tabula_runtime::{RuntimeConfig, SweeperConfig};
 use tabula_store_pg::PgStoreConfig;
 use terrace_config::schema::Describe;
@@ -21,6 +21,9 @@ pub(crate) const CONTROL_CLASS: &str = "privacy.control";
 pub(crate) const LIGHT_CLASS: &str = "privacy.light";
 /// The task class partitions above `privacy.worker.heavy_cost` run in.
 pub(crate) const HEAVY_CLASS: &str = "privacy.heavy";
+/// Seconds in a day, for the day-counted settings; saturating in seconds, as `from_hours` panics
+/// once the seconds overflow.
+const SECS_PER_DAY: u64 = 24 * 60 * 60;
 /// Start of every export volume's file name.
 pub(crate) const ARCHIVE_PREFIX: &str = "tankovault";
 
@@ -33,16 +36,22 @@ pub struct PrivacyConfig {
     #[config(nested)]
     pub store: tabula_store_pg::PgStoreConfig,
     /// What the `privacy` service claims: task classes, concurrency, cost ceiling and lease.
-    #[serde(default = "defaults::profile")]
+    #[serde(
+        default = "defaults::profile",
+        deserialize_with = "over_default::profile"
+    )]
     #[config(nested)]
     pub profile: tabula_core::WorkerProfile,
     /// The `privacy` service's timings, and which partitions count as heavy.
-    #[serde(default = "defaults::worker")]
+    #[serde(
+        default = "defaults::worker",
+        deserialize_with = "over_default::worker"
+    )]
     #[config(nested)]
     pub worker: tabula_runtime::RuntimeConfig,
     /// Where parts, volumes and the erasure ledger are stored. Holds subject data: only `privacy`
     /// writes it, only `api` also reads it.
-    #[serde(default = "defaults::blob")]
+    #[serde(default = "defaults::blob", deserialize_with = "over_default::blob")]
     #[config(nested)]
     pub blob: tabula_blob::BlobStoreSettings,
     /// The key-encryption keys, the same ring on `api` and `privacy`. With `dir`, a rotated
@@ -50,20 +59,29 @@ pub struct PrivacyConfig {
     #[serde(default)]
     #[config(nested)]
     pub keys: tabula_archive::KeyRingSettings,
-    /// How volumes are named, split and packaged.
-    #[serde(default = "defaults::archive")]
+    /// How volumes are named, split and packaged. Only the `sealed` format, until `api` serves
+    /// AES ZIPs.
+    #[serde(
+        default = "defaults::archive",
+        deserialize_with = "over_default::archive"
+    )]
     #[config(nested)]
     pub archive: tabula_archive::ArchiveSettings,
-    /// How `api` hands volumes over.
+    /// How `api` hands volumes over. Only `host_stream`, until `api` serves presigned redirects;
+    /// `redirect_ttl` is not read yet.
     #[serde(default)]
     #[config(nested)]
     pub delivery: tabula_archive::DeliverySettings,
     /// How long and how often a volume can be downloaded.
-    #[serde(default = "defaults::terms")]
+    #[serde(default = "defaults::terms", deserialize_with = "over_default::terms")]
     #[config(nested)]
     pub terms: tabula_archive::Terms,
-    /// The sweeper's timings, and how long finished jobs are kept.
-    #[serde(default = "defaults::sweeper")]
+    /// The sweeper's timings, and how long finished jobs are kept: 90 days here, also when
+    /// `job_retention` is omitted, unlike tabula's own default of keeping every job.
+    #[serde(
+        default = "defaults::sweeper",
+        deserialize_with = "over_default::sweeper"
+    )]
     #[config(nested)]
     pub sweeper: tabula_runtime::SweeperConfig,
     /// Base64 (standard alphabet) key, at least 32 bytes, the erasure ledger digests subjects
@@ -197,6 +215,59 @@ mod defaults {
     }
 }
 
+/// Reads a section over the host's default for it, so a lone `PROFILE__LEASE=2m` keeps
+/// the profile's classes and an omitted `blob.fanout` stays on (D4) instead of tabula's `false`.
+mod over_default {
+    use serde::de::{DeserializeOwned, Error as _};
+    use serde::{Deserialize, Deserializer, Serialize};
+    use serde_json::Value;
+
+    use super::{ArchiveSettings, BlobStoreSettings, RuntimeConfig, SweeperConfig, Terms};
+    use super::{WorkerProfile, defaults};
+
+    fn merged<'de, D, T>(deserializer: D, default: fn() -> T) -> Result<T, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Serialize + DeserializeOwned,
+    {
+        let given = Value::deserialize(deserializer)?;
+        let mut section = serde_json::to_value(default()).map_err(D::Error::custom)?;
+        overlay(&mut section, given);
+        serde_json::from_value(section).map_err(D::Error::custom)
+    }
+
+    /// Writes `given` over `base`, key by key in tables and whole elsewhere.
+    fn overlay(base: &mut Value, given: Value) {
+        match (base, given) {
+            (Value::Object(base), Value::Object(given)) => {
+                for (key, value) in given {
+                    overlay(base.entry(key).or_insert(Value::Null), value);
+                }
+            }
+            (base, given) => *base = given,
+        }
+    }
+
+    pub(super) fn profile<'de, D: Deserializer<'de>>(d: D) -> Result<WorkerProfile, D::Error> {
+        merged(d, defaults::profile)
+    }
+    pub(super) fn worker<'de, D: Deserializer<'de>>(d: D) -> Result<RuntimeConfig, D::Error> {
+        merged(d, defaults::worker)
+    }
+    pub(super) fn blob<'de, D: Deserializer<'de>>(d: D) -> Result<BlobStoreSettings, D::Error> {
+        merged(d, defaults::blob)
+    }
+    pub(super) fn archive<'de, D: Deserializer<'de>>(d: D) -> Result<ArchiveSettings, D::Error> {
+        merged(d, defaults::archive)
+    }
+    pub(super) fn terms<'de, D: Deserializer<'de>>(d: D) -> Result<Terms, D::Error> {
+        merged(d, defaults::terms)
+    }
+    pub(super) fn sweeper<'de, D: Deserializer<'de>>(d: D) -> Result<SweeperConfig, D::Error> {
+        merged(d, defaults::sweeper)
+    }
+}
+
 impl Default for PrivacyConfig {
     fn default() -> Self {
         Self {
@@ -237,7 +308,10 @@ impl PrivacyHostConfig {
     /// Returns [`Self::restriction_lift_notice_days`] as a [`Duration`].
     #[must_use]
     pub fn restriction_lift_notice(&self) -> Duration {
-        Duration::from_hours(self.restriction_lift_notice_days.saturating_mul(24))
+        Duration::from_secs(
+            self.restriction_lift_notice_days
+                .saturating_mul(SECS_PER_DAY),
+        )
     }
 
     /// Returns [`Self::ticket_ttl_secs`] as a [`Duration`].
@@ -249,13 +323,13 @@ impl PrivacyHostConfig {
     /// Returns [`Self::ledger_retention_days`] as a [`Duration`].
     #[must_use]
     pub fn ledger_retention(&self) -> Duration {
-        Duration::from_hours(self.ledger_retention_days.saturating_mul(24))
+        Duration::from_secs(self.ledger_retention_days.saturating_mul(SECS_PER_DAY))
     }
 }
 
 impl PrivacyConfig {
     /// Refuses what `api` cannot run with: a ticket lifetime outside `1..=3600` seconds, a
-    /// lift notice outside `1..=90` days, or no ticket key.
+    /// lift notice outside `1..=90` days, no ticket key, or a format or channel it cannot serve.
     ///
     /// # Errors
     /// [`ConfigError::Invalid`] naming the key.
@@ -282,11 +356,28 @@ impl PrivacyConfig {
                 "privacy.ticket_key is required: generate one with `openssl rand -base64 32`",
             ));
         }
+        self.validate_served()
+    }
+
+    /// Refuses a volume format or delivery channel `api` does not serve yet: the export would
+    /// finish and then never open.
+    fn validate_served(&self) -> Result<(), ConfigError> {
+        if self.archive.format != DeliveryFormat::Sealed {
+            return Err(invalid(
+                "privacy.archive.format must be `sealed`: the API does not serve AES ZIPs yet",
+            ));
+        }
+        if self.delivery.channel != ChannelKind::HostStream {
+            return Err(invalid(
+                "privacy.delivery.channel must be `host_stream`: the API does not redirect yet",
+            ));
+        }
         Ok(())
     }
 
     /// Refuses what `privacy` cannot run with: no stated backup retention, a ledger retention
-    /// shorter than it, or a zero batch, lock timeout or interval.
+    /// shorter than it, a zero batch, lock timeout or interval, a lease too short for a
+    /// heartbeat, or a format the API cannot serve.
     ///
     /// # Errors
     /// [`ConfigError::Invalid`] naming the key.
@@ -323,7 +414,14 @@ impl PrivacyConfig {
                 return Err(ConfigError::Invalid(format!("{key} must be at least 1")));
             }
         }
-        Ok(())
+        // The worker heartbeats every third of the lease; a zero heartbeat passes tabula's
+        // profile check and only fails once the worker runs.
+        if (self.profile.lease / 3).is_zero() {
+            return Err(invalid(
+                "privacy.profile.lease is too short: the heartbeat is a third of it",
+            ));
+        }
+        self.validate_served()
     }
 }
 
@@ -379,5 +477,96 @@ mod tests {
         cfg.worker
             .validate(&cfg.profile)
             .expect("default runtime fits the default profile");
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Sample {
+        #[serde(default)]
+        privacy: PrivacyConfig,
+    }
+
+    /// Pins partial sections: the Compose file sets only `BLOB__ROOT`, which made a `blob` table
+    /// without the `backend` tabula requires, so neither service loaded its configuration. The
+    /// same lost an omitted `fanout` to tabula's `false` (against D4), and broke a lone
+    /// `PROFILE__LEASE`.
+    #[test]
+    fn a_partial_section_keeps_its_siblings_defaults() {
+        terrace_config::testing::Harness::over(crate::terrace()).run(|jail| {
+            jail.env_key("privacy.blob.root", "/srv/privacy");
+            jail.env_key("privacy.profile.lease", "2m");
+            jail.env_key("privacy.archive.compression_level", 3);
+            jail.env_key("privacy.sweeper.drain", "10m");
+            let cfg: Sample = crate::load()?;
+            let privacy = cfg.privacy;
+            assert_eq!(
+                privacy.blob.root.as_deref(),
+                Some(std::path::Path::new("/srv/privacy"))
+            );
+            assert_eq!(privacy.blob.backend, tabula_blob::Backend::Filesystem);
+            assert!(privacy.blob.fanout, "fanout stays on unless set off");
+            assert_eq!(privacy.profile.lease, Duration::from_mins(2));
+            assert_eq!(privacy.profile.classes, defaults::profile().classes);
+            assert_eq!(privacy.archive.prefix, ARCHIVE_PREFIX);
+            assert_eq!(privacy.archive.compression_level, 3);
+            assert_eq!(
+                privacy.sweeper.job_retention,
+                Some(Duration::from_hours(90 * 24))
+            );
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn an_explicit_fanout_off_is_kept() {
+        terrace_config::testing::Harness::over(crate::terrace()).run(|jail| {
+            jail.env_key("privacy.blob.fanout", false);
+            let cfg: Sample = crate::load()?;
+            assert!(!cfg.privacy.blob.fanout);
+            Ok(())
+        });
+    }
+
+    /// Pins a format or channel the API cannot serve: the export finished and its download then
+    /// failed on every ticket.
+    #[test]
+    fn only_what_the_api_serves_is_accepted() {
+        let mut cfg = PrivacyConfig {
+            ticket_key: SecretString::from("a key"),
+            ..PrivacyConfig::default()
+        };
+        cfg.host.backup_retention_days = Some(30);
+        cfg.archive.format = DeliveryFormat::AesZip;
+        assert!(cfg.validate_api().is_err());
+        assert!(cfg.validate_worker().is_err());
+        cfg.archive.format = DeliveryFormat::Sealed;
+        cfg.delivery.channel = ChannelKind::PresignedRedirect;
+        assert!(cfg.validate_api().is_err());
+    }
+
+    /// Pins the day-counted conversions: a huge ledger retention passed validation and then
+    /// panicked in `Duration::from_hours` once the seconds overflowed.
+    #[test]
+    fn a_huge_retention_saturates_instead_of_panicking() {
+        let mut host = PrivacyHostConfig {
+            ledger_retention_days: 213_503_982_334_602,
+            ..PrivacyHostConfig::default()
+        };
+        assert_eq!(host.ledger_retention(), Duration::from_secs(u64::MAX));
+        host.restriction_lift_notice_days = u64::MAX;
+        assert_eq!(
+            host.restriction_lift_notice(),
+            Duration::from_secs(u64::MAX)
+        );
+    }
+
+    /// Pins a lease too short for a heartbeat: validation passed and the worker then refused to
+    /// claim anything.
+    #[test]
+    fn a_lease_too_short_for_a_heartbeat_is_refused() {
+        let mut cfg = PrivacyConfig::default();
+        cfg.host.backup_retention_days = Some(30);
+        cfg.validate_worker().expect("defaults pass");
+        cfg.profile.lease = Duration::from_nanos(2);
+        assert!(cfg.validate_worker().is_err());
     }
 }

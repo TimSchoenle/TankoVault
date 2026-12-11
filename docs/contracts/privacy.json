@@ -1817,8 +1817,8 @@
         "env_aliases": [],
         "env_file_aliases": [],
         "secrets_file_aliases": [],
-        "default": null,
-        "default_value": null,
+        "default": "false",
+        "default_value": false,
         "note": null,
         "required": false,
         "secret": false,
@@ -3563,6 +3563,7 @@
                     "type": "string"
                   },
                   "path_style": {
+                    "default": false,
                     "description": "Addresses the bucket in the path (`endpoint/bucket/key`) instead of the host name.\nRequired when `endpoint` is a service root, as with most self-hosted servers.",
                     "type": "boolean"
                   },

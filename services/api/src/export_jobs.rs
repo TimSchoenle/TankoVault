@@ -76,39 +76,51 @@ pub(crate) struct Download {
 impl ExportJobs {
     /// Wraps `pool`; the `tabula` schema must already be migrated. A filesystem blob root is
     /// opened per download, so a deployment that never turns the feature on does not need it
-    /// mounted. A key ring from a directory is watched for rotations on the current runtime.
+    /// mounted. A key ring from a directory is watched for rotations on the current runtime until
+    /// `shutdown`, so a replaced API generation stops polling it.
     ///
     /// # Errors
     /// An invalid `privacy` setting, a key ring that does not load, or a ticket key that is not
     /// standard base64 of at least 32 bytes.
-    pub fn new(pool: PgPool, config: &PrivacyConfig) -> anyhow::Result<Self> {
+    pub fn new(
+        pool: PgPool,
+        config: &PrivacyConfig,
+        shutdown: &tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<Self> {
         config.validate_api()?;
         config.store.validate()?;
-        let keys: Arc<dyn KeyProvider> = match config.keys.dir()? {
+        let (keys, watched): (Arc<dyn KeyProvider>, _) = match config.keys.dir()? {
             Some(dir) => {
                 let ring = Arc::new(ReloadingKeyRing::open(dir)?);
-                tokio::spawn(Arc::clone(&ring).watch(KEY_WATCH, std::future::pending()));
-                ring
+                (Arc::clone(&ring) as Arc<dyn KeyProvider>, Some(ring))
             }
-            None => Arc::new(config.keys.load().map_err(|error| {
-                anyhow::anyhow!(
-                    "privacy.keys: {error}. Mount the key ring at privacy.keys.dir, the same as \
-                     the privacy service's"
-                )
-            })?),
+            None => (
+                Arc::new(config.keys.load().map_err(|error| {
+                    anyhow::anyhow!(
+                        "privacy.keys: {error}. Mount the key ring at privacy.keys.dir, the same \
+                         as the privacy service's"
+                    )
+                })?),
+                None,
+            ),
         };
         // The ledger key's rules: standard base64, at least 32 bytes, no placeholder.
         let ticket_key = tankovault_auth::ledger::decode_ledger_key(&config.ticket_key)
             .map_err(|e| anyhow::anyhow!("privacy.ticket_key: {e}"))?;
         let scheme = TicketScheme::hmac(ticket_key)
             .map_err(|e| anyhow::anyhow!("privacy.ticket_key: {e}"))?;
+        let blobs = blob_source(&config.blob)?;
+        // Started only once nothing above can fail, so a refused construction leaves no watcher.
+        if let Some(ring) = watched {
+            tokio::spawn(ring.watch(KEY_WATCH, shutdown.clone().cancelled_owned()));
+        }
         Ok(Self {
             store: Arc::new(PgJobStore::new(pool, config.store.clone())),
             store_config: config.store.clone(),
             max_attempts: config.host.max_attempts,
             ticket_ttl: config.host.ticket_ttl(),
             lift_notice: config.host.restriction_lift_notice(),
-            blobs: blob_source(&config.blob)?,
+            blobs,
             keys,
             tickets: Arc::new(TicketHasher::new(scheme, None)),
         })

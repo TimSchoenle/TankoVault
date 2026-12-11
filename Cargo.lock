@@ -6488,6 +6488,7 @@ version = "15.2.2"
 dependencies = [
  "secrecy",
  "serde",
+ "serde_json",
  "tabula-archive",
  "tabula-blob",
  "tabula-core",

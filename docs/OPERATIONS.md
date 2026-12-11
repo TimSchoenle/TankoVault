@@ -823,7 +823,8 @@ notifier holds the event until the copy is fresh again, without spending its fou
 the sync sweep skips the tick and logs `restrictions:`. A long
 transaction anywhere on the cluster holds new changes back from the feed, so a restriction
 recorded during one can leave both services refusing until it ends. The recommendation build
-reads the restricted set once per pass.
+reads the restricted set once per pass. Until the [cut-over](#cutting-over-to-tabula-one-way)
+import has run, all of them also count the rows in `privacy_restriction_carryover` as in force.
 
 ### Cutting over to tabula (one-way)
 
@@ -837,33 +838,31 @@ restoring the database and the blob store from before step 1. Plan a maintenance
    account is `erasing`: dropping its job would leave it frozen with nothing to finish it. Find
    them with `SELECT count(*) FROM users WHERE status = 'erasing'`; a failed one needs
    a retry first (`POST /v1/admin/privacy/jobs/{id}/retry`). Exports in flight are abandoned; their subjects request a new one.
-2. **Export the restrictions in force**, with the *new* release's `xtask` against the database
-   *before* it migrates (the command refuses once `dsr` is gone):
-
-   ```bash
-   cargo run -p xtask -- privacy export-restrictions --out restrictions.jsonl
-   ```
-
-   The file names subjects: keep it on the operator's machine and delete it after step 6.
-3. **Set the new configuration** ([`CONFIGURATION.md`](CONFIGURATION.md), section `privacy`, and
+2. **Set the new configuration** ([`CONFIGURATION.md`](CONFIGURATION.md), section `privacy`, and
    §8 "Removed keys"): a key ring (`TANKOVAULT_PRIVACY__KEYS__DIR` pointing at a mounted Secret
    directory), a new `TANKOVAULT_PRIVACY__LEDGER_KEY`, `TANKOVAULT_PRIVACY__TICKET_KEY` on both
    `api` and `privacy`, and `TANKOVAULT_PRIVACY__HOST__BACKUP_RETENTION_DAYS`.
-4. **Delete the old blobs:** the top-level `jobs/` and `ledger/` prefixes of the volume or bucket.
+3. **Delete the old blobs:** the top-level `jobs/` and `ledger/` prefixes of the volume or bucket.
    The new engine writes under two-hex-digit prefixes (`3f/jobs/…`, `aa/ledger/…`), so nothing
    new is caught by this.
-5. **Deploy and migrate:** start `migrate` (bootstrap), which applies tabula's migrations and
-   `0085`.
-6. **Import the restrictions**, which refuses while `dsr` still exists and is safe to run twice:
+4. **Deploy and migrate:** start `migrate` (bootstrap), which applies tabula's migrations and
+   `0085`. Before it drops `dsr`, `0085` copies every restriction still in force into
+   `privacy_restriction_carryover`.
+5. **Start the services.** Every processing site treats a row of `privacy_restriction_carryover`
+   as a restriction in force, exactly as if tabula held it, so no restricted subject is processed
+   while the rows wait for step 6.
+6. **Import the restrictions** into tabula:
 
    ```bash
-   cargo run -p xtask -- privacy import-restrictions --in restrictions.jsonl
+   cargo run -p xtask -- privacy import-restrictions
    ```
 
-   A restriction with an announced lift keeps its due date. Then delete the file.
-7. **Start the services.** Only now start `notifier`, `sync` and `control-plane`: started before
-   step 6 they would read an empty restriction set and process restricted subjects.
-8. **Quarantine the backups taken before step 5.** The old ledger is gone, so `reapply-erasures`
+   Each row moves in its own transaction: recorded in tabula, its lift scheduled if one was
+   announced, and deleted from the holding table. A run that fails part-way leaves the rest in
+   force where they are; run it again. It prints counts only. Until it has run, a restriction
+   carried over cannot be lifted in the console, and the table stays non-empty; check with
+   `SELECT count(*) FROM privacy_restriction_carryover`, which must be 0.
+7. **Quarantine the backups taken before step 4.** The old ledger is gone, so `reapply-erasures`
    cannot erase again the accounts such a backup would bring back. Delete them, or keep them
    where restoring one needs a deliberate decision.
 

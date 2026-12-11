@@ -15,7 +15,7 @@ use crate::pair::{PairReading, PairSide};
 use crate::types::Adjudication;
 
 /// Recorded with every v2 verdict, so a shadow row names the weights that produced it.
-pub const MODEL_VERSION: &str = "v2.1-prior";
+pub const MODEL_VERSION: &str = "v2.2-prior";
 
 /// At or above this score v2 merges without review.
 ///
@@ -160,10 +160,30 @@ pub fn compare(left: PairSide<'_>, right: PairSide<'_>, reading: &PairReading) -
                 Credits::Missing => Level::Missing,
             },
         ),
-        (Feature::Year, pairwise(s.year_agreement, s.year_conflict)),
+        (
+            Feature::Year,
+            if plausible_year(left.release_year) && plausible_year(right.release_year) {
+                pairwise(s.year_agreement, s.year_conflict)
+            } else {
+                Level::Missing
+            },
+        ),
         (Feature::Medium, pairwise(s.type_agreement, s.type_conflict)),
         (Feature::Tags, pairwise(s.tag_overlap, false)),
     ]
+}
+
+/// Earliest release year v2 reads as a year; scrapers record chapter counts and day-of-month
+/// fragments (`4`, `26`) in the same column.
+const EARLIEST_YEAR: i32 = 1900;
+
+/// How many years past the current one a release year may lie (announced serialisations).
+const YEARS_AHEAD: i32 = 2;
+
+/// Whether a recorded release year can be compared at all.
+fn plausible_year(year: Option<i32>) -> bool {
+    let latest = time::OffsetDateTime::now_utc().year() + YEARS_AHEAD;
+    year.is_some_and(|y| (EARLIEST_YEAR..=latest).contains(&y))
 }
 
 /// Whether a primary title of each side folds to the same non-empty key.
@@ -250,13 +270,27 @@ pub struct VerdictV2 {
 }
 
 /// Whether a score above [`T_AUTO`] rests on a level too weak to merge on: a disagreement on
-/// authors set aside as noise, or a title that is only similar.
+/// authors set aside as noise, a title that is only similar, or a tracker id conflict.
 ///
-/// Both levels exist to keep same-work pairs in the queue instead of withdrawing them; neither
+/// The first two exist to keep same-work pairs in the queue instead of withdrawing them; neither
 /// may lift a pair past review, or a noisy credit list would turn an identical title into a merge.
+/// An id conflict is outweighed only by attributes scrapers get wrong, so it is never a merge.
 fn unconfirmed_auto(comparison: &Comparison) -> bool {
     comparison.contains(&(Feature::Author, Level::Unverified))
         || comparison.contains(&(Feature::Title, Level::Similar))
+        || comparison.contains(&(Feature::Ids, Level::Conflict))
+}
+
+/// Conflicts on attributes scrapers routinely get wrong; alone they may not withdraw a pair.
+const SOFT_CONFLICTS: [Feature; 3] = [Feature::Author, Feature::Year, Feature::Medium];
+
+/// The summed (negative) weight of the soft conflicts in a comparison.
+fn soft_conflict_weight(comparison: &Comparison) -> f32 {
+    comparison
+        .iter()
+        .filter(|(f, l)| *l == Level::Conflict && SOFT_CONFLICTS.contains(f))
+        .map(|(f, l)| weight(*f, *l))
+        .sum()
 }
 
 /// Adjudicates a pair under scorer v2.
@@ -265,8 +299,8 @@ fn unconfirmed_auto(comparison: &Comparison) -> bool {
 /// whatever else agrees (owner decisions 2026-12-09: language and uncensored editions are
 /// separate series, and `AniList` lists both editions under one id); a trusted id agreement
 /// with no id conflict merges; otherwise the score decides against [`T_AUTO`] and [`T_REVIEW`].
-/// Until the weights are fitted, a pair that only an author conflict keeps below review stays
-/// in review rather than being withdrawn.
+/// Until the weights are fitted, a pair that only author, year or medium conflicts keep below
+/// review stays in review rather than being withdrawn.
 #[must_use]
 pub fn adjudicate_v2(left: PairSide<'_>, right: PairSide<'_>, reading: &PairReading) -> VerdictV2 {
     let s = reading.assessment.signals;
@@ -290,10 +324,8 @@ pub fn adjudicate_v2(left: PairSide<'_>, right: PairSide<'_>, reading: &PairRead
         (MergeVerdict::Review, "v2_unconfirmed_above_auto")
     } else if score >= T_REVIEW {
         (MergeVerdict::Review, "v2_score_review")
-    } else if comparison.contains(&(Feature::Author, Level::Conflict))
-        && score - weight(Feature::Author, Level::Conflict) >= T_REVIEW
-    {
-        (MergeVerdict::Review, "v2_author_conflict_only")
+    } else if score - soft_conflict_weight(&comparison) >= T_REVIEW {
+        (MergeVerdict::Review, "v2_soft_conflict_only")
     } else {
         (MergeVerdict::Distinct, "v2_score_below_review")
     };
@@ -604,6 +636,75 @@ mod tests {
             MergeVerdict::Distinct,
             "{verdict:?}"
         );
+    }
+
+    fn unlisted_in(title: &str, year: i32) -> PairSide<'_> {
+        PairSide {
+            canonical_listed: false,
+            release_year: Some(year),
+            ..side(title, &[], &[])
+        }
+    }
+
+    /// A scraped release year of `4` "conflicted" with 2026 and withdrew two listings of one
+    /// work (shadow sweep 2026-12-11: `The Baby Dragon Only Wants to Live Alone With the
+    /// Princess`).
+    #[test]
+    fn an_implausible_release_year_is_missing_not_a_conflict() {
+        let verdict = judge(
+            unlisted_in("the baby dragon wants to live alone", 4),
+            unlisted_in("the baby dragon wants to live alone", 2026),
+            0.9,
+        );
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Year, Level::Missing)),
+            "{verdict:?}"
+        );
+    }
+
+    /// Identical unlisted canonicals weigh only `Alias`, so a year conflict alone withdrew them
+    /// (shadow sweep 2026-12-11: `Wo De Nu Tudi Men Dou Shi Weilai Zhu Tian Dalao`, 2021/2026).
+    #[test]
+    fn a_pair_only_a_year_conflict_keeps_below_review_stays_queued() {
+        let verdict = judge(
+            unlisted_in("wo de nu tudi men dou shi weilai zhu tian dalao", 2021),
+            unlisted_in("wo de nu tudi men dou shi weilai zhu tian dalao", 2026),
+            1.0,
+        );
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Year, Level::Conflict))
+        );
+        assert!(verdict.score < T_REVIEW, "{verdict:?}");
+        assert_eq!(verdict.adjudication.verdict, MergeVerdict::Review);
+        assert_eq!(verdict.adjudication.reason, "v2_soft_conflict_only");
+    }
+
+    /// An exact title with agreeing timing, authors and year outweighed a tracker id conflict
+    /// at exactly `T_AUTO` and would have merged (shadow sweep 2026-12-11).
+    #[test]
+    fn an_id_conflict_caps_the_verdict_at_review() {
+        let a = ["Roy".to_owned()];
+        let tags = ["fantasy".to_owned()];
+        let dated = |title| PairSide {
+            release_year: Some(2017),
+            tags: &tags,
+            ..credited(title, &a)
+        };
+        let (left, right) = (
+            dated("kamitachi ni hirowareta otoko"),
+            dated("kamitachi ni hirowareta otoko"),
+        );
+        let mut reading = read_pair(left, right, 1.0);
+        reading.assessment.signals.live_timing_agreement = true;
+        reading.assessment.signals.external_id_conflict = true;
+        let verdict = adjudicate_v2(left, right, &reading);
+        assert!(verdict.score >= T_AUTO, "{verdict:?}");
+        assert_eq!(verdict.adjudication.verdict, MergeVerdict::Review);
+        assert_eq!(verdict.adjudication.reason, "v2_unconfirmed_above_auto");
     }
 
     #[test]

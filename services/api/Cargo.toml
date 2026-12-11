@@ -29,6 +29,7 @@ tankovault-db = { workspace = true }
 # Export jobs: the API creates and reads them; the `privacy` service runs them.
 tabula-core = { workspace = true }
 tabula-store-pg = { workspace = true }
+tabula-axum = { workspace = true }
 # Opening a finished export for download: the sealed volumes, and the directory they are in.
 tabula-archive = { workspace = true }
 tabula-blob = { workspace = true, features = ["s3"] }

@@ -1873,7 +1873,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3682,7 +3682,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4486,7 +4486,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.15.0",
+ "itertools 0.13.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -4555,7 +4555,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4594,9 +4594,9 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "tracing",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5013,7 +5013,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5072,7 +5072,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5783,7 +5783,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6165,8 +6165,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-archive"
-version = "1.0.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+version = "1.1.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
 dependencies = [
  "aead-stream",
  "aes",
@@ -6196,9 +6196,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "tabula-axum"
+version = "1.1.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
+dependencies = [
+ "async-trait",
+ "axum",
+ "futures",
+ "http",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tabula-archive",
+ "tabula-core",
+ "thiserror 2.0.21",
+ "time",
+ "tracing",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
 name = "tabula-blob"
-version = "1.0.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+version = "1.1.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6217,8 +6238,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-core"
-version = "1.0.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+version = "1.1.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6240,8 +6261,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-runtime"
-version = "1.0.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+version = "1.1.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6264,8 +6285,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-store-pg"
-version = "1.0.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+version = "1.1.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
 dependencies = [
  "async-trait",
  "serde",
@@ -6320,6 +6341,7 @@ dependencies = [
  "sha2 0.11.3",
  "sqlx",
  "tabula-archive",
+ "tabula-axum",
  "tabula-blob",
  "tabula-core",
  "tabula-store-pg",
@@ -6918,7 +6940,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8282,7 +8304,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8933,7 +8955,7 @@ dependencies = [
  "memchr",
  "nix",
  "typed-path",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

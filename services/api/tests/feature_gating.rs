@@ -100,8 +100,8 @@ async fn the_same_route_is_reachable_with_the_feature_on() {
     );
 }
 
-/// Background export jobs switched off close exactly their routes: the request queue under the
-/// same `/v1/me/privacy` prefix stays open.
+/// Background exports switched off close exactly tabula's router under `/v1/privacy`: the
+/// request queue under `/v1/me/privacy` stays open.
 #[tokio::test]
 async fn export_jobs_off_leave_the_request_queue_alone() {
     let app = TestApp::spawn_with(
@@ -114,7 +114,7 @@ async fn export_jobs_off_leave_the_request_queue_alone() {
     let token = app.bearer(user);
 
     let (status, body) = app
-        .call("GET", "/v1/me/privacy/exports", Some(&token), None)
+        .call("GET", "/v1/privacy/requests", Some(&token), None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["feature"], "privacy.async_export");
@@ -122,10 +122,12 @@ async fn export_jobs_off_leave_the_request_queue_alone() {
     let grant = app.enrolled_and_elevated(user).await;
     let job = uuid::Uuid::now_v7();
     for (method, path) in [
-        ("DELETE", format!("/v1/me/privacy/exports/{job}")),
+        ("POST", "/v1/privacy/exports".to_owned()),
+        ("DELETE", format!("/v1/privacy/requests/{job}")),
+        ("DELETE", format!("/v1/privacy/requests/{job}/volumes")),
         (
             "POST",
-            format!("/v1/me/privacy/exports/{job}/volumes/1/ticket"),
+            format!("/v1/privacy/requests/{job}/volumes/1/tickets"),
         ),
         ("GET", "/v1/privacy/downloads/some-ticket".to_owned()),
     ] {
@@ -142,12 +144,13 @@ async fn export_jobs_off_leave_the_request_queue_alone() {
     assert_eq!(
         status,
         StatusCode::OK,
-        "the request queue shares the prefix but not the flag"
+        "the request queue is a different flag"
     );
 }
 
-/// With the flag on, a user starts one export job, a second is refused while it is active, and
-/// another account cannot read it: its id answers `404`, the same as an unknown one.
+/// With the flag on, a second request while one export is active returns that export instead
+/// of starting another, and another account cannot read it: its id answers `404`, the same as an
+/// unknown one.
 #[tokio::test]
 async fn an_export_job_is_one_at_a_time_and_owner_scoped() {
     let app = TestApp::spawn_with(
@@ -160,41 +163,43 @@ async fn an_export_job_is_one_at_a_time_and_owner_scoped() {
     let token = app.bearer(owner);
     let grant = app.enrolled_and_elevated(owner).await;
 
-    let (status, job) = app
+    let (status, created) = app
         .call_elevated(
             "POST",
-            "/v1/me/privacy/exports",
+            "/v1/privacy/exports",
             Some(&token),
             Some(&grant),
             None,
         )
         .await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
-    assert_eq!(job["status"], "queued");
-    let id = job["id"].as_str().expect("job id").to_owned();
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["created"], true);
+    assert_eq!(created["request"]["status"], "queued");
+    let id = created["request"]["id"]
+        .as_str()
+        .expect("job id")
+        .to_owned();
 
-    let (status, _) = app
+    let (status, again) = app
         .call_elevated(
             "POST",
-            "/v1/me/privacy/exports",
+            "/v1/privacy/exports",
             Some(&token),
             Some(&grant),
             None,
         )
         .await;
-    assert_eq!(
-        status,
-        StatusCode::CONFLICT,
-        "one active export job per account"
-    );
+    assert_eq!(status, StatusCode::OK, "one active export per account");
+    assert_eq!(again["created"], false);
+    assert_eq!(again["request"]["id"], id.as_str());
 
     let (status, list) = app
-        .call("GET", "/v1/me/privacy/exports", Some(&token), None)
+        .call("GET", "/v1/privacy/requests", Some(&token), None)
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(list.as_array().map(Vec::len), Some(1));
+    assert_eq!(list["requests"].as_array().map(Vec::len), Some(1));
 
-    let path = format!("/v1/me/privacy/exports/{id}");
+    let path = format!("/v1/privacy/requests/{id}");
     let (status, _) = app.call("GET", &path, Some(&token), None).await;
     assert_eq!(status, StatusCode::OK);
 

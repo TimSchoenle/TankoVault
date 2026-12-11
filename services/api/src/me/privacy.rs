@@ -15,11 +15,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use secrecy::SecretString;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tankovault_contracts::me::{
-    ErasureJobView, ExportJobView, PrivacyRequestKind, PrivacyRequestView,
-    ProcessingRestrictionView,
+    ErasureJobView, PrivacyRequestKind, PrivacyRequestView, ProcessingRestrictionView,
 };
 use tankovault_db::repo::privacy::erasure::Origin;
 use tankovault_domain::Feature;
@@ -190,112 +188,27 @@ async fn erase_own_account(state: &AppState, user: &AuthUser) -> ApiResult<()> {
     Ok(())
 }
 
-/// Start an export job
+/// End an export, deleting what it produced
 ///
-/// Starts a background export of everything the system holds about the authenticated user. One
-/// export job per account runs at a time. Once it has completed, a notification says so and its
-/// volumes can be downloaded until they expire.
-///
-/// Behind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.
-#[utoipa::path(
-    post,
-    path = "/v1/me/privacy/exports",
-    tag = ME_ACCOUNT_TAG,
-    security(("bearer_auth" = [])),
-    responses(
-        (status = 202, description = "The started job", body = ExportJobView),
-        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
-        (status = 403, description = "a step-up is required", body = crate::error::ProblemDetails),
-        (status = 404, description = "background export jobs are switched off", body = crate::error::ProblemDetails),
-        (status = 409, description = "an export job for this account is already queued or running", body = crate::error::ProblemDetails),
-    )
-)]
-pub async fn start_export_job(
-    State(state): State<AppState>,
-    Elevated(user): Elevated,
-) -> ApiResult<(StatusCode, Json<ExportJobView>)> {
-    let subject = user.user_id.as_uuid().to_string();
-    let job = state
-        .export_jobs
-        .start(user.user_id, subject.clone(), None)
-        .await?;
-    audit(
-        &state,
-        &user,
-        "account.export.requested",
-        &subject,
-        &serde_json::json!({ "job_id": job.id }),
-    )
-    .await;
-    Ok((StatusCode::ACCEPTED, Json(job)))
-}
-
-/// List my export jobs
-///
-/// The authenticated account's export jobs, newest first, with their progress.
-#[utoipa::path(
-    get,
-    path = "/v1/me/privacy/exports",
-    tag = ME_ACCOUNT_TAG,
-    security(("bearer_auth" = [])),
-    responses(
-        (status = 200, description = "The caller's export jobs", body = Vec<ExportJobView>),
-        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
-        (status = 404, description = "background export jobs are switched off", body = crate::error::ProblemDetails),
-    )
-)]
-pub async fn list_export_jobs(
-    State(state): State<AppState>,
-    user: AuthUser,
-) -> ApiResult<Json<Vec<ExportJobView>>> {
-    Ok(Json(state.export_jobs.list(user.user_id).await?))
-}
-
-/// Read one of my export jobs
-///
-/// Scoped to the caller: another account's job answers `404`, exactly like an unknown id, so the
-/// id alone discloses nothing.
-#[utoipa::path(
-    get,
-    path = "/v1/me/privacy/exports/{id}",
-    tag = ME_ACCOUNT_TAG,
-    params(("id" = Uuid, Path, description = "Export job id")),
-    security(("bearer_auth" = [])),
-    responses(
-        (status = 200, description = "The job", body = ExportJobView),
-        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
-        (status = 404, description = "no such export job for this caller", body = crate::error::ProblemDetails),
-    )
-)]
-pub async fn get_export_job(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(id): Path<Uuid>,
-) -> ApiResult<Json<ExportJobView>> {
-    match state.export_jobs.get(id).await? {
-        Some((Some(subject), job)) if subject == user.user_id.as_uuid() => Ok(Json(job)),
-        _ => Err(ApiError::NotFound),
-    }
-}
-
-/// Cancel an export job, or delete what it produced
-///
-/// Cancels a job that has not finished. For one that has, deletes its volumes now: they can no
-/// longer be downloaded, whatever tickets are outstanding. Repeating it changes nothing.
+/// Cancels an export that has not finished. For one that has, deletes its volumes now: they can
+/// no longer be downloaded, whatever tickets are outstanding. Repeating it changes nothing.
+/// `DELETE /v1/privacy/requests/{id}` only cancels, and leaves a finished export's volumes until
+/// they expire.
 #[utoipa::path(
     delete,
-    path = "/v1/me/privacy/exports/{id}",
+    path = "/v1/privacy/requests/{job}/volumes",
     tag = ME_ACCOUNT_TAG,
-    params(("id" = Uuid, Path, description = "Export job id")),
+    // `job`, as tabula-axum names the same segment: the router refuses two names for one.
+    params(("job" = Uuid, Path, description = "Export id")),
     security(("bearer_auth" = [])),
     responses(
         (status = 204, description = "Cancelled, or deleted"),
         (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
         (status = 403, description = "a step-up is required", body = crate::error::ProblemDetails),
-        (status = 404, description = "no such export job for this caller", body = crate::error::ProblemDetails),
+        (status = 404, description = "no such export for this caller", body = crate::error::ProblemDetails),
     )
 )]
-pub async fn delete_export_job(
+pub async fn purge_export(
     State(state): State<AppState>,
     // Deleting it is how an attacker would keep the answer to an access request from its subject.
     Elevated(user): Elevated,
@@ -316,64 +229,6 @@ pub async fn delete_export_job(
     )
     .await;
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// A single-use credential for one download of one export volume.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct ExportDownloadTicket {
-    /// Spend it at `GET /v1/privacy/downloads/{ticket}`.
-    // A `SecretString` because it downloads the caller's entire record without any other
-    // credential.
-    #[serde(serialize_with = "crate::secret::expose_onto_wire")]
-    #[schema(value_type = String)]
-    pub ticket: SecretString,
-    /// Seconds it can be spent for.
-    pub expires_in: u64,
-}
-
-/// Mint a download ticket
-///
-/// A single-use credential for one download of one volume, spent at `GET
-/// /v1/privacy/downloads/{ticket}`. A browser download cannot carry the access token, which the
-/// client keeps in memory; this stands in for it.
-///
-/// Behind a step-up for the reason [`export_data`] is.
-#[utoipa::path(
-    post,
-    path = "/v1/me/privacy/exports/{id}/volumes/{n}/ticket",
-    tag = ME_ACCOUNT_TAG,
-    params(
-        ("id" = Uuid, Path, description = "Export job id"),
-        ("n" = u32, Path, description = "Volume number, from 1"),
-    ),
-    security(("bearer_auth" = [])),
-    responses(
-        (status = 200, description = "The ticket", body = ExportDownloadTicket),
-        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
-        (status = 403, description = "a step-up is required", body = crate::error::ProblemDetails),
-        (status = 404, description = "no such export job or volume for this caller", body = crate::error::ProblemDetails),
-        (status = 409, description = "the volume has expired, was deleted, or has no downloads left", body = crate::error::ProblemDetails),
-    )
-)]
-pub async fn export_download_ticket(
-    State(state): State<AppState>,
-    Elevated(user): Elevated,
-    Path((id, volume)): Path<(Uuid, u32)>,
-) -> ApiResult<Response> {
-    let (ticket, expires_in) = state
-        .export_jobs
-        .mint_ticket(user.user_id, id, volume)
-        .await?;
-    audit(
-        &state,
-        &user,
-        "account.export.ticket",
-        &id.to_string(),
-        &serde_json::json!({ "volume": volume }),
-    )
-    .await;
-    let no_store = [(header::CACHE_CONTROL, "no-store")];
-    Ok((no_store, Json(ExportDownloadTicket { ticket, expires_in })).into_response())
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

@@ -1958,7 +1958,10 @@ jobs:
     # Skipped, not failed, when there was nothing to release: `desktop-release` only runs behind
     # `release_created`, so on an ordinary push to `main` it reports `skipped` and the previous
     # release's tag, the base this job needs, has been in place for as long as that release has.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.release-please.result == 'success' && (needs.desktop-release.result == 'success' || needs.desktop-release.result == 'skipped') }}
+    # A `skipped` on a release run is different: a failed `desktop` or `manifest` leg left the
+    # draft unpublished and the new tag absent, so proposing the next release now would compute
+    # its changelog and version from the wrong base.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.release-please.result == 'success' && (needs.desktop-release.result == 'success' || (needs.desktop-release.result == 'skipped' && needs.release-please.outputs.release_created != 'true')) }}
     # Required, not decorative: `RELEASE_BOT_*` are `release` environment secrets, and a job that
     # omits the environment reads them as empty strings.
     environment:

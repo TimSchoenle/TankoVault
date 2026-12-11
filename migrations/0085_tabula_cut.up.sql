@@ -2,6 +2,17 @@
 -- are dropped with everything in them, and nothing is carried over. tabula's migrator creates the
 -- `tabula` schema after this one, and its own erasure ledger replaces this table. The engine's
 -- blob store objects under `jobs/` and `ledger/` are deleted by the operator (docs/OPERATIONS.md).
+-- An account mid-erasure is frozen until its job finalises; dropping the job would leave it frozen
+-- for good with nothing to finish it, so the cut waits until no erasure is outstanding.
+DO $guard$
+BEGIN
+  IF EXISTS (SELECT 1 FROM users WHERE status = 'erasing') THEN
+    RAISE EXCEPTION 'accounts are mid-erasure: drain the privacy worker before the tabula cut-over'
+      USING HINT = 'docs/OPERATIONS.md, "Cutting over to tabula"';
+  END IF;
+END
+$guard$;
+
 DROP SCHEMA IF EXISTS dsr CASCADE;
 DROP TABLE IF EXISTS privacy_erasure_ledger;
 

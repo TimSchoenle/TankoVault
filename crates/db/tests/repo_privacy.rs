@@ -560,3 +560,36 @@ async fn an_unreadable_request_list_does_not_block_the_erasure() {
         .expect("read");
     assert_eq!(status, "completed", "unlinked, it could never be closed");
 }
+
+/// The bug this pins: the tabula cut-over dropped the engine's jobs while an account was frozen
+/// mid-erasure, leaving it frozen for good with no job to finish or retry.
+#[tokio::test]
+async fn the_tabula_cut_over_waits_for_outstanding_erasures() {
+    let db = TestDb::spawn().await;
+    let subject = seed_subject(&db, "frozen").await;
+    tankovault_db::MIGRATOR
+        .undo(&db.pool, 84)
+        .await
+        .expect("revert the cut-over");
+    sqlx::query("UPDATE users SET status = 'erasing' WHERE id = $1")
+        .bind(subject.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("freeze the account");
+
+    let refused = tankovault_db::MIGRATOR
+        .run_to(85, &db.pool)
+        .await
+        .expect_err("the cut-over must refuse while an erasure is outstanding");
+    assert!(refused.to_string().contains("mid-erasure"), "{refused}");
+
+    sqlx::query("UPDATE users SET status = 'active' WHERE id = $1")
+        .bind(subject.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("thaw the account");
+    tankovault_db::MIGRATOR
+        .run_to(85, &db.pool)
+        .await
+        .expect("the cut-over runs once no erasure is outstanding");
+}

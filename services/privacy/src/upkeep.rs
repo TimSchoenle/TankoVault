@@ -63,26 +63,41 @@ impl Upkeep {
             }
         }
 
-        // Failures older than the lookback were audited long ago or have aged out with it.
-        let since = now - self.lookback;
-        for failed in self.store.failed_jobs(JobKind::Erase, since, BATCH).await? {
-            let target = failed.id.to_string();
-            if erasure::audited_since(
-                &self.pool,
-                erasure::FAILED_ACTION,
-                &target,
-                failed.finished_at,
-            )
-            .await?
-            {
-                continue;
+        // Failures older than the lookback were audited long ago or have aged out with it. Pages
+        // move on by finish time, so audited failures cannot hold back later ones.
+        let mut since = now - self.lookback;
+        loop {
+            let page = self.store.failed_jobs(JobKind::Erase, since, BATCH).await?;
+            for failed in &page {
+                let target = failed.id.to_string();
+                if erasure::audited_since(
+                    &self.pool,
+                    erasure::FAILED_ACTION,
+                    &target,
+                    failed.finished_at,
+                )
+                .await?
+                {
+                    continue;
+                }
+                let event = AuditEvent::new(erasure::FAILED_ACTION)
+                    .target(target)
+                    .detail(crate::erasure::failure_detail(failed.error.as_deref()))
+                    .outcome(AuditOutcome::Failure);
+                self.audit.record(event).await;
+                report.audited += 1;
             }
-            let event = AuditEvent::new(erasure::FAILED_ACTION)
-                .target(target)
-                .detail(crate::erasure::failure_detail(failed.error.as_deref()))
-                .outcome(AuditOutcome::Failure);
-            self.audit.record(event).await;
-            report.audited += 1;
+            // A full page that all finished at one instant cannot be paged past; the next pass
+            // retries it.
+            match page.last() {
+                Some(last)
+                    if page.len() == usize::try_from(BATCH).unwrap_or(usize::MAX)
+                        && last.finished_at > since =>
+                {
+                    since = last.finished_at;
+                }
+                _ => break,
+            }
         }
         Ok(report)
     }

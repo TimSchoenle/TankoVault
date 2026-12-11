@@ -52,10 +52,13 @@ pub(crate) async fn export(pool: &PgPool, args: &[String]) -> anyhow::Result<()>
     )
     .fetch_all(pool)
     .await?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // The file names subjects: readable by its owner only, from the moment it exists.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = std::io::BufWriter::new(
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
+        options
             .open(out)
             .map_err(|e| anyhow::anyhow!("create {out}: {e}"))?,
     );

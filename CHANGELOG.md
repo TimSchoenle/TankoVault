@@ -12,6 +12,13 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [15.2.2](https://github.com/TimSchoenle/TankoVault/compare/v15.2.1...v15.2.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **matcher:** cap v2 id conflicts and keep soft conflicts in review ([#859](https://github.com/TimSchoenle/TankoVault/issues/859)) ([2a7aa6a](https://github.com/TimSchoenle/TankoVault/commit/2a7aa6afd5625969eb91528c0b70ccf345d7c0e8))
+
 ## [15.2.1](https://github.com/TimSchoenle/TankoVault/compare/v15.2.0...v15.2.1) (2026-12-10)
 
 

@@ -1479,8 +1479,6 @@ pub mod types {
         Queued,
         #[serde(rename = "running")]
         Running,
-        #[serde(rename = "parts_ready")]
-        PartsReady,
         #[serde(rename = "completed")]
         Completed,
         #[serde(rename = "failed")]
@@ -1493,7 +1491,6 @@ pub mod types {
             match *self {
                 Self::Queued => f.write_str("queued"),
                 Self::Running => f.write_str("running"),
-                Self::PartsReady => f.write_str("parts_ready"),
                 Self::Completed => f.write_str("completed"),
                 Self::Failed => f.write_str("failed"),
                 Self::Cancelled => f.write_str("cancelled"),
@@ -1506,7 +1503,6 @@ pub mod types {
             match value {
                 "queued" => Ok(Self::Queued),
                 "running" => Ok(Self::Running),
-                "parts_ready" => Ok(Self::PartsReady),
                 "completed" => Ok(Self::Completed),
                 "failed" => Ok(Self::Failed),
                 "cancelled" => Ok(Self::Cancelled),

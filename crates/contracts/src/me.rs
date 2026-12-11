@@ -143,8 +143,6 @@ pub enum ExportJobStatus {
     Queued,
     /// Reading data.
     Running,
-    /// Every part is written and verified, and waits for the privacy service to package it.
-    PartsReady,
     /// Packaged and ready.
     Completed,
     /// Stopped by an error; `error` says why.

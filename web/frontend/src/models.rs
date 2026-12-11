@@ -292,7 +292,6 @@ impl ExportJobStatusExt for ExportJobStatus {
         match self {
             Self::Queued => "account.privacy.archive.status.queued",
             Self::Running => "account.privacy.archive.status.running",
-            Self::PartsReady => "account.privacy.archive.status.packaging",
             Self::Completed => "account.privacy.archive.status.completed",
             Self::Failed => "account.privacy.archive.status.failed",
             Self::Cancelled => "account.privacy.archive.status.cancelled",

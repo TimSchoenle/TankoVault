@@ -154,7 +154,6 @@
                 "status": {
                     "queued": "Wartet",
                     "running": "In Arbeit",
-                    "packaging": "Wird gepackt",
                     "completed": "Bereit",
                     "failed": "Fehlgeschlagen",
                     "cancelled": "Abgebrochen"

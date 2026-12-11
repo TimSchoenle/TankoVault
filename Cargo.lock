@@ -6165,8 +6165,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-archive"
-version = "1.1.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
+version = "1.2.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
 dependencies = [
  "aead-stream",
  "aes",
@@ -6197,11 +6197,12 @@ dependencies = [
 
 [[package]]
 name = "tabula-axum"
-version = "1.1.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
+version = "1.2.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.23.1",
  "futures",
  "http",
  "secrecy",
@@ -6211,6 +6212,7 @@ dependencies = [
  "tabula-core",
  "thiserror 2.0.21",
  "time",
+ "tokio",
  "tracing",
  "utoipa",
  "uuid",
@@ -6218,8 +6220,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-blob"
-version = "1.1.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
+version = "1.2.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6238,8 +6240,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-core"
-version = "1.1.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
+version = "1.2.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6261,8 +6263,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-runtime"
-version = "1.1.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
+version = "1.2.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6285,8 +6287,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-store-pg"
-version = "1.1.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.1.0#62b653213d431bb1c71894004b6e41bf22d52f8d"
+version = "1.2.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
 dependencies = [
  "async-trait",
  "serde",

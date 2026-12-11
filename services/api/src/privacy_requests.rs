@@ -32,13 +32,15 @@ pub const PREFIX: &str = "/v1/privacy";
 #[derive(Clone)]
 struct Admitted(Arc<AuthUser>);
 
-/// The router, mounted at [`PREFIX`], with TankoVault's sign-in, step-up and audit log.
+/// The router, mounted at [`PREFIX`], with the host's sign-in, step-up and audit log.
 pub(crate) fn router(state: AppState, requests: RequestApi) -> Router {
     let audit = Arc::new(HostAudit {
         sink: Arc::clone(&state.audit),
     });
     let api = requests
-        .with_authorize(Arc::new(StepUp))
+        .with_authorize(Arc::new(StepUp {
+            pool: state.pool.clone(),
+        }))
         .with_audit(audit)
         .router()
         .route_layer(axum::middleware::from_fn_with_state(state, admit));
@@ -65,7 +67,7 @@ async fn admit(State(state): State<AppState>, request: Request, next: Next) -> R
     next.run(Request::from_parts(parts, body)).await
 }
 
-/// tabula-axum's OpenAPI description under [`PREFIX`], tagged and secured like the `/v1/me` routes:
+/// tabula-axum's API description under [`PREFIX`], tagged and secured like the `/v1/me` routes:
 /// every operation takes the bearer token but the download, whose ticket is the credential.
 pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     use utoipa::openapi::security::SecurityRequirement;
@@ -73,6 +75,9 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     let mut api = utoipa::openapi::OpenApi::default().nest(PREFIX, RequestApi::openapi());
     for (path, item) in &mut api.paths.paths {
         let public = path.ends_with("/downloads/{ticket}");
+        if path.ends_with("/openapi.json") {
+            describe_document(item);
+        }
         for operation in [
             item.get.as_mut(),
             item.post.as_mut(),
@@ -95,6 +100,28 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     api
 }
 
+/// Gives the router's own document a body schema: tabula declares it as bare `application/json`,
+/// which progenitor cannot generate a client method for.
+fn describe_document(item: &mut utoipa::openapi::PathItem) {
+    use utoipa::openapi::{ObjectBuilder, RefOr};
+
+    let Some(get) = item.get.as_mut() else {
+        return;
+    };
+    for response in get.responses.responses.values_mut() {
+        let RefOr::T(response) = response else {
+            continue;
+        };
+        for content in response.content.values_mut() {
+            if let RefOr::T(content) = content
+                && content.schema.is_none()
+            {
+                content.schema = Some(ObjectBuilder::new().into());
+            }
+        }
+    }
+}
+
 /// The caller [`admit`] admitted.
 struct HostAuth;
 
@@ -115,16 +142,24 @@ pub(crate) fn authenticate() -> Arc<dyn Authenticate> {
 
 /// Requesting, cancelling and downloading all end in, or keep from its subject, the caller's
 /// entire record, so they need a step-up, as `GET /v1/me/export` does. Reading does not.
-struct StepUp;
+///
+/// A download carries no session, only its ticket, so the account behind it is checked here: a
+/// ticket minted before the account was suspended or erased must not still open the export.
+struct StepUp {
+    pool: tankovault_db::PgPool,
+}
 
 #[async_trait]
 impl Authorize for StepUp {
     async fn authorize(
         &self,
-        _: &Caller,
+        caller: &Caller,
         operation: Operation,
         parts: &Parts,
     ) -> Result<(), Denied> {
+        if matches!(operation, Operation::Download { .. }) {
+            return self.active(caller).await;
+        }
         let sensitive = matches!(
             operation,
             Operation::RequestExport | Operation::CancelRequest(_) | Operation::MintTicket { .. }
@@ -135,6 +170,27 @@ impl Authorize for StepUp {
             .is_some_and(|Admitted(user)| user.elevated);
         if sensitive && !elevated {
             return Err(Denied::new(ApiError::StepUpRequired));
+        }
+        Ok(())
+    }
+
+    fn asks_about_downloads(&self) -> bool {
+        true
+    }
+}
+
+impl StepUp {
+    /// Lets the download through only for an account that is still active; anything else is
+    /// answered as an unknown ticket, the same as the route before tabula-axum.
+    async fn active(&self, caller: &Caller) -> Result<(), Denied> {
+        let subject = Uuid::parse_str(caller.subject.id())
+            .map(tankovault_domain::UserId::from_uuid)
+            .map_err(|_| Denied::new(ApiError::NotFound))?;
+        let principal = tankovault_db::repo::permissions::resolve(&self.pool, subject)
+            .await
+            .map_err(|error| Denied::new(ApiError::from(error)))?;
+        if principal.is_none_or(|p| p.status != tankovault_domain::AccountStatus::Active) {
+            return Err(Denied::new(ApiError::NotFound));
         }
         Ok(())
     }
@@ -161,6 +217,12 @@ impl Audit for HostAudit {
                 "account.export.cancelled",
                 job.as_uuid(),
                 serde_json::json!({}),
+            ),
+            RequestEvent::VolumesPurged { job, volumes, .. } => signed_in(
+                admitted,
+                "account.export.purged",
+                job.as_uuid(),
+                serde_json::json!({ "volumes": volumes }),
             ),
             RequestEvent::TicketMinted { job, volume, .. } => signed_in(
                 admitted,

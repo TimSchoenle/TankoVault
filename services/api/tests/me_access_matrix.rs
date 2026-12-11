@@ -354,7 +354,7 @@ fn me_gates() -> Vec<Gate> {
             "/v1/me/privacy/requests/{id}",
             "/v1/me/privacy/requests/00000000-0000-7000-8000-00000000000a",
         ),
-        // --- exports: tabula-axum's router, and the purge beside it ---
+        // --- exports: tabula-axum's router ---
         get("/v1/privacy/requests", "/v1/privacy/requests"),
         get("/v1/privacy/openapi.json", "/v1/privacy/openapi.json"),
         elevated("POST", "/v1/privacy/exports", "/v1/privacy/exports"),
@@ -366,11 +366,6 @@ fn me_gates() -> Vec<Gate> {
             "DELETE",
             "/v1/privacy/requests/{job}",
             "/v1/privacy/requests/00000000-0000-7000-8000-00000000000b",
-        ),
-        elevated(
-            "DELETE",
-            "/v1/privacy/requests/{job}/volumes",
-            "/v1/privacy/requests/00000000-0000-7000-8000-00000000000b/volumes",
         ),
         elevated(
             "POST",

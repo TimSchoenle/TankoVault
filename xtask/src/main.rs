@@ -720,6 +720,7 @@ fn openapi(check: bool) -> anyhow::Result<()> {
     downgrade_to_3_0(&mut spec_json);
     inject_rust_types(&mut spec_json);
     drop_alternative_accepted(&mut spec_json);
+    drop_date_time_formats(&mut spec_json);
 
     let spec: openapiv3::OpenAPI = serde_json::from_value(spec_json)
         .map_err(|e| anyhow::anyhow!("Failed to parse OpenAPI for progenitor: {e}"))?;
@@ -931,6 +932,24 @@ fn wrap_annotated_reference(map: &mut serde_json::Map<String, serde_json::Value>
             "allOf".to_owned(),
             serde_json::json!([{ "$ref": reference }]),
         );
+    }
+}
+
+/// Drops `format: date-time` in the copy the client is generated from; `openapi.json` keeps it.
+///
+/// Only tabula-axum's schemas carry it, and progenitor turns it into `chrono` types the client
+/// does not depend on. Every other timestamp in this API is already a plain RFC 3339 string.
+#[cfg(feature = "full")]
+fn drop_date_time_formats(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("format").and_then(serde_json::Value::as_str) == Some("date-time") {
+                map.remove("format");
+            }
+            map.values_mut().for_each(drop_date_time_formats);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(drop_date_time_formats),
+        _ => {}
     }
 }
 

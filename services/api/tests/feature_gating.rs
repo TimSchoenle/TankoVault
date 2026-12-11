@@ -124,7 +124,6 @@ async fn export_jobs_off_leave_the_request_queue_alone() {
     for (method, path) in [
         ("POST", "/v1/privacy/exports".to_owned()),
         ("DELETE", format!("/v1/privacy/requests/{job}")),
-        ("DELETE", format!("/v1/privacy/requests/{job}/volumes")),
         (
             "POST",
             format!("/v1/privacy/requests/{job}/volumes/1/tickets"),

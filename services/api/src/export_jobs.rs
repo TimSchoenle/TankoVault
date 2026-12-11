@@ -39,7 +39,7 @@ pub struct ExportJobs {
     pub(crate) max_attempts: u32,
     /// How long a subject is told in advance that a restriction will be lifted.
     pub(crate) lift_notice: Duration,
-    /// The subject's requests and downloads, without TankoVault's hooks: see
+    /// The subject's requests and downloads, without the host's hooks: see
     /// [`crate::privacy_requests`].
     pub(crate) requests: RequestApi,
 }
@@ -224,32 +224,6 @@ impl ExportJobs {
                 Some((request, admin_view(job, artifacts)))
             })
             .collect())
-    }
-
-    /// Cancels one of `subject`'s exports while it runs, or deletes its volumes once it has ended.
-    /// Returns whether it was still running, with the number of volumes deleted.
-    ///
-    /// # Errors
-    /// `ApiError::NotFound` when the subject has no such export; `ApiError::Internal`.
-    pub async fn cancel_or_purge(
-        &self,
-        subject: UserId,
-        job: Uuid,
-    ) -> Result<(bool, u64), ApiError> {
-        match self.get(job).await? {
-            Some((Some(owner), _)) if owner == subject.as_uuid() => {}
-            _ => return Err(ApiError::NotFound),
-        }
-        let (before, purged) = self
-            .store
-            .cancel_or_purge(
-                JobId::from_uuid(job),
-                NOT_RESUMABLE,
-                OffsetDateTime::now_utc(),
-            )
-            .await
-            .map_err(|e| internal(&e))?;
-        Ok((!before.is_terminal(), purged))
     }
 
     /// Cancels `subject`'s running exports and makes the finished ones unreadable. Every path that

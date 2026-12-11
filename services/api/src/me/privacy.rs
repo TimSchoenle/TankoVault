@@ -188,49 +188,6 @@ async fn erase_own_account(state: &AppState, user: &AuthUser) -> ApiResult<()> {
     Ok(())
 }
 
-/// End an export, deleting what it produced
-///
-/// Cancels an export that has not finished. For one that has, deletes its volumes now: they can
-/// no longer be downloaded, whatever tickets are outstanding. Repeating it changes nothing.
-/// `DELETE /v1/privacy/requests/{id}` only cancels, and leaves a finished export's volumes until
-/// they expire.
-#[utoipa::path(
-    delete,
-    path = "/v1/privacy/requests/{job}/volumes",
-    tag = ME_ACCOUNT_TAG,
-    // `job`, as tabula-axum names the same segment: the router refuses two names for one.
-    params(("job" = Uuid, Path, description = "Export id")),
-    security(("bearer_auth" = [])),
-    responses(
-        (status = 204, description = "Cancelled, or deleted"),
-        (status = 401, description = "authentication required", body = crate::error::ProblemDetails),
-        (status = 403, description = "a step-up is required", body = crate::error::ProblemDetails),
-        (status = 404, description = "no such export for this caller", body = crate::error::ProblemDetails),
-    )
-)]
-pub async fn purge_export(
-    State(state): State<AppState>,
-    // Deleting it is how an attacker would keep the answer to an access request from its subject.
-    Elevated(user): Elevated,
-    Path(id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
-    let (running, purged) = state.export_jobs.cancel_or_purge(user.user_id, id).await?;
-    let action = if running {
-        "account.export.cancelled"
-    } else {
-        "account.export.purged"
-    };
-    audit(
-        &state,
-        &user,
-        action,
-        &id.to_string(),
-        &serde_json::json!({ "volumes": purged }),
-    )
-    .await;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct NewPrivacyRequest {
     /// Which right is being exercised.

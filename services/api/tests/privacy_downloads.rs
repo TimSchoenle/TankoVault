@@ -75,7 +75,7 @@ impl Setup {
             loop {
                 let view = self.view(owner, job).await;
                 let status = view["status"].as_str().unwrap_or_default();
-                if status == "completed" && self.notified(owner).await {
+                if status == "succeeded" && self.notified(owner).await {
                     break view;
                 }
                 assert_ne!(status, "failed", "{view}");
@@ -90,7 +90,7 @@ impl Setup {
     }
 
     async fn view(&self, caller: &Caller, job: &str) -> Value {
-        let path = format!("/v1/me/privacy/exports/{job}");
+        let path = format!("/v1/privacy/requests/{job}");
         let (status, view) = self
             .app
             .call("GET", &path, Some(&caller.bearer), None)
@@ -125,11 +125,9 @@ impl Setup {
     }
 
     async fn start(&self, caller: &Caller) -> String {
-        let (status, job) = self
-            .elevated(caller, "POST", "/v1/me/privacy/exports")
-            .await;
-        assert_eq!(status, StatusCode::ACCEPTED, "{job}");
-        job["id"].as_str().expect("job id").to_owned()
+        let (status, job) = self.elevated(caller, "POST", "/v1/privacy/exports").await;
+        assert_eq!(status, StatusCode::CREATED, "{job}");
+        job["request"]["id"].as_str().expect("job id").to_owned()
     }
 
     /// An account with a finished export.
@@ -153,13 +151,13 @@ impl Setup {
     }
 
     async fn mint(&self, caller: &Caller, job: &str, volume: u32) -> (StatusCode, Value) {
-        let path = format!("/v1/me/privacy/exports/{job}/volumes/{volume}/ticket");
+        let path = format!("/v1/privacy/requests/{job}/volumes/{volume}/tickets");
         self.elevated(caller, "POST", &path).await
     }
 
     async fn ticket(&self, caller: &Caller, job: &str, volume: u32) -> String {
         let (status, body) = self.mint(caller, job, volume).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(status, StatusCode::CREATED, "{body}");
         body["ticket"].as_str().expect("ticket").to_owned()
     }
 
@@ -202,7 +200,7 @@ impl Setup {
 
     /// Downloads remaining on volume 1 of `job`.
     async fn remaining(&self, caller: &Caller, job: &str) -> u64 {
-        self.view(caller, job).await["volumes"][0]["downloads_remaining"]
+        self.view(caller, job).await["volumes"][0]["downloads_left"]
             .as_u64()
             .expect("downloads")
     }
@@ -291,7 +289,7 @@ fn unzip(bytes: Vec<u8>) -> BTreeMap<String, Vec<u8>> {
 async fn a_ticket_works_exactly_once() {
     let setup = Setup::new().await;
     let (owner, job) = setup.exported("once").await;
-    let before = setup.view(&owner, &job).await["volumes"][0]["downloads_remaining"]
+    let before = setup.view(&owner, &job).await["volumes"][0]["downloads_left"]
         .as_u64()
         .expect("downloads");
     let ticket = setup.ticket(&owner, &job, 1).await;
@@ -302,7 +300,7 @@ async fn a_ticket_works_exactly_once() {
 
     let (status, _, _) = setup.redeem(&ticket).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let after = &setup.view(&owner, &job).await["volumes"][0]["downloads_remaining"];
+    let after = &setup.view(&owner, &job).await["volumes"][0]["downloads_left"];
     assert_eq!(after.as_u64(), Some(before - 1));
     assert!(
         setup
@@ -343,7 +341,7 @@ async fn head_does_not_spend_the_ticket() {
         .body(Body::empty())
         .expect("request");
     let response = setup.app.request(request).await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(setup.redeem(&ticket).await.0, StatusCode::OK);
 }
 
@@ -407,10 +405,10 @@ async fn another_account_cannot_mint_read_or_delete() {
     }
     assert_eq!(body, unknown_body);
 
-    let path = format!("/v1/me/privacy/exports/{job}");
+    let path = format!("/v1/privacy/requests/{job}");
     let (status, _) = setup.elevated(&intruder, "DELETE", &path).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::OK);
+    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::CREATED);
     assert_eq!(setup.mint(&owner, &job, 99).await.0, StatusCode::NOT_FOUND);
 }
 
@@ -424,24 +422,24 @@ async fn minting_refuses_a_purged_expired_or_exhausted_volume() {
     setup
         .sql("UPDATE tabula.artifacts SET downloads = max_downloads, last_download_at = now()")
         .await;
-    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::CONFLICT);
+    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::GONE);
     setup
         .sql("UPDATE tabula.artifacts SET downloads = 0, last_download_at = now()")
         .await;
-    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::OK);
+    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::CREATED);
 
     setup
         .sql("UPDATE tabula.artifacts SET expires_at = now() - interval '1 second'")
         .await;
-    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::CONFLICT);
+    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::GONE);
     setup
         .sql("UPDATE tabula.artifacts SET expires_at = now() + interval '1 hour'")
         .await;
 
-    let path = format!("/v1/me/privacy/exports/{job}");
+    let path = format!("/v1/privacy/requests/{job}");
     let (status, _) = setup.elevated(&owner, "DELETE", &path).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::CONFLICT);
+    assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::GONE);
 }
 
 /// Pins a purge an outstanding ticket outlives: deleting the export must end every ticket already
@@ -451,14 +449,18 @@ async fn deleting_an_export_ends_its_outstanding_tickets() {
     let setup = Setup::new().await;
     let (owner, job) = setup.exported("purge").await;
     let ticket = setup.ticket(&owner, &job, 1).await;
-    let path = format!("/v1/me/privacy/exports/{job}");
+    let path = format!("/v1/privacy/requests/{job}");
     for _ in 0..2 {
         let (status, _) = setup.elevated(&owner, "DELETE", &path).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "repeating it is harmless");
     }
     assert_eq!(setup.redeem(&ticket).await.0, StatusCode::NOT_FOUND);
     let view = setup.view(&owner, &job).await;
-    assert_eq!(view["volumes"][0]["purged"], true);
+    assert_eq!(
+        view["volumes"],
+        serde_json::json!([]),
+        "a purged volume is not offered"
+    );
     let keys: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM tabula.artifacts WHERE job_id = $1 AND wrapped_key IS NOT NULL",
     )
@@ -475,7 +477,7 @@ async fn deleting_a_running_export_cancels_it() {
     let setup = Setup::new().await;
     let owner = setup.seed("cancel").await;
     let job = setup.start(&owner).await;
-    let path = format!("/v1/me/privacy/exports/{job}");
+    let path = format!("/v1/privacy/requests/{job}");
     let (status, _) = setup.elevated(&owner, "DELETE", &path).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(setup.view(&owner, &job).await["status"], "cancelled");
@@ -491,14 +493,14 @@ async fn a_volume_that_cannot_be_opened_costs_no_download() {
     setup
         .sql("UPDATE tabula.artifacts SET key_id = 'not-here-yet', wrapped_key = '\\x00'")
         .await;
-    let before = setup.view(&owner, &job).await["volumes"][0]["downloads_remaining"].clone();
+    let before = setup.view(&owner, &job).await["volumes"][0]["downloads_left"].clone();
     let ticket = setup.ticket(&owner, &job, 1).await;
     assert_eq!(
         setup.redeem(&ticket).await.0,
-        StatusCode::INTERNAL_SERVER_ERROR
+        StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(setup.redeem(&ticket).await.0, StatusCode::NOT_FOUND);
-    let after = setup.view(&owner, &job).await["volumes"][0]["downloads_remaining"].clone();
+    let after = setup.view(&owner, &job).await["volumes"][0]["downloads_left"].clone();
     assert_eq!(after, before);
     let never: bool = sqlx::query_scalar(
         "SELECT first_download_at IS NULL FROM tabula.artifacts WHERE job_id = $1 AND volume = 1",
@@ -861,7 +863,7 @@ async fn an_altered_volume_never_completes() {
     std::fs::write(&file, &altered).expect("alter the first chunk");
     let ticket = setup.ticket(&owner, &job, 1).await;
     let (status, _, _) = setup.redeem(&ticket).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[derive(Clone, Default)]
@@ -920,7 +922,7 @@ async fn a_ticket_appears_in_no_log_or_trace() {
         std::fs::write(&file, b"not a volume").expect("ruin the volume");
     }
     let (status, _, body) = setup.redeem(&failing).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let failure = String::from_utf8(body.expect("body")).expect("utf-8");
     assert!(!failure.contains(&failing), "{failure}");
     drop(guard);
@@ -971,9 +973,9 @@ async fn the_flag_closes_every_download_route() {
         ("GET", "/v1/privacy/downloads/some-ticket".to_owned()),
         (
             "POST",
-            format!("/v1/me/privacy/exports/{job}/volumes/1/ticket"),
+            format!("/v1/privacy/requests/{job}/volumes/1/tickets"),
         ),
-        ("DELETE", format!("/v1/me/privacy/exports/{job}")),
+        ("DELETE", format!("/v1/privacy/requests/{job}")),
     ] {
         let (status, body) = app
             .call_elevated(method, &path, Some(&bearer), Some(&grant), None)
@@ -1065,7 +1067,7 @@ async fn an_export_arrives_complete_and_matches_the_former_one() {
 
     let mut archives = Vec::new();
     for volume in volumes {
-        let number = u32::try_from(volume["number"].as_u64().expect("number")).expect("u32");
+        let number = u32::try_from(volume["volume"].as_u64().expect("number")).expect("u32");
         let ticket = setup.ticket(&owner, &job, number).await;
         let (status, _, body) = setup.redeem(&ticket).await;
         assert_eq!(status, StatusCode::OK);
@@ -1326,7 +1328,7 @@ async fn tampering_inside_the_range_aborts_the_response() {
     let ticket = setup.ticket(&owner, &job, 1).await;
     let (status, _, body) = setup.redeem_range(&ticket, "bytes=10-19").await;
     assert!(
-        status == StatusCode::INTERNAL_SERVER_ERROR || body.is_err(),
+        status == StatusCode::SERVICE_UNAVAILABLE || body.is_err(),
         "a tampered range was served: {status}"
     );
     assert_eq!(

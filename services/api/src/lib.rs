@@ -549,7 +549,6 @@ fn reader_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(me::cancel_privacy_request))
         .routes(routes!(me::list_processing_restrictions))
-        .routes(routes!(me::purge_export))
         // live SSE stream and the mint for its query credential (a single-use ticket, not the
         // access token). Both gated by the one `/v1/me/stream` prefix rule below.
         .routes(routes!(me::stream, me::stream_ticket))

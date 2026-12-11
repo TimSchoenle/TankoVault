@@ -2021,3 +2021,5 @@ in api get /v1/privacy/downloads/{ticket} removed the enum constraint from the `
 in api get /v1/privacy/downloads/{ticket} removed the enum constraint from the `title` response property for the response status `416`
 in api get /v1/privacy/downloads/{ticket} the response property `detail` became nullable for the status `404`
 in api get /v1/privacy/downloads/{ticket} the response property `detail` became nullable for the status `416`
+in api get /v1/privacy/downloads/{ticket} the response property `detail` became optional for the status `404`
+in api get /v1/privacy/downloads/{ticket} the response property `detail` became optional for the status `416`

@@ -822,3 +822,79 @@ async fn a_legacy_lift_never_lands_on_a_newer_objection() {
     );
     assert_eq!(carryover_rows(&db).await, 0);
 }
+
+/// Pins the copy losing a restriction mid-import: a refresh dropped the moved row from the
+/// carry-over before the feed had it, and while an older transaction held the feed back, the
+/// copy found the restriction in neither place and processing resumed.
+#[tokio::test]
+async fn an_imported_restriction_stays_in_force_while_the_feed_holds_it_back() {
+    use sqlx::Connection as _;
+
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "moving").create().await;
+    let purpose = ProcessingPurpose::NotifyPush;
+    carry_over(&db, user, purpose).await;
+    let copy = db.restrictions().await;
+    assert!(copy.is_restricted(user, purpose).expect("fresh"));
+
+    // An open transaction with an id, older than the import, holds the import's change back.
+    let mut holder = sqlx::PgConnection::connect_with(&db.pool.connect_options())
+        .await
+        .expect("connect");
+    sqlx::query("BEGIN")
+        .execute(&mut holder)
+        .await
+        .expect("begin");
+    sqlx::query("SELECT txid_current()")
+        .execute(&mut holder)
+        .await
+        .expect("take an id");
+
+    let done = restrictions::import_carryover(&db.pool, &store(&db))
+        .await
+        .expect("import");
+    assert_eq!(done.recorded, 1);
+    assert_eq!(carryover_rows(&db).await, 0);
+    copy.refresh().await.expect("refresh");
+    assert!(
+        copy.is_restricted(user, purpose).expect("still fresh"),
+        "the restriction was in neither the feed nor the carry-over"
+    );
+
+    sqlx::query("COMMIT")
+        .execute(&mut holder)
+        .await
+        .expect("commit");
+    // A parallel test's transaction can hold the feed back too.
+    for _ in 0..100 {
+        copy.refresh().await.expect("refresh");
+        if copy.synced() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(copy.synced(), "the feed did not catch up");
+    assert!(copy.is_restricted(user, purpose).expect("fresh"));
+}
+
+/// Pins the notifier's wait on a stale copy: failing instead spent one of the event's four
+/// deliveries per attempt, and a copy stale through all of them dropped the event.
+#[tokio::test]
+async fn waiting_on_a_stale_copy_returns_once_it_is_fresh() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "waiting").create().await;
+    let copy = tankovault_db::Restrictions::new(db.pool.clone());
+    assert!(
+        copy.is_restricted(user, ProcessingPurpose::NotifyPush)
+            .is_err()
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), copy.until_synced())
+        .await
+        .expect("the copy caught up");
+    assert!(copy.synced());
+    assert!(
+        !copy
+            .is_restricted(user, ProcessingPurpose::NotifyPush)
+            .expect("fresh")
+    );
+}

@@ -819,7 +819,8 @@ by the notice period, not by the same transaction.
 
 The record is the engine's `tabula.processing_restrictions`. The notifier and the sync service
 keep a copy refreshed every 5 s from its change feed and fail closed once it is 60 s old: the
-notifier redelivers the event, the sync sweep skips the tick and logs `restrictions:`. A long
+notifier holds the event until the copy is fresh again, without spending its four deliveries, and
+the sync sweep skips the tick and logs `restrictions:`. A long
 transaction anywhere on the cluster holds new changes back from the feed, so a restriction
 recorded during one can leave both services refusing until it ends. The recommendation build
 reads the restricted set once per pass.

@@ -158,6 +158,7 @@ async fn run_consumer(
         heartbeat: Some(tankovault_bus::TASK_ACK_HEARTBEAT),
     };
 
+    let stopping = shutdown.clone();
     tankovault_bus::consume(
         consumer,
         shutdown,
@@ -169,7 +170,14 @@ async fn run_consumer(
             let channels = Arc::clone(&channels);
             let features = features.clone();
             let restrictions = restrictions.clone();
+            let stopping = stopping.clone();
             async move {
+                // Held here while the copy is stale, so the wait spends none of the event's
+                // four deliveries; a stale copy that outlived them used to drop the event.
+                tokio::select! {
+                    () = stopping.cancelled() => return Ok(tankovault_bus::Disposition::Retry),
+                    () = restrictions.until_synced() => {}
+                }
                 let started = std::time::Instant::now();
                 let result =
                     fan_out(&pool, &bus, &channels, &features, &restrictions, &event).await;

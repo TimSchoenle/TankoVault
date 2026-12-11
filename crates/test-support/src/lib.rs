@@ -390,9 +390,9 @@ async fn build_catalogue_template(base_url: &str, admin: &mut PgConnection) {
         .expect("run migrations against the catalogue template");
     // Both migrators, as a deployment and `TestDb::spawn` run them: host queries join the
     // engine's tables, and `repo_query_plans` plans every cached query against this template.
-    dsr_store_pg::migrate(&pool)
+    tabula_store_pg::migrate(&pool)
         .await
-        .expect("run the dsr migrations against the catalogue template");
+        .expect("run the tabula migrations against the catalogue template");
     catalogue::seed(&pool).await;
     // Awaited, not dropped: the rename below needs every session gone, and `close` is what
     // waits for that.
@@ -451,9 +451,9 @@ impl TestDb {
         tankovault_db::migrate(&pool)
             .await
             .expect("run migrations against the test database");
-        dsr_store_pg::migrate(&pool)
+        tabula_store_pg::migrate(&pool)
             .await
-            .expect("run the dsr migrations against the test database");
+            .expect("run the tabula migrations against the test database");
 
         Self { pool }
     }

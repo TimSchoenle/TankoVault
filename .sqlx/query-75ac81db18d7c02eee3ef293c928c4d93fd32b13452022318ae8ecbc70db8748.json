@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tabula.processing_restrictions WHERE id IN ( SELECT id FROM tabula.processing_restrictions WHERE tenant_id = 'default' AND subject_ref = $1 LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "75ac81db18d7c02eee3ef293c928c4d93fd32b13452022318ae8ecbc70db8748"
+}

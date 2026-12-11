@@ -425,7 +425,7 @@ async fn main() -> anyhow::Result<()> {
     let _telemetry = tankovault_service::init_tracing(&boot.value.telemetry)?;
     let metrics =
         MetricsRegistry::install(&boot.value.metrics, &boot.value.telemetry.service_name)?;
-    dsr_archive::metrics::describe();
+    tabula_archive::metrics::describe();
     let shutdown = tankovault_service::install_shutdown();
     // Serve the metrics scrape on its own port when configured, keeping it off the
     // request-facing listener. Outside the reloadable runtime so a reload does not rebind it.

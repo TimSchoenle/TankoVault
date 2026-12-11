@@ -27,8 +27,8 @@ async fn main() -> anyhow::Result<()> {
     let _telemetry = tankovault_service::init_tracing(&boot.value.telemetry)?;
     let metrics =
         MetricsRegistry::install(&boot.value.metrics, &boot.value.telemetry.service_name)?;
-    dsr_runtime::metrics::describe();
-    dsr_archive::metrics::describe();
+    tabula_runtime::metrics::describe();
+    tabula_archive::metrics::describe();
     let shutdown = tankovault_service::install_shutdown();
     tankovault_service::spawn_metrics_server(metrics.clone(), shutdown.clone());
 

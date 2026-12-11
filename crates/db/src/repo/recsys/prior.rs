@@ -124,8 +124,8 @@ pub async fn prior_inputs_for<'e, E: PgExecutor<'e>>(
          LEFT JOIN LATERAL ( \
            SELECT count(*) AS n FROM watchlist_entries w \
            WHERE w.series_id = s.id \
-             AND NOT EXISTS (SELECT 1 FROM dsr.processing_restrictions r \
-                             WHERE r.purpose = $2 AND r.subject_ref = w.user_id::text \
+             AND NOT EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
+                             WHERE r.purpose = $2 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text \
                                AND r.lifted_at IS NULL) \
          ) w ON true \
          LEFT JOIN LATERAL ( \

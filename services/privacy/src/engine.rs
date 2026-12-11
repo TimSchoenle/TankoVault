@@ -5,25 +5,26 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
-use dsr_archive::{AesKeyRing, ArchiveConfig, Terms};
-use dsr_core::{ArtifactStore, BlobStore, Clock, JobStore, TaskClass, WorkerProfile};
-use dsr_runtime::{RuntimeConfig, Sweeper, SweeperConfig, SystemClock, Worker};
-use dsr_store_pg::{PgJobStore, PgStoreConfig, ResumeReport};
+use tabula_archive::{AesKeyRing, ArchiveConfig, Terms};
+use tabula_core::LedgerKey;
+use tabula_core::{ArtifactStore, BlobStore, Clock, JobStore, TaskClass, WorkerProfile};
+use tabula_runtime::{
+    BlobLedger, LedgerKeeper, RuntimeConfig, Sweeper, SweeperConfig, SystemClock, Worker,
+};
+use tabula_store_pg::{PgJobStore, PgStoreConfig};
 use tankovault_config::PrivacyWorkerConfig;
 use tankovault_db::PgPool;
 use tankovault_db::repo::privacy::sections::{
-    self, ARCHIVE_PENDING, ARCHIVE_PREFIX, EraseSettings, HEAVY_CLASS, LIGHT_CLASS, PARTS_EXPIRED,
-    SectionSettings,
+    self, ARCHIVE_PREFIX, EraseSettings, HEAVY_CLASS, LIGHT_CLASS, SectionSettings,
 };
 use tankovault_service::CancellationToken;
 use tankovault_service::audit::AuditSink;
-use time::OffsetDateTime;
 
 use crate::delivery::{Delivery, LiveBus};
 use crate::erasure::{EraseFinalizer, JobBlobsEraser, LinkedAccountsEraser, RedisEraser};
 use crate::finisher::ArchiveFinisher;
-use crate::ledger::{BlobLedger, Reconciler};
 use crate::purge_audit::AuditedPurge;
+use crate::upkeep::Upkeep;
 
 /// Longest lifetime an artifact may have.
 const MAX_ARTIFACT_TTL_SECS: u64 = 365 * 24 * 60 * 60;
@@ -53,13 +54,12 @@ pub fn profile(cfg: &PrivacyWorkerConfig) -> anyhow::Result<WorkerProfile> {
     if cfg.lease_secs == 0 {
         bail!("privacy.lease_secs must be at least 1");
     }
-    Ok(WorkerProfile {
+    Ok(WorkerProfile::new(
         classes,
-        concurrency: NonZeroU32::new(cfg.concurrency)
-            .context("privacy.concurrency must be at least 1")?,
-        max_task_cost: cfg.max_task_cost,
-        lease: Duration::from_secs(cfg.lease_secs),
-    })
+        NonZeroU32::new(cfg.concurrency).context("privacy.concurrency must be at least 1")?,
+        cfg.max_task_cost,
+        Duration::from_secs(cfg.lease_secs),
+    ))
 }
 
 /// The light/heavy split the planner applies to each partition, and the blob sweep delay.
@@ -85,11 +85,10 @@ pub fn runtime(cfg: &PrivacyWorkerConfig) -> anyhow::Result<RuntimeConfig> {
 /// # Errors
 /// A zero `max_in_flight_per_job`.
 pub fn store(cfg: &PrivacyWorkerConfig) -> anyhow::Result<PgStoreConfig> {
-    Ok(PgStoreConfig {
-        max_in_flight_per_job: NonZeroU32::new(cfg.max_in_flight_per_job)
-            .context("privacy.max_in_flight_per_job must be at least 1")?,
-        ..PgStoreConfig::default()
-    })
+    let mut store = PgStoreConfig::default();
+    store.max_in_flight_per_job = NonZeroU32::new(cfg.max_in_flight_per_job)
+        .context("privacy.max_in_flight_per_job must be at least 1")?;
+    Ok(store)
 }
 
 /// Where each section cuts its partitions into part files.
@@ -128,10 +127,10 @@ pub fn terms(cfg: &PrivacyWorkerConfig) -> anyhow::Result<Terms> {
     if cfg.max_downloads == 0 || i32::try_from(cfg.max_downloads).is_err() {
         bail!("privacy.max_downloads must be between 1 and {}", i32::MAX);
     }
-    Ok(Terms {
-        ttl: Duration::from_secs(cfg.artifact_ttl_secs),
-        max_downloads: cfg.max_downloads,
-    })
+    Ok(Terms::new(
+        Duration::from_secs(cfg.artifact_ttl_secs),
+        cfg.max_downloads,
+    ))
 }
 
 /// How often the sweeper runs, and how old a blob nothing refers to must be.
@@ -176,15 +175,16 @@ pub fn erase_settings(cfg: &PrivacyWorkerConfig) -> anyhow::Result<EraseSettings
     })
 }
 
-/// The key the erasure ledger digests account ids under.
+/// The key tabula's erasure ledger digests subjects under.
 ///
 /// # Errors
 /// A key that is missing, malformed, shorter than 32 bytes or a placeholder.
-pub fn ledger_key(cfg: &PrivacyWorkerConfig) -> anyhow::Result<secrecy::SecretSlice<u8>> {
-    tankovault_auth::ledger::decode_ledger_key(&cfg.ledger_key).context(
+pub fn ledger_key(cfg: &PrivacyWorkerConfig) -> anyhow::Result<LedgerKey> {
+    let key = tankovault_auth::ledger::decode_ledger_key(&cfg.ledger_key).context(
         "privacy.ledger_key: set TANKOVAULT_PRIVACY__LEDGER_KEY to a key of its own (never the \
          password pepper); generate one with `openssl rand -base64 32`",
-    )
+    )?;
+    Ok(LedgerKey::new(key)?)
 }
 
 /// How long erasure ledger entries are kept.
@@ -198,17 +198,17 @@ pub fn ledger_retention(cfg: &PrivacyWorkerConfig) -> anyhow::Result<Duration> {
     ))
 }
 
-/// The worker, the sweeper and the erasure ledger's reconciler, over one store and blob root.
+/// The worker, the sweeper, the erasure ledger's keeper and the upkeep, over one store and blob
+/// root.
 pub struct Engine {
     worker: Worker,
     sweeper: Sweeper,
-    store: Arc<PgJobStore>,
-    resume_interval: Duration,
-    reconciler: Reconciler,
+    keeper: LedgerKeeper,
+    upkeep: Upkeep,
 }
 
 impl Engine {
-    /// Builds the engine over `pool`. Does not migrate: `bootstrap migrate` owns the `dsr` schema.
+    /// Builds the engine over `pool`. Does not migrate: `bootstrap migrate` owns the `tabula` schema.
     ///
     /// # Errors
     /// Any invalid setting above, a section registry that will not build, or a blob root that
@@ -230,8 +230,8 @@ impl Engine {
         let store = Arc::new(PgJobStore::new(pool.clone(), store(cfg)?));
         let blobs: Arc<dyn BlobStore> =
             crate::blobs::open(&cfg.blob, &cfg.blob_root, crate::blobs::Access::ReadWrite)?;
-        let registry = || -> anyhow::Result<dsr_core::SectionRegistry> {
-            let external: Vec<Arc<dyn dsr_core::SectionEraser>> = vec![
+        let registry = || -> anyhow::Result<tabula_core::SectionRegistry> {
+            let external: Vec<Arc<dyn tabula_core::SectionEraser>> = vec![
                 Arc::new(LinkedAccountsEraser::new(pool, erase)?),
                 Arc::new(RedisEraser::new(redis.cloned())),
                 Arc::new(JobBlobsEraser::new(
@@ -243,27 +243,31 @@ impl Engine {
             sections::registry_with_erasers(pool, section_settings(cfg)?, erase, external)
                 .context("building the section registry")
         };
-        let ledger = BlobLedger::new(Arc::clone(&blobs));
         let finalizer = EraseFinalizer {
-            ledger_key,
-            ledger: ledger.clone(),
             audit: Arc::clone(&audit),
             clock: Arc::clone(&clock),
             fail_after: None,
         };
-        let reconciler = Reconciler {
+        let keeper = LedgerKeeper::new(
+            Arc::clone(&store) as Arc<dyn JobStore>,
+            BlobLedger::new(Arc::clone(&blobs)),
+            Arc::clone(&clock),
+            retention,
+            Duration::from_secs(cfg.reconcile_interval_secs),
+        );
+        let upkeep = Upkeep {
             pool: pool.clone(),
             store: Arc::clone(&store),
-            ledger,
             audit: Arc::clone(&audit),
-            retention,
+            lookback: retention,
             interval: Duration::from_secs(cfg.reconcile_interval_secs),
         };
+        let keys: Arc<AesKeyRing> = Arc::new(keys(cfg)?);
         let finisher = ArchiveFinisher {
             archive: archive(cfg)?,
             terms: terms(cfg)?,
             registry: registry()?,
-            keys: Arc::new(keys(cfg)?),
+            keys: Arc::clone(&keys) as Arc<dyn tabula_core::KeyProvider>,
             clock: Arc::clone(&clock),
             delivery: Delivery::new(pool.clone(), Arc::clone(&store), bus),
         };
@@ -284,18 +288,19 @@ impl Engine {
             runtime,
         )
         .with_finisher(Arc::new(finisher))
-        .with_finalizer(Arc::new(finalizer));
+        .with_finalizer(Arc::new(finalizer))
+        .with_part_keys(keys)
+        .with_erasure_ledger(ledger_key);
         Ok(Self {
             worker,
             sweeper,
-            store,
-            resume_interval: sweeper_config.interval,
-            reconciler,
+            keeper,
+            upkeep,
         })
     }
 
-    /// Runs the worker, the sweeper, the ledger reconciler and the resume of exports an earlier
-    /// release left at "parts ready", until `stop`. A worker that fails stops the others.
+    /// Runs the worker, the sweeper, the ledger keeper and the upkeep until `stop`. A worker that
+    /// fails stops the others.
     ///
     /// # Errors
     /// The worker's error.
@@ -305,9 +310,8 @@ impl Engine {
         let Self {
             worker,
             sweeper,
-            store,
-            resume_interval,
-            reconciler,
+            keeper,
+            upkeep,
         } = self;
         let work = async {
             let result = worker.run(stop.clone()).await;
@@ -317,36 +321,10 @@ impl Engine {
         let (result, (), (), ()) = tokio::join!(
             work,
             sweeper.run(stop.clone()),
-            resume_waiting(&store, resume_interval, &stop),
-            reconciler.run(&stop)
+            keeper.run(stop.clone()),
+            upkeep.run(stop.clone())
         );
         result.map_err(Into::into)
-    }
-}
-
-/// Repeated, not only at startup: in a rolling deploy a worker of the earlier release can still
-/// leave a job waiting after this one has started.
-async fn resume_waiting(store: &PgJobStore, interval: Duration, stop: &CancellationToken) {
-    while !stop.is_cancelled() {
-        let now = OffsetDateTime::now_utc();
-        match store
-            .resume_failed_assembly(ARCHIVE_PENDING, PARTS_EXPIRED, now)
-            .await
-        {
-            Ok(report) if report != ResumeReport::default() => tracing::info!(
-                resumed = report.resumed,
-                expired = report.expired,
-                "exports that waited for an archive"
-            ),
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(%error, "could not resume exports that waited for an archive");
-            }
-        }
-        tokio::select! {
-            () = stop.cancelled() => return,
-            () = tokio::time::sleep(interval) => {}
-        }
     }
 }
 

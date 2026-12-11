@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT w.user_id, w.status AS \"status: WatchStatus\", u.notification_prefs AS \"prefs: Json\", rp.last_read_whole_number::float8 AS whole, rp.last_read_part_number::float8 AS part, EXISTS (SELECT 1 FROM dsr.processing_restrictions r WHERE r.purpose = $2 AND r.subject_ref = w.user_id::text AND r.lifted_at IS NULL) AS \"in_app_restricted!\", EXISTS (SELECT 1 FROM dsr.processing_restrictions r WHERE r.purpose = $3 AND r.subject_ref = w.user_id::text AND r.lifted_at IS NULL) AS \"push_restricted!\" FROM watchlist_entries w JOIN users u ON u.id = w.user_id LEFT JOIN read_progress rp ON rp.user_id = w.user_id AND rp.series_id = w.series_id WHERE w.series_id = $1 AND w.notify AND u.status <> 'erasing'",
+  "query": "SELECT w.user_id, w.status AS \"status: WatchStatus\", u.notification_prefs AS \"prefs: Json\", rp.last_read_whole_number::float8 AS whole, rp.last_read_part_number::float8 AS part, EXISTS (SELECT 1 FROM tabula.processing_restrictions r WHERE r.purpose = $2 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text AND r.lifted_at IS NULL) AS \"in_app_restricted!\", EXISTS (SELECT 1 FROM tabula.processing_restrictions r WHERE r.purpose = $3 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text AND r.lifted_at IS NULL) AS \"push_restricted!\" FROM watchlist_entries w JOIN users u ON u.id = w.user_id LEFT JOIN read_progress rp ON rp.user_id = w.user_id AND rp.series_id = w.series_id WHERE w.series_id = $1 AND w.notify AND u.status <> 'erasing'",
   "describe": {
     "columns": [
       {
@@ -91,5 +91,5 @@
       null
     ]
   },
-  "hash": "219f059b1ff33498461800d4e5adc155eda220f5b40e8b3cf3108710c056aa2a"
+  "hash": "6424289b510fea92793cc89f3a249330aad7dcd567d26c387906f805015310bc"
 }

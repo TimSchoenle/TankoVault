@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use dsr_blob::{FsBlobStore, S3BlobStore, S3Settings};
-use dsr_core::{BlobKey, BlobStore};
+use tabula_blob::{FsBlobStore, ObjectBlobStore, S3Settings};
+use tabula_core::{BlobKey, BlobStore, KeyFanout};
 use tankovault_config::{BlobBackend, PrivacyBlobConfig};
 
 /// How the filesystem root is opened.
@@ -43,6 +43,10 @@ pub fn s3_settings(blob: &PrivacyBlobConfig) -> anyhow::Result<S3Settings> {
 
 /// Opens the store `blob` selects; `root` is the filesystem backend's directory.
 ///
+/// Keys are spread over 256 prefixes ([`KeyFanout`]) on every backend, so object stores that
+/// limit the request rate per prefix are not throttled. The store must have started empty with
+/// it: blobs written without fanout are not found with it.
+///
 /// # Errors
 /// Invalid settings, or a root that cannot be created or opened.
 pub fn open(
@@ -51,7 +55,7 @@ pub fn open(
     access: Access,
 ) -> anyhow::Result<Arc<dyn BlobStore>> {
     blob.validate()?;
-    Ok(match blob.backend {
+    let store: Arc<dyn BlobStore> = match blob.backend {
         BlobBackend::Filesystem => {
             let store = match access {
                 Access::ReadWrite => FsBlobStore::new(root),
@@ -61,8 +65,9 @@ pub fn open(
             Arc::new(store)
         }
         BlobBackend::S3 => Arc::new(
-            S3BlobStore::new(&s3_settings(blob)?)
+            ObjectBlobStore::s3(&s3_settings(blob)?)
                 .with_context(|| format!("configuring the S3 bucket {:?}", blob.bucket))?,
         ),
-    })
+    };
+    Ok(Arc::new(KeyFanout::new(store)))
 }

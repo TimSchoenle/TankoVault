@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id AS \"id!\", COALESCE(w.n, 0) AS \"watchers!\", COALESCE(src.n, 0) AS \"sources!\", COALESCE(ch.n, 0) AS \"chapters!\", s.external_score, s.external_popularity, COALESCE(( SELECT count(*) FROM rec_features rf WHERE rf.id = ANY(f.feature_ids) AND rf.kind IN ('tag', 'author') ), 0) AS \"descriptive_features!\", s.adult_gated AS \"adult_gated!\", COALESCE(src.active, false) AS \"has_active_source!\" FROM series s LEFT JOIN series_features f ON f.series_id = s.id LEFT JOIN LATERAL ( SELECT count(*) AS n FROM watchlist_entries w WHERE w.series_id = s.id AND NOT EXISTS (SELECT 1 FROM dsr.processing_restrictions r WHERE r.purpose = $2 AND r.subject_ref = w.user_id::text AND r.lifted_at IS NULL) ) w ON true LEFT JOIN LATERAL ( SELECT count(*) AS n, bool_or(ss.state = 'active') AS active FROM series_sources ss WHERE ss.series_id = s.id ) src ON true LEFT JOIN LATERAL ( SELECT count(DISTINCT c.number_milli / 10000) AS n FROM series_sources ss JOIN chapters c ON c.series_source_id = ss.id WHERE ss.series_id = s.id ) ch ON true WHERE s.id = ANY($1)",
+  "query": "SELECT s.id AS \"id!\", COALESCE(w.n, 0) AS \"watchers!\", COALESCE(src.n, 0) AS \"sources!\", COALESCE(ch.n, 0) AS \"chapters!\", s.external_score, s.external_popularity, COALESCE(( SELECT count(*) FROM rec_features rf WHERE rf.id = ANY(f.feature_ids) AND rf.kind IN ('tag', 'author') ), 0) AS \"descriptive_features!\", s.adult_gated AS \"adult_gated!\", COALESCE(src.active, false) AS \"has_active_source!\" FROM series s LEFT JOIN series_features f ON f.series_id = s.id LEFT JOIN LATERAL ( SELECT count(*) AS n FROM watchlist_entries w WHERE w.series_id = s.id AND NOT EXISTS (SELECT 1 FROM tabula.processing_restrictions r WHERE r.purpose = $2 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text AND r.lifted_at IS NULL) ) w ON true LEFT JOIN LATERAL ( SELECT count(*) AS n, bool_or(ss.state = 'active') AS active FROM series_sources ss WHERE ss.series_id = s.id ) src ON true LEFT JOIN LATERAL ( SELECT count(DISTINCT c.number_milli / 10000) AS n FROM series_sources ss JOIN chapters c ON c.series_source_id = ss.id WHERE ss.series_id = s.id ) ch ON true WHERE s.id = ANY($1)",
   "describe": {
     "columns": [
       {
@@ -96,5 +96,5 @@
       null
     ]
   },
-  "hash": "111278b52d97210d20ff090c1ea79cd3afc7436b6303738230714b26802da81b"
+  "hash": "9859c0ede3f6e80768d5e87d8808999af32afb7e7f22f33fb625458e0c6b8ce6"
 }

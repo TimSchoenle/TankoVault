@@ -4,9 +4,9 @@
 //! Gated behind the `integration` feature (requires Docker).
 #![cfg(feature = "integration")]
 
-use dsr_core::RestrictionStore as _;
-use dsr_store_pg::{PgJobStore, PgStoreConfig};
 use serde_json::json;
+use tabula_core::RestrictionStore as _;
+use tabula_store_pg::{PgJobStore, PgStoreConfig};
 use tankovault_db::repo::gdpr::{self, RequestKind, RequestStatus};
 use tankovault_db::repo::privacy::restrictions::{self, LiftOutcome, Resolution, ResolveOutcome};
 use tankovault_db::repo::privacy::sections::{self, EraseSettings};
@@ -163,7 +163,7 @@ async fn the_resolution_and_its_restrictions_commit_together_or_not_at_all() {
     )
     .await;
     db.execute(
-        "CREATE TRIGGER refuse_push BEFORE INSERT ON dsr.processing_restrictions \
+        "CREATE TRIGGER refuse_push BEFORE INSERT ON tabula.processing_restrictions \
          FOR EACH ROW EXECUTE FUNCTION refuse_push()",
     )
     .await;
@@ -187,7 +187,7 @@ async fn the_resolution_and_its_restrictions_commit_together_or_not_at_all() {
     .await;
     assert!(failed.is_err(), "the injected fault did not fire");
     assert_eq!(request_status(&db, user).await, RequestStatus::Pending);
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM dsr.processing_restrictions")
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM tabula.processing_restrictions")
         .fetch_one(&db.pool)
         .await
         .expect("count");
@@ -212,11 +212,15 @@ async fn the_lift_notification_is_written_before_the_lift_takes_effect() {
     };
     let due = OffsetDateTime::now_utc() + time::Duration::days(14);
     let store = store(&db);
-    let LiftOutcome::Scheduled(scheduled) =
-        restrictions::schedule_lift(&store, ids[0], "accuracy confirmed", due)
-            .await
-            .expect("schedule")
-    else {
+    let LiftOutcome::Scheduled(scheduled) = restrictions::schedule_lift(
+        &store,
+        ids[0],
+        "accuracy confirmed",
+        due,
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .expect("schedule") else {
         panic!("not scheduled");
     };
     assert_eq!(
@@ -242,7 +246,7 @@ async fn the_lift_notification_is_written_before_the_lift_takes_effect() {
     );
     // A second announcement neither tells the subject twice nor moves the date.
     assert_eq!(
-        restrictions::schedule_lift(&store, ids[0], "again", due)
+        restrictions::schedule_lift(&store, ids[0], "again", due, OffsetDateTime::now_utc())
             .await
             .expect("schedule"),
         LiftOutcome::NotFound
@@ -250,13 +254,13 @@ async fn the_lift_notification_is_written_before_the_lift_takes_effect() {
 
     assert_eq!(
         store
-            .lift_due(due - time::Duration::hours(1))
+            .lift_due(due - time::Duration::hours(1), 100)
             .await
             .expect("early")
             .len(),
         0
     );
-    assert_eq!(store.lift_due(due).await.expect("due").len(), 1);
+    assert_eq!(store.lift_due(due, 100).await.expect("due").len(), 1);
     assert!(
         !restrictions::is_restricted(&db.pool, user, ProcessingPurpose::NotifyPush)
             .await
@@ -440,14 +444,21 @@ async fn the_restrictions_section_exports_and_erases_them() {
     .into_iter()
     .find(|e| e.name() == sections::PROCESSING_RESTRICTIONS)
     .expect("the section has an eraser");
-    let subject = dsr_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
-    assert!(!eraser.verify_erased(&subject).await.expect("verify"));
-    let batch = dsr_core::Partition {
+    let subject = tabula_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
+    let cx = tabula_core::EraseContext::new(
+        &subject,
+        OffsetDateTime::now_utc(),
+        tabula_core::JobId::new(),
+        1,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    assert!(!eraser.verify_erased(&cx).await.expect("verify"));
+    let batch = tabula_core::Partition {
         bounds: serde_json::Value::Null,
         cost: 1,
     };
-    while eraser.erase(&subject, &batch).await.expect("erase") > 0 {}
-    assert!(eraser.verify_erased(&subject).await.expect("verify"));
+    while eraser.erase(&cx, &batch).await.expect("erase") > 0 {}
+    assert!(eraser.verify_erased(&cx).await.expect("verify"));
     let left = restrictions::history(&store(&db), user)
         .await
         .expect("history");

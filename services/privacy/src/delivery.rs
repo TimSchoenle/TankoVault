@@ -5,9 +5,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use dsr_core::{ClaimedTask, SectionError};
-use dsr_store_pg::PgJobStore;
 use serde_json::json;
+use tabula_core::{ClaimedTask, SectionError};
+use tabula_store_pg::PgJobStore;
 use tankovault_bus::Bus;
 use tankovault_config::{NatsConfig, ResolvedTls};
 use tankovault_contracts::messages::UserNotification;
@@ -160,7 +160,7 @@ impl Delivery {
 fn subject_of(task: &ClaimedTask) -> Result<UserId, SectionError> {
     task.subject
         .as_ref()
-        .and_then(|s| Uuid::parse_str(s.as_str()).ok())
+        .and_then(|s| Uuid::parse_str(s.id()).ok())
         .map(UserId::from_uuid)
         .ok_or_else(|| SectionError::permanent("the export has no subject"))
 }

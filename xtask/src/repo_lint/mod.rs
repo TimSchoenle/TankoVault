@@ -87,7 +87,6 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     rule!(prose::doc_comments_open_with_the_fact(root));
     rule!(prose::documents_keep_the_em_dash_budget(root)?);
     rule!(components::components_fit_the_line_threshold(root)?);
-    rule!(boundary::engine_depends_on_no_host_crate(root)?);
     rule!(boundary::host_sql_stays_out_of_tessera(root));
 
     if findings.is_empty() {

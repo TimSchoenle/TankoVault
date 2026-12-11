@@ -37,8 +37,8 @@ secrecy = { workspace = true }
 tankovault-adapters = { workspace = true }
 # `tessera_pg::migrate`: the session system's schema, from the pinned dependency itself.
 tessera-pg = { workspace = true }
-# `migrate!` embeds the export engine's migrations from `crates/dsr/store-pg`, without linking
-# that crate: see `migrate_dsr`.
+# `tabula_store_pg::migrate`: the privacy engine's schema, from the pinned dependency itself.
+tabula-store-pg = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }

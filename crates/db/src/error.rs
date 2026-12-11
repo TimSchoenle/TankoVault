@@ -24,7 +24,7 @@ pub enum DbError {
     Serialization(#[from] serde_json::Error),
     /// The data-subject-request job store failed inside a repository transaction.
     #[error("job store: {0}")]
-    JobStore(#[from] dsr_core::StoreError),
+    JobStore(#[from] tabula_core::StoreError),
 }
 
 impl DbError {

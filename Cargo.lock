@@ -28,6 +28,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aead-stream"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a901e5bcd15b4a9555a8f17a608d28ef92cf77bc4aa3b4a0c1a3fce1a9cc0bac"
+dependencies = [
+ "aead",
+]
+
+[[package]]
 name = "aes"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -624,6 +633,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+ "zeroize",
 ]
 
 [[package]]
@@ -997,6 +1007,7 @@ dependencies = [
  "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "inout",
+ "zeroize",
 ]
 
 [[package]]
@@ -1420,6 +1431,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "curve25519-dalek"
+version = "5.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.1",
+ "curve25519-dalek-derive",
+ "digest 0.11.3",
+ "fiat-crypto 0.3.0",
+ "rustc_version",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "curve25519-dalek-derive"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1613,6 +1640,7 @@ dependencies = [
  "const-oid 0.10.3",
  "crypto-common 0.2.2",
  "ctutils",
+ "zeroize",
 ]
 
 [[package]]
@@ -1651,103 +1679,6 @@ name = "dotenvy"
 version = "0.15.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
-
-[[package]]
-name = "dsr-archive"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "async-trait",
- "base64 0.23.1",
- "bytes",
- "dsr-blob",
- "dsr-core",
- "flate2",
- "futures",
- "metrics",
- "rand 0.10.4",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tracing",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "dsr-blob"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "dsr-core",
- "futures",
- "object_store",
- "secrecy",
- "testcontainers",
- "time",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "dsr-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "futures",
- "secrecy",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "time",
- "uuid",
-]
-
-[[package]]
-name = "dsr-runtime"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "dsr-blob",
- "dsr-core",
- "dsr-store-pg",
- "futures",
- "metrics",
- "serde_json",
- "sha2 0.11.3",
- "sqlx",
- "testcontainers",
- "testcontainers-modules",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "dsr-store-pg"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "dsr-core",
- "futures",
- "serde_json",
- "sqlx",
- "testcontainers",
- "testcontainers-modules",
- "time",
- "tokio",
- "uuid",
-]
 
 [[package]]
 name = "dtoa"
@@ -1816,16 +1747,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed25519"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
+dependencies = [
+ "signature 3.0.0",
+]
+
+[[package]]
 name = "ed25519-dalek"
 version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
 dependencies = [
- "curve25519-dalek",
- "ed25519",
+ "curve25519-dalek 4.1.3",
+ "ed25519 2.2.3",
  "serde",
  "sha2 0.10.9",
  "signature 2.2.0",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "ed25519-dalek"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
+dependencies = [
+ "curve25519-dalek 5.1.0",
+ "ed25519 3.0.0",
+ "sha2 0.11.3",
  "subtle",
  "zeroize",
 ]
@@ -3290,7 +3243,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e75fe14a82d81e5f5af639997db37d8b96045938a7ac6ab18cdbe1c7467e05e1"
 dependencies = [
  "base64 0.22.1",
- "ed25519-dalek",
+ "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hmac 0.12.1",
  "js-sys",
@@ -3649,8 +3602,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "879011babc47a1c7fdf5a935ae3cfe94f34645ca0cac1c7f6424b36fc743d1bf"
 dependencies = [
  "data-encoding",
- "ed25519",
- "ed25519-dalek",
+ "ed25519 2.2.3",
+ "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "log",
  "rand 0.8.8",
@@ -6211,6 +6164,110 @@ dependencies = [
 ]
 
 [[package]]
+name = "tabula-archive"
+version = "1.0.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+dependencies = [
+ "aead-stream",
+ "aes",
+ "aes-gcm",
+ "base64 0.23.1",
+ "bytes",
+ "ctr",
+ "ed25519-dalek 3.0.0",
+ "flate2",
+ "futures",
+ "hmac 0.13.0",
+ "metrics",
+ "pbkdf2",
+ "rand 0.10.4",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "tabula-core",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "tabula-blob"
+version = "1.0.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "object_store",
+ "secrecy",
+ "tabula-core",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "tabula-core"
+version = "1.0.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "futures",
+ "hmac 0.13.0",
+ "rand 0.10.4",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "time",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "tabula-runtime"
+version = "1.0.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "metrics",
+ "serde_json",
+ "sha2 0.11.3",
+ "tabula-archive",
+ "tabula-core",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "tabula-store-pg"
+version = "1.0.0"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "tabula-core",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "tankovault-adapters"
 version = "15.2.2"
 dependencies = [
@@ -6239,10 +6296,6 @@ dependencies = [
  "axum-extra",
  "base64 0.23.1",
  "data-encoding",
- "dsr-archive",
- "dsr-blob",
- "dsr-core",
- "dsr-store-pg",
  "fred",
  "futures",
  "metrics",
@@ -6252,6 +6305,10 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
+ "tabula-archive",
+ "tabula-blob",
+ "tabula-core",
+ "tabula-store-pg",
  "tankovault-api-test-support",
  "tankovault-auth",
  "tankovault-bus",
@@ -6363,6 +6420,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tabula-store-pg",
  "tankovault-adapters",
  "tankovault-auth",
  "tankovault-config",
@@ -6488,14 +6546,14 @@ version = "15.2.2"
 dependencies = [
  "async-trait",
  "bytes",
- "dsr-blob",
- "dsr-core",
- "dsr-store-pg",
  "futures",
  "secrecy",
  "serde",
  "serde_json",
  "sqlx",
+ "tabula-blob",
+ "tabula-core",
+ "tabula-store-pg",
  "tankovault-config",
  "tankovault-domain",
  "tankovault-recsys",
@@ -6506,6 +6564,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tokio",
+ "tokio-util",
  "tracing",
  "uuid",
 ]
@@ -6631,17 +6690,17 @@ dependencies = [
  "async-trait",
  "axum",
  "bytes",
- "dsr-archive",
- "dsr-blob",
- "dsr-core",
- "dsr-runtime",
- "dsr-store-pg",
  "fred",
  "futures",
  "secrecy",
  "serde",
  "serde_json",
  "sqlx",
+ "tabula-archive",
+ "tabula-blob",
+ "tabula-core",
+ "tabula-runtime",
+ "tabula-store-pg",
  "tankovault-auth",
  "tankovault-bus",
  "tankovault-config",
@@ -6782,10 +6841,10 @@ name = "tankovault-test-support"
 version = "15.2.2"
 dependencies = [
  "async-trait",
- "dsr-store-pg",
  "secrecy",
  "serde_json",
  "sqlx",
+ "tabula-store-pg",
  "tankovault-config",
  "tankovault-db",
  "tankovault-domain",
@@ -6947,7 +7006,7 @@ source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
- "ed25519-dalek",
+ "ed25519-dalek 2.2.0",
  "hmac 0.13.0",
  "jsonwebtoken",
  "rand 0.10.4",
@@ -8678,7 +8737,6 @@ version = "15.2.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "dsr-blob",
  "openapiv3",
  "progenitor-impl",
  "proptest",
@@ -8688,6 +8746,9 @@ dependencies = [
  "serde_json",
  "sqlx",
  "syn 3.0.10",
+ "tabula-core",
+ "tabula-runtime",
+ "tabula-store-pg",
  "tankovault-api",
  "tankovault-auth",
  "tankovault-bootstrap",

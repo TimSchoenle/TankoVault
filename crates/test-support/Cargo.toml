@@ -18,8 +18,8 @@ publish = false
 
 [dependencies]
 tankovault-db = { workspace = true }
-# Its `dsr` schema migrations, so a test database matches a deployment's.
-dsr-store-pg = { path = "../dsr/store-pg" }
+# Its `tabula` schema migrations, so a test database matches a deployment's.
+tabula-store-pg = { workspace = true }
 # Migrated before the host schema, whose triggers call its functions.
 tessera-pg = { workspace = true }
 tankovault-domain = { workspace = true }

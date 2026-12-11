@@ -37,7 +37,9 @@ full = [
     "dep:base64",
     "dep:reqwest",
     "dep:time",
-    "dep:dsr-blob",
+    "dep:tabula-core",
+    "dep:tabula-runtime",
+    "dep:tabula-store-pg",
     "dep:secrecy",
     "dep:tokio",
     "dep:sqlx",
@@ -81,7 +83,11 @@ base64 = { workspace = true, optional = true }
 # and renews its session.
 reqwest = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
-dsr-blob = { path = "../crates/dsr/blob", optional = true }
+# `privacy reapply-erasures` reads tabula's blob ledger under its ledger key.
+tabula-core = { workspace = true, optional = true }
+tabula-runtime = { workspace = true, optional = true }
+# `privacy import-restrictions` records the restrictions carried across the cut-over.
+tabula-store-pg = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 # `prune-chapters` re-judges stored chapter numbers, which is a query no repository exposes:
 # it is a one-off maintenance sweep, not part of any service's contract.

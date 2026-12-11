@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT subject_ref, purpose FROM privacy_restriction_carryover",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "subject_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "subject_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "purpose",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "purpose"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "8dafb5ea5345f81f9e35d5acd9ac67a257d65efe7b13eeb52b47ca3d1c3bb06b"
+}

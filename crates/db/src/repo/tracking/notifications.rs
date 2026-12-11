@@ -380,11 +380,16 @@ pub struct Watcher {
 /// announces an already-read part release as new, and applies [`NotificationPrefs`] *after*
 /// claiming the dedup slot.
 ///
+/// The restriction flags come from `restrictions`, never from a join: one stale answer fails
+/// the whole call, so no watcher is notified on a guess.
+///
 /// # Errors
-/// [`crate::DbError::Sqlx`] only; nobody watching is an empty `Vec`.
+/// [`crate::DbError::Sqlx`], or [`crate::DbError::Restrictions`] when the copy is stale; nobody
+/// watching is an empty `Vec`.
 pub async fn watchers_for_series<'e, E: PgExecutor<'e>>(
     exec: E,
     series_id: SeriesId,
+    restrictions: &crate::Restrictions,
 ) -> DbResult<Vec<Watcher>> {
     #[derive(FromRow)]
     struct Row {
@@ -393,49 +398,40 @@ pub async fn watchers_for_series<'e, E: PgExecutor<'e>>(
         prefs: Json,
         whole: Option<f64>,
         part: Option<f64>,
-        in_app_restricted: bool,
-        push_restricted: bool,
     }
-    // The restrictions are read in the same statement, so the fan-out never asks per watcher.
     let rows = sqlx::query_as!(
         Row,
         "SELECT w.user_id, w.status AS \"status: WatchStatus\", \
                 u.notification_prefs AS \"prefs: Json\", \
                 rp.last_read_whole_number::float8 AS whole, \
-                rp.last_read_part_number::float8 AS part, \
-                (EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
-                        WHERE r.purpose = $2 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text \
-                          AND r.lifted_at IS NULL) \
-                 OR EXISTS (SELECT 1 FROM privacy_restriction_carryover c WHERE c.purpose = $2 AND c.subject_ref = w.user_id::text)) AS \"in_app_restricted!\", \
-                (EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
-                        WHERE r.purpose = $3 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text \
-                          AND r.lifted_at IS NULL) \
-                 OR EXISTS (SELECT 1 FROM privacy_restriction_carryover c WHERE c.purpose = $3 AND c.subject_ref = w.user_id::text)) AS \"push_restricted!\" \
+                rp.last_read_part_number::float8 AS part \
          FROM watchlist_entries w \
          JOIN users u ON u.id = w.user_id \
          LEFT JOIN read_progress rp ON rp.user_id = w.user_id AND rp.series_id = w.series_id \
          WHERE w.series_id = $1 AND w.notify AND u.status <> 'erasing'",
         series_id.as_uuid(),
-        ProcessingPurpose::NotifyInApp.as_str(),
-        ProcessingPurpose::NotifyPush.as_str(),
     )
     .fetch_all(exec)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| Watcher {
-            user_id: UserId::from_uuid(r.user_id),
-            status: r.status,
-            prefs: serde_json::from_value(r.prefs).unwrap_or_default(),
-            // `whole` NULL means no progress row at all; `part` alone being NULL is normal.
-            progress: r.whole.map(|whole| ReadProgress {
-                last_read_whole_number: whole,
-                last_read_part_number: r.part,
-            }),
-            in_app_restricted: r.in_app_restricted,
-            push_restricted: r.push_restricted,
+    rows.into_iter()
+        .map(|r| {
+            let user_id = UserId::from_uuid(r.user_id);
+            Ok(Watcher {
+                user_id,
+                status: r.status,
+                prefs: serde_json::from_value(r.prefs).unwrap_or_default(),
+                // `whole` NULL means no progress row at all; `part` alone being NULL is normal.
+                progress: r.whole.map(|whole| ReadProgress {
+                    last_read_whole_number: whole,
+                    last_read_part_number: r.part,
+                }),
+                in_app_restricted: restrictions
+                    .is_restricted(user_id, ProcessingPurpose::NotifyInApp)?,
+                push_restricted: restrictions
+                    .is_restricted(user_id, ProcessingPurpose::NotifyPush)?,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Returns which of `user_ids` have opted into this provider's early-access chapters.

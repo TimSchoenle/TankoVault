@@ -3,7 +3,7 @@
 
 use crate::error::DbResult;
 use sqlx::{FromRow, PgExecutor};
-use tankovault_domain::{ContentType, SeriesId, SeriesStatus};
+use tankovault_domain::{ContentType, SeriesId, SeriesStatus, UserId};
 use uuid::Uuid;
 
 /// The catalogue row behind [`summaries_in_order`].
@@ -93,15 +93,19 @@ pub async fn page_series_ids<'e, E: PgExecutor<'e>>(
 
 /// Returns the prior inputs for a bounded set of series.
 ///
-/// An id with no live series is simply absent from the result.
+/// An id with no live series is simply absent from the result. A reader in `unprofiled` is
+/// not counted as a watcher: they restricted or objected to profiling, and the prior is built
+/// from readers' lists (see [`crate::repo::privacy::restrictions::restricted_users`]).
 ///
 /// # Errors
 /// [`crate::DbError::Sqlx`] only.
 pub async fn prior_inputs_for<'e, E: PgExecutor<'e>>(
     exec: E,
     series_ids: &[SeriesId],
+    unprofiled: &[UserId],
 ) -> DbResult<Vec<PriorInputs>> {
     let ids: Vec<Uuid> = series_ids.iter().copied().map(SeriesId::as_uuid).collect();
+    let excluded: Vec<Uuid> = unprofiled.iter().map(|u| u.as_uuid()).collect();
     let rows = sqlx::query_as!(
         InputsRow,
         // `id!` and `adult_gated!`: both are `NOT NULL` on `series`, but the three `LEFT JOIN
@@ -124,10 +128,7 @@ pub async fn prior_inputs_for<'e, E: PgExecutor<'e>>(
          LEFT JOIN LATERAL ( \
            SELECT count(*) AS n FROM watchlist_entries w \
            WHERE w.series_id = s.id \
-             AND NOT EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
-                             WHERE r.purpose = $2 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text \
-                               AND r.lifted_at IS NULL) \
-             AND NOT EXISTS (SELECT 1 FROM privacy_restriction_carryover c WHERE c.purpose = $2 AND c.subject_ref = w.user_id::text) \
+             AND w.user_id <> ALL($2::uuid[]) \
          ) w ON true \
          LEFT JOIN LATERAL ( \
            SELECT count(*) AS n, bool_or(ss.state = 'active') AS active \
@@ -140,9 +141,7 @@ pub async fn prior_inputs_for<'e, E: PgExecutor<'e>>(
          ) ch ON true \
          WHERE s.id = ANY($1)",
         &ids,
-        // A reader who restricted or objected to profiling is not counted as a watcher: the
-        // prior is built from readers' lists, and theirs may no longer be used for it.
-        tankovault_domain::ProcessingPurpose::RecsysProfiling.as_str(),
+        &excluded,
     )
     .fetch_all(exec)
     .await?;

@@ -478,6 +478,22 @@ impl TestDb {
         }
     }
 
+    /// A restriction copy of this database, refreshed until it answers.
+    ///
+    /// Retries for a few seconds: the feed holds a change back while any transaction older than
+    /// it is still open on the cluster, which a parallel test can be.
+    pub async fn restrictions(&self) -> tankovault_db::Restrictions {
+        let copy = tankovault_db::Restrictions::new(self.pool.clone());
+        for _ in 0..100 {
+            copy.refresh().await.expect("refresh restrictions");
+            if copy.synced() {
+                return copy;
+            }
+            tokio::time::sleep(StdDuration::from_millis(50)).await;
+        }
+        panic!("the restriction feed did not catch up within 5 s");
+    }
+
     /// Seeds a user with the given username, capabilities and account status.
     ///
     /// The email is derived from the username so callers need only supply a name unique within

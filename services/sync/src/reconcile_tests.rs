@@ -300,7 +300,7 @@ impl Fixture {
 
     /// The appeal signals the prior is computed from, for the fixture series.
     async fn prior_inputs(&self) -> recsys::PriorInputs {
-        recsys::prior_inputs_for(&self.db.pool, &[self.series])
+        recsys::prior_inputs_for(&self.db.pool, &[self.series], &[])
             .await
             .expect("read prior inputs")
             .pop()

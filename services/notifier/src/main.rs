@@ -51,9 +51,13 @@ async fn main() -> anyhow::Result<()> {
     // runtime so a reload does not rebind it.
     tankovault_service::spawn_metrics_server(metrics.clone(), shutdown.clone());
 
-    tankovault_service::run_reloading(boot, &shutdown, |cfg, generation| {
-        serve_once(cfg, metrics.clone(), generation)
-    })
+    // Boxed: the restriction copy pushed the future past `clippy::large_futures`, a
+    // stack-overflow guard.
+    Box::pin(tankovault_service::run_reloading(
+        boot,
+        &shutdown,
+        |cfg, generation| serve_once(cfg, metrics.clone(), generation),
+    ))
     .await
 }
 
@@ -118,7 +122,10 @@ async fn serve_once(
         .spawn_refresh(cfg.features.refresh_interval(), shutdown.clone())
         .await;
 
-    run_consumer(pool, bus, external, features, shutdown).await
+    let restrictions = tankovault_db::Restrictions::new(pool.clone());
+    tokio::spawn(restrictions.clone().run(shutdown.clone().cancelled_owned()));
+
+    run_consumer(pool, bus, external, features, restrictions, shutdown).await
 }
 
 async fn run_consumer(
@@ -126,6 +133,7 @@ async fn run_consumer(
     bus: Bus,
     channels: Arc<Vec<Box<dyn NotificationChannel>>>,
     features: FeatureGate,
+    restrictions: tankovault_db::Restrictions,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<()> {
     let consumer = bus
@@ -160,9 +168,11 @@ async fn run_consumer(
             let bus = bus.clone();
             let channels = Arc::clone(&channels);
             let features = features.clone();
+            let restrictions = restrictions.clone();
             async move {
                 let started = std::time::Instant::now();
-                let result = fan_out(&pool, &bus, &channels, &features, &event).await;
+                let result =
+                    fan_out(&pool, &bus, &channels, &features, &restrictions, &event).await;
                 metrics::histogram!("notification_fanout_duration_seconds")
                     .record(started.elapsed().as_secs_f64());
                 let outcome = if result.is_ok() { "ok" } else { "error" };
@@ -181,6 +191,7 @@ async fn fan_out(
     bus: &Bus,
     channels: &[Box<dyn NotificationChannel>],
     features: &FeatureGate,
+    restrictions: &tankovault_db::Restrictions,
     event: &ChapterDiscovered,
 ) -> anyhow::Result<()> {
     // In-app off still runs the dedup claim: it's the system's announcement record, and
@@ -189,8 +200,11 @@ async fn fan_out(
 
     // Three set-based statements for the whole fan-out, not one per watcher: at ten
     // thousand watchers, per-watcher statements cost ~30 000 round trips for one chapter.
+    // A stale restriction copy fails here, before the dedup claim, so the event is redelivered
+    // rather than announced on a guess.
     let watchers =
-        tankovault_db::repo::tracking::watchers_for_series(pool, event.series_id).await?;
+        tankovault_db::repo::tracking::watchers_for_series(pool, event.series_id, restrictions)
+            .await?;
 
     // Rescan safety: never notify an already-read chapter. Must use `ReadProgress::covers`,
     // not `chapter_number > last_read_number`: a part release (`152.5`) belongs to the

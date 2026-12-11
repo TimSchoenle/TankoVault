@@ -2005,3 +2005,19 @@ in api get /v1/series/{id} added the new `invalid_dpop_proof` enum value to the 
 in api get /v1/series/{id}/chapters added the new `invalid_dpop_proof` enum value to the `title` response property for the response status `404`
 in api get /v1/series/{id}/chapters/by-source added the new `invalid_dpop_proof` enum value to the `title` response property for the response status `404`
 in api get /v1/series/{id}/similar added the new `invalid_dpop_proof` enum value to the `title` response property for the response status `404`
+
+# The tabula cut-over replaced the host's export routes with tabula-axum's, mounted at
+# `/v1/privacy` (`POST /exports`, `GET /requests`, `GET|DELETE /requests/{job}`,
+# `POST /requests/{job}/volumes/{volume}/tickets`). The download route keeps its path and answers
+# tabula's problem body (`title` free text, `detail` optional). This is the release's deliberate
+# one-way break (`feat(privacy)!`): the archive card in `web/frontend` was moved in the same
+# change, and nothing reads the download's error body, which a browser saves or shows as-is.
+in api get /v1/me/privacy/exports api path removed without deprecation
+in api post /v1/me/privacy/exports api path removed without deprecation
+in api delete /v1/me/privacy/exports/{id} api path removed without deprecation
+in api get /v1/me/privacy/exports/{id} api path removed without deprecation
+in api post /v1/me/privacy/exports/{id}/volumes/{n}/ticket api path removed without deprecation
+in api get /v1/privacy/downloads/{ticket} removed the enum constraint from the `title` response property for the response status `404`
+in api get /v1/privacy/downloads/{ticket} removed the enum constraint from the `title` response property for the response status `416`
+in api get /v1/privacy/downloads/{ticket} the response property `detail` became nullable for the status `404`
+in api get /v1/privacy/downloads/{ticket} the response property `detail` became nullable for the status `416`

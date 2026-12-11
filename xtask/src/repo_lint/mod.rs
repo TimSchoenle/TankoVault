@@ -73,7 +73,6 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     rule!(workflows::advisory_ignores_agree(root)?);
     rule!(metrics::every_metric_is_described(root)?);
     rule!(metrics::every_service_serves_metrics(root)?);
-    rule!(metrics::engine_metrics_are_described(root)?);
     rule!(workflows::concurrency_groups_hold_one_workflow(root)?);
     rule!(workflows::the_oidc_token_carries_no_newline(root)?);
     rule!(workflows::the_build_epoch_is_one_constant(root)?);

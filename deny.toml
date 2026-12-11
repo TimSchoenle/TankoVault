@@ -219,7 +219,7 @@ skip = [
     { crate = "sec1" },
     { crate = "spki" },
 
-    # The S3 backend (`dsr-blob`'s `s3`, `object_store` 0.14): `crc-fast` takes `spin` 0.10 beside
+    # The S3 backend (`tabula-blob`'s `s3`, `object_store` 0.14): `crc-fast` takes `spin` 0.10 beside
     # `lazy_static`'s 0.9, and `chrono`'s `clock` feature brings `iana-time-zone`, whose
     # `windows-core` 0.62 generation sits beside the 0.100 one. The windows copies build on
     # Windows only. Collapses when `lazy_static` and `iana-time-zone` move.

@@ -141,12 +141,6 @@ env:
   # Kept in step with ci.yml's pin of the same tool; see the `renovate:` comment there.
   # renovate: datasource=github-releases depName=GoogleContainerTools/container-structure-test
   CONTAINER_STRUCTURE_TEST_VERSION: 1.22.1
-  # The registry client that attaches each image's configuration contract to its digest.
-  # `TimSchoenle/helm-charts` reads that attachment back and pins its own `oras`; the two do not
-  # have to match version for version (the artifact is plain OCI), but a bump here is worth
-  # checking against that repository's `justfile`, not assumed.
-  # renovate: datasource=github-releases depName=oras-project/oras
-  ORAS_VERSION: 1.4.0
   # Where the deployable chart lives. It is a separate repository on purpose: the chart releases
   # on its own cadence and its version is not this workspace's version.
   HELM_REPO: TimSchoenle/helm-charts
@@ -808,7 +802,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: read # to check out (the SBOM step reads the repository)
+      contents: write # to check out (the SBOM step reads the repository) and upload the contract to the release
       packages: write # to push the manifest list to ghcr.io
       id-token: write # cosign keyless (Fulcio/Rekor via the OIDC token)
     strategy:
@@ -987,33 +981,65 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      # For `terrace-contract image attach` below. It shells out to the `oras` this job installs, so the
-      # action installs none of its own. It does put its own cosign on PATH, which is why it runs before
-      # the job's cosign install: that one is added to PATH last and stays the cosign every signature uses.
-      - name: install terrace-contract
-        uses: TimSchoenle/actions/actions/terrace/setup@007ae8a761c2009c3489bad6ea20baf7df2c3906 # tag=actions-terrace-setup-v4.0.9
+      - name: download this image's contract
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: contract-${{ matrix.bin }}
+          path: ${{ runner.temp }}/contract
+
+      # The configuration contract, attached to the digest a chart pins and signed with it, by the
+      # shared `terrace/release-contract` action. It verifies every platform of both manifest
+      # lists against the document first, and writes nothing to either registry until both pass.
+      # Then it attaches the document to each list as an OCI referrer, reads each referrer back by
+      # the digest the attach printed (Docker Hub's referrers index is eventually consistent, so
+      # nothing is discovered), signs both lists `recursive` (the list and both per-architecture
+      # images) before the referrers, and uploads the document, its SHA-256 and its Sigstore
+      # bundle to the draft release as `<bin>.contract.json`. A re-run is safe: a referrer or asset
+      # holding these bytes is reused, one holding other bytes fails the step.
+      #
+      # An OCI referrer, not a layer: the image is untouched, so the digest does not churn and the
+      # reproducible-build story holds, and the *attachment to a digest is the tie* between image
+      # and document. There is no digest field inside the contract and there cannot be.
+      #
+      # The **verified** bytes, downloaded from the `build` leg that checked them against the image
+      # it had loaded, not a fresh generator run. Attached to the manifest **list**, because that
+      # is the digest `helm-release` writes into the chart.
+      #
+      # Its registry calls do not go through `registry-retry`: the action retries each registry,
+      # cosign and release call itself, with a growing pause, and `retries` matches the helper's
+      # five attempts. It mints one OIDC token per leg for its own signatures; the token below is
+      # for the SBOM attestations only.
+      - name: release the configuration contract
+        uses: TimSchoenle/actions/actions/terrace/release-contract@4b317a52f9db0db863efd057354526598a0b59a0 # tag=actions-terrace-release-contract-v1.1.0
         with:
           # renovate: datasource=github-releases depName=TimSchoenle/terrace-config extractVersion=^terrace-contract-v(?<version>.+)$
           version: '0.15.0'
-          oras: 'false'
+          contract: ${{ runner.temp }}/contract/${{ matrix.bin }}.json
+          images: |
+            ${{ steps.names.outputs.dockerhub }}@${{ steps.digests.outputs.dockerhub }}
+            ${{ steps.names.outputs.ghcr }}@${{ steps.digests.outputs.ghcr }}
+          recursive: 'true'
+          retries: '5'
+          release_tag: ${{ needs.release-please.outputs.tag_name }}
+          asset_name: ${{ matrix.bin }}.contract.json
 
+      # Installed after the action, which puts its own cosign on PATH, so this pinned one is added
+      # last and is the cosign the attestations below use.
       - name: install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      # One OIDC token, minted here and handed to all four cosign calls below.
+      # One OIDC token, minted here and handed to both cosign calls below.
       #
-      # Left to itself cosign fetches an *ambient* token per signature, and there are eight per
-      # leg: `--recursive` signs the manifest list and both per-architecture images, three per
-      # registry and two registries, and an attestation each. Nine `publish` legs run
-      # concurrently, so a release would ask GitHub's OIDC endpoint for ~72 tokens inside two
-      # minutes, and it answers that with `unauthorized`, which surfaces as
+      # Left to itself cosign fetches an *ambient* token per call. Nine `publish` legs run
+      # concurrently, and GitHub's OIDC endpoint answers a burst of token requests with
+      # `unauthorized`, which surfaces as
       # `fetching ambient OIDC credentials: invalid character 'u' looking for beginning of value`,
-      # naming neither the endpoint nor the reason, and every image publishes unsigned.
+      # naming neither the endpoint nor the reason, and every SBOM goes unattested.
       #
-      # Minted after `install cosign`, not at the top of the job, because the token is
-      # short-lived and the SBOM step above is not fast. Written to a file, not an env var or an
-      # argument: `--identity-token` accepts a path, and a token in `argv` is readable from
-      # `/proc` by anything else on the runner.
+      # Minted here, not at the top of the job, because the token is short-lived and the SBOM and
+      # contract steps above are not fast. Written to a file, not an env var or an argument:
+      # `--identity-token` accepts a path, and a token in `argv` is readable from `/proc` by
+      # anything else on the runner.
       #
       # The file must hold the JWT and nothing else. cosign reads it with `os.ReadFile` and hands
       # the bytes to Fulcio as the `Authorization` header verbatim, so the newline `jq` writes
@@ -1037,93 +1063,6 @@ jobs:
           done
           echo "::error::could not mint an OIDC token for cosign"
           exit 1
-
-      # Keyless: the identity is this workflow's OIDC token, recorded in Rekor. No private key
-      # to store, rotate or leak, and verification names the workflow that produced the image,
-      # not "whoever held the key". `--recursive` also signs the per-architecture images the
-      # list references, not only the list itself.
-      - name: sign the published digests
-        env:
-          DOCKERHUB_IMAGE: ${{ steps.names.outputs.dockerhub }}
-          GHCR_IMAGE: ${{ steps.names.outputs.ghcr }}
-          DOCKERHUB_DIGEST: ${{ steps.digests.outputs.dockerhub }}
-          GHCR_DIGEST: ${{ steps.digests.outputs.ghcr }}
-        run: |
-          set -euo pipefail
-          token="${RUNNER_TEMP}/cosign-oidc-token"
-          "${RUNNER_TEMP}/registry-retry" cosign sign --yes --recursive --identity-token "$token" "${DOCKERHUB_IMAGE}@${DOCKERHUB_DIGEST}"
-          "${RUNNER_TEMP}/registry-retry" cosign sign --yes --recursive --identity-token "$token" "${GHCR_IMAGE}@${GHCR_DIGEST}"
-
-      # The configuration contract, attached to the digest a chart pins and signed with it.
-      #
-      # An OCI referrer, not a layer: the image is untouched, so the digest does not churn and
-      # the reproducible-build story holds, and the *attachment to a digest is the tie* between
-      # image and document. There is no digest field inside the contract and there cannot be: a
-      # digest is what building an image produces, so a field holding it would have to be
-      # written after the push, changing bytes that were already hashed.
-      #
-      # The **verified** bytes, downloaded from the `build` leg that checked them against the
-      # image it had loaded, not a fresh generator run, which would be a second chance to publish
-      # a document the image does not embed. Attached verbatim, and nothing rewrites it after.
-      #
-      # Attached to the manifest **list**, because that is the digest `helm-release` writes into
-      # the chart and therefore the digest its refresh asks for referrers.
-      - name: install oras
-        run: |
-          set -euo pipefail
-          asset="oras_${ORAS_VERSION}_linux_amd64.tar.gz"
-          base="https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}"
-          cd "$RUNNER_TEMP"
-          curl -fsSL -O "${base}/${asset}" -O "${base}/oras_${ORAS_VERSION}_checksums.txt"
-          grep "  ${asset}$" "oras_${ORAS_VERSION}_checksums.txt" | sha256sum -c -
-          tar -xzf "$asset" oras
-          sudo mv oras /usr/local/bin/oras
-
-      - name: download this image's contract
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: contract-${{ matrix.bin }}
-          path: ${{ runner.temp }}/contract
-
-      - name: attach and sign the configuration contract
-        env:
-          DOCKERHUB_IMAGE: ${{ steps.names.outputs.dockerhub }}
-          GHCR_IMAGE: ${{ steps.names.outputs.ghcr }}
-          DOCKERHUB_DIGEST: ${{ steps.digests.outputs.dockerhub }}
-          GHCR_DIGEST: ${{ steps.digests.outputs.ghcr }}
-          BIN: ${{ matrix.bin }}
-        run: |
-          set -euo pipefail
-          token="${RUNNER_TEMP}/cosign-oidc-token"
-          contract="${RUNNER_TEMP}/contract/${BIN}.json"
-
-          for pair in "${DOCKERHUB_IMAGE}@${DOCKERHUB_DIGEST}" "${GHCR_IMAGE}@${GHCR_DIGEST}"; do
-            # Idempotent, so a re-run of this job is safe: the build is reproducible, a re-run
-            # pushes the same digest, and a raw `oras attach` would hang a second identical
-            # referrer off it. `image attach` looks first: a digest already carrying these exact
-            # bytes gets nothing new, one carrying a different document fails the step, and only
-            # a bare digest is attached to. The look is itself a read of Docker Hub's eventually
-            # consistent referrers index, so a retry moments after an attach that stored its
-            # referrer but reported a failure can still attach a second identical copy. That
-            # is harmless to readers that treat identical copies as one contract, as terrace-contract
-            # does once its duplicate-referrer fix is released.
-            #
-            # Either way it prints the referrer's own digest on stdout (progress goes to stderr),
-            # and that is what cosign signs: signing the image again would say nothing about the
-            # document hanging off it.
-            referrer=$("${RUNNER_TEMP}/registry-retry" terrace-contract image attach "$contract" --image "$pair")
-
-            # The digest attach printed, not one read back with `oras discover`: Docker Hub's
-            # referrers index is eventually consistent, so a discover right after the attach can
-            # answer with nothing, or with an older referrer only, and signing what it returned
-            # would sign the wrong document and leave the new one unsigned.
-            if [[ ! "$referrer" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "::error::attaching the contract to ${pair} printed no referrer digest, got: ${referrer:-nothing}" >&2
-              exit 1
-            fi
-
-            "${RUNNER_TEMP}/registry-retry" cosign sign --yes --identity-token "$token" "${pair%@*}@${referrer}"
-          done
 
       - name: attest the SBOM against the published digests
         env:
@@ -1735,7 +1674,9 @@ jobs:
   # signatures, not only the files that existed when it ran.
   desktop-release:
     name: attach the desktop builds and publish
-    needs: [release-please, desktop]
+    # `manifest` too: publishing the draft must wait until every service has uploaded its
+    # `<bin>.contract.json`, and a failed `manifest` leg leaves the release a draft.
+    needs: [release-please, desktop, manifest]
     if: ${{ !cancelled() && !failure() && needs.release-please.outputs.release_created == 'true' }}
     # Required, not decorative: `RELEASE_BOT_*` and `MINISIGN_*` are `release` environment secrets,
     # and a job that omits the environment reads them as empty strings.

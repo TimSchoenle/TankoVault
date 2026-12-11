@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use tankovault_db::repo::{privacy, users};
-use tankovault_domain::{AccountStatus, Permission, UserId};
+use tankovault_domain::{AccountStatus, Permission, ProcessingPurpose, UserId};
 use tankovault_test_support::{SEED_PASSWORD_HASH, TestDb};
 
 /// Tables whose rows are about the subject, keyed by their export-document key.
@@ -592,4 +592,59 @@ async fn the_tabula_cut_over_waits_for_outstanding_erasures() {
         .run_to(85, &db.pool)
         .await
         .expect("the cut-over runs once no erasure is outstanding");
+}
+
+/// The bug this pins: restrictions crossed the cut-over only through a file an operator had to
+/// export before migrating and import before starting the services; a missed step let processing
+/// resume that the subject had stopped. 0085 now carries them over itself, and a carried-over row
+/// counts as in force until it is imported.
+#[tokio::test]
+async fn the_tabula_cut_over_carries_restrictions_in_force() {
+    let db = TestDb::spawn().await;
+    let subject = seed_subject(&db, "restricted").await;
+    tankovault_db::MIGRATOR
+        .undo(&db.pool, 84)
+        .await
+        .expect("revert the cut-over");
+    sqlx::raw_sql(
+        "CREATE SCHEMA dsr; \
+         CREATE TABLE dsr.processing_restrictions ( \
+           id BIGSERIAL PRIMARY KEY, subject_ref TEXT NOT NULL, purpose TEXT NOT NULL, \
+           basis TEXT NOT NULL, since TIMESTAMPTZ NOT NULL, lift_due_at TIMESTAMPTZ, \
+           lift_note TEXT, external_ref TEXT, lifted_at TIMESTAMPTZ)",
+    )
+    .execute(&db.pool)
+    .await
+    .expect("the old engine's table");
+    sqlx::query(
+        "INSERT INTO dsr.processing_restrictions (subject_ref, purpose, basis, since, lifted_at) \
+         VALUES ($1, 'notify.push', 'objection', now(), NULL), \
+                ($1, 'notify.in_app', 'restriction', now(), now())",
+    )
+    .bind(subject.as_uuid().to_string())
+    .execute(&db.pool)
+    .await
+    .expect("one restriction in force, one lifted");
+
+    tankovault_db::MIGRATOR
+        .run_to(85, &db.pool)
+        .await
+        .expect("the cut-over");
+    let carried: Vec<String> =
+        sqlx::query_scalar("SELECT purpose FROM privacy_restriction_carryover")
+            .fetch_all(&db.pool)
+            .await
+            .expect("carried over");
+    assert_eq!(carried, ["notify.push"], "only the one in force crosses");
+    assert!(
+        privacy::restrictions::is_restricted(&db.pool, subject, ProcessingPurpose::NotifyPush)
+            .await
+            .expect("is restricted"),
+        "a carried-over restriction is in force before it is imported"
+    );
+    assert!(
+        !privacy::restrictions::is_restricted(&db.pool, subject, ProcessingPurpose::NotifyInApp)
+            .await
+            .expect("is restricted"),
+    );
 }

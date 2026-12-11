@@ -464,3 +464,119 @@ async fn the_restrictions_section_exports_and_erases_them() {
         .expect("history");
     assert_eq!(left.len(), 0);
 }
+
+/// Seeds a restriction that 0085 carried over and the import has not drained yet.
+async fn carry_over(db: &TestDb, user: UserId, purpose: ProcessingPurpose) {
+    sqlx::query(
+        "INSERT INTO privacy_restriction_carryover (subject_ref, purpose, basis, since) \
+         VALUES ($1, $2, 'restriction', now())",
+    )
+    .bind(user.as_uuid().to_string())
+    .bind(purpose.as_str())
+    .execute(&db.pool)
+    .await
+    .expect("carry over");
+}
+
+/// Pins the cut-over gap: between migration 0085 and the import, a restriction lives only in the
+/// holding table, and every batch site must honour it as if tabula held it, or processing the
+/// subject stopped resumes until someone runs the import.
+#[tokio::test]
+async fn a_carried_over_restriction_holds_at_every_batch_site() {
+    let db = TestDb::spawn().await;
+    let provider = seed::provider(&db, "carryover").create().await;
+    let series = a_series(&db, provider, "Carried").await;
+    let held = seed::user(&db, "held").create().await;
+    let free = seed::user(&db, "free").create().await;
+    for user in [held, free] {
+        watch(&db, user, series).await;
+        sqlx::query(
+            "INSERT INTO external_accounts (user_id, provider, access_token, auto_sync_enabled) \
+             VALUES ($1, 'anilist', '\\x00', true)",
+        )
+        .bind(user.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("link");
+    }
+    for purpose in [
+        ProcessingPurpose::NotifyPush,
+        ProcessingPurpose::SyncAnilistPush,
+        ProcessingPurpose::RecsysProfiling,
+    ] {
+        carry_over(&db, held, purpose).await;
+    }
+
+    assert!(
+        restrictions::is_restricted(&db.pool, held, ProcessingPurpose::NotifyPush)
+            .await
+            .expect("is restricted")
+    );
+    let watchers = tracking::watchers_for_series(&db.pool, series)
+        .await
+        .expect("watchers");
+    let flags = |user: UserId| {
+        let w = watchers
+            .iter()
+            .find(|w| w.user_id == user)
+            .expect("a watcher");
+        (w.in_app_restricted, w.push_restricted)
+    };
+    assert_eq!(flags(held), (false, true));
+    assert_eq!(flags(free), (false, false));
+
+    let due = sync::list_auto_sync_accounts(&db.pool).await.expect("due");
+    let of = |user: UserId| {
+        due.iter()
+            .find(|a| a.user_id == user)
+            .map(|a| (a.push_restricted, a.pull_restricted))
+    };
+    assert_eq!(of(held), Some((true, false)));
+    assert_eq!(of(free), Some((false, false)));
+
+    let inputs = recsys::prior_inputs_for(&db.pool, &[series])
+        .await
+        .expect("inputs");
+    assert_eq!(inputs[0].watchers, 1, "the held reader is not counted");
+}
+
+/// Pins erasure against the holding table: a carried-over restriction names the subject, so the
+/// restrictions section must delete it and must not verify while one is left.
+#[tokio::test]
+async fn erasure_removes_carried_over_restrictions() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "carried").create().await;
+    carry_over(&db, user, ProcessingPurpose::NotifyPush).await;
+    carry_over(&db, user, ProcessingPurpose::NotifyEmail).await;
+
+    let eraser = sections::erasers(
+        &db.pool,
+        EraseSettings {
+            batch_rows: std::num::NonZeroU64::MIN,
+            lock_timeout: std::time::Duration::from_secs(2),
+        },
+    )
+    .into_iter()
+    .find(|e| e.name() == sections::PROCESSING_RESTRICTIONS)
+    .expect("the section has an eraser");
+    let subject = tabula_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
+    let cx = tabula_core::EraseContext::new(
+        &subject,
+        OffsetDateTime::now_utc(),
+        tabula_core::JobId::new(),
+        1,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    assert!(!eraser.verify_erased(&cx).await.expect("verify"));
+    let batch = tabula_core::Partition {
+        bounds: serde_json::Value::Null,
+        cost: 1,
+    };
+    while eraser.erase(&cx, &batch).await.expect("erase") > 0 {}
+    assert!(eraser.verify_erased(&cx).await.expect("verify"));
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM privacy_restriction_carryover")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count");
+    assert_eq!(left, 0);
+}

@@ -30,8 +30,10 @@ pub async fn is_restricted<'e, E: PgExecutor<'e>>(
     purpose: ProcessingPurpose,
 ) -> DbResult<bool> {
     let restricted = sqlx::query_scalar!(
-        "SELECT EXISTS (SELECT 1 FROM tabula.processing_restrictions \
-                        WHERE tenant_id = 'default' AND purpose = $1 AND subject_ref = $2 AND lifted_at IS NULL) \
+        "SELECT (EXISTS (SELECT 1 FROM tabula.processing_restrictions \
+                         WHERE tenant_id = 'default' AND purpose = $1 AND subject_ref = $2 AND lifted_at IS NULL) \
+                 OR EXISTS (SELECT 1 FROM privacy_restriction_carryover \
+                            WHERE purpose = $1 AND subject_ref = $2)) \
                 AS \"restricted!\"",
         purpose.as_str(),
         user.as_uuid().to_string(),
@@ -64,8 +66,8 @@ pub async fn forget_recsys_derived(conn: &mut PgConnection, user: UserId) -> DbR
     Ok(deleted)
 }
 
-/// Deletes up to `limit` of `user`'s restriction rows, in force or lifted, for the erasure of
-/// their account. Returns how many went.
+/// Deletes up to `limit` of `user`'s restriction rows, in force, lifted or not yet imported, for
+/// the erasure of their account. Returns how many went.
 ///
 /// # Errors
 /// The statement's.
@@ -74,7 +76,16 @@ pub(crate) async fn delete_batch(
     user: Uuid,
     limit: i64,
 ) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query!(
+    let carried = sqlx::query!(
+        "DELETE FROM privacy_restriction_carryover WHERE id IN ( \
+           SELECT id FROM privacy_restriction_carryover WHERE subject_ref = $1 LIMIT $2)",
+        user.to_string(),
+        limit,
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    Ok(carried + sqlx::query!(
         "DELETE FROM tabula.processing_restrictions WHERE id IN ( \
            SELECT id FROM tabula.processing_restrictions WHERE tenant_id = 'default' AND subject_ref = $1 LIMIT $2)",
         user.to_string(),
@@ -92,6 +103,7 @@ pub(crate) async fn delete_batch(
 pub(crate) async fn none_left(conn: &mut PgConnection, user: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar!(
         "SELECT NOT EXISTS (SELECT 1 FROM tabula.processing_restrictions WHERE tenant_id = 'default' AND subject_ref = $1) \
+                AND NOT EXISTS (SELECT 1 FROM privacy_restriction_carryover WHERE subject_ref = $1) \
                 AS \"none!\"",
         user.to_string(),
     )

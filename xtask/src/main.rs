@@ -220,12 +220,10 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
             let args: Vec<String> = std::env::args().skip(3).collect();
             match sub.as_deref() {
                 Some("reapply-erasures") => reapply_erasures(&pool, &args).await?,
-                Some("export-restrictions") => restrictions_cut::export(&pool, &args).await?,
-                Some("import-restrictions") => restrictions_cut::import(&pool, &args).await?,
+                Some("import-restrictions") => restrictions_cut::import(&pool).await?,
                 _ => anyhow::bail!(
                     "usage: xtask privacy <reapply-erasures --blob-root <dir> \
-                     (with TANKOVAULT_PRIVACY__LEDGER_KEY set)|\
-                     export-restrictions --out <file>|import-restrictions --in <file>>"
+                     (with TANKOVAULT_PRIVACY__LEDGER_KEY set)|import-restrictions>"
                 ),
             }
         }
@@ -234,8 +232,7 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
                 "unknown command {other:?}; usage: xtask \
                  <migrate|reset|seed|prune-chapters [--apply]|\
                  privacy reapply-erasures --blob-root <dir>|\
-                 privacy export-restrictions --out <file>|\
-                 privacy import-restrictions --in <file>|\
+                 privacy import-restrictions|\
                  repair-series [--split <series-id>] [--apply]|\
                  repair-split [--apply] [--limit <n>] [--audit|--revert-run <run>]|\
                  matching-replay --input <jsonl> [--out <jsonl>]|\

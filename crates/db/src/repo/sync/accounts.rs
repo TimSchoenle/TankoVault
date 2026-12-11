@@ -247,13 +247,15 @@ pub async fn list_auto_sync_accounts<'e, E: PgExecutor<'e>>(
                 pull_restricted AS \"pull_restricted!\" \
          FROM ( \
            SELECT a.user_id, a.provider, \
-                  EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
+                  (EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
                           WHERE r.purpose = 'sync.' || a.provider || '.push' \
                             AND r.tenant_id = 'default' AND r.subject_ref = a.user_id::text AND r.lifted_at IS NULL) \
+                   OR EXISTS (SELECT 1 FROM privacy_restriction_carryover c WHERE c.purpose = 'sync.' || a.provider || '.push' AND c.subject_ref = a.user_id::text)) \
                     AS push_restricted, \
-                  EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
+                  (EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
                           WHERE r.purpose = 'sync.' || a.provider || '.pull' \
                             AND r.tenant_id = 'default' AND r.subject_ref = a.user_id::text AND r.lifted_at IS NULL) \
+                   OR EXISTS (SELECT 1 FROM privacy_restriction_carryover c WHERE c.purpose = 'sync.' || a.provider || '.pull' AND c.subject_ref = a.user_id::text)) \
                     AS pull_restricted \
            FROM external_accounts a \
            JOIN users u ON u.id = a.user_id \

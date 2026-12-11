@@ -13,6 +13,34 @@ BEGIN
 END
 $guard$;
 
+-- The restrictions and objections in force cross the cut here, not through a file an operator
+-- must remember to write first. Until `xtask privacy import-restrictions` records a row in tabula
+-- and deletes it, every processing site treats it as in force (Art. 18/21), so a forgotten import
+-- fails closed.
+CREATE TABLE privacy_restriction_carryover (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    subject_ref TEXT NOT NULL,
+    purpose     TEXT NOT NULL,
+    basis       TEXT NOT NULL,
+    since       TIMESTAMPTZ NOT NULL,
+    lift_due_at TIMESTAMPTZ,
+    lift_note   TEXT,
+    external_ref TEXT
+);
+CREATE INDEX privacy_restriction_carryover_subject_idx
+    ON privacy_restriction_carryover (subject_ref, purpose);
+
+DO $copy$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'dsr') THEN
+    EXECUTE 'INSERT INTO privacy_restriction_carryover
+               (subject_ref, purpose, basis, since, lift_due_at, lift_note, external_ref)
+             SELECT subject_ref, purpose, basis, since, lift_due_at, lift_note, external_ref
+             FROM dsr.processing_restrictions WHERE lifted_at IS NULL ORDER BY since, id';
+  END IF;
+END
+$copy$;
+
 DROP SCHEMA IF EXISTS dsr CASCADE;
 DROP TABLE IF EXISTS privacy_erasure_ledger;
 
@@ -61,6 +89,8 @@ BEGIN
     webauthn_ceremonies
   TO tankovault_privacy;
 
+  -- Restrictions not yet imported into tabula: an erasure deletes the subject's rows.
+  GRANT SELECT, DELETE ON privacy_restriction_carryover TO tankovault_privacy;
   -- Read by a section, kept after erasure with the reference nulled by the foreign key.
   GRANT SELECT ON audit_log, gdpr_requests TO tankovault_privacy;
   -- Joined by the source-preference and early-access sections.

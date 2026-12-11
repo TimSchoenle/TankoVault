@@ -5,3 +5,5 @@ CREATE TABLE IF NOT EXISTS privacy_erasure_ledger (
     erased_at    TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS privacy_erasure_ledger_erased_at_idx ON privacy_erasure_ledger (erased_at);
+
+DROP TABLE IF EXISTS privacy_restriction_carryover;

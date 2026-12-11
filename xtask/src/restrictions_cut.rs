@@ -1,140 +1,85 @@
 //! Owns carrying processing restrictions and objections across the tabula cut-over.
 //!
-//! Migration 0085 drops the `dsr` schema, restrictions included. `export` reads the ones in force
-//! out of `dsr` before that migration runs; `import` records them in tabula afterwards. A
-//! restriction left behind would let processing resume that the subject stopped (Art. 18/21), so
-//! both refuse to run on the wrong side of the cut.
+//! Migration 0085 copies the ones in force out of the `dsr` schema into
+//! `privacy_restriction_carryover` before it drops `dsr`; every processing site treats a row
+//! there as in force. `import` records each row in tabula and deletes it in the same
+//! transaction, so a retry after a failure, or after upkeep lifted an imported restriction,
+//! never records one twice.
 
-use std::io::{BufRead as _, Write as _};
-
-use serde::{Deserialize, Serialize};
-use tabula_core::{
-    NewRestriction, Purpose, RestrictionBasis, RestrictionStore as _, StoreError, SubjectRef,
-};
+use tabula_core::{NewRestriction, Purpose, RestrictionBasis, RestrictionStore as _, SubjectRef};
 use tabula_store_pg::{PgJobStore, PgStoreConfig};
 use tankovault_db::PgPool;
 use time::OffsetDateTime;
 
-/// One restriction in force, as the export file holds it.
-#[derive(Serialize, Deserialize, sqlx::FromRow)]
-struct Line {
+/// One carried-over restriction.
+#[derive(sqlx::FromRow)]
+struct Carried {
+    id: i64,
     subject_ref: String,
     purpose: String,
     basis: String,
-    #[serde(with = "time::serde::rfc3339")]
     since: OffsetDateTime,
-    #[serde(with = "time::serde::rfc3339::option")]
     lift_due_at: Option<OffsetDateTime>,
     lift_note: Option<String>,
     external_ref: Option<String>,
 }
 
-/// `xtask privacy export-restrictions --out <file>`: writes every restriction in force in `dsr`
-/// as JSON lines. The file names subjects: keep it with the database backups, delete it after
-/// the import.
+/// `xtask privacy import-restrictions`: records every carried-over restriction in tabula, keeping
+/// its start time and any scheduled lift, and empties `privacy_restriction_carryover`.
 ///
 /// # Errors
-/// When the `dsr` schema is gone (the cut already ran), a query fails or the file cannot be
-/// written.
-pub(crate) async fn export(pool: &PgPool, args: &[String]) -> anyhow::Result<()> {
-    let out = flag(args, "--out")?;
-    let present: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'dsr')")
-            .fetch_one(pool)
-            .await?;
+/// When the cut-over migration has not run, a row does not parse, or the store fails; rows
+/// recorded before the failure are gone from the table, the rest stay in force there.
+pub(crate) async fn import(pool: &PgPool) -> anyhow::Result<()> {
+    let migrated: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_tables \
+                        WHERE schemaname = 'public' AND tablename = 'privacy_restriction_carryover')",
+    )
+    .fetch_one(pool)
+    .await?;
     anyhow::ensure!(
-        present,
-        "schema `dsr` does not exist: the cut-over migration already ran, run this before it"
+        migrated,
+        "privacy_restriction_carryover does not exist: deploy the release with the cut-over migration first"
     );
-    let rows: Vec<Line> = sqlx::query_as(
-        "SELECT subject_ref, purpose, basis, since, lift_due_at, lift_note, external_ref \
-         FROM dsr.processing_restrictions WHERE lifted_at IS NULL ORDER BY since, id",
+    let store = PgJobStore::new(pool.clone(), PgStoreConfig::default());
+    let rows: Vec<Carried> = sqlx::query_as(
+        "SELECT id, subject_ref, purpose, basis, since, lift_due_at, lift_note, external_ref \
+         FROM privacy_restriction_carryover ORDER BY id",
     )
     .fetch_all(pool)
     .await?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    // The file names subjects: readable by its owner only, from the moment it exists.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = std::io::BufWriter::new(
-        options
-            .open(out)
-            .map_err(|e| anyhow::anyhow!("create {out}: {e}"))?,
-    );
-    for line in &rows {
-        serde_json::to_writer(&mut file, line)?;
-        file.write_all(b"\n")?;
-    }
-    file.flush()?;
-    println!("exported {} restrictions in force to {out}", rows.len());
-    Ok(())
-}
-
-/// `xtask privacy import-restrictions --in <file>`: records every exported restriction in tabula,
-/// keeping its start time and any scheduled lift. Safe to run twice: a restriction already in
-/// force for the same subject and purpose is kept, not duplicated.
-///
-/// # Errors
-/// When the `dsr` schema still exists (the cut has not run), a line does not parse, or the store
-/// fails; restrictions recorded before the failure stay recorded.
-pub(crate) async fn import(pool: &PgPool, args: &[String]) -> anyhow::Result<()> {
-    let path = flag(args, "--in")?;
-    let present: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'dsr')")
-            .fetch_one(pool)
-            .await?;
-    anyhow::ensure!(
-        !present,
-        "schema `dsr` still exists: deploy the release with the cut-over migration first"
-    );
-    let store = PgJobStore::new(pool.clone(), PgStoreConfig::default());
-    let file = std::io::BufReader::new(
-        std::fs::File::open(path).map_err(|e| anyhow::anyhow!("open {path}: {e}"))?,
-    );
     let (mut recorded, mut scheduled) = (0_usize, 0_usize);
-    for (n, line) in file.lines().enumerate() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        // Line numbers only: a parse error must not echo a subject id into the operator's log.
-        let line: Line = serde_json::from_str(&line)
-            .map_err(|_| anyhow::anyhow!("line {}: not an exported restriction", n + 1))?;
-        let basis = RestrictionBasis::parse(&line.basis)
-            .ok_or_else(|| anyhow::anyhow!("line {}: unknown basis", n + 1))?;
+    for row in rows {
+        // Row ids only: an error must not echo a subject id into the operator's log.
+        let basis = RestrictionBasis::parse(&row.basis)
+            .ok_or_else(|| anyhow::anyhow!("row {}: unknown basis", row.id))?;
         let mut new = NewRestriction::new(
-            SubjectRef::new(line.subject_ref)?,
-            Purpose::new(line.purpose)?,
+            SubjectRef::new(row.subject_ref)
+                .map_err(|_| anyhow::anyhow!("row {}: not a subject", row.id))?,
+            Purpose::new(row.purpose)
+                .map_err(|_| anyhow::anyhow!("row {}: not a purpose", row.id))?,
             basis,
         );
-        new.external_ref = line.external_ref;
+        new.external_ref = row.external_ref;
         let mut tx = store.begin().await?;
-        let id = store.restrict(&mut *tx, &new, line.since).await?;
-        if let (Some(due), Some(note)) = (line.lift_due_at, line.lift_note.as_deref()) {
-            // `None` on a second run: the lift is already scheduled.
-            if store
+        let id = store.restrict(&mut *tx, &new, row.since).await?;
+        if let (Some(due), Some(note)) = (row.lift_due_at, row.lift_note.as_deref())
+            && store
                 .schedule_lift(&mut *tx, id, note, due, OffsetDateTime::now_utc())
                 .await?
                 .is_some()
-            {
-                scheduled += 1;
-            }
+        {
+            scheduled += 1;
         }
-        store
-            .commit(tx)
-            .await
-            .map_err(|e: StoreError| anyhow::anyhow!(e))?;
+        let host = tabula_store_pg::transaction(&mut *tx)
+            .ok_or_else(|| anyhow::anyhow!("the store opened a transaction of another kind"))?;
+        sqlx::query("DELETE FROM privacy_restriction_carryover WHERE id = $1")
+            .bind(row.id)
+            .execute(&mut **host)
+            .await?;
+        store.commit(tx).await?;
         recorded += 1;
     }
     println!("recorded {recorded} restrictions in tabula, {scheduled} with a scheduled lift");
     Ok(())
-}
-
-fn flag<'a>(args: &'a [String], name: &str) -> anyhow::Result<&'a str> {
-    args.iter()
-        .position(|a| a == name)
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str)
-        .ok_or_else(|| anyhow::anyhow!("{name} <file> is required"))
 }

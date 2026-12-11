@@ -127,6 +127,7 @@ pub async fn prior_inputs_for<'e, E: PgExecutor<'e>>(
              AND NOT EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
                              WHERE r.purpose = $2 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text \
                                AND r.lifted_at IS NULL) \
+             AND NOT EXISTS (SELECT 1 FROM privacy_restriction_carryover c WHERE c.purpose = $2 AND c.subject_ref = w.user_id::text) \
          ) w ON true \
          LEFT JOIN LATERAL ( \
            SELECT count(*) AS n, bool_or(ss.state = 'active') AS active \

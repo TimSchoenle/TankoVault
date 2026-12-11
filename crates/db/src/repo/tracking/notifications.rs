@@ -403,12 +403,14 @@ pub async fn watchers_for_series<'e, E: PgExecutor<'e>>(
                 u.notification_prefs AS \"prefs: Json\", \
                 rp.last_read_whole_number::float8 AS whole, \
                 rp.last_read_part_number::float8 AS part, \
-                EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
+                (EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
                         WHERE r.purpose = $2 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text \
-                          AND r.lifted_at IS NULL) AS \"in_app_restricted!\", \
-                EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
+                          AND r.lifted_at IS NULL) \
+                 OR EXISTS (SELECT 1 FROM privacy_restriction_carryover c WHERE c.purpose = $2 AND c.subject_ref = w.user_id::text)) AS \"in_app_restricted!\", \
+                (EXISTS (SELECT 1 FROM tabula.processing_restrictions r \
                         WHERE r.purpose = $3 AND r.tenant_id = 'default' AND r.subject_ref = w.user_id::text \
-                          AND r.lifted_at IS NULL) AS \"push_restricted!\" \
+                          AND r.lifted_at IS NULL) \
+                 OR EXISTS (SELECT 1 FROM privacy_restriction_carryover c WHERE c.purpose = $3 AND c.subject_ref = w.user_id::text)) AS \"push_restricted!\" \
          FROM watchlist_entries w \
          JOIN users u ON u.id = w.user_id \
          LEFT JOIN read_progress rp ON rp.user_id = w.user_id AND rp.series_id = w.series_id \

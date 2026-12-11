@@ -41,6 +41,23 @@ secrecy = { workspace = true }
 # image build publishes from it. On unconditionally, not behind a feature of ours: see the
 # workspace manifest's entry for why a feature would cost a second compile of the service tree.
 terrace-config = { workspace = true, features = ["loader", "explain", "schema"] }
+# The `privacy` block is tabula's own settings types, so their documentation flows into the
+# contracts unchanged. Behind a feature: only `api`, `privacy` and xtask read that block, and the
+# engine's crates would otherwise link object_store and sqlx into every service.
+tabula-core = { workspace = true, optional = true, features = ["describe"] }
+tabula-store-pg = { workspace = true, optional = true, features = ["describe"] }
+tabula-blob = { workspace = true, optional = true, features = ["describe", "s3"] }
+tabula-archive = { workspace = true, optional = true, features = ["describe"] }
+tabula-runtime = { workspace = true, optional = true, features = ["describe"] }
+
+[features]
+privacy = [
+    "dep:tabula-core",
+    "dep:tabula-store-pg",
+    "dep:tabula-blob",
+    "dep:tabula-archive",
+    "dep:tabula-runtime",
+]
 
 [dev-dependencies]
 # The loader's own test harness: a temporary directory, a cleared environment restored on the

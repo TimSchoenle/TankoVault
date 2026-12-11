@@ -40,6 +40,7 @@ full = [
     "dep:tabula-core",
     "dep:tabula-runtime",
     "dep:tabula-store-pg",
+    "dep:tabula-blob",
     "dep:secrecy",
     "dep:tokio",
     "dep:sqlx",
@@ -74,7 +75,7 @@ tankovault-api = { path = "../services/api", optional = true }
 # the same code the privacy service runs.
 tankovault-privacy = { path = "../services/privacy", optional = true }
 # `privacy.blob`, so `privacy reapply-erasures` opens the store the service writes.
-tankovault-config = { workspace = true, optional = true }
+tankovault-config = { workspace = true, optional = true, features = ["privacy"] }
 tankovault-auth = { workspace = true, optional = true }
 # `keygen` generates an access-token signing key with the session system's own generator.
 tessera-core = { workspace = true, optional = true }
@@ -88,6 +89,8 @@ tabula-core = { workspace = true, optional = true }
 tabula-runtime = { workspace = true, optional = true }
 # `privacy import-restrictions` records the restrictions carried across the cut-over.
 tabula-store-pg = { workspace = true, optional = true }
+# `privacy reapply-erasures` opens the blob store `privacy.blob` names.
+tabula-blob = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 # `prune-chapters` re-judges stored chapter numbers, which is a query no repository exposes:
 # it is a one-off maintenance sweep, not part of any service's contract.

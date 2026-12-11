@@ -6187,6 +6187,8 @@ dependencies = [
  "sha1 0.11.0",
  "sha2 0.11.3",
  "tabula-core",
+ "terrace-describe",
+ "terrace-scalars",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -6203,7 +6205,11 @@ dependencies = [
  "futures",
  "object_store",
  "secrecy",
+ "serde",
  "tabula-core",
+ "terrace-describe",
+ "terrace-scalars",
+ "thiserror 2.0.21",
  "time",
  "tokio",
  "uuid",
@@ -6224,6 +6230,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "terrace-describe",
+ "terrace-scalars",
  "thiserror 2.0.21",
  "time",
  "tokio-util",
@@ -6239,10 +6247,13 @@ dependencies = [
  "bytes",
  "futures",
  "metrics",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tabula-archive",
  "tabula-core",
+ "terrace-describe",
+ "terrace-scalars",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -6257,10 +6268,13 @@ version = "1.0.0"
 source = "git+https://github.com/TimSchoenle/tabula?tag=v1.0.0#7e6d3702330b2a170cc0e91095929fc69beae999"
 dependencies = [
  "async-trait",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
  "tabula-core",
+ "terrace-describe",
+ "terrace-scalars",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -6369,6 +6383,7 @@ dependencies = [
  "secrecy",
  "serde_json",
  "sqlx",
+ "tabula-blob",
  "tankovault-api",
  "tankovault-auth",
  "tankovault-config",
@@ -6473,6 +6488,11 @@ version = "15.2.2"
 dependencies = [
  "secrecy",
  "serde",
+ "tabula-archive",
+ "tabula-blob",
+ "tabula-core",
+ "tabula-runtime",
+ "tabula-store-pg",
  "tankovault-domain",
  "tankovault-matcher",
  "terrace-config",
@@ -6982,6 +7002,15 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "utoipa",
+]
+
+[[package]]
+name = "terrace-scalars"
+version = "0.1.0"
+source = "git+https://github.com/TimSchoenle/terrace-config?tag=terrace-scalars-v0.1.0#0a71ddacf1558c0960abe4dd286f98e18a3408aa"
+dependencies = [
+ "serde",
+ "terrace-describe",
 ]
 
 [[package]]
@@ -8746,6 +8775,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "syn 3.0.10",
+ "tabula-blob",
  "tabula-core",
  "tabula-runtime",
  "tabula-store-pg",

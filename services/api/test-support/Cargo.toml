@@ -20,7 +20,9 @@ tankovault-api = { path = ".." }
 # `AppState`'s key material and the stream-ticket store both speak `secrecy` types.
 secrecy = { workspace = true }
 tankovault-test-support = { path = "../../../crates/test-support" }
-tankovault-config = { workspace = true }
+tankovault-config = { workspace = true, features = ["privacy"] }
+# Builds the harness's `privacy.blob`.
+tabula-blob = { workspace = true }
 # `TestConfig::with_legal` takes the operator's `[legal]` section as the API reads it.
 terrace-legal = { workspace = true }
 tankovault-service = { workspace = true }

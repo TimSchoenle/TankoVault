@@ -2,20 +2,19 @@
 //! `privacy` service runs them.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use secrecy::{ExposeSecret as _, SecretString};
-use tabula_archive::{AesKeyRing, SealedVolume, volume_file_name};
-use tabula_blob::{FsBlobStore, ObjectBlobStore, S3Settings};
+use tabula_archive::{ReloadingKeyRing, SealedVolume, volume_file_name};
+use tabula_blob::{Access, Backend, BlobStoreSettings};
 use tabula_core::{
-    BlobKey, BlobStore, ByteStream, CreateOutcome, JobId, JobKind, JobRecord, JobStatus, JobStore,
-    KeyFanout, Minted, NewJob, SubjectRef, TaskClass, TenantId, Ticket, TicketHasher, TicketStore,
-    VolumeRef,
+    BlobStore, ByteStream, CreateOutcome, JobId, JobKind, JobRecord, JobStatus, JobStore,
+    KeyProvider, Minted, NewJob, SubjectRef, TaskClass, TenantId, Ticket, TicketHasher,
+    TicketScheme, TicketStore, VolumeRef,
 };
 use tabula_store_pg::{ArtifactSummary, JobSummary, PgJobStore, PgStoreConfig};
-use tankovault_config::PrivacyJobsConfig;
+use tankovault_config::PrivacyConfig;
 use tankovault_contracts::admin::AdminExportJobView;
 use tankovault_contracts::me::{
     ExportJobProgress, ExportJobStatus, ExportJobView, ExportVolumeView,
@@ -30,17 +29,20 @@ use crate::error::ApiError;
 
 /// Most jobs one listing returns.
 const LIST_LIMIT: u32 = 50;
+/// How often a mounted key ring is checked for a rotation.
+const KEY_WATCH: Duration = Duration::from_secs(30);
 
 /// The export job store, and the settings jobs are created and downloaded with.
 #[derive(Clone)]
 pub struct ExportJobs {
     pub(crate) store: Arc<PgJobStore>,
+    store_config: PgStoreConfig,
     pub(crate) max_attempts: u32,
     ticket_ttl: Duration,
     /// How long a subject is told in advance that a restriction will be lifted.
     pub(crate) lift_notice: Duration,
     blobs: BlobSource,
-    keys: Arc<AesKeyRing>,
+    keys: Arc<dyn KeyProvider>,
     tickets: Arc<TicketHasher>,
 }
 
@@ -49,9 +51,9 @@ pub struct ExportJobs {
 enum BlobSource {
     /// The `privacy` service's directory, opened per download, so a deployment that never turns
     /// the feature on does not need it mounted.
-    Filesystem(Arc<Path>),
+    Filesystem(Arc<BlobStoreSettings>),
     /// The `privacy` service's bucket, through one client.
-    S3(Arc<dyn BlobStore>),
+    Shared(Arc<dyn BlobStore>),
 }
 
 /// One opened volume, about to be sent.
@@ -72,29 +74,43 @@ pub(crate) struct Download {
 }
 
 impl ExportJobs {
-    /// Wraps `pool`; the `tabula` schema must already be migrated. The blob root is opened per
-    /// download, so a deployment that never turns the feature on does not need it mounted.
+    /// Wraps `pool`; the `tabula` schema must already be migrated. A filesystem blob root is
+    /// opened per download, so a deployment that never turns the feature on does not need it
+    /// mounted. A key ring from a directory is watched for rotations on the current runtime.
     ///
     /// # Errors
-    /// A ticket lifetime out of range, or a key set without a usable current key.
-    pub fn new(pool: PgPool, config: &PrivacyJobsConfig) -> anyhow::Result<Self> {
-        config.validate()?;
-        let keys = config.kek.keys.iter().map(|(id, key)| (id.as_str(), key));
-        let keys = AesKeyRing::from_base64(&config.kek.current, keys).map_err(|error| {
-            anyhow::anyhow!(
-                "privacy.kek: {error}. Set TANKOVAULT_PRIVACY__KEK__CURRENT to a key id and \
-                 TANKOVAULT_PRIVACY__KEK__KEYS__<ID> to its key, the same as the privacy service; \
-                 generate one with `openssl rand -base64 32`"
-            )
-        })?;
+    /// An invalid `privacy` setting, a key ring that does not load, or a ticket key that is not
+    /// standard base64 of at least 32 bytes.
+    pub fn new(pool: PgPool, config: &PrivacyConfig) -> anyhow::Result<Self> {
+        config.validate_api()?;
+        config.store.validate()?;
+        let keys: Arc<dyn KeyProvider> = match config.keys.dir()? {
+            Some(dir) => {
+                let ring = Arc::new(ReloadingKeyRing::open(dir)?);
+                tokio::spawn(Arc::clone(&ring).watch(KEY_WATCH, std::future::pending()));
+                ring
+            }
+            None => Arc::new(config.keys.load().map_err(|error| {
+                anyhow::anyhow!(
+                    "privacy.keys: {error}. Mount the key ring at privacy.keys.dir, the same as \
+                     the privacy service's"
+                )
+            })?),
+        };
+        // The ledger key's rules: standard base64, at least 32 bytes, no placeholder.
+        let ticket_key = tankovault_auth::ledger::decode_ledger_key(&config.ticket_key)
+            .map_err(|e| anyhow::anyhow!("privacy.ticket_key: {e}"))?;
+        let scheme = TicketScheme::hmac(ticket_key)
+            .map_err(|e| anyhow::anyhow!("privacy.ticket_key: {e}"))?;
         Ok(Self {
-            store: Arc::new(PgJobStore::new(pool, PgStoreConfig::default())),
-            max_attempts: config.max_attempts,
-            ticket_ttl: config.ticket_ttl(),
-            lift_notice: config.restriction_lift_notice(),
-            blobs: blob_source(config)?,
-            keys: Arc::new(keys),
-            tickets: Arc::new(TicketHasher::default()),
+            store: Arc::new(PgJobStore::new(pool, config.store.clone())),
+            store_config: config.store.clone(),
+            max_attempts: config.host.max_attempts,
+            ticket_ttl: config.host.ticket_ttl(),
+            lift_notice: config.host.restriction_lift_notice(),
+            blobs: blob_source(&config.blob)?,
+            keys,
+            tickets: Arc::new(TicketHasher::new(scheme, None)),
         })
     }
 
@@ -102,7 +118,7 @@ impl ExportJobs {
     #[must_use]
     pub fn on_pool(&self, pool: PgPool) -> Self {
         Self {
-            store: Arc::new(PgJobStore::new(pool, PgStoreConfig::default())),
+            store: Arc::new(PgJobStore::new(pool, self.store_config.clone())),
             ..self.clone()
         }
     }
@@ -292,13 +308,12 @@ impl ExportJobs {
     /// `ApiError::Internal` when the filesystem root is not there.
     pub(crate) fn blobs(&self) -> Result<Arc<dyn BlobStore>, ApiError> {
         match &self.blobs {
-            BlobSource::S3(store) => Ok(Arc::clone(store) as Arc<dyn BlobStore>),
-            BlobSource::Filesystem(root) => match FsBlobStore::open_read_only(&**root) {
-                Ok(store) => Ok(Arc::new(KeyFanout::new(Arc::new(store)))),
+            BlobSource::Shared(store) => Ok(Arc::clone(store)),
+            BlobSource::Filesystem(settings) => match settings.open(Access::ReadOnly) {
+                Ok(store) => Ok(store),
                 Err(e) => {
                     tracing::error!(
                         error = %e,
-                        root = %root.display(),
                         "the export blob root cannot be opened; mount the privacy service's volume"
                     );
                     Err(ApiError::Internal)
@@ -538,34 +553,18 @@ fn admin_view(job: &JobSummary, artifacts: &[ArtifactSummary]) -> AdminExportJob
     }
 }
 
-/// The volume store `config.blob` selects. The S3 client is built once and makes no request
-/// until the first download.
-fn blob_source(config: &PrivacyJobsConfig) -> anyhow::Result<BlobSource> {
-    use tankovault_config::BlobBackend;
-
-    let blob = &config.blob;
-    if blob.backend == BlobBackend::Filesystem {
-        return Ok(BlobSource::Filesystem(Path::new(&config.blob_root).into()));
+/// The volume store `blob` names, fanned out as the privacy service writes when `fanout` is on.
+/// A bucket's client is built once and makes no request until the first download.
+fn blob_source(blob: &BlobStoreSettings) -> anyhow::Result<BlobSource> {
+    blob.validate()
+        .map_err(|e| anyhow::anyhow!("privacy.blob: {e}"))?;
+    if blob.backend == Backend::Filesystem {
+        return Ok(BlobSource::Filesystem(Arc::new(blob.clone())));
     }
-    let mut settings = S3Settings::new(
-        blob.region.clone(),
-        blob.bucket.clone(),
-        blob.access_key_id.clone(),
-        blob.secret_access_key.clone(),
-    )
-    .with_path_style(blob.path_style);
-    if let Some(endpoint) = blob.endpoint.as_deref().filter(|e| !e.trim().is_empty()) {
-        settings = settings.with_endpoint(endpoint.trim());
-    }
-    if let Some(prefix) = blob.prefix.as_deref().filter(|p| !p.is_empty()) {
-        let prefix = BlobKey::new(prefix.trim_matches('/'))
-            .map_err(|e| anyhow::anyhow!("privacy.blob.prefix: {e}"))?;
-        settings = settings.with_prefix(prefix);
-    }
-    // Fanned out like the privacy service's writes, or no key would be found.
-    Ok(BlobSource::S3(Arc::new(KeyFanout::new(Arc::new(
-        ObjectBlobStore::s3(&settings)?,
-    )))))
+    Ok(BlobSource::Shared(
+        blob.open(Access::ReadOnly)
+            .map_err(|e| anyhow::anyhow!("privacy.blob: {e}"))?,
+    ))
 }
 
 #[cfg(test)]

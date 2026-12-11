@@ -74,9 +74,9 @@ async fn serve_once(
         Arc::new(NoopAuditSink)
     };
     let redis = connect_redis(cfg.redis.as_ref()).await?;
-    let engine = Engine::new(&cfg.privacy, &pool, bus, redis.as_ref(), audit)?;
-
     let stop = shutdown.child_token();
+    let engine = Engine::new(&cfg.privacy, &pool, bus, redis.as_ref(), audit, &stop)?;
+
     Box::pin(tankovault_privacy::supervise::run(
         tankovault_service::serve(&cfg.bind_addr, ops, stop.clone()),
         engine.run(stop.clone()),

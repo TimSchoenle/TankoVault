@@ -1,28 +1,27 @@
 # Opt-in: export output and the erasure ledger in an S3-compatible bucket instead of the shared
 # `privacy-blobs` volume, served by a local RustFS. For local use and tests only: a production
-# deployment points `TANKOVAULT_PRIVACY__BLOB__*` at its own object storage and drops `rustfs`.
+# deployment points `TANKOVAULT_PRIVACY__BLOB__S3__*` at its own object storage and drops `rustfs`.
 #
 #   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.s3.yml up
 #
 # Switching an existing deployment over is in docs/OPERATIONS.md ("Moving export storage to S3"):
-# nothing is copied, so finished exports in the volume stop being downloadable, and the legacy
-# erasure ledger has to be copied into the bucket before the switch.
+# nothing is copied, so finished exports in the volume stop being downloadable.
 
 # RustFS's root credentials, which the two services also sign with. Required, no published
 # default; URL-safe characters only. A production bucket gets a key scoped to it alone.
 x-s3-access-key: &s3-access-key
-  "${TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 12`}"
+  "${TANKOVAULT_PRIVACY__BLOB__S3__ACCESS_KEY_ID:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 12`}"
 x-s3-secret-key: &s3-secret-key
-  "${TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
+  "${TANKOVAULT_PRIVACY__BLOB__S3__SECRET_ACCESS_KEY:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
 
 x-s3-blob: &s3-blob
   TANKOVAULT_PRIVACY__BLOB__BACKEND: s3
-  TANKOVAULT_PRIVACY__BLOB__ENDPOINT: http://rustfs:9000
-  TANKOVAULT_PRIVACY__BLOB__REGION: us-east-1
-  TANKOVAULT_PRIVACY__BLOB__BUCKET: tankovault-privacy
-  TANKOVAULT_PRIVACY__BLOB__PATH_STYLE: "true"
-  TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID: *s3-access-key
-  TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY: *s3-secret-key
+  TANKOVAULT_PRIVACY__BLOB__S3__ENDPOINT: http://rustfs:9000
+  TANKOVAULT_PRIVACY__BLOB__S3__REGION: us-east-1
+  TANKOVAULT_PRIVACY__BLOB__S3__BUCKET: tankovault-privacy
+  TANKOVAULT_PRIVACY__BLOB__S3__PATH_STYLE: "true"
+  TANKOVAULT_PRIVACY__BLOB__S3__ACCESS_KEY_ID: *s3-access-key
+  TANKOVAULT_PRIVACY__BLOB__S3__SECRET_ACCESS_KEY: *s3-secret-key
 
 services:
   rustfs:

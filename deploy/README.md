@@ -81,8 +81,10 @@ The complete surface (every `TANKOVAULT_*` key, its default, and which service r
 - `TANKOVAULT_ANILIST__CLIENT_ID` / `__CLIENT_SECRET` / `__REDIRECT_URI`: AniList OAuth app.
 - `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY`: base64 32-byte key for tokens at rest; generate
   with `openssl rand -base64 32`.
-- `TANKOVAULT_PRIVACY__KEK__KEYS__V1`: base64 32-byte key personal-data exports are sealed under,
+- `TANKOVAULT_PRIVACY__KEYS__KEYS__V1`: base64 32-byte key personal-data exports are sealed under,
   the same for `api` and `privacy`; generate with `openssl rand -base64 32`.
+- `TANKOVAULT_PRIVACY__TICKET_KEY`: base64 key (at least 32 bytes) download tickets are digested
+  under, for `api`; generate with `openssl rand -base64 32`.
 
 **Password pepper** (`TANKOVAULT_AUTH__PASSWORD_PEPPER`): a server-side secret mixed into every
 argon2id hash so a database leak alone cannot be brute-forced offline. Empty by default, which

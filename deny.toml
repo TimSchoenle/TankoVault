@@ -250,6 +250,12 @@ skip = [
     { crate = "windows-link" },
     { crate = "windows-result" },
     { crate = "windows-strings" },
+    # Ed25519 at two majors: `tabula-archive` signs audit reports with `ed25519-dalek` 3, while
+    # `jsonwebtoken` 11 (through `tessera-core`) still verifies EdDSA tokens with 2. Collapses
+    # when `jsonwebtoken` moves to 3.
+    { crate = "curve25519-dalek" },
+    { crate = "ed25519" },
+    { crate = "ed25519-dalek" },
 ]
 
 [sources]

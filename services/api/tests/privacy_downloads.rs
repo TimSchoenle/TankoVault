@@ -214,8 +214,11 @@ impl Setup {
         .fetch_one(&self.app.db.pool)
         .await
         .expect("read the blob key");
-        key.split('/')
-            .fold(self.root.clone(), |path, s| path.join(s))
+        // The store fans keys out under a hashed two-hex-digit prefix.
+        key.split('/').fold(
+            self.root.join(tabula_core::KeyFanout::bucket(&key)),
+            |path, s| path.join(s),
+        )
     }
 
     /// The stored status, which outlives the account that could read it.
@@ -415,11 +418,14 @@ async fn minting_refuses_a_purged_expired_or_exhausted_volume() {
     let setup = Setup::new().await;
     let (owner, job) = setup.exported("limits").await;
 
+    // The audit trigger stamps a downloads change with `last_download_at`, which must be set.
     setup
-        .sql("UPDATE tabula.artifacts SET downloads = max_downloads")
+        .sql("UPDATE tabula.artifacts SET downloads = max_downloads, last_download_at = now()")
         .await;
     assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::CONFLICT);
-    setup.sql("UPDATE tabula.artifacts SET downloads = 0").await;
+    setup
+        .sql("UPDATE tabula.artifacts SET downloads = 0, last_download_at = now()")
+        .await;
     assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::OK);
 
     setup
@@ -1220,7 +1226,9 @@ async fn a_range_is_served_as_the_matching_slice_of_the_archive() {
         (format!("bytes=5-{}", size + 1_000), 5, size),
     ] {
         // Each ticket counts a download; this test is about the bytes, not the allowance.
-        setup.sql("UPDATE tabula.artifacts SET downloads = 0").await;
+        setup
+        .sql("UPDATE tabula.artifacts SET downloads = 0, last_download_at = now()")
+        .await;
         let ticket = setup.ticket(&owner, &job, 1).await;
         let (status, headers, body) = setup.redeem_range(&ticket, &range).await;
         assert_eq!(status, StatusCode::PARTIAL_CONTENT, "{range}");

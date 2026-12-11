@@ -832,8 +832,11 @@ migration `0085_tabula_cut` drops schema `dsr` and `privacy_erasure_ledger`, and
 starts with schema `tabula`, new keys and an empty blob layout. There is no way back short of
 restoring the database and the blob store from before step 1. Plan a maintenance window.
 
-1. **Stop everything that processes subjects:** `privacy`, `notifier`, `sync`, `control-plane`
-   and `api`. Jobs in flight are abandoned; subjects with an open export request a new one.
+1. **Let outstanding erasures finish**, then **stop everything that processes subjects:**
+   `privacy`, `notifier`, `sync`, `control-plane` and `api`. `0085` refuses to run while an
+   account is `erasing`: dropping its job would leave it frozen with nothing to finish it. Find
+   them with `SELECT count(*) FROM users WHERE status = 'erasing'`; a failed one needs
+   a retry first (`POST /v1/admin/privacy/jobs/{id}/retry`). Exports in flight are abandoned; their subjects request a new one.
 2. **Export the restrictions in force**, with the *new* release's `xtask` against the database
    *before* it migrates (the command refuses once `dsr` is gone):
 

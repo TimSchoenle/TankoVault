@@ -1010,7 +1010,7 @@ jobs:
       # five attempts. It mints one OIDC token per leg for its own signatures; the token below is
       # for the SBOM attestations only.
       - name: release the configuration contract
-        uses: TimSchoenle/actions/actions/terrace/release-contract@4b317a52f9db0db863efd057354526598a0b59a0 # tag=actions-terrace-release-contract-v1.1.0
+        uses: TimSchoenle/actions/actions/terrace/release-contract@009157dc63977ac05769936bfff202fc1eed8532 # tag=actions-terrace-release-contract-v1.1.1
         with:
           # renovate: datasource=github-releases depName=TimSchoenle/terrace-config extractVersion=^terrace-contract-v(?<version>.+)$
           version: '0.15.0'

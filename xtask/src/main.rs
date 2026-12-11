@@ -221,7 +221,7 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
             match sub.as_deref() {
                 Some("reapply-erasures") => reapply_erasures(&pool, &args).await?,
                 Some("import-restrictions") => {
-                    anyhow::ensure!(args.is_empty(), "import-restrictions takes no arguments");
+                    restrictions_cut::check_args(&args)?;
                     restrictions_cut::import(&pool).await?;
                 }
                 _ => anyhow::bail!(

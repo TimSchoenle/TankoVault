@@ -290,7 +290,6 @@ pub struct CarryoverImport {
 }
 
 /// One carried-over restriction.
-#[derive(sqlx::FromRow)]
 struct Carried {
     id: i64,
     subject_ref: String,
@@ -305,6 +304,9 @@ struct Carried {
 /// Records every row of `privacy_restriction_carryover` in tabula, keeping its start time and any
 /// scheduled lift, and deletes it in the same transaction.
 ///
+/// A row whose subject already has a restriction in force for its purpose leaves that one
+/// standing, without the legacy lift.
+///
 /// Each row is claimed with `DELETE … RETURNING` inside that transaction before it is recorded: a
 /// second import running at the same time, or one working from an older list after upkeep lifted
 /// an imported restriction, finds the row gone and records nothing.
@@ -318,7 +320,7 @@ pub async fn import_carryover(
     store: &PgJobStore,
 ) -> DbResult<CarryoverImport> {
     let ids: Vec<i64> =
-        sqlx::query_scalar("SELECT id FROM privacy_restriction_carryover ORDER BY id")
+        sqlx::query_scalar!("SELECT id FROM privacy_restriction_carryover ORDER BY id")
             .fetch_all(pool)
             .await?;
     let mut done = CarryoverImport::default();
@@ -326,11 +328,12 @@ pub async fn import_carryover(
         let mut tx = RestrictionStore::begin(store).await?;
         let host = tabula_store_pg::transaction(&mut *tx)
             .ok_or_else(|| invalid("the store opened a transaction of another kind"))?;
-        let Some(row) = sqlx::query_as::<_, Carried>(
+        let Some(row) = sqlx::query_as!(
+            Carried,
             "DELETE FROM privacy_restriction_carryover WHERE id = $1 \
              RETURNING id, subject_ref, purpose, basis, since, lift_due_at, lift_note, external_ref",
+            id,
         )
-        .bind(id)
         .fetch_optional(&mut **host)
         .await?
         else {
@@ -348,7 +351,21 @@ pub async fn import_carryover(
         );
         new.external_ref = row.external_ref;
         let restriction = store.restrict(&mut *tx, &new, row.since).await?;
-        if let (Some(due), Some(note)) = (row.lift_due_at, row.lift_note.as_deref())
+        // `restrict` returns a restriction already in force instead of recording this one. The
+        // legacy lift belongs to the carried row only: attached to a newer objection, upkeep
+        // would end that objection when the old lift fell due.
+        let host = tabula_store_pg::transaction(&mut *tx)
+            .ok_or_else(|| invalid("the store opened a transaction of another kind"))?;
+        let ours = sqlx::query_scalar!(
+            "SELECT since = $2 AND basis = $3 AS \"ours!\" \
+             FROM tabula.processing_restrictions WHERE id = $1",
+            restriction.as_uuid(),
+            row.since,
+            row.basis,
+        )
+        .fetch_one(&mut **host)
+        .await?;
+        if let (true, Some(due), Some(note)) = (ours, row.lift_due_at, row.lift_note.as_deref())
             && store
                 .schedule_lift(&mut *tx, restriction, note, due, OffsetDateTime::now_utc())
                 .await?

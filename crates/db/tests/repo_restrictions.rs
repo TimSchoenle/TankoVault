@@ -725,3 +725,53 @@ async fn a_failed_carryover_import_keeps_the_row() {
             .expect("is restricted")
     );
 }
+
+/// Pins the import over a newer objection: `restrict` returned the objection already in force,
+/// and the carried row's legacy lift was scheduled on it, so upkeep ended the objection when the
+/// old lift fell due.
+#[tokio::test]
+async fn a_legacy_lift_never_lands_on_a_newer_objection() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "objector").create().await;
+    let purpose = ProcessingPurpose::NotifyPush;
+    sqlx::query(
+        "INSERT INTO privacy_restriction_carryover \
+             (subject_ref, purpose, basis, since, lift_due_at, lift_note) \
+         VALUES ($1, $2, 'restriction', now() - interval '30 days', now() + interval '1 day', \
+                 'accuracy verified')",
+    )
+    .bind(user.as_uuid().to_string())
+    .bind(purpose.as_str())
+    .execute(&db.pool)
+    .await
+    .expect("carry over");
+    let store = store(&db);
+    let subject = tabula_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
+    let objection = tabula_core::NewRestriction::new(
+        subject.clone(),
+        tabula_core::Purpose::new(purpose.as_str()).expect("purpose"),
+        tabula_core::RestrictionBasis::Objection,
+    );
+    let mut tx = store.begin().await.expect("begin");
+    let id = store
+        .restrict(&mut *tx, &objection, OffsetDateTime::now_utc())
+        .await
+        .expect("restrict");
+    store.commit(tx).await.expect("commit");
+
+    let done = restrictions::import_carryover(&db.pool, &store)
+        .await
+        .expect("import");
+    assert_eq!((done.recorded, done.scheduled), (1, 0));
+    let kept = store
+        .get(id)
+        .await
+        .expect("get")
+        .expect("the objection exists");
+    assert_eq!(kept.basis, tabula_core::RestrictionBasis::Objection);
+    assert_eq!(
+        kept.lift_due_at, None,
+        "the legacy lift landed on the objection"
+    );
+    assert_eq!(carryover_rows(&db).await, 0);
+}

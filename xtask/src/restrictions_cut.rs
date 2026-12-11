@@ -9,6 +9,16 @@ use tabula_store_pg::{PgJobStore, PgStoreConfig};
 use tankovault_db::PgPool;
 use tankovault_db::repo::privacy::restrictions;
 
+/// Refuses any argument: the importer has none, and one meant for an older form (`--in`) or a
+/// `--help` must not start an import.
+///
+/// # Errors
+/// When `args` is not empty.
+pub(crate) fn check_args(args: &[String]) -> anyhow::Result<()> {
+    anyhow::ensure!(args.is_empty(), "import-restrictions takes no arguments");
+    Ok(())
+}
+
 /// `xtask privacy import-restrictions`: records every carried-over restriction in tabula, keeping
 /// its start time and any scheduled lift, and empties `privacy_restriction_carryover`.
 ///
@@ -33,4 +43,20 @@ pub(crate) async fn import(pool: &PgPool) -> anyhow::Result<()> {
         done.recorded, done.scheduled
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_args;
+
+    /// Pins the argument guard: `import-restrictions --help`, or the removed `--in <file>`, once
+    /// ran the import instead of refusing.
+    #[test]
+    fn any_argument_is_refused_and_none_is_accepted() {
+        for args in [vec!["--help"], vec!["--in", "restrictions.json"]] {
+            let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+            assert!(check_args(&args).is_err(), "{args:?} was accepted");
+        }
+        assert!(check_args(&[]).is_ok());
+    }
 }

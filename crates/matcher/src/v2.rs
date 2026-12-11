@@ -173,13 +173,17 @@ pub fn compare(left: PairSide<'_>, right: PairSide<'_>, reading: &PairReading) -
     ]
 }
 
-/// Earliest and latest release year v2 reads as a year; scrapers record chapter counts and
-/// day-of-month fragments (`4`, `26`) in the same column.
-const PLAUSIBLE_YEARS: std::ops::RangeInclusive<i32> = 1900..=2100;
+/// Earliest release year v2 reads as a year; scrapers record chapter counts and day-of-month
+/// fragments (`4`, `26`) in the same column.
+const EARLIEST_YEAR: i32 = 1900;
+
+/// How many years past the current one a release year may lie (announced serialisations).
+const YEARS_AHEAD: i32 = 2;
 
 /// Whether a recorded release year can be compared at all.
 fn plausible_year(year: Option<i32>) -> bool {
-    year.is_some_and(|y| PLAUSIBLE_YEARS.contains(&y))
+    let latest = time::OffsetDateTime::now_utc().year() + YEARS_AHEAD;
+    year.is_some_and(|y| (EARLIEST_YEAR..=latest).contains(&y))
 }
 
 /// Whether a primary title of each side folds to the same non-empty key.

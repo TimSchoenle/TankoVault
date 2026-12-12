@@ -175,6 +175,17 @@ pub(super) fn review_reason(verdict: &Adjudication) -> String {
         veto @ ("external_id_conflict" | "live_timing_conflict") => {
             format!("duplicate sweep: titles match, but {veto} says these are different works")
         }
+        "v2_unconfirmed_above_auto" => {
+            "duplicate sweep: scored for an automatic merge, but rests on unconfirmed or conflicting evidence"
+                .to_owned()
+        }
+        "v2_score_review" => "duplicate sweep: some evidence for the same work, not enough to merge".to_owned(),
+        "v2_soft_conflict_only" => {
+            "duplicate sweep: titles match, but authors, year or medium disagree".to_owned()
+        }
+        "v2_uncontested_title" => {
+            "duplicate sweep: titles match, and nothing else confirms or contradicts it".to_owned()
+        }
         guard => format!("duplicate sweep: would have merged automatically, held back by {guard}"),
     }
 }
@@ -259,4 +270,30 @@ pub(super) fn policy_json(thresholds: Thresholds) -> serde_json::Value {
             "type_conflict": thresholds.guards.type_conflict,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tankovault_matcher::MergeVerdict;
+
+    /// The v2 review slugs fell through to the guard arm, so the queue told operators a pair that
+    /// scored 1 "would have merged automatically, held back by `v2_uncontested_title`".
+    #[test]
+    fn v2_review_reasons_do_not_claim_an_automatic_merge() {
+        for reason in [
+            "v2_unconfirmed_above_auto",
+            "v2_score_review",
+            "v2_soft_conflict_only",
+            "v2_uncontested_title",
+        ] {
+            let text = review_reason(&Adjudication {
+                verdict: MergeVerdict::Review,
+                reason,
+                blocked_by: Vec::new(),
+            });
+            assert!(!text.contains("held back by"), "{reason}: {text}");
+            assert!(!text.contains(reason), "{reason}: {text}");
+        }
+    }
 }

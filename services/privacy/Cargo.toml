@@ -18,7 +18,7 @@ name = "tankovault_privacy"
 path = "src/lib.rs"
 
 [dependencies]
-tankovault-config = { workspace = true }
+tankovault-config = { workspace = true, features = ["privacy"] }
 # The `Describe` derive on this service's own config root; see the note in `services/notifier`.
 terrace-config = { workspace = true, features = ["schema"] }
 tankovault-service = { workspace = true, features = ["db", "redis"] }

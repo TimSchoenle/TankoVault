@@ -3523,16 +3523,1226 @@
         "reserved": false
       },
       {
-        "path": "privacy.max_attempts",
-        "env": "TANKOVAULT_PRIVACY__MAX_ATTEMPTS",
-        "env_file": "TANKOVAULT_PRIVACY__MAX_ATTEMPTS_FILE",
-        "secrets_file": "privacy__max_attempts",
-        "docs": "Attempts each task of a job gets before the job fails.",
-        "ty": "u32",
+        "path": "privacy.store.max_in_flight_per_job",
+        "env": "TANKOVAULT_PRIVACY__STORE__MAX_IN_FLIGHT_PER_JOB",
+        "env_file": "TANKOVAULT_PRIVACY__STORE__MAX_IN_FLIGHT_PER_JOB_FILE",
+        "secrets_file": "privacy__store__max_in_flight_per_job",
+        "docs": "Most tasks of one job leased at once, so one job cannot take every worker.",
+        "ty": "NonZeroU32",
         "values": [],
         "constraint": {
           "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "8",
+        "default_value": 8,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.store.retry_base",
+        "env": "TANKOVAULT_PRIVACY__STORE__RETRY_BASE",
+        "env_file": "TANKOVAULT_PRIVACY__STORE__RETRY_BASE_FILE",
+        "secrets_file": "privacy__store__retry_base",
+        "docs": "Delay before the first retry; doubles per attempt.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1s",
+        "default_value": "1s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.store.retry_max",
+        "env": "TANKOVAULT_PRIVACY__STORE__RETRY_MAX",
+        "env_file": "TANKOVAULT_PRIVACY__STORE__RETRY_MAX_FILE",
+        "secrets_file": "privacy__store__retry_max",
+        "docs": "Longest retry delay.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "5m",
+        "default_value": "5m",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.store.retry_after_max",
+        "env": "TANKOVAULT_PRIVACY__STORE__RETRY_AFTER_MAX",
+        "env_file": "TANKOVAULT_PRIVACY__STORE__RETRY_AFTER_MAX_FILE",
+        "secrets_file": "privacy__store__retry_after_max",
+        "docs": "Longest wait a section's retry hint (`SectionError::retry_after`) can ask for, so a\nhostile `Retry-After` cannot park a task for years.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1h",
+        "default_value": "1h",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.store.max_defer",
+        "env": "TANKOVAULT_PRIVACY__STORE__MAX_DEFER",
+        "env_file": "TANKOVAULT_PRIVACY__STORE__MAX_DEFER_FILE",
+        "secrets_file": "privacy__store__max_defer",
+        "docs": "How long after its creation a job without a deadline may keep deferring tasks whose\nsource is not ready; a job with a deadline defers until the deadline instead.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "7d",
+        "default_value": "7d",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.profile.classes",
+        "env": "TANKOVAULT_PRIVACY__PROFILE__CLASSES",
+        "env_file": "TANKOVAULT_PRIVACY__PROFILE__CLASSES_FILE",
+        "secrets_file": "privacy__profile__classes",
+        "docs": "Task classes this worker claims.",
+        "ty": "Vec<TaskClass>",
+        "values": [],
+        "constraint": {
+          "items": {
+            "examples": [
+              "control",
+              "extract.light",
+              "extract.heavy"
+            ],
+            "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[\\[\\{][\\s\\S]*[\\]\\}]\\s*$",
+          "type": "string"
+        },
+        "text_form": "structured",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "[privacy.control, privacy.light, privacy.heavy]",
+        "default_value": [
+          "privacy.control",
+          "privacy.light",
+          "privacy.heavy"
+        ],
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.profile.concurrency",
+        "env": "TANKOVAULT_PRIVACY__PROFILE__CONCURRENCY",
+        "env_file": "TANKOVAULT_PRIVACY__PROFILE__CONCURRENCY_FILE",
+        "secrets_file": "privacy__profile__concurrency",
+        "docs": "Tasks run at once.",
+        "ty": "NonZeroU32",
+        "values": [],
+        "constraint": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "4",
+        "default_value": 4,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.profile.max_task_cost",
+        "env": "TANKOVAULT_PRIVACY__PROFILE__MAX_TASK_COST",
+        "env_file": "TANKOVAULT_PRIVACY__PROFILE__MAX_TASK_COST_FILE",
+        "secrets_file": "privacy__profile__max_task_cost",
+        "docs": "Largest task cost this worker will claim.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1000000",
+        "default_value": 1000000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.profile.lease",
+        "env": "TANKOVAULT_PRIVACY__PROFILE__LEASE",
+        "env_file": "TANKOVAULT_PRIVACY__PROFILE__LEASE_FILE",
+        "secrets_file": "privacy__profile__lease",
+        "docs": "How long a claimed task may go without a heartbeat before another worker may take it.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1m",
+        "default_value": "1m",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.light_class",
+        "env": "TANKOVAULT_PRIVACY__WORKER__LIGHT_CLASS",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__LIGHT_CLASS_FILE",
+        "secrets_file": "privacy__worker__light_class",
+        "docs": "Class given to partitions costing at most `heavy_cost`.",
+        "ty": "task class",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "control",
+            "extract.light",
+            "extract.heavy"
+          ],
+          "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "privacy.light",
+        "default_value": "privacy.light",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.heavy_class",
+        "env": "TANKOVAULT_PRIVACY__WORKER__HEAVY_CLASS",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__HEAVY_CLASS_FILE",
+        "secrets_file": "privacy__worker__heavy_class",
+        "docs": "Class given to partitions costing more than `heavy_cost`.",
+        "ty": "task class",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "control",
+            "extract.light",
+            "extract.heavy"
+          ],
+          "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "privacy.heavy",
+        "default_value": "privacy.heavy",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.heavy_cost",
+        "env": "TANKOVAULT_PRIVACY__WORKER__HEAVY_COST",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__HEAVY_COST_FILE",
+        "secrets_file": "privacy__worker__heavy_cost",
+        "docs": "The light/heavy threshold, in estimated rows.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
           "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "50000",
+        "default_value": 50000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.poll_min",
+        "env": "TANKOVAULT_PRIVACY__WORKER__POLL_MIN",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__POLL_MIN_FILE",
+        "secrets_file": "privacy__worker__poll_min",
+        "docs": "First idle wait between empty claims; doubles up to `poll_max`.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "100ms",
+        "default_value": "100ms",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.poll_max",
+        "env": "TANKOVAULT_PRIVACY__WORKER__POLL_MAX",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__POLL_MAX_FILE",
+        "secrets_file": "privacy__worker__poll_max",
+        "docs": "Longest idle wait between empty claims.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "5s",
+        "default_value": "5s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.shutdown_grace",
+        "env": "TANKOVAULT_PRIVACY__WORKER__SHUTDOWN_GRACE",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__SHUTDOWN_GRACE_FILE",
+        "secrets_file": "privacy__worker__shutdown_grace",
+        "docs": "How long in-flight tasks may run on after shutdown before their leases are released.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "30s",
+        "default_value": "30s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.settle_timeout",
+        "env": "TANKOVAULT_PRIVACY__WORKER__SETTLE_TIMEOUT",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__SETTLE_TIMEOUT_FILE",
+        "secrets_file": "privacy__worker__settle_timeout",
+        "docs": "Longest wait for one store call that settles a task, so a hung store cannot hang\nshutdown.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "10s",
+        "default_value": "10s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.reap_interval",
+        "env": "TANKOVAULT_PRIVACY__WORKER__REAP_INTERVAL",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__REAP_INTERVAL_FILE",
+        "secrets_file": "privacy__worker__reap_interval",
+        "docs": "How often this worker repairs expired leases (see [`JobStore::reap`]) and sweeps the\nblobs of ended jobs.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "15s",
+        "default_value": "15s",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.blob_sweep_delay",
+        "env": "TANKOVAULT_PRIVACY__WORKER__BLOB_SWEEP_DELAY",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__BLOB_SWEEP_DELAY_FILE",
+        "secrets_file": "privacy__worker__blob_sweep_delay",
+        "docs": "Wait after a job ends before each of its blob sweeps (see [`JobStore::blob_sweeps_due`]).\nMust be at least twice the lease plus `settle_timeout`, so a writer that lost its lease\nhas stopped.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "15m",
+        "default_value": "15m",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.worker.blob_sweep_timeout",
+        "env": "TANKOVAULT_PRIVACY__WORKER__BLOB_SWEEP_TIMEOUT",
+        "env_file": "TANKOVAULT_PRIVACY__WORKER__BLOB_SWEEP_TIMEOUT_FILE",
+        "secrets_file": "privacy__worker__blob_sweep_timeout",
+        "docs": "Longest one job's blob sweep may delete for; a slower one is abandoned and deferred. The\njob is held twice as long (see [`JobStore::begin_blob_sweep`]), so a retry never starts\nwhile a delete may still run.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "10m",
+        "default_value": "10m",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.backend",
+        "env": "TANKOVAULT_PRIVACY__BLOB__BACKEND",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__BACKEND_FILE",
+        "secrets_file": "privacy__blob__backend",
+        "docs": "The kind of store.",
+        "ty": "Backend",
+        "values": [
+          "filesystem",
+          "s3",
+          "gcs",
+          "azure"
+        ],
+        "constraint": {
+          "enum": [
+            "filesystem",
+            "s3",
+            "gcs",
+            "azure"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(filesystem|s3|gcs|azure)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "filesystem",
+        "default_value": "filesystem",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.root",
+        "env": "TANKOVAULT_PRIVACY__BLOB__ROOT",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__ROOT_FILE",
+        "secrets_file": "privacy__blob__root",
+        "docs": "Directory of a `filesystem` store, owned by the engine alone.",
+        "ty": "PathBuf",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "/var/lib/tankovault/privacy",
+        "default_value": "/var/lib/tankovault/privacy",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.s3.endpoint",
+        "env": "TANKOVAULT_PRIVACY__BLOB__S3__ENDPOINT",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__S3__ENDPOINT_FILE",
+        "secrets_file": "privacy__blob__s3__endpoint",
+        "docs": "Base URL of the service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`; such a service root needs `path_style`, and without it the endpoint\nmust be the bucket's own URL. `None` uses AWS's endpoint for the region. Plain `http://`\nis accepted only when spelled out here.",
+        "ty": "url",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "https://app.example.com"
+          ],
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.s3.region",
+        "env": "TANKOVAULT_PRIVACY__BLOB__S3__REGION",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__S3__REGION_FILE",
+        "secrets_file": "privacy__blob__s3__region",
+        "docs": "Signing region.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.s3.bucket",
+        "env": "TANKOVAULT_PRIVACY__BLOB__S3__BUCKET",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__S3__BUCKET_FILE",
+        "secrets_file": "privacy__blob__s3__bucket",
+        "docs": "Bucket every object goes into. It must exist.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.s3.path_style",
+        "env": "TANKOVAULT_PRIVACY__BLOB__S3__PATH_STYLE",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__S3__PATH_STYLE_FILE",
+        "secrets_file": "privacy__blob__s3__path_style",
+        "docs": "Addresses the bucket in the path (`endpoint/bucket/key`) instead of the host name.\nRequired when `endpoint` is a service root, as with most self-hosted servers.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "false",
+        "default_value": false,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.s3.access_key_id",
+        "env": "TANKOVAULT_PRIVACY__BLOB__S3__ACCESS_KEY_ID",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__S3__ACCESS_KEY_ID_FILE",
+        "secrets_file": "privacy__blob__s3__access_key_id",
+        "docs": "Access key id.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.s3.secret_access_key",
+        "env": "TANKOVAULT_PRIVACY__BLOB__S3__SECRET_ACCESS_KEY",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__S3__SECRET_ACCESS_KEY_FILE",
+        "secrets_file": "privacy__blob__s3__secret_access_key",
+        "docs": "Secret access key.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.s3.prefix",
+        "env": "TANKOVAULT_PRIVACY__BLOB__S3__PREFIX",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__S3__PREFIX_FILE",
+        "secrets_file": "privacy__blob__s3__prefix",
+        "docs": "Key prefix every object is stored under, so one bucket can hold several stores.",
+        "ty": "blob key",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "tabula",
+            "tenants/acme"
+          ],
+          "pattern": "^[a-z0-9_-]([a-z0-9._-]*[a-z0-9_-])?(/[a-z0-9_-]([a-z0-9._-]*[a-z0-9_-])?)*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.blob.fanout",
+        "env": "TANKOVAULT_PRIVACY__BLOB__FANOUT",
+        "env_file": "TANKOVAULT_PRIVACY__BLOB__FANOUT_FILE",
+        "secrets_file": "privacy__blob__fanout",
+        "docs": "Spread keys over 256 two-hex-digit prefixes ([`tabula_core::KeyFanout`]), for object\nstores that limit the request rate per prefix. Set it only on an empty store: blobs\nwritten without it are not found with it, and the other way round.",
+        "ty": "bool",
+        "values": [],
+        "constraint": {
+          "type": "boolean"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(true|false)\\s*$",
+          "type": "string"
+        },
+        "text_form": "boolean",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "true",
+        "default_value": true,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.keys.dir",
+        "env": "TANKOVAULT_PRIVACY__KEYS__DIR",
+        "env_file": "TANKOVAULT_PRIVACY__KEYS__DIR_FILE",
+        "secrets_file": "privacy__keys__dir",
+        "docs": "Directory holding one file per key and a `current` file, as a mounted Secret lays it out.",
+        "ty": "PathBuf",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.keys.current",
+        "env": "TANKOVAULT_PRIVACY__KEYS__CURRENT",
+        "env_file": "TANKOVAULT_PRIVACY__KEYS__CURRENT_FILE",
+        "secrets_file": "privacy__keys__current",
+        "docs": "Id of the key that wraps new data keys, when `keys` holds the ring.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.keys.keys",
+        "env": "TANKOVAULT_PRIVACY__KEYS__KEYS",
+        "env_file": "TANKOVAULT_PRIVACY__KEYS__KEYS_FILE",
+        "secrets_file": "privacy__keys__keys",
+        "docs": "The keys, by id, each 32 bytes of standard base64. Previous keys stay listed until no\ndata key wrapped with them remains.",
+        "ty": "BTreeMap<String, SecretString>",
+        "values": [],
+        "constraint": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*[\\[\\{][\\s\\S]*[\\]\\}]\\s*$",
+          "type": "string"
+        },
+        "text_form": "structured",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "privacy.archive.prefix",
+        "env": "TANKOVAULT_PRIVACY__ARCHIVE__PREFIX",
+        "env_file": "TANKOVAULT_PRIVACY__ARCHIVE__PREFIX_FILE",
+        "secrets_file": "privacy__archive__prefix",
+        "docs": "Start of every volume's file name: 1 to 32 of `[a-z0-9-]`.",
+        "ty": "String",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "tankovault",
+        "default_value": "tankovault",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.archive.volume_max_bytes",
+        "env": "TANKOVAULT_PRIVACY__ARCHIVE__VOLUME_MAX_BYTES",
+        "env_file": "TANKOVAULT_PRIVACY__ARCHIVE__VOLUME_MAX_BYTES_FILE",
+        "secrets_file": "privacy__archive__volume_max_bytes",
+        "docs": "Largest volume, in bytes; at least four parts of the largest size.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1073741824",
+        "default_value": 1073741824,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.archive.compression_level",
+        "env": "TANKOVAULT_PRIVACY__ARCHIVE__COMPRESSION_LEVEL",
+        "env_file": "TANKOVAULT_PRIVACY__ARCHIVE__COMPRESSION_LEVEL_FILE",
+        "secrets_file": "privacy__archive__compression_level",
+        "docs": "DEFLATE level of every entry: 0 stores, 9 compresses hardest.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 9,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "6",
+        "default_value": 6,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.archive.format",
+        "env": "TANKOVAULT_PRIVACY__ARCHIVE__FORMAT",
+        "env_file": "TANKOVAULT_PRIVACY__ARCHIVE__FORMAT_FILE",
+        "secrets_file": "privacy__archive__format",
+        "docs": "How volumes are packaged: `sealed` for the host to open and stream, or `aes_zip` for a\npassword-protected ZIP the blob store can serve.",
+        "ty": "DeliveryFormat",
+        "values": [
+          "sealed",
+          "aes_zip"
+        ],
+        "constraint": {
+          "enum": [
+            "sealed",
+            "aes_zip"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(sealed|aes_zip)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "sealed",
+        "default_value": "sealed",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.archive.parallel_entries",
+        "env": "TANKOVAULT_PRIVACY__ARCHIVE__PARALLEL_ENTRIES",
+        "env_file": "TANKOVAULT_PRIVACY__ARCHIVE__PARALLEL_ENTRIES_FILE",
+        "secrets_file": "privacy__archive__parallel_entries",
+        "docs": "Parts of a volume compressed at once, each on its own blocking thread.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1",
+        "default_value": 1,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.archive.compression_memory",
+        "env": "TANKOVAULT_PRIVACY__ARCHIVE__COMPRESSION_MEMORY",
+        "env_file": "TANKOVAULT_PRIVACY__ARCHIVE__COMPRESSION_MEMORY_FILE",
+        "secrets_file": "privacy__archive__compression_memory",
+        "docs": "About how many bytes compression may hold: 3 MiB per parallel entry at least.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 3145728,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "67108864",
+        "default_value": 67108864,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.archive.encoding",
+        "env": "TANKOVAULT_PRIVACY__ARCHIVE__ENCODING",
+        "env_file": "TANKOVAULT_PRIVACY__ARCHIVE__ENCODING_FILE",
+        "secrets_file": "privacy__archive__encoding",
+        "docs": "How rows are written into part entries: `ndjson` as stored, `json` as one array per\npart, or `csv` with a header row.",
+        "ty": "ExportEncoding",
+        "values": [
+          "ndjson",
+          "json",
+          "csv"
+        ],
+        "constraint": {
+          "enum": [
+            "ndjson",
+            "json",
+            "csv"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(ndjson|json|csv)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "ndjson",
+        "default_value": "ndjson",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.delivery.channel",
+        "env": "TANKOVAULT_PRIVACY__DELIVERY__CHANNEL",
+        "env_file": "TANKOVAULT_PRIVACY__DELIVERY__CHANNEL_FILE",
+        "secrets_file": "privacy__delivery__channel",
+        "docs": "`host_stream`, or `presigned_redirect` for AES ZIP volumes served by the blob store.",
+        "ty": "ChannelKind",
+        "values": [
+          "host_stream",
+          "presigned_redirect"
+        ],
+        "constraint": {
+          "enum": [
+            "host_stream",
+            "presigned_redirect"
+          ],
+          "type": "string"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*(host_stream|presigned_redirect)\\s*$",
+          "type": "string"
+        },
+        "text_form": "choice",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "host_stream",
+        "default_value": "host_stream",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.delivery.redirect_ttl",
+        "env": "TANKOVAULT_PRIVACY__DELIVERY__REDIRECT_TTL",
+        "env_file": "TANKOVAULT_PRIVACY__DELIVERY__REDIRECT_TTL_FILE",
+        "secrets_file": "privacy__delivery__redirect_ttl",
+        "docs": "How long a redirect URL stays valid, minted anew per download; 1s to 1h.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "5m",
+        "default_value": "5m",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.terms.ttl",
+        "env": "TANKOVAULT_PRIVACY__TERMS__TTL",
+        "env_file": "TANKOVAULT_PRIVACY__TERMS__TTL_FILE",
+        "secrets_file": "privacy__terms__ttl",
+        "docs": "Time from the end of the assembly until the volumes expire: 1 second to 365 days.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "7d",
+        "default_value": "7d",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.terms.max_downloads",
+        "env": "TANKOVAULT_PRIVACY__TERMS__MAX_DOWNLOADS",
+        "env_file": "TANKOVAULT_PRIVACY__TERMS__MAX_DOWNLOADS_FILE",
+        "secrets_file": "privacy__terms__max_downloads",
+        "docs": "Downloads each volume allows: 1 to 2147483647, the artifact store's 32-bit count.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 2147483647,
+          "minimum": 1,
           "type": "integer"
         },
         "text_constraint": {
@@ -3552,10 +4762,406 @@
         "reserved": false
       },
       {
-        "path": "privacy.ticket_ttl_secs",
-        "env": "TANKOVAULT_PRIVACY__TICKET_TTL_SECS",
-        "env_file": "TANKOVAULT_PRIVACY__TICKET_TTL_SECS_FILE",
-        "secrets_file": "privacy__ticket_ttl_secs",
+        "path": "privacy.sweeper.interval",
+        "env": "TANKOVAULT_PRIVACY__SWEEPER__INTERVAL",
+        "env_file": "TANKOVAULT_PRIVACY__SWEEPER__INTERVAL_FILE",
+        "secrets_file": "privacy__sweeper__interval",
+        "docs": "Wait between passes.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "5m",
+        "default_value": "5m",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.sweeper.orphan_grace",
+        "env": "TANKOVAULT_PRIVACY__SWEEPER__ORPHAN_GRACE",
+        "env_file": "TANKOVAULT_PRIVACY__SWEEPER__ORPHAN_GRACE_FILE",
+        "secrets_file": "privacy__sweeper__orphan_grace",
+        "docs": "Age at which a blob nothing refers to is deleted. At least an hour: a blob is written\nbefore the row that refers to it.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1d",
+        "default_value": "1d",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.sweeper.drain",
+        "env": "TANKOVAULT_PRIVACY__SWEEPER__DRAIN",
+        "env_file": "TANKOVAULT_PRIVACY__SWEEPER__DRAIN_FILE",
+        "secrets_file": "privacy__sweeper__drain",
+        "docs": "Wait after the last download of an exhausted or expired artifact, so its reader has opened\nthe blob. With presigned redirects, at least their lifetime\n(`tabula_archive::Delivery::check_drain`).",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1m",
+        "default_value": "1m",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.sweeper.claim_lease",
+        "env": "TANKOVAULT_PRIVACY__SWEEPER__CLAIM_LEASE",
+        "env_file": "TANKOVAULT_PRIVACY__SWEEPER__CLAIM_LEASE_FILE",
+        "secrets_file": "privacy__sweeper__claim_lease",
+        "docs": "How long a claimed purge may take before another sweeper retries it.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "5m",
+        "default_value": "5m",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.sweeper.batch",
+        "env": "TANKOVAULT_PRIVACY__SWEEPER__BATCH",
+        "env_file": "TANKOVAULT_PRIVACY__SWEEPER__BATCH_FILE",
+        "secrets_file": "privacy__sweeper__batch",
+        "docs": "Artifacts claimed at once.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "32",
+        "default_value": 32,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.sweeper.temp_grace",
+        "env": "TANKOVAULT_PRIVACY__SWEEPER__TEMP_GRACE",
+        "env_file": "TANKOVAULT_PRIVACY__SWEEPER__TEMP_GRACE_FILE",
+        "secrets_file": "privacy__sweeper__temp_grace",
+        "docs": "Age at which a temporary file from a write that never finished is deleted. Writes still\nstreaming stay younger than this.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1h",
+        "default_value": "1h",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.sweeper.job_retention",
+        "env": "TANKOVAULT_PRIVACY__SWEEPER__JOB_RETENTION",
+        "env_file": "TANKOVAULT_PRIVACY__SWEEPER__JOB_RETENTION_FILE",
+        "secrets_file": "privacy__sweeper__job_retention",
+        "docs": "Age after its end at which a job's row is deleted, with its tasks, parts, artifacts and\ntickets. Unset (the default) keeps every job. A job is only deleted once its blob sweeps\nran and none of its volumes can still be downloaded; its audit trail stays.",
+        "ty": "duration",
+        "values": [],
+        "constraint": {
+          "examples": [
+            "30s",
+            "15m",
+            "1h 30m",
+            "90d"
+          ],
+          "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+          "type": "string"
+        },
+        "text_form": "unknown",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "90d",
+        "default_value": "90d",
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.ledger_key",
+        "env": "TANKOVAULT_PRIVACY__LEDGER_KEY",
+        "env_file": "TANKOVAULT_PRIVACY__LEDGER_KEY_FILE",
+        "secrets_file": "privacy__ledger_key",
+        "docs": "Base64 (standard alphabet) key, at least 32 bytes, the erasure ledger digests subjects\nunder. Required on `privacy`. Never reuse the password pepper; losing it stops\n`reapply-erasures` from recognising erased accounts.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "privacy.ticket_key",
+        "env": "TANKOVAULT_PRIVACY__TICKET_KEY",
+        "env_file": "TANKOVAULT_PRIVACY__TICKET_KEY_FILE",
+        "secrets_file": "privacy__ticket_key",
+        "docs": "Base64 (standard alphabet) key, at least 32 bytes, download tickets are digested under\n(HMAC-SHA-256). Required on `api`.",
+        "ty": "SecretString",
+        "values": [],
+        "constraint": {
+          "type": "string"
+        },
+        "text_form": "text",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": null,
+        "default_value": null,
+        "note": null,
+        "required": false,
+        "secret": true,
+        "reserved": false
+      },
+      {
+        "path": "privacy.host.part_rows",
+        "env": "TANKOVAULT_PRIVACY__HOST__PART_ROWS",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__PART_ROWS_FILE",
+        "secrets_file": "privacy__host__part_rows",
+        "docs": "Most rows in one part file.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "10000",
+        "default_value": 10000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.host.part_bytes",
+        "env": "TANKOVAULT_PRIVACY__HOST__PART_BYTES",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__PART_BYTES_FILE",
+        "secrets_file": "privacy__host__part_bytes",
+        "docs": "Approximate most bytes in one part file, counted as stored row size.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "16777216",
+        "default_value": 16777216,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.host.erase_batch_rows",
+        "env": "TANKOVAULT_PRIVACY__HOST__ERASE_BATCH_ROWS",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__ERASE_BATCH_ROWS_FILE",
+        "secrets_file": "privacy__host__erase_batch_rows",
+        "docs": "Most rows one erase batch deletes; each batch is its own short transaction.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "1000",
+        "default_value": 1000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.host.erase_lock_timeout_ms",
+        "env": "TANKOVAULT_PRIVACY__HOST__ERASE_LOCK_TIMEOUT_MS",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__ERASE_LOCK_TIMEOUT_MS_FILE",
+        "secrets_file": "privacy__host__erase_lock_timeout_ms",
+        "docs": "Milliseconds an erase batch waits for a lock before it gives up and its task retries.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "2000",
+        "default_value": 2000,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.host.max_attempts",
+        "env": "TANKOVAULT_PRIVACY__HOST__MAX_ATTEMPTS",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__MAX_ATTEMPTS_FILE",
+        "secrets_file": "privacy__host__max_attempts",
+        "docs": "Attempts each task of a job `api` creates gets before the job fails.",
+        "ty": "u32",
+        "values": [],
+        "constraint": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "5",
+        "default_value": 5,
+        "note": null,
+        "required": false,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.host.ticket_ttl_secs",
+        "env": "TANKOVAULT_PRIVACY__HOST__TICKET_TTL_SECS",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__TICKET_TTL_SECS_FILE",
+        "secrets_file": "privacy__host__ticket_ttl_secs",
         "docs": "Seconds a download ticket can be redeemed for.",
         "ty": "u64",
         "values": [],
@@ -3581,233 +5187,11 @@
         "reserved": false
       },
       {
-        "path": "privacy.blob_root",
-        "env": "TANKOVAULT_PRIVACY__BLOB_ROOT",
-        "env_file": "TANKOVAULT_PRIVACY__BLOB_ROOT_FILE",
-        "secrets_file": "privacy__blob_root",
-        "docs": "Directory the `privacy` service writes sealed volumes to. Read only.",
-        "ty": "String",
-        "values": [],
-        "constraint": {
-          "type": "string"
-        },
-        "text_form": "text",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": "/var/lib/tankovault/privacy",
-        "default_value": "/var/lib/tankovault/privacy",
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
-        "path": "privacy.blob.backend",
-        "env": "TANKOVAULT_PRIVACY__BLOB__BACKEND",
-        "env_file": "TANKOVAULT_PRIVACY__BLOB__BACKEND_FILE",
-        "secrets_file": "privacy__blob__backend",
-        "docs": "`filesystem` keeps blobs under `privacy.blob_root`; `s3` keeps them in the bucket below.",
-        "ty": "BlobBackend",
-        "values": [
-          "filesystem",
-          "s3"
-        ],
-        "constraint": {
-          "enum": [
-            "filesystem",
-            "s3"
-          ],
-          "type": "string"
-        },
-        "text_constraint": {
-          "pattern": "^\\s*(filesystem|s3)\\s*$",
-          "type": "string"
-        },
-        "text_form": "choice",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": "filesystem",
-        "default_value": "filesystem",
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
-        "path": "privacy.blob.endpoint",
-        "env": "TANKOVAULT_PRIVACY__BLOB__ENDPOINT",
-        "env_file": "TANKOVAULT_PRIVACY__BLOB__ENDPOINT_FILE",
-        "secrets_file": "privacy__blob__endpoint",
-        "docs": "Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`; such a service root needs `path_style = true`, and without it the\nendpoint must be the bucket's own URL. Empty uses AWS's endpoint for the region.\n`http://` only on a private network: the bucket holds subject data.",
-        "ty": "String",
-        "values": [],
-        "constraint": {
-          "type": "string"
-        },
-        "text_form": "text",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": null,
-        "default_value": null,
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
-        "path": "privacy.blob.region",
-        "env": "TANKOVAULT_PRIVACY__BLOB__REGION",
-        "env_file": "TANKOVAULT_PRIVACY__BLOB__REGION_FILE",
-        "secrets_file": "privacy__blob__region",
-        "docs": "Signing region.",
-        "ty": "String",
-        "values": [],
-        "constraint": {
-          "type": "string"
-        },
-        "text_form": "text",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": "us-east-1",
-        "default_value": "us-east-1",
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
-        "path": "privacy.blob.bucket",
-        "env": "TANKOVAULT_PRIVACY__BLOB__BUCKET",
-        "env_file": "TANKOVAULT_PRIVACY__BLOB__BUCKET_FILE",
-        "secrets_file": "privacy__blob__bucket",
-        "docs": "Bucket the blobs go into. It must exist. Required with `backend = \"s3\"`.",
-        "ty": "String",
-        "values": [],
-        "constraint": {
-          "type": "string"
-        },
-        "text_form": "text",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": "\"\"",
-        "default_value": "",
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
-        "path": "privacy.blob.path_style",
-        "env": "TANKOVAULT_PRIVACY__BLOB__PATH_STYLE",
-        "env_file": "TANKOVAULT_PRIVACY__BLOB__PATH_STYLE_FILE",
-        "secrets_file": "privacy__blob__path_style",
-        "docs": "Address the bucket in the path instead of the host name. Required when `endpoint` is a\nservice root rather than the bucket's own URL, as with most self-hosted servers.",
-        "ty": "bool",
-        "values": [],
-        "constraint": {
-          "type": "boolean"
-        },
-        "text_constraint": {
-          "pattern": "^\\s*(true|false)\\s*$",
-          "type": "string"
-        },
-        "text_form": "boolean",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": "false",
-        "default_value": false,
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
-        "path": "privacy.blob.access_key_id",
-        "env": "TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID",
-        "env_file": "TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID_FILE",
-        "secrets_file": "privacy__blob__access_key_id",
-        "docs": "Access key id. Required with `backend = \"s3\"`.",
-        "ty": "SecretString",
-        "values": [],
-        "constraint": {
-          "type": "string"
-        },
-        "text_form": "text",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": null,
-        "default_value": null,
-        "note": null,
-        "required": false,
-        "secret": true,
-        "reserved": false
-      },
-      {
-        "path": "privacy.blob.secret_access_key",
-        "env": "TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY",
-        "env_file": "TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY_FILE",
-        "secrets_file": "privacy__blob__secret_access_key",
-        "docs": "Secret access key. Required with `backend = \"s3\"`.",
-        "ty": "SecretString",
-        "values": [],
-        "constraint": {
-          "type": "string"
-        },
-        "text_form": "text",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": null,
-        "default_value": null,
-        "note": null,
-        "required": false,
-        "secret": true,
-        "reserved": false
-      },
-      {
-        "path": "privacy.blob.prefix",
-        "env": "TANKOVAULT_PRIVACY__BLOB__PREFIX",
-        "env_file": "TANKOVAULT_PRIVACY__BLOB__PREFIX_FILE",
-        "secrets_file": "privacy__blob__prefix",
-        "docs": "Key prefix every blob is stored under, so one bucket can serve several deployments:\nlowercase letters, digits, `.`, `_`, `-` and `/`.",
-        "ty": "String",
-        "values": [],
-        "constraint": {
-          "type": "string"
-        },
-        "text_form": "text",
-        "aliases": [],
-        "env_aliases": [],
-        "env_file_aliases": [],
-        "secrets_file_aliases": [],
-        "default": null,
-        "default_value": null,
-        "note": null,
-        "required": false,
-        "secret": false,
-        "reserved": false
-      },
-      {
-        "path": "privacy.restriction_lift_notice_days",
-        "env": "TANKOVAULT_PRIVACY__RESTRICTION_LIFT_NOTICE_DAYS",
-        "env_file": "TANKOVAULT_PRIVACY__RESTRICTION_LIFT_NOTICE_DAYS_FILE",
-        "secrets_file": "privacy__restriction_lift_notice_days",
-        "docs": "Days between telling a subject that a restriction of processing will be lifted and the\nlift taking effect (GDPR Art. 18(3)). 1 to 90.",
+        "path": "privacy.host.restriction_lift_notice_days",
+        "env": "TANKOVAULT_PRIVACY__HOST__RESTRICTION_LIFT_NOTICE_DAYS",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__RESTRICTION_LIFT_NOTICE_DAYS_FILE",
+        "secrets_file": "privacy__host__restriction_lift_notice_days",
+        "docs": "Days between telling a subject that a restriction of processing will be lifted and the\nlift taking effect (GDPR Art. 18(3)).",
         "ty": "u64",
         "values": [],
         "constraint": {
@@ -3832,47 +5216,50 @@
         "reserved": false
       },
       {
-        "path": "privacy.kek.current",
-        "env": "TANKOVAULT_PRIVACY__KEK__CURRENT",
-        "env_file": "TANKOVAULT_PRIVACY__KEK__CURRENT_FILE",
-        "secrets_file": "privacy__kek__current",
-        "docs": "Id of the key that seals new volumes.",
-        "ty": "String",
+        "path": "privacy.host.ledger_retention_days",
+        "env": "TANKOVAULT_PRIVACY__HOST__LEDGER_RETENTION_DAYS",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__LEDGER_RETENTION_DAYS_FILE",
+        "secrets_file": "privacy__host__ledger_retention_days",
+        "docs": "Days an erasure ledger entry is kept. At least `backup_retention_days`, so no backup that\ncould bring an erased account back outlives the entry that erases it again.",
+        "ty": "u64",
         "values": [],
         "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
           "type": "string"
         },
-        "text_form": "text",
+        "text_form": "integer",
         "aliases": [],
         "env_aliases": [],
         "env_file_aliases": [],
         "secrets_file_aliases": [],
-        "default": null,
-        "default_value": null,
+        "default": "400",
+        "default_value": 400,
         "note": null,
-        "required": true,
+        "required": false,
         "secret": false,
         "reserved": false
       },
       {
-        "path": "privacy.kek.keys",
-        "env": "TANKOVAULT_PRIVACY__KEK__KEYS",
-        "env_file": "TANKOVAULT_PRIVACY__KEK__KEYS_FILE",
-        "secrets_file": "privacy__kek__keys",
-        "docs": "Base64 (standard alphabet) 32-byte keys by id. Keep a previous key until every volume it\nsealed has expired. An id with an empty value counts as not set.",
-        "ty": "BTreeMap<String, SecretString>",
+        "path": "privacy.host.backup_retention_days",
+        "env": "TANKOVAULT_PRIVACY__HOST__BACKUP_RETENTION_DAYS",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__BACKUP_RETENTION_DAYS_FILE",
+        "secrets_file": "privacy__host__backup_retention_days",
+        "docs": "Days the operator keeps database backups. Required on `privacy`, with no default: only the\noperator knows it, and the ledger's retention is checked against it.",
+        "ty": "u64",
         "values": [],
         "constraint": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
+          "minimum": 0,
+          "type": "integer"
         },
         "text_constraint": {
-          "pattern": "^\\s*[\\[\\{][\\s\\S]*[\\]\\}]\\s*$",
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
           "type": "string"
         },
-        "text_form": "structured",
+        "text_form": "integer",
         "aliases": [],
         "env_aliases": [],
         "env_file_aliases": [],
@@ -3881,7 +5268,35 @@
         "default_value": null,
         "note": null,
         "required": false,
-        "secret": true,
+        "secret": false,
+        "reserved": false
+      },
+      {
+        "path": "privacy.host.upkeep_interval_secs",
+        "env": "TANKOVAULT_PRIVACY__HOST__UPKEEP_INTERVAL_SECS",
+        "env_file": "TANKOVAULT_PRIVACY__HOST__UPKEEP_INTERVAL_SECS_FILE",
+        "secrets_file": "privacy__host__upkeep_interval_secs",
+        "docs": "Seconds between passes that copy the erasure ledger into the blob store, lift due\nrestrictions and audit failed erasures.",
+        "ty": "u64",
+        "values": [],
+        "constraint": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text_constraint": {
+          "pattern": "^\\s*\\+?[0-9]+\\s*$",
+          "type": "string"
+        },
+        "text_form": "integer",
+        "aliases": [],
+        "env_aliases": [],
+        "env_file_aliases": [],
+        "secrets_file_aliases": [],
+        "default": "300",
+        "default_value": 300,
+        "note": null,
+        "required": false,
+        "secret": false,
         "reserved": false
       }
     ]
@@ -4578,97 +5993,598 @@
       "privacy": {
         "additionalProperties": false,
         "properties": {
-          "blob": {
+          "archive": {
             "additionalProperties": false,
             "properties": {
-              "access_key_id": {
-                "description": "Access key id. Required with `backend = \"s3\"`.",
-                "type": "string",
-                "writeOnly": true
+              "compression_level": {
+                "default": 6,
+                "description": "DEFLATE level of every entry: 0 stores, 9 compresses hardest.",
+                "maximum": 9,
+                "minimum": 0,
+                "type": "integer"
               },
-              "backend": {
-                "default": "filesystem",
-                "description": "`filesystem` keeps blobs under `privacy.blob_root`; `s3` keeps them in the bucket below.",
+              "compression_memory": {
+                "default": 67108864,
+                "description": "About how many bytes compression may hold: 3 MiB per parallel entry at least.",
+                "minimum": 3145728,
+                "type": "integer"
+              },
+              "encoding": {
+                "default": "ndjson",
+                "description": "How rows are written into part entries: `ndjson` as stored, `json` as one array per\npart, or `csv` with a header row.",
                 "enum": [
-                  "filesystem",
-                  "s3"
+                  "ndjson",
+                  "json",
+                  "csv"
                 ],
                 "type": "string"
               },
-              "bucket": {
-                "default": "",
-                "description": "Bucket the blobs go into. It must exist. Required with `backend = \"s3\"`.",
+              "format": {
+                "default": "sealed",
+                "description": "How volumes are packaged: `sealed` for the host to open and stream, or `aes_zip` for a\npassword-protected ZIP the blob store can serve.",
+                "enum": [
+                  "sealed",
+                  "aes_zip"
+                ],
                 "type": "string"
               },
-              "endpoint": {
-                "description": "Base URL of the S3 service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`; such a service root needs `path_style = true`, and without it the\nendpoint must be the bucket's own URL. Empty uses AWS's endpoint for the region.\n`http://` only on a private network: the bucket holds subject data.",
-                "type": "string"
-              },
-              "path_style": {
-                "default": false,
-                "description": "Address the bucket in the path instead of the host name. Required when `endpoint` is a\nservice root rather than the bucket's own URL, as with most self-hosted servers.",
-                "type": "boolean"
+              "parallel_entries": {
+                "default": 1,
+                "description": "Parts of a volume compressed at once, each on its own blocking thread.",
+                "maximum": 64,
+                "minimum": 1,
+                "type": "integer"
               },
               "prefix": {
-                "description": "Key prefix every blob is stored under, so one bucket can serve several deployments:\nlowercase letters, digits, `.`, `_`, `-` and `/`.",
+                "default": "tankovault",
+                "description": "Start of every volume's file name: 1 to 32 of `[a-z0-9-]`.",
                 "type": "string"
               },
-              "region": {
-                "default": "us-east-1",
-                "description": "Signing region.",
-                "type": "string"
-              },
-              "secret_access_key": {
-                "description": "Secret access key. Required with `backend = \"s3\"`.",
-                "type": "string",
-                "writeOnly": true
+              "volume_max_bytes": {
+                "default": 1073741824,
+                "description": "Largest volume, in bytes; at least four parts of the largest size.",
+                "minimum": 1,
+                "type": "integer"
               }
             },
             "type": "object"
           },
-          "blob_root": {
-            "default": "/var/lib/tankovault/privacy",
-            "description": "Directory the `privacy` service writes sealed volumes to. Read only.",
-            "type": "string"
+          "blob": {
+            "additionalProperties": false,
+            "properties": {
+              "backend": {
+                "default": "filesystem",
+                "description": "The kind of store.",
+                "enum": [
+                  "filesystem",
+                  "s3",
+                  "gcs",
+                  "azure"
+                ],
+                "type": "string"
+              },
+              "fanout": {
+                "default": true,
+                "description": "Spread keys over 256 two-hex-digit prefixes ([`tabula_core::KeyFanout`]), for object\nstores that limit the request rate per prefix. Set it only on an empty store: blobs\nwritten without it are not found with it, and the other way round.",
+                "type": "boolean"
+              },
+              "root": {
+                "default": "/var/lib/tankovault/privacy",
+                "description": "Directory of a `filesystem` store, owned by the engine alone.",
+                "type": "string"
+              },
+              "s3": {
+                "additionalProperties": false,
+                "properties": {
+                  "access_key_id": {
+                    "description": "Access key id.",
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "bucket": {
+                    "description": "Bucket every object goes into. It must exist.",
+                    "type": "string"
+                  },
+                  "endpoint": {
+                    "description": "Base URL of the service, such as `https://s3.eu-central-1.amazonaws.com` or\n`http://rustfs:9000`; such a service root needs `path_style`, and without it the endpoint\nmust be the bucket's own URL. `None` uses AWS's endpoint for the region. Plain `http://`\nis accepted only when spelled out here.",
+                    "examples": [
+                      "https://app.example.com"
+                    ],
+                    "type": "string"
+                  },
+                  "path_style": {
+                    "default": false,
+                    "description": "Addresses the bucket in the path (`endpoint/bucket/key`) instead of the host name.\nRequired when `endpoint` is a service root, as with most self-hosted servers.",
+                    "type": "boolean"
+                  },
+                  "prefix": {
+                    "description": "Key prefix every object is stored under, so one bucket can hold several stores.",
+                    "examples": [
+                      "tabula",
+                      "tenants/acme"
+                    ],
+                    "pattern": "^[a-z0-9_-]([a-z0-9._-]*[a-z0-9_-])?(/[a-z0-9_-]([a-z0-9._-]*[a-z0-9_-])?)*$",
+                    "type": "string"
+                  },
+                  "region": {
+                    "description": "Signing region.",
+                    "type": "string"
+                  },
+                  "secret_access_key": {
+                    "description": "Secret access key.",
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
           },
-          "kek": {
+          "delivery": {
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "default": "host_stream",
+                "description": "`host_stream`, or `presigned_redirect` for AES ZIP volumes served by the blob store.",
+                "enum": [
+                  "host_stream",
+                  "presigned_redirect"
+                ],
+                "type": "string"
+              },
+              "redirect_ttl": {
+                "default": "5m",
+                "description": "How long a redirect URL stays valid, minted anew per download; 1s to 1h.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "host": {
+            "additionalProperties": false,
+            "properties": {
+              "backup_retention_days": {
+                "description": "Days the operator keeps database backups. Required on `privacy`, with no default: only the\noperator knows it, and the ledger's retention is checked against it.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "erase_batch_rows": {
+                "default": 1000,
+                "description": "Most rows one erase batch deletes; each batch is its own short transaction.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "erase_lock_timeout_ms": {
+                "default": 2000,
+                "description": "Milliseconds an erase batch waits for a lock before it gives up and its task retries.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "ledger_retention_days": {
+                "default": 400,
+                "description": "Days an erasure ledger entry is kept. At least `backup_retention_days`, so no backup that\ncould bring an erased account back outlives the entry that erases it again.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "max_attempts": {
+                "default": 5,
+                "description": "Attempts each task of a job `api` creates gets before the job fails.",
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "part_bytes": {
+                "default": 16777216,
+                "description": "Approximate most bytes in one part file, counted as stored row size.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "part_rows": {
+                "default": 10000,
+                "description": "Most rows in one part file.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "restriction_lift_notice_days": {
+                "default": 14,
+                "description": "Days between telling a subject that a restriction of processing will be lifted and the\nlift taking effect (GDPR Art. 18(3)).",
+                "maximum": 90,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "ticket_ttl_secs": {
+                "default": 60,
+                "description": "Seconds a download ticket can be redeemed for.",
+                "maximum": 3600,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "upkeep_interval_secs": {
+                "default": 300,
+                "description": "Seconds between passes that copy the erasure ledger into the blob store, lift due\nrestrictions and audit failed erasures.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "keys": {
             "additionalProperties": false,
             "properties": {
               "current": {
-                "description": "Id of the key that seals new volumes.",
+                "description": "Id of the key that wraps new data keys, when `keys` holds the ring.",
+                "type": "string"
+              },
+              "dir": {
+                "description": "Directory holding one file per key and a `current` file, as a mounted Secret lays it out.",
                 "type": "string"
               },
               "keys": {
                 "additionalProperties": {
                   "type": "string"
                 },
-                "description": "Base64 (standard alphabet) 32-byte keys by id. Keep a previous key until every volume it\nsealed has expired. An id with an empty value counts as not set.",
+                "description": "The keys, by id, each 32 bytes of standard base64. Previous keys stay listed until no\ndata key wrapped with them remains.",
                 "type": "object",
                 "writeOnly": true
               }
             },
             "type": "object"
           },
-          "max_attempts": {
-            "default": 5,
-            "description": "Attempts each task of a job gets before the job fails.",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
+          "ledger_key": {
+            "description": "Base64 (standard alphabet) key, at least 32 bytes, the erasure ledger digests subjects\nunder. Required on `privacy`. Never reuse the password pepper; losing it stops\n`reapply-erasures` from recognising erased accounts.",
+            "type": "string",
+            "writeOnly": true
           },
-          "restriction_lift_notice_days": {
-            "default": 14,
-            "description": "Days between telling a subject that a restriction of processing will be lifted and the\nlift taking effect (GDPR Art. 18(3)). 1 to 90.",
-            "maximum": 90,
-            "minimum": 1,
-            "type": "integer"
+          "profile": {
+            "additionalProperties": false,
+            "properties": {
+              "classes": {
+                "default": [
+                  "privacy.control",
+                  "privacy.light",
+                  "privacy.heavy"
+                ],
+                "description": "Task classes this worker claims.",
+                "items": {
+                  "examples": [
+                    "control",
+                    "extract.light",
+                    "extract.heavy"
+                  ],
+                  "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "concurrency": {
+                "default": 4,
+                "description": "Tasks run at once.",
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "lease": {
+                "default": "1m",
+                "description": "How long a claimed task may go without a heartbeat before another worker may take it.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "max_task_cost": {
+                "default": 1000000,
+                "description": "Largest task cost this worker will claim.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "type": "object"
           },
-          "ticket_ttl_secs": {
-            "default": 60,
-            "description": "Seconds a download ticket can be redeemed for.",
-            "maximum": 3600,
-            "minimum": 1,
-            "type": "integer"
+          "store": {
+            "additionalProperties": false,
+            "properties": {
+              "max_defer": {
+                "default": "7d",
+                "description": "How long after its creation a job without a deadline may keep deferring tasks whose\nsource is not ready; a job with a deadline defers until the deadline instead.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "max_in_flight_per_job": {
+                "default": 8,
+                "description": "Most tasks of one job leased at once, so one job cannot take every worker.",
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "retry_after_max": {
+                "default": "1h",
+                "description": "Longest wait a section's retry hint (`SectionError::retry_after`) can ask for, so a\nhostile `Retry-After` cannot park a task for years.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "retry_base": {
+                "default": "1s",
+                "description": "Delay before the first retry; doubles per attempt.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "retry_max": {
+                "default": "5m",
+                "description": "Longest retry delay.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "sweeper": {
+            "additionalProperties": false,
+            "properties": {
+              "batch": {
+                "default": 32,
+                "description": "Artifacts claimed at once.",
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "claim_lease": {
+                "default": "5m",
+                "description": "How long a claimed purge may take before another sweeper retries it.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "drain": {
+                "default": "1m",
+                "description": "Wait after the last download of an exhausted or expired artifact, so its reader has opened\nthe blob. With presigned redirects, at least their lifetime\n(`tabula_archive::Delivery::check_drain`).",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "interval": {
+                "default": "5m",
+                "description": "Wait between passes.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "job_retention": {
+                "default": "90d",
+                "description": "Age after its end at which a job's row is deleted, with its tasks, parts, artifacts and\ntickets. Unset (the default) keeps every job. A job is only deleted once its blob sweeps\nran and none of its volumes can still be downloaded; its audit trail stays.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "orphan_grace": {
+                "default": "1d",
+                "description": "Age at which a blob nothing refers to is deleted. At least an hour: a blob is written\nbefore the row that refers to it.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "temp_grace": {
+                "default": "1h",
+                "description": "Age at which a temporary file from a write that never finished is deleted. Writes still\nstreaming stay younger than this.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "terms": {
+            "additionalProperties": false,
+            "properties": {
+              "max_downloads": {
+                "default": 5,
+                "description": "Downloads each volume allows: 1 to 2147483647, the artifact store's 32-bit count.",
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "ttl": {
+                "default": "7d",
+                "description": "Time from the end of the assembly until the volumes expire: 1 second to 365 days.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "ticket_key": {
+            "description": "Base64 (standard alphabet) key, at least 32 bytes, download tickets are digested under\n(HMAC-SHA-256). Required on `api`.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "worker": {
+            "additionalProperties": false,
+            "properties": {
+              "blob_sweep_delay": {
+                "default": "15m",
+                "description": "Wait after a job ends before each of its blob sweeps (see [`JobStore::blob_sweeps_due`]).\nMust be at least twice the lease plus `settle_timeout`, so a writer that lost its lease\nhas stopped.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "blob_sweep_timeout": {
+                "default": "10m",
+                "description": "Longest one job's blob sweep may delete for; a slower one is abandoned and deferred. The\njob is held twice as long (see [`JobStore::begin_blob_sweep`]), so a retry never starts\nwhile a delete may still run.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "heavy_class": {
+                "default": "privacy.heavy",
+                "description": "Class given to partitions costing more than `heavy_cost`.",
+                "examples": [
+                  "control",
+                  "extract.light",
+                  "extract.heavy"
+                ],
+                "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$",
+                "type": "string"
+              },
+              "heavy_cost": {
+                "default": 50000,
+                "description": "The light/heavy threshold, in estimated rows.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "light_class": {
+                "default": "privacy.light",
+                "description": "Class given to partitions costing at most `heavy_cost`.",
+                "examples": [
+                  "control",
+                  "extract.light",
+                  "extract.heavy"
+                ],
+                "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$",
+                "type": "string"
+              },
+              "poll_max": {
+                "default": "5s",
+                "description": "Longest idle wait between empty claims.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "poll_min": {
+                "default": "100ms",
+                "description": "First idle wait between empty claims; doubles up to `poll_max`.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "reap_interval": {
+                "default": "15s",
+                "description": "How often this worker repairs expired leases (see [`JobStore::reap`]) and sweeps the\nblobs of ended jobs.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "settle_timeout": {
+                "default": "10s",
+                "description": "Longest wait for one store call that settles a task, so a hung store cannot hang\nshutdown.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              },
+              "shutdown_grace": {
+                "default": "30s",
+                "description": "How long in-flight tasks may run on after shutdown before their leases are released.",
+                "examples": [
+                  "30s",
+                  "15m",
+                  "1h 30m",
+                  "90d"
+                ],
+                "pattern": "^[\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d)([\\t\\n\\f\\r ]*[0-9]+(ns|us|ms|s|m|h|d))*[\\t\\n\\f\\r ]*$",
+                "type": "string"
+              }
+            },
+            "type": "object"
           }
         },
         "type": "object"

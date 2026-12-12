@@ -257,18 +257,24 @@ pub struct SignedIn {
     pub cookie: String,
 }
 
-/// The key set the harness opens export volumes with; a suite that writes volumes seals them
-/// under the same one.
+/// The `privacy` block the harness opens export volumes with, over `blob_root`; a suite that
+/// writes volumes runs the worker under the same one.
 #[must_use]
-pub fn test_kek() -> tankovault_config::KekConfig {
+pub fn test_privacy(blob_root: impl Into<std::path::PathBuf>) -> tankovault_config::PrivacyConfig {
     // Base64 of the bytes 0 to 31: an all-zero key is refused as a placeholder.
     let key = secrecy::SecretString::from(
         ["AAECAwQFBgcICQoL", "DA0ODxAREhMUFRYX", "GBkaGxwdHh8="].concat(),
     );
-    tankovault_config::KekConfig {
-        current: "test".to_owned(),
-        keys: [("test".to_owned(), key)].into(),
-    }
+    let mut cfg = tankovault_config::PrivacyConfig {
+        blob: tabula_blob::BlobStoreSettings::filesystem(blob_root).with_fanout(true),
+        ticket_key: key.clone(),
+        ledger_key: key.clone(),
+        ..tankovault_config::PrivacyConfig::default()
+    };
+    cfg.keys.current = Some("test".to_owned());
+    cfg.keys.keys = [("test".to_owned(), key)].into();
+    cfg.host.backup_retention_days = Some(30);
+    cfg
 }
 
 /// The issuer and audience the harness's access tokens carry.
@@ -358,10 +364,8 @@ impl TestApp {
 
         let export_jobs = tankovault_api::ExportJobs::new(
             db.pool.clone(),
-            &tankovault_config::PrivacyJobsConfig {
-                blob_root: cfg.export_blob_root,
-                ..tankovault_config::PrivacyJobsConfig::with_kek(test_kek())
-            },
+            &test_privacy(cfg.export_blob_root),
+            &tokio_util::sync::CancellationToken::new(),
         )
         .expect("the harness export key set validates");
         let (sessions, access_gate) =

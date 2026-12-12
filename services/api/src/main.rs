@@ -557,7 +557,7 @@ async fn serve_once(
     // otherwise surface as browsers refusing every ceremony with an opaque `SecurityError`.
     let webauthn = build_relying_party(&cfg.auth, &cfg.email.base_url, &cfg.branding.name)?;
     let mfa_sealer = build_mfa_sealer(&cfg.auth)?;
-    let export_jobs = tankovault_api::ExportJobs::new(pool.clone(), &cfg.privacy)?;
+    let export_jobs = tankovault_api::ExportJobs::new(pool.clone(), &cfg.privacy, &shutdown)?;
 
     // Fatal for the same reason the origin above is: a client that cannot read the ceiling
     // behaves as though there were none, so an unusable value would quietly undo the version

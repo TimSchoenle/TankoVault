@@ -14,8 +14,8 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use serde_json::Value;
-use tankovault_api_test_support::{TestApp, TestConfig, test_kek};
-use tankovault_config::PrivacyWorkerConfig;
+use tankovault_api_test_support::{TestApp, TestConfig, test_privacy};
+use tankovault_config::PrivacyConfig;
 use tankovault_db::repo::users::mfa::StepUpMethod;
 use tankovault_domain::{AccountStatus, Feature, Permission, UserId};
 use tankovault_privacy::engine::Engine;
@@ -49,25 +49,27 @@ impl Setup {
         Self { app, root }
     }
 
-    fn worker(&self) -> PrivacyWorkerConfig {
-        let mut cfg = PrivacyWorkerConfig::with_kek(test_kek());
-        cfg.blob_root = self.root.to_string_lossy().into_owned();
+    fn worker(&self) -> PrivacyConfig {
+        let mut cfg = test_privacy(&self.root);
         // Small enough that the fixture spans several volumes.
-        cfg.part_rows = 1;
-        cfg.part_bytes = 64;
+        cfg.host.part_rows = 1;
+        cfg.host.part_bytes = 64;
         cfg.archive.volume_max_bytes = 256;
-        // Base64 of the bytes 1 to 32; the worker refuses to start without a ledger key.
-        cfg.ledger_key =
-            secrecy::SecretString::from("AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=".to_owned());
-        cfg.backup_retention_days = Some(30);
         cfg
     }
 
     /// Runs a worker until `job` is neither queued nor running, and its delivery is done.
-    async fn run_worker(&self, cfg: &PrivacyWorkerConfig, owner: &Caller, job: &str) -> Value {
-        let engine = Engine::new(cfg, &self.app.db.pool, None, None, self.app.audit.clone())
-            .expect("the engine");
+    async fn run_worker(&self, cfg: &PrivacyConfig, owner: &Caller, job: &str) -> Value {
         let stop = CancellationToken::new();
+        let engine = Engine::new(
+            cfg,
+            &self.app.db.pool,
+            None,
+            None,
+            self.app.audit.clone(),
+            &stop,
+        )
+        .expect("the engine");
         let running = tokio::spawn(Box::pin(engine.run(stop.clone())));
         let view = tokio::time::timeout(Duration::from_secs(90), async {
             loop {
@@ -739,15 +741,16 @@ async fn an_export_is_not_sealed_for_an_erased_account() {
     tankovault_db::repo::privacy::erase_user(&setup.app.db.pool, owner.user)
         .await
         .expect("erase");
+    let stop = CancellationToken::new();
     let engine = Engine::new(
         &setup.worker(),
         &setup.app.db.pool,
         None,
         None,
         setup.app.audit.clone(),
+        &stop,
     )
     .expect("engine");
-    let stop = CancellationToken::new();
     let running = tokio::spawn(Box::pin(engine.run(stop.clone())));
     let status = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
@@ -1137,15 +1140,16 @@ async fn an_operators_export_is_delivered_to_the_subject() {
     setup.run_worker(&setup.worker(), &subject, &job).await;
 
     // Delivery is recorded just after the notification the worker helper waits for.
+    let stop = CancellationToken::new();
     let engine = Engine::new(
         &setup.worker(),
         &setup.app.db.pool,
         None,
         None,
         setup.app.audit.clone(),
+        &stop,
     )
     .expect("engine");
-    let stop = CancellationToken::new();
     let running = tokio::spawn(Box::pin(engine.run(stop.clone())));
     let queue_job = || async {
         let (status, queue) = setup

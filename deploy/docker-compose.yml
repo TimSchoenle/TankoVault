@@ -97,12 +97,11 @@ x-nats-password-notifier: &nats-password-notifier
 x-nats-password-privacy: &nats-password-privacy
   "${TANKOVAULT_NATS_PASSWORD_PRIVACY:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -hex 32`}"
 
-# The keys export volumes are sealed under: `privacy` seals, `api` opens, nothing else may read
-# them. Rotating: add a second key to both, point CURRENT at it, and drop the first once every
-# volume it sealed has expired.
-x-privacy-kek: &privacy-kek
-  TANKOVAULT_PRIVACY__KEK__CURRENT: "v1"
-  TANKOVAULT_PRIVACY__KEK__KEYS__V1: "${TANKOVAULT_PRIVACY__KEK__KEYS__V1:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -base64 32`}"
+# The key ring export volumes and parts are sealed under: `privacy` seals, `api` opens, nothing
+# else may read them. Inline for local use; a cluster mounts a Secret at `KEYS__DIR` instead.
+x-privacy-keys: &privacy-keys
+  TANKOVAULT_PRIVACY__KEYS__CURRENT: "v1"
+  TANKOVAULT_PRIVACY__KEYS__KEYS__V1: "${TANKOVAULT_PRIVACY__KEYS__KEYS__V1:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -base64 32`}"
 
 # scratch images have no shell/wget/curl, so the service binary probes its own bind_addr instead
 # (`--healthcheck`, crates/service/src/healthcheck.rs). Liveness only, not readiness.
@@ -332,9 +331,11 @@ services:
       <<: *build
       args: { BIN: api }
     environment:
-      <<: [*telemetry, *internal-api, *privacy-kek]
+      <<: [*telemetry, *internal-api, *privacy-keys]
       TANKOVAULT_TELEMETRY__SERVICE_NAME: api
-      TANKOVAULT_PRIVACY__BLOB_ROOT: /var/lib/tankovault/privacy
+      TANKOVAULT_PRIVACY__BLOB__ROOT: /var/lib/tankovault/privacy
+      # Digests download tickets. Required, a key of its own.
+      TANKOVAULT_PRIVACY__TICKET_KEY: "${TANKOVAULT_PRIVACY__TICKET_KEY:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -base64 32`}"
       TANKOVAULT_DATABASE__URL: *db-url
       # Required, no fallback: a production profile refuses to start without it, and a default
       # here would be a signing key anybody can read.
@@ -497,15 +498,15 @@ services:
       <<: *build
       args: { BIN: privacy }
     environment:
-      <<: [*telemetry, *privacy-kek]
+      <<: [*telemetry, *privacy-keys]
       TANKOVAULT_TELEMETRY__SERVICE_NAME: privacy
       TANKOVAULT_DATABASE__URL: *privacy-db-url
       TANKOVAULT_NATS__URL: "nats://privacy:${TANKOVAULT_NATS_PASSWORD_PRIVACY:?set it in deploy/local.env — see deploy/local.env.example}@nats:4222"
-      TANKOVAULT_PRIVACY__BLOB_ROOT: /var/lib/tankovault/privacy
+      TANKOVAULT_PRIVACY__BLOB__ROOT: /var/lib/tankovault/privacy
       # Digests erased account ids for the erasure ledger. Required, and never the pepper.
       TANKOVAULT_PRIVACY__LEDGER_KEY: "${TANKOVAULT_PRIVACY__LEDGER_KEY:?set it in deploy/local.env — see deploy/local.env.example; generate with `openssl rand -base64 32`}"
       # How long this deployment keeps database backups; the erasure ledger must outlive them.
-      TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS: "${TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS:-30}"
+      TANKOVAULT_PRIVACY__HOST__BACKUP_RETENTION_DAYS: "${TANKOVAULT_PRIVACY__HOST__BACKUP_RETENTION_DAYS:-30}"
       # The API's Redis, so an erasure deletes the subject's rate-limit buckets and stream tickets.
       TANKOVAULT_REDIS__URL: redis://redis:6379
     volumes:

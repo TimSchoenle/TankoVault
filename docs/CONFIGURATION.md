@@ -94,9 +94,10 @@ than one that surfaces during a deploy.
 | `TANKOVAULT_DATABASE__URL` | api, control-plane, worker, notifier, sync, privacy, bootstrap | Boot fails: figment reports a missing field. Note the error names `database.url`, not the environment spelling. |
 | `TANKOVAULT_TELEMETRY__SERVICE_NAME` | all | Boot fails. The compose file sets it per service. |
 | `TANKOVAULT_NATS__URL` | control-plane, worker, notifier | Boot fails. **Optional for `api`**, where its absence only degrades `/v1/me/stream`, and **for `privacy`**, where a finished export is then announced only when the inbox is next loaded. |
-| `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | api, privacy | Boot fails, also when a key is not base64 (standard alphabet) of exactly 32 bytes or is all zeroes: `openssl rand -base64 32`. The same set on both: `privacy` seals export volumes with it, `api` opens them. |
+| `TANKOVAULT_PRIVACY__KEYS__DIR` | api, privacy | Boot fails when neither it nor `KEYS__KEYS` is set, or both are. The directory a Kubernetes Secret is mounted at: one file per key (32 bytes of standard base64, `openssl rand -base64 32`) and a `current` file naming the key that wraps new data keys. The same ring on both: `privacy` seals, `api` opens. A rotation is picked up without a restart. |
 | `TANKOVAULT_PRIVACY__LEDGER_KEY` | privacy | Boot fails, also when it is not base64 (standard alphabet) of at least 32 bytes or is a placeholder (every byte the same): `openssl rand -base64 32`. Never the password pepper. |
-| `TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS` | privacy | Boot fails: only the operator knows how long database backups are kept, and the erasure ledger's retention is checked against it. |
+| `TANKOVAULT_PRIVACY__TICKET_KEY` | api | Boot fails, under the same rules as `LEDGER_KEY`: download tickets are digested under it (HMAC-SHA-256). A key of its own. |
+| `TANKOVAULT_PRIVACY__HOST__BACKUP_RETENTION_DAYS` | privacy | Boot fails: only the operator knows how long database backups are kept, and the erasure ledger's retention is checked against it. |
 | `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY` | api | Boot fails in a production profile. Elsewhere a key is generated per process, so every restart signs everyone out and replicas refuse each other's tokens. `cargo run -p xtask -- keygen`. |
 | `TANKOVAULT_AUTH__DPOP_NONCE_KEY` | api | Boot fails in a production profile, and in every profile when shorter than 32 bytes. Elsewhere an unset key is generated per process, so replicas refuse each other's nonces. `openssl rand -hex 32`. |
 | `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY` | sync | Boot fails. Base64 (standard alphabet) of exactly 32 bytes: `openssl rand -base64 32`. This key seals every user's AniList access and refresh tokens at rest, and there is no fallback key. |
@@ -673,13 +674,8 @@ that can disagree.
 | `TANKOVAULT_STATEMENT_TIMEOUTS__INTERACTIVE_SECS` | `5` | Server-side `statement_timeout` for every route outside `/v1/admin`: the reader's Home and watchlist, the public catalogue, sign-in. `0` removes it. A statement past it fails with `504 upstream_timeout` and a `WARN` line instead of running on after its request has been abandoned; without it, a query cut off by `SECURITY__REQUEST_TIMEOUT_SECS` keeps executing and keeps its pooled connection busy. Keep it well under that request timeout. |
 | `TANKOVAULT_STATEMENT_TIMEOUTS__ADMIN_SECS` | `15` | The same ceiling for `/v1/admin` routes and the API's background sweeps (audit retention, credential cleanup), which run on a pool of their own because the ceiling is fixed per connection. `0` removes it. |
 | `TANKOVAULT_STATEMENT_TIMEOUTS__ADMIN_MAX_CONNECTIONS` | `4` | Size of that admin pool, **on top of** `DATABASE__MAX_CONNECTIONS`. Count it when sizing Postgres's `max_connections`: an API replica holds up to both. A slow console aggregate queues behind other console requests here, never behind a reader's. |
+| `TANKOVAULT_PRIVACY__*` | | The same `privacy` block the `privacy` service reads, documented under [`privacy`](#privacy). `api` needs `KEYS__*`, `BLOB__*` and `TICKET_KEY`, and reads `HOST__MAX_ATTEMPTS`, `HOST__TICKET_TTL_SECS`, `HOST__RESTRICTION_LIFT_NOTICE_DAYS`, `STORE__*`, and refuses any `ARCHIVE__FORMAT` but `sealed` and any `DELIVERY__CHANNEL` but `host_stream`; the rest is ignored here. |
 | `TANKOVAULT_WORKER_URL` | `http://worker:8085` | The worker's ops listener, which also serves the internally-authenticated adapter dry-run behind `POST /v1/admin/providers/{id}/test`. The API does not reach the challenge solver: running the dry-run in-process would make the API binary link the whole `wreq`/BoringSSL crawl stack. Only the **worker** talks to the challenge solver. |
-| `TANKOVAULT_PRIVACY__MAX_ATTEMPTS` | `5` | Attempts each task of a background export job gets before the job fails. Read when the job is created, so a change applies to new jobs only. |
-| `TANKOVAULT_PRIVACY__TICKET_TTL_SECS` | `60` | How long a download ticket can be redeemed for. 1 to 3600. |
-| `TANKOVAULT_PRIVACY__RESTRICTION_LIFT_NOTICE_DAYS` | `14` | Days between telling a subject that a restriction of processing will be lifted and the lift taking effect (GDPR Art. 18(3) requires telling them first). 1 to 90. The `privacy` service applies due lifts on its reconcile pass. |
-| `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Where the `privacy` service writes sealed volumes. Mount it read-only. Opened per download, so it may be missing while `privacy.async_export` is off. |
-| `TANKOVAULT_PRIVACY__BLOB__*` | `BACKEND=filesystem` | The same blob store settings the `privacy` service has. With `s3`, `BLOB_ROOT` is unused and no volume is mounted. See [`privacy`](#privacy). |
-| `TANKOVAULT_PRIVACY__KEK__CURRENT` / `__KEYS__<ID>` | *(required)* | The same set the `privacy` service has. See [`privacy`](#privacy). |
 | `TANKOVAULT_AUTH__TOKEN_SIGNING_KEY` | *(required in production)* | The Ed25519 key that signs access tokens: base64 (standard alphabet) PKCS#8 DER, the first line `cargo run -p xtask -- keygen` prints. Every replica holds the same one. Or set `SIGNING_KEY_PATH` below. `TOKEN_SIGNING_KEY_FILE` reads it from a mounted file instead ([§7.2](#72-from-files-kubernetes-and-anything-else-that-mounts-secrets)). |
 | `TANKOVAULT_AUTH__SIGNING_KEY_PATH` | *(unset)* | A file holding the signing key instead, PKCS#8 as PEM (what cert-manager writes to `tls.key`) or DER, reread every 10 seconds. A renewed key verifies at once and signs `SIGNING_KEY_STAGE_SECS` later; the key it replaced keeps verifying until its tokens have expired. Excludes `TOKEN_SIGNING_KEY` and the two public-key settings below. See [OPERATIONS.md](./OPERATIONS.md#rotating-with-cert-manager). |
 | `TANKOVAULT_AUTH__SIGNING_KEY_STAGE_SECS` | `120` | Seconds a renewed key from `SIGNING_KEY_PATH` only verifies before it signs. Longer than the slowest replica takes to see the renewed file: for a Kubernetes Secret, the kubelet's sync period (about a minute by default). |
@@ -764,47 +760,79 @@ that can disagree.
 
 ### `privacy`
 
-Runs the background personal-data export jobs the API creates behind `privacy.async_export`: it
+Runs the privacy engine ([tabula](https://github.com/TimSchoenle/tabula) 1.0): the background personal-data export jobs the API creates behind `privacy.async_export`: it
 writes the parts, seals them into encrypted ZIP volumes, notifies the subject and deletes it all
 once it expires. It also runs the erasure jobs the API creates behind `privacy.async_erasure`:
 batched deletes per section, the erasers for data outside Postgres, and the final delete in the
-transaction that records the erasure, then the erasure ledger (see `docs/OPERATIONS.md`). Connects to Postgres with the shared database URL, and to NATS to announce a
+transaction that records the erasure and its erasure ledger entry (see `docs/OPERATIONS.md`). Connects to Postgres with the shared database URL, and to NATS to announce a
 finished export; it runs no migrations. Also takes the shared `nats`, `internal` and `audit`
 blocks, so `TANKOVAULT_INTERNAL__IDENTITY=off` refuses to boot in production here too.
 
 | Key | Default | Notes |
 |---|---|---|
 | `TANKOVAULT_BIND_ADDR` | `0.0.0.0:8086` | Ops listener only. |
-| `TANKOVAULT_PRIVACY__CLASSES` | `["privacy.control", "privacy.light", "privacy.heavy"]` | JSON array of the task classes this replica claims. Split them to run large partitions on separate replicas; every class must be claimed by some replica or its tasks never run. |
-| `TANKOVAULT_PRIVACY__CONCURRENCY` | `4` | Tasks run at once. Each holds a database connection while it reads. |
-| `TANKOVAULT_PRIVACY__MAX_TASK_COST` | `1000000` | Largest partition, in estimated rows, this replica claims. |
-| `TANKOVAULT_PRIVACY__LEASE_SECS` | `60` | How long a claimed task is leased before another replica may take it over. |
-| `TANKOVAULT_PRIVACY__BLOB_ROOT` | `/var/lib/tankovault/privacy` | Directory holding part files, sealed volumes and the erasure ledger, with `BLOB__BACKEND=filesystem`. **Parts are personal data in the clear**: mount a volume only this service can write and only `api` can also read. Parts are deleted once their job ends. |
-| `TANKOVAULT_PRIVACY__BLOB__BACKEND` | `filesystem` | `filesystem` keeps blobs under `BLOB_ROOT`, so `privacy` and `api` must share that volume. `s3` keeps them in an S3-compatible bucket, so the two can run on different hosts. Same value on both services. Switching moves nothing: see [OPERATIONS](OPERATIONS.md#moving-export-storage-to-s3). |
-| `TANKOVAULT_PRIVACY__BLOB__ENDPOINT` | *(AWS)* | Base URL of the S3 service, such as `http://rustfs:9000`; a service root like that needs `PATH_STYLE=true`, otherwise the endpoint must be the bucket's own URL. Empty uses AWS's endpoint for `REGION`. `http://` is accepted when spelled out; use it only on a private network, the bucket holds subject data. |
-| `TANKOVAULT_PRIVACY__BLOB__REGION` | `us-east-1` | Signing region. |
-| `TANKOVAULT_PRIVACY__BLOB__BUCKET` | *(required with `s3`)* | The bucket. It must exist; neither service creates it. Give it an `AbortIncompleteMultipartUpload` lifecycle rule (a day is plenty) as the backstop for an upload whose abort failed. |
-| `TANKOVAULT_PRIVACY__BLOB__PATH_STYLE` | `false` | Address the bucket in the path instead of the host name. Required when `ENDPOINT` is a service root rather than the bucket's own URL, as with most self-hosted servers (RustFS, Garage, Ceph). |
-| `TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID` | *(required with `s3`)* | Access key id. Scope it to this bucket: read, write, list and delete. `api` only reads, so it can have a read-only key. |
-| `TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY` | *(required with `s3`)* | Secret access key. |
-| `TANKOVAULT_PRIVACY__BLOB__PREFIX` | *(none)* | Key prefix everything is stored under, so one bucket can serve several deployments. Lowercase letters, digits, `.`, `_`, `-`, `/`. |
-| `TANKOVAULT_PRIVACY__PART_ROWS` | `10000` | Most rows in one part file. |
-| `TANKOVAULT_PRIVACY__PART_BYTES` | `16777216` (16 MiB) | Approximate most bytes in one part file, counted as stored row size. |
-| `TANKOVAULT_PRIVACY__HEAVY_COST` | `50000` | Partitions estimated above this many rows go to `privacy.heavy`, the rest to `privacy.light`. |
-| `TANKOVAULT_PRIVACY__MAX_IN_FLIGHT_PER_JOB` | `4` | Most tasks of one job leased at once, so one large export cannot take every slot. |
-| `TANKOVAULT_PRIVACY__KEK__CURRENT` | *(required)* | Id of the key that seals new volumes. Ids are lower-cased by the environment layer. |
-| `TANKOVAULT_PRIVACY__KEK__KEYS` | *(required)* | Secret. A map, spelled one key per variable as `…__KEYS__<ID>`: base64 of 32 bytes each. Rotate by adding a second one on `api` and `privacy`, pointing `CURRENT` at it, and dropping the first after `ARTIFACT_TTL_SECS`. |
-| `TANKOVAULT_PRIVACY__ARCHIVE__VOLUME_MAX_BYTES` | `1073741824` (1 GiB) | Most bytes in one volume. At least four times `PART_BYTES`, or the boot fails. A part is never split, so one that is larger than this gets a volume of its own. |
-| `TANKOVAULT_PRIVACY__ARTIFACT_TTL_SECS` | `604800` (7 days) | How long a finished export stays downloadable. At most a year. |
-| `TANKOVAULT_PRIVACY__MAX_DOWNLOADS` | `5` | Downloads each volume allows. |
-| `TANKOVAULT_PRIVACY__SWEEPER_INTERVAL_SECS` | `300` | Seconds between sweeps for expired, used-up and orphaned blobs. Safe on every replica. |
-| `TANKOVAULT_PRIVACY__ORPHAN_GRACE_SECS` | `86400` (1 day) | Age at which a blob no row refers to is deleted. At least an hour: a blob is written before its row. |
-| `TANKOVAULT_PRIVACY__LEDGER_KEY` | *(required)* | Secret. Base64 of at least 32 bytes: the key the erasure ledger digests erased account ids under (HMAC-SHA256), so the ledger names nobody. Never reuse the password pepper. Losing it stops `reapply-erasures` recognising the accounts a restore brings back; keep it with the backups' own secrets. |
-| `TANKOVAULT_PRIVACY__LEDGER_RETENTION_DAYS` | `400` | Days an erasure ledger entry is kept, in the table and in the blob store. At least `BACKUP_RETENTION_DAYS`, or the boot fails. |
-| `TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS` | *(required)* | Days your database backups are kept. Checked against `LEDGER_RETENTION_DAYS`: no backup that could bring an erased account back may outlive the entry that erases it again. |
-| `TANKOVAULT_PRIVACY__ERASE_BATCH_ROWS` | `1000` | Most rows one erase batch deletes. Each batch is its own short transaction, so lower it if erasures contend with readers. |
-| `TANKOVAULT_PRIVACY__ERASE_LOCK_TIMEOUT_MS` | `2000` | How long an erase batch waits for a row lock before it gives up; its task then retries with backoff. |
-| `TANKOVAULT_PRIVACY__RECONCILE_INTERVAL_SECS` | `300` | Seconds between passes that copy erasure ledger rows missing from the blob store, sweep entries past retention and audit failed erasures. Safe on every replica. |
+| `TANKOVAULT_PRIVACY__PROFILE__CLASSES` | `["privacy.control", "privacy.light", "privacy.heavy"]` | JSON array of the task classes this replica claims. Split them to run large partitions on separate replicas; every class must be claimed by some replica or its tasks never run. |
+| `TANKOVAULT_PRIVACY__PROFILE__CONCURRENCY` | `4` | Tasks run at once. Each holds a database connection while it reads. |
+| `TANKOVAULT_PRIVACY__PROFILE__MAX_TASK_COST` | `1000000` | Largest partition, in estimated rows, this replica claims. |
+| `TANKOVAULT_PRIVACY__PROFILE__LEASE` | `1m` | How long a claimed task may go without a heartbeat before another replica may take it over. Twice it plus `WORKER__SETTLE_TIMEOUT` must fit in `WORKER__BLOB_SWEEP_DELAY`, or the boot fails. |
+| `TANKOVAULT_PRIVACY__WORKER__LIGHT_CLASS` | `privacy.light` | Class of partitions estimated at most `HEAVY_COST` rows. |
+| `TANKOVAULT_PRIVACY__WORKER__HEAVY_CLASS` | `privacy.heavy` | Class of partitions estimated above `HEAVY_COST` rows. |
+| `TANKOVAULT_PRIVACY__WORKER__HEAVY_COST` | `50000` | The light/heavy threshold, in estimated rows. |
+| `TANKOVAULT_PRIVACY__WORKER__POLL_MIN` | `100ms` | First idle wait between empty claims; doubles up to `POLL_MAX`. |
+| `TANKOVAULT_PRIVACY__WORKER__POLL_MAX` | `5s` | Longest idle wait between empty claims. |
+| `TANKOVAULT_PRIVACY__WORKER__SHUTDOWN_GRACE` | `30s` | How long in-flight tasks may finish after a shutdown signal. |
+| `TANKOVAULT_PRIVACY__WORKER__SETTLE_TIMEOUT` | `10s` | Longest wait for one job-store call that settles a task. |
+| `TANKOVAULT_PRIVACY__WORKER__REAP_INTERVAL` | `15s` | How often this replica repairs expired leases. |
+| `TANKOVAULT_PRIVACY__WORKER__BLOB_SWEEP_DELAY` | `15m` | Wait after a job ends before its parts are deleted, so a writer that lost its lease cannot write after the sweep. |
+| `TANKOVAULT_PRIVACY__WORKER__BLOB_SWEEP_TIMEOUT` | `10m` | Longest one job's blob sweep may take. |
+| `TANKOVAULT_PRIVACY__STORE__MAX_IN_FLIGHT_PER_JOB` | `8` | Most tasks of one job leased at once, so one large export cannot take every slot. |
+| `TANKOVAULT_PRIVACY__STORE__RETRY_BASE` | `1s` | Delay before a failed task's first retry; doubles per attempt. |
+| `TANKOVAULT_PRIVACY__STORE__RETRY_MAX` | `5m` | Longest retry delay. |
+| `TANKOVAULT_PRIVACY__STORE__RETRY_AFTER_MAX` | `1h` | Longest wait a section's own retry hint may ask for. |
+| `TANKOVAULT_PRIVACY__STORE__MAX_DEFER` | `7d` | How long after its creation a job without a deadline may keep being deferred. |
+| `TANKOVAULT_PRIVACY__BLOB__BACKEND` | `filesystem` | `filesystem` keeps blobs under `BLOB__ROOT`, so `privacy` and `api` must share that volume. `s3` keeps them in an S3-compatible bucket, so the two can run on different hosts. Same value on both services. |
+| `TANKOVAULT_PRIVACY__BLOB__ROOT` | `/var/lib/tankovault/privacy` | Directory holding parts, volumes and the erasure ledger, with `BACKEND=filesystem`. Mount a volume only this service can write and only `api` can also read. |
+| `TANKOVAULT_PRIVACY__BLOB__FANOUT` | `true` | Spread keys over hashed prefixes, so a bucket's per-prefix request limits are not one hot spot. **Same value on both services**, and never changed on a store that holds blobs: keys written one way are not found the other. |
+| `TANKOVAULT_PRIVACY__BLOB__S3__ENDPOINT` | *(AWS)* | Base URL of the S3 service, such as `http://rustfs:9000`; a service root like that needs `PATH_STYLE=true`. `http://` only on a private network: the bucket holds subject data. |
+| `TANKOVAULT_PRIVACY__BLOB__S3__REGION` | *(required with `s3`)* | Signing region. |
+| `TANKOVAULT_PRIVACY__BLOB__S3__BUCKET` | *(required with `s3`)* | The bucket. It must exist; neither service creates it. Give it an `AbortIncompleteMultipartUpload` lifecycle rule (a day is plenty). |
+| `TANKOVAULT_PRIVACY__BLOB__S3__PATH_STYLE` | `false` | Address the bucket in the path instead of the host name, as most self-hosted servers need. |
+| `TANKOVAULT_PRIVACY__BLOB__S3__ACCESS_KEY_ID` | *(required with `s3`)* | Secret. Scope it to this bucket: read, write, list and delete. `api` only reads, so it can have a read-only key. |
+| `TANKOVAULT_PRIVACY__BLOB__S3__SECRET_ACCESS_KEY` | *(required with `s3`)* | Secret. |
+| `TANKOVAULT_PRIVACY__BLOB__S3__PREFIX` | *(none)* | Key prefix everything is stored under, so one bucket can serve several deployments. |
+| `TANKOVAULT_PRIVACY__KEYS__DIR` | *(required, or `KEYS`)* | The mounted key ring: see [§2](#2-required-values). Rotate in two steps: add the key file and wait until every `api` and `privacy` replica has reloaded the ring (30 s, its watch interval), then point `current` at it. Pointed at sooner, the worker can seal volumes an `api` replica cannot open yet. Remove the old file once nothing it wrapped remains (`TERMS__TTL` after the switch). |
+| `TANKOVAULT_PRIVACY__KEYS__CURRENT` | *(unset)* | With `KEYS` instead of `DIR`: id of the key that wraps new data keys. For local development. |
+| `TANKOVAULT_PRIVACY__KEYS__KEYS` | *(unset)* | Secret. With `CURRENT`: the keys, one variable per id as `…__KEYS__<ID>`, 32 bytes of standard base64 each. Excludes `DIR`. |
+| `TANKOVAULT_PRIVACY__ARCHIVE__PREFIX` | `tankovault` | Start of every volume's file name. |
+| `TANKOVAULT_PRIVACY__ARCHIVE__VOLUME_MAX_BYTES` | `1073741824` (1 GiB) | Most bytes in one volume. At least four times `HOST__PART_BYTES`, or the boot fails. |
+| `TANKOVAULT_PRIVACY__ARCHIVE__COMPRESSION_LEVEL` | `6` | DEFLATE level, 0 to 9. |
+| `TANKOVAULT_PRIVACY__ARCHIVE__FORMAT` | `sealed` | `sealed` volumes are opened and streamed by `api`. `aes_zip` is refused at boot: `api`'s download route does not serve it yet. |
+| `TANKOVAULT_PRIVACY__ARCHIVE__PARALLEL_ENTRIES` | `1` | Parts of a volume compressed at once, each on a blocking thread. |
+| `TANKOVAULT_PRIVACY__ARCHIVE__COMPRESSION_MEMORY` | `67108864` (64 MiB) | About how much memory compression may hold: at least 3 MiB per parallel entry. |
+| `TANKOVAULT_PRIVACY__ARCHIVE__ENCODING` | `ndjson` | `ndjson`, `json` (one array per part) or `csv`. |
+| `TANKOVAULT_PRIVACY__DELIVERY__CHANNEL` | `host_stream` | How `api` hands a volume over. Only `host_stream` for now; `presigned_redirect` is refused at boot. |
+| `TANKOVAULT_PRIVACY__DELIVERY__REDIRECT_TTL` | `5m` | Not read yet: lifetime of a redirect URL, for `presigned_redirect`. |
+| `TANKOVAULT_PRIVACY__TERMS__TTL` | `7d` | How long a finished export stays downloadable. At most a year. |
+| `TANKOVAULT_PRIVACY__TERMS__MAX_DOWNLOADS` | `5` | Downloads each volume allows. |
+| `TANKOVAULT_PRIVACY__SWEEPER__INTERVAL` | `5m` | Time between sweeps for expired, used-up and orphaned blobs. Safe on every replica. |
+| `TANKOVAULT_PRIVACY__SWEEPER__ORPHAN_GRACE` | `1d` | Age at which a blob no row refers to is deleted. At least an hour: a blob is written before its row. |
+| `TANKOVAULT_PRIVACY__SWEEPER__DRAIN` | `1m` | Wait after the last download of an expired or used-up volume before it is deleted. |
+| `TANKOVAULT_PRIVACY__SWEEPER__CLAIM_LEASE` | `5m` | How long a claimed purge may take before another replica takes it over. |
+| `TANKOVAULT_PRIVACY__SWEEPER__BATCH` | `32` | Volumes claimed per pass. |
+| `TANKOVAULT_PRIVACY__SWEEPER__TEMP_GRACE` | `1h` | Age at which a temporary file from an interrupted write is deleted. |
+| `TANKOVAULT_PRIVACY__SWEEPER__JOB_RETENTION` | `90d` | Age after its end at which a job's row is deleted, also when this key alone is omitted. Failed erasures are kept until retried. |
+| `TANKOVAULT_PRIVACY__LEDGER_KEY` | *(required)* | Secret. Base64 of at least 32 bytes: the key the erasure ledger digests erased subjects under (HMAC-SHA-256), so the ledger names nobody. Never reuse the password pepper. Losing it stops `reapply-erasures` recognising the accounts a restore brings back; keep it with the backups' own secrets. |
+| `TANKOVAULT_PRIVACY__TICKET_KEY` | *(required on `api`)* | Secret. See [§2](#2-required-values). |
+| `TANKOVAULT_PRIVACY__HOST__PART_ROWS` | `10000` | Most rows in one part file. |
+| `TANKOVAULT_PRIVACY__HOST__PART_BYTES` | `16777216` (16 MiB) | Approximate most bytes in one part file, counted as stored row size. |
+| `TANKOVAULT_PRIVACY__HOST__ERASE_BATCH_ROWS` | `1000` | Most rows one erase batch deletes. Each batch is its own short transaction, so lower it if erasures contend with readers. |
+| `TANKOVAULT_PRIVACY__HOST__ERASE_LOCK_TIMEOUT_MS` | `2000` | How long an erase batch waits for a row lock before it gives up; its task then retries with backoff. |
+| `TANKOVAULT_PRIVACY__HOST__MAX_ATTEMPTS` | `5` | Attempts each task of a job `api` creates gets before the job fails. Read when the job is created. |
+| `TANKOVAULT_PRIVACY__HOST__TICKET_TTL_SECS` | `60` | How long a download ticket can be redeemed for. 1 to 3600. |
+| `TANKOVAULT_PRIVACY__HOST__RESTRICTION_LIFT_NOTICE_DAYS` | `14` | Days between telling a subject that a restriction of processing will be lifted and the lift taking effect (GDPR Art. 18(3)). 1 to 90. The `privacy` service applies due lifts on its upkeep pass. |
+| `TANKOVAULT_PRIVACY__HOST__LEDGER_RETENTION_DAYS` | `400` | Days an erasure ledger entry is kept, in the table and in the blob store. At least `BACKUP_RETENTION_DAYS`, or the boot fails. |
+| `TANKOVAULT_PRIVACY__HOST__BACKUP_RETENTION_DAYS` | *(required)* | Days your database backups are kept. Checked against `LEDGER_RETENTION_DAYS`: no backup that could bring an erased account back may outlive the entry that erases it again. |
+| `TANKOVAULT_PRIVACY__HOST__UPKEEP_INTERVAL_SECS` | `300` | Seconds between passes that copy the erasure ledger into the blob store, sweep entries past retention, lift due restrictions and audit failed erasures. Safe on every replica. |
 | `TANKOVAULT_REDIS__URL` | *(optional)* | The API's Redis, for the erasure's Redis eraser. See [§4](#4-shared-blocks). |
 
 ### `sync`
@@ -955,7 +983,8 @@ openssl rand -hex 32      # one per internal caller
 cargo run -p xtask -- keygen   # TANKOVAULT_AUTH__TOKEN_SIGNING_KEY, and its public JWK
 openssl rand -hex 32      # TANKOVAULT_AUTH__DPOP_NONCE_KEY
 openssl rand -base64 32   # TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY (must decode to 32 bytes)
-openssl rand -base64 32   # TANKOVAULT_PRIVACY__KEK__KEYS__V1 (must decode to 32 bytes)
+openssl rand -base64 32   # one file per key under TANKOVAULT_PRIVACY__KEYS__DIR (32 bytes)
+openssl rand -base64 32   # TANKOVAULT_PRIVACY__TICKET_KEY (at least 32 bytes; never the pepper)
 openssl rand -base64 32   # TANKOVAULT_PRIVACY__LEDGER_KEY (at least 32 bytes; never the pepper)
 ```
 
@@ -1054,6 +1083,36 @@ they were removed for.
 | Key | Removed because |
 |---|---|
 | `TANKOVAULT_LEGAL__DIR` | Document text became configuration: each `body.<locale>` is a value, usually a `_FILE` naming the mounted file, so there is no directory to root paths in. **Refused at boot**, not ignored, as is a document's former `sources` map, because a section that silently published nothing would take the Terms offline. Replace `…__SOURCES__<LOCALE>=terms.en.md` with `…__BODY__<LOCALE>_FILE=/etc/tankovault/legal/terms.en.md`. |
+| `TANKOVAULT_PRIVACY__CLASSES` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__CONCURRENCY` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__MAX_TASK_COST` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__LEASE_SECS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__BLOB_ROOT` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__BLOB__ENDPOINT` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__BLOB__REGION` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__BLOB__BUCKET` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__BLOB__PATH_STYLE` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__BLOB__ACCESS_KEY_ID` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__BLOB__SECRET_ACCESS_KEY` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__BLOB__PREFIX` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__PART_ROWS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__PART_BYTES` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__HEAVY_COST` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__MAX_IN_FLIGHT_PER_JOB` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__KEK__CURRENT` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__KEK__KEYS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__ARTIFACT_TTL_SECS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__MAX_DOWNLOADS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__SWEEPER_INTERVAL_SECS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__ORPHAN_GRACE_SECS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__LEDGER_RETENTION_DAYS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__BACKUP_RETENTION_DAYS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__ERASE_BATCH_ROWS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__ERASE_LOCK_TIMEOUT_MS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__RECONCILE_INTERVAL_SECS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__MAX_ATTEMPTS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__TICKET_TTL_SECS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
+| `TANKOVAULT_PRIVACY__RESTRICTION_LIFT_NOTICE_DAYS` | Replaced in the tabula cut-over by the `privacy` block's tabula sections and `privacy.host`; see [`privacy`](#privacy). |
 | `TANKOVAULT_TELEMETRY__OTLP_ENDPOINT` | It never exported anything. Four OpenTelemetry crates were declared in `[workspace.dependencies]`, used by zero members, while this knob logged `"collector export is pending"` and installed no layer. An operator who set it believed traces were being exported and would have found out during an incident. Re-add it only together with a real `OpenTelemetryLayer` in `crates/service/src/telemetry.rs`. |
 
 `TANKOVAULT_TASKS` and `TANKOVAULT_EVENTS` are **not** environment variables: they are the

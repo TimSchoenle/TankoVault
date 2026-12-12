@@ -190,32 +190,6 @@ pub(super) fn review_reason(verdict: &Adjudication) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tankovault_matcher::MergeVerdict;
-
-    /// The v2 review slugs fell through to the guard arm, so the queue told operators a pair that
-    /// scored 1 "would have merged automatically, held back by v2_uncontested_title".
-    #[test]
-    fn v2_review_reasons_do_not_claim_an_automatic_merge() {
-        for reason in [
-            "v2_unconfirmed_above_auto",
-            "v2_score_review",
-            "v2_soft_conflict_only",
-            "v2_uncontested_title",
-        ] {
-            let text = review_reason(&Adjudication {
-                verdict: MergeVerdict::Review,
-                reason,
-                blocked_by: Vec::new(),
-            });
-            assert!(!text.contains("held back by"), "{reason}: {text}");
-            assert!(!text.contains(reason), "{reason}: {text}");
-        }
-    }
-}
-
 /// The scorer's terms, as the decision journal stores them.
 pub(super) fn terms_json(reading: &PairReading) -> serde_json::Value {
     serde_json::Value::Array(
@@ -296,4 +270,30 @@ pub(super) fn policy_json(thresholds: Thresholds) -> serde_json::Value {
             "type_conflict": thresholds.guards.type_conflict,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tankovault_matcher::MergeVerdict;
+
+    /// The v2 review slugs fell through to the guard arm, so the queue told operators a pair that
+    /// scored 1 "would have merged automatically, held back by `v2_uncontested_title`".
+    #[test]
+    fn v2_review_reasons_do_not_claim_an_automatic_merge() {
+        for reason in [
+            "v2_unconfirmed_above_auto",
+            "v2_score_review",
+            "v2_soft_conflict_only",
+            "v2_uncontested_title",
+        ] {
+            let text = review_reason(&Adjudication {
+                verdict: MergeVerdict::Review,
+                reason,
+                blocked_by: Vec::new(),
+            });
+            assert!(!text.contains("held back by"), "{reason}: {text}");
+            assert!(!text.contains(reason), "{reason}: {text}");
+        }
+    }
 }

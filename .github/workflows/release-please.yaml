@@ -204,7 +204,7 @@ jobs:
       # does two independent things, and only tagging may run before the tag exists. The
       # `release-pr` job at the end of this file does the other half, after `desktop-release` has
       # published the draft, and says what goes wrong when the two share one process.
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
         id: release
         with:
           token: ${{ steps.generate_token.outputs.token }}
@@ -1455,7 +1455,7 @@ jobs:
 
       - name: open the chart update pull request
         id: chart
-        uses: TimSchoenle/actions/actions/helm/update-chart-version@29c5a7ffacf228e45dd0320c9d83ce776fc08123 # tag=actions-helm-update-chart-version-v1.8.7
+        uses: TimSchoenle/actions/actions/helm/update-chart-version@4b317a52f9db0db863efd057354526598a0b59a0 # tag=actions-helm-update-chart-version-v1.8.8
         with:
           app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -1993,7 +1993,7 @@ jobs:
       # re-run the tagging pass. That is harmless while a release pull request already tagged is
       # relabelled `autorelease: tagged` and skipped, but that is the action's bookkeeping and not
       # a property of this workflow.
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
         with:
           token: ${{ steps.generate_token.outputs.token }}
           config-file: release-please-config.json

@@ -6,7 +6,8 @@
 use crate::i18n::Translator;
 use crate::state::account_wall::Admission;
 use crate::wire::types::{ProblemDetails, ProblemKind};
-use progenitor_client::Error as ApiOpError;
+use futures_util::StreamExt as _;
+use progenitor_client::{ByteStream, Error as ApiOpError};
 
 /// The HTTP status of a failed operation, when the failure was an error *response*,
 /// not a transport or decoding fault.
@@ -174,34 +175,75 @@ pub(crate) fn guarded_error(i18n: Translator, err: ApiOpError<ProblemDetails>) -
 /// The refusal and the sentence for a failure of a route whose error bodies the client does not
 /// decode: tabula-axum's routes publish `application/problem+json`, which progenitor leaves raw.
 ///
-/// The elevation demand on those routes is the host's own `403`, which tabula does not document,
-/// so it arrives as an unexpected response; its body is read here to tell "confirm it is you"
-/// from "enrol a second factor first", the distinction [`Refusal`] exists for.
-pub(crate) async fn undecoded_failure<E>(
+/// The elevation demand on those routes is the host's own `403`. Its body is read here to tell
+/// "confirm it is you" from "enrol a second factor first", the distinction [`Refusal`] exists
+/// for. The `403` is declared in `openapi.json`, so the generated client hands it over as an
+/// error response carrying the raw body; an undeclared one arrives as an unexpected response.
+/// Both are read: reading only the second is what turned the archive card's step-up prompt into
+/// "you don't have permission to do that" once the `403` was declared.
+pub(crate) async fn undecoded_failure(
     i18n: Translator,
-    err: ApiOpError<E>,
+    err: ApiOpError<ByteStream>,
 ) -> (Refusal, String) {
-    match err {
-        ApiOpError::UnexpectedResponse(response) => {
-            let status = response.status().as_u16();
-            let refusal = if status == 403 {
-                match response.bytes().await {
-                    Ok(body) => serde_json::from_slice::<ProblemDetails>(&body)
-                        .map_or(Refusal::Other, |problem| Refusal::from_kind(problem.title)),
-                    Err(_) => Refusal::Other,
-                }
-            } else {
-                Refusal::Other
-            };
-            let message = if refusal == Refusal::MfaEnrolment {
-                i18n.t("error.mfaEnrolmentRequired")
-            } else {
-                status_message(i18n, status)
-            };
-            (refusal, message)
+    let status = match &err {
+        ApiOpError::ErrorResponse(response) => response.status().as_u16(),
+        ApiOpError::UnexpectedResponse(response) => response.status().as_u16(),
+        _ => return (Refusal::Other, friendly_error(i18n, err)),
+    };
+    let refusal = undecoded_refusal(err).await;
+    let message = if refusal == Refusal::MfaEnrolment {
+        i18n.t("error.mfaEnrolmentRequired")
+    } else {
+        status_message(i18n, status)
+    };
+    (refusal, message)
+}
+
+/// The most of a refusal body [`undecoded_refusal`] reads; a problem body is a few hundred bytes.
+const REFUSAL_BODY_LIMIT: usize = 16 * 1024;
+
+/// Classifies a `403` by its problem body; anything else, or a body that cannot be read or
+/// parsed, is [`Refusal::Other`].
+///
+/// Split from [`undecoded_failure`] so this stays testable on the host target: the message
+/// lookup needs a Dioxus runtime, this doesn't.
+async fn undecoded_refusal(err: ApiOpError<ByteStream>) -> Refusal {
+    let body = match err {
+        ApiOpError::ErrorResponse(response) if response.status().as_u16() == 403 => {
+            read_capped(response.into_inner_stream()).await
         }
-        other => (Refusal::Other, friendly_error(i18n, other)),
+        ApiOpError::UnexpectedResponse(response) if response.status().as_u16() == 403 => {
+            // Without reqwest's `stream` feature (the web build) there is no chunked read here.
+            response
+                .bytes()
+                .await
+                .ok()
+                .filter(|body| body.len() <= REFUSAL_BODY_LIMIT)
+                .map(|body| body.to_vec())
+        }
+        _ => None,
+    };
+    body.and_then(|body| serde_json::from_slice::<ProblemDetails>(&body).ok())
+        .map_or(Refusal::Other, |problem| Refusal::from_kind(problem.title))
+}
+
+/// Collects a body of at most [`REFUSAL_BODY_LIMIT`] bytes; `None` when it is longer or the
+/// transfer fails.
+async fn read_capped<S, B>(mut stream: S) -> Option<Vec<u8>>
+where
+    S: futures_util::Stream<Item = reqwest::Result<B>> + Unpin,
+    B: AsRef<[u8]>,
+{
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.ok()?;
+        let chunk = chunk.as_ref();
+        if body.len() + chunk.len() > REFUSAL_BODY_LIMIT {
+            return None;
+        }
+        body.extend_from_slice(chunk);
     }
+    Some(body)
 }
 
 /// Maps an HTTP status onto the sentence shown to the reader.
@@ -355,5 +397,73 @@ mod tests {
         assert_eq!(Refusal::from_status(None), Refusal::Other);
         assert_eq!(Refusal::from_status(Some(404)), Refusal::Other);
         assert_eq!(Refusal::from_status(Some(403)), Refusal::StepUp);
+    }
+
+    /// Polls a future that never waits on anything but already-buffered data.
+    fn ready<F: std::future::Future>(future: F) -> F::Output {
+        let mut future = std::pin::pin!(future);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+                return output;
+            }
+        }
+    }
+
+    /// The error a declared status reaches the caller as: the raw body, undecoded.
+    fn declared(status: u16, body: Vec<u8>) -> ApiOpError<ByteStream> {
+        let stream = futures_util::stream::iter([Ok(body.into())]);
+        ApiOpError::ErrorResponse(progenitor_client::ResponseValue::new(
+            ByteStream::new(Box::pin(stream)),
+            reqwest::StatusCode::from_u16(status).expect("a valid status"),
+            reqwest::header::HeaderMap::new(),
+        ))
+    }
+
+    fn problem_body(kind: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "type": format!("about:blank#{kind}"),
+            "title": kind,
+            "status": 403,
+            "detail": "refused",
+        }))
+        .expect("serialises")
+    }
+
+    /// The archive card's regression: once tabula's routes declared the host's `403`, the
+    /// client handed it over as an error response, and reading only unexpected responses showed
+    /// "you don't have permission to do that" instead of opening the step-up prompt.
+    #[test]
+    fn a_declared_403_is_classified_by_its_problem_body() {
+        for (kind, expected) in [
+            ("step_up_required", Refusal::StepUp),
+            ("mfa_enrolment_required", Refusal::MfaEnrolment),
+            ("forbidden", Refusal::Other),
+        ] {
+            assert_eq!(
+                ready(undecoded_refusal(declared(403, problem_body(kind)))),
+                expected,
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_readable_403_problem_body_is_a_refusal() {
+        let step_up = || problem_body("step_up_required");
+        assert_eq!(
+            ready(undecoded_refusal(declared(503, step_up()))),
+            Refusal::Other
+        );
+        assert_eq!(
+            ready(undecoded_refusal(declared(403, b"<html>".to_vec()))),
+            Refusal::Other
+        );
+        let mut oversized = step_up();
+        oversized.resize(REFUSAL_BODY_LIMIT + 1, b' ');
+        assert_eq!(
+            ready(undecoded_refusal(declared(403, oversized))),
+            Refusal::Other
+        );
     }
 }

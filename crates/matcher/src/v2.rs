@@ -15,7 +15,7 @@ use crate::pair::{PairReading, PairSide};
 use crate::types::Adjudication;
 
 /// Recorded with every v2 verdict, so a shadow row names the weights that produced it.
-pub const MODEL_VERSION: &str = "v2.2-prior";
+pub const MODEL_VERSION: &str = "v2.3-prior";
 
 /// At or above this score v2 merges without review.
 ///
@@ -270,15 +270,26 @@ pub struct VerdictV2 {
 }
 
 /// Whether a score above [`T_AUTO`] rests on a level too weak to merge on: a disagreement on
-/// authors set aside as noise, a title that is only similar, or a tracker id conflict.
+/// authors set aside as noise, a title that is only similar, or any tracker id conflict.
 ///
 /// The first two exist to keep same-work pairs in the queue instead of withdrawing them; neither
 /// may lift a pair past review, or a noisy credit list would turn an identical title into a merge.
-/// An id conflict is outweighed only by attributes scrapers get wrong, so it is never a merge.
+/// An id conflict, also one beside a shared trusted id (`Mixed`), is outweighed only by
+/// attributes scrapers get wrong, so it is never a merge.
 fn unconfirmed_auto(comparison: &Comparison) -> bool {
     comparison.contains(&(Feature::Author, Level::Unverified))
         || comparison.contains(&(Feature::Title, Level::Similar))
         || comparison.contains(&(Feature::Ids, Level::Conflict))
+        || comparison.contains(&(Feature::Ids, Level::Mixed))
+}
+
+/// Whether some title rule fired and no feature disagrees: a romanised title against its
+/// translation, which nothing else in the vector can confirm or refute.
+fn uncontested_title(comparison: &Comparison) -> bool {
+    !comparison.contains(&(Feature::Title, Level::None))
+        && !comparison
+            .iter()
+            .any(|(_, l)| matches!(l, Level::Conflict | Level::Mixed))
 }
 
 /// Conflicts on attributes scrapers routinely get wrong; alone they may not withdraw a pair.
@@ -300,7 +311,8 @@ fn soft_conflict_weight(comparison: &Comparison) -> f32 {
 /// separate series, and `AniList` lists both editions under one id); a trusted id agreement
 /// with no id conflict merges; otherwise the score decides against [`T_AUTO`] and [`T_REVIEW`].
 /// Until the weights are fitted, a pair that only author, year or medium conflicts keep below
-/// review stays in review rather than being withdrawn.
+/// review, or that has a title match and no disagreement at all, stays in review rather than
+/// being withdrawn (owner decision 2026-12-12).
 #[must_use]
 pub fn adjudicate_v2(left: PairSide<'_>, right: PairSide<'_>, reading: &PairReading) -> VerdictV2 {
     let s = reading.assessment.signals;
@@ -326,6 +338,8 @@ pub fn adjudicate_v2(left: PairSide<'_>, right: PairSide<'_>, reading: &PairRead
         (MergeVerdict::Review, "v2_score_review")
     } else if score - soft_conflict_weight(&comparison) >= T_REVIEW {
         (MergeVerdict::Review, "v2_soft_conflict_only")
+    } else if uncontested_title(&comparison) {
+        (MergeVerdict::Review, "v2_uncontested_title")
     } else {
         (MergeVerdict::Distinct, "v2_score_below_review")
     };
@@ -705,6 +719,66 @@ mod tests {
         assert!(verdict.score >= T_AUTO, "{verdict:?}");
         assert_eq!(verdict.adjudication.verdict, MergeVerdict::Review);
         assert_eq!(verdict.adjudication.reason, "v2_unconfirmed_above_auto");
+    }
+
+    /// A trusted shared id beside a differing mapping (`Ids: mixed`) still let a pair reach
+    /// `Auto` once its score crossed `T_AUTO`; only a plain `Conflict` was capped.
+    #[test]
+    fn a_mixed_id_result_caps_the_verdict_at_review() {
+        let a = ["Roy".to_owned()];
+        let tags = ["fantasy".to_owned()];
+        let dated = |title| PairSide {
+            release_year: Some(2017),
+            tags: &tags,
+            ..credited(title, &a)
+        };
+        let (left, right) = (
+            dated("by the grace of the gods"),
+            dated("by the grace of the gods"),
+        );
+        let mut reading = read_pair(left, right, 1.0);
+        let signals = &mut reading.assessment.signals;
+        signals.live_timing_agreement = true;
+        signals.external_id_agreement = true;
+        signals.external_id_conflict = true;
+        let verdict = adjudicate_v2(left, right, &reading);
+        assert!(verdict.comparison.contains(&(Feature::Ids, Level::Mixed)));
+        assert!(verdict.score >= T_AUTO, "{verdict:?}");
+        assert_eq!(verdict.adjudication.verdict, MergeVerdict::Review);
+        assert_eq!(verdict.adjudication.reason, "v2_unconfirmed_above_auto");
+    }
+
+    /// A romanised title against its translation, with nothing else known, scored about 1 and
+    /// was withdrawn (shadow sweep 2026-12-12: `Yeongwonhan Gyeyak` / `Eternal Contract`).
+    #[test]
+    fn an_uncontested_title_match_stays_queued() {
+        let listing = ["eternal contract".to_owned()];
+        let left = side("yeongwonhan gyeyak", &listing, &[]);
+        let right = side("eternal contract special edition", &[], &[]);
+        let verdict = judge(left, right, 0.2);
+        assert!(verdict.score < T_REVIEW, "{verdict:?}");
+        assert!(!verdict.comparison.contains(&(Feature::Title, Level::None)));
+        assert_eq!(
+            verdict.adjudication.verdict,
+            MergeVerdict::Review,
+            "{verdict:?}"
+        );
+        assert_eq!(verdict.adjudication.reason, "v2_uncontested_title");
+    }
+
+    /// The uncontested-title floor must not keep pairs whose titles never matched.
+    #[test]
+    fn no_title_match_is_still_withdrawn() {
+        let verdict = judge(
+            side("kaika apartment", &[], &[]),
+            side("psycho apartment", &[], &[]),
+            0.5,
+        );
+        assert!(
+            verdict.comparison.contains(&(Feature::Title, Level::None)),
+            "{verdict:?}"
+        );
+        assert_eq!(verdict.adjudication.verdict, MergeVerdict::Distinct);
     }
 
     #[test]

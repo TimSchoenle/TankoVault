@@ -481,7 +481,62 @@ async fn deleting_a_running_export_cancels_it() {
     let (status, _) = setup.elevated(&owner, "DELETE", &path).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(setup.view(&owner, &job).await["status"], "cancelled");
+    assert_eq!(audited(&setup, "account.export.cancelled"), 1);
     setup.start(&owner).await;
+}
+
+/// How often `action` is in the audit log.
+fn audited(setup: &Setup, action: &str) -> usize {
+    setup
+        .app
+        .audit
+        .events()
+        .iter()
+        .filter(|event| event.action == action)
+        .count()
+}
+
+/// Pins a cancel recorded for a purge: tabula reports a cancel for every accepted DELETE, so a
+/// finished export that was only purged, or purged twice, must not read as cancelled.
+#[tokio::test]
+async fn deleting_a_finished_export_records_no_cancellation() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("purged").await;
+    let path = format!("/v1/privacy/requests/{job}");
+    for _ in 0..2 {
+        let (status, _) = setup.elevated(&owner, "DELETE", &path).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(audited(&setup, "account.export.cancelled"), 0);
+    assert_eq!(audited(&setup, "account.export.purged"), 1);
+}
+
+/// Pins a ticket spent on an unmounted volume root: tabula redeems before it opens the volume and
+/// refunds only the allowance, so the root is checked first and the same ticket works once the
+/// mount is back.
+#[tokio::test]
+async fn an_unmounted_volume_root_keeps_the_ticket() {
+    let setup = Setup::new().await;
+    let (owner, job) = setup.exported("unmounted").await;
+    let ticket = setup.ticket(&owner, &job, 1).await;
+    let away = setup.root.with_extension("away");
+    std::fs::rename(&setup.root, &away).expect("unmount the root");
+    let refused = setup.redeem(&ticket).await.0;
+    std::fs::rename(&away, &setup.root).expect("mount the root again");
+    assert_eq!(refused, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(setup.redeem(&ticket).await.0, StatusCode::OK);
+}
+
+/// Pins the API refusing to start over archive sizes it never uses: only the privacy service
+/// assembles volumes, so a volume cap below four parts is its error to report.
+#[tokio::test]
+async fn the_api_starts_whatever_the_volume_cap() {
+    let mut cfg = test_privacy(std::env::temp_dir().join("tv-unused-root"));
+    cfg.host.part_bytes = 16 * 1024 * 1024;
+    cfg.archive.volume_max_bytes = 32 * 1024 * 1024;
+    let pool = sqlx::PgPool::connect_lazy("postgres://unused@localhost/unused").expect("lazy pool");
+    tankovault_api::ExportJobs::new(pool, &cfg, &CancellationToken::new())
+        .expect("the API does not assemble volumes");
 }
 
 /// Pins downloads used up by our own failure: a volume no key opens costs the ticket, never one of

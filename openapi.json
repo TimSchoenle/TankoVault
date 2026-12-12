@@ -21305,6 +21305,16 @@
             },
             "description": "Not authenticated."
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, or a step-up is required"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -21340,6 +21350,16 @@
               }
             },
             "description": "The OpenAPI document."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled"
           }
         },
         "security": [
@@ -21400,6 +21420,16 @@
             },
             "description": "Not authenticated."
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled"
+          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -21450,6 +21480,16 @@
               }
             },
             "description": "Not authenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, or a step-up is required"
           },
           "404": {
             "content": {
@@ -21526,6 +21566,16 @@
               }
             },
             "description": "Not authenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled"
           },
           "404": {
             "content": {
@@ -21605,6 +21655,16 @@
               }
             },
             "description": "Not authenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, or a step-up is required"
           },
           "404": {
             "content": {

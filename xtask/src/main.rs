@@ -1428,6 +1428,36 @@ mod tests {
             prop_assert_eq!(downgraded(document.clone()), document);
         }
     }
+
+    /// Pins the fix for progenitor generating `chrono::DateTime` fields from tabula-axum's
+    /// `format: date-time`, which the client crate does not depend on, so it stopped compiling:
+    /// the format goes at every depth, other formats stay.
+    #[test]
+    fn date_time_formats_are_dropped_at_every_depth() {
+        let mut spec = json!({
+            "components": { "schemas": { "RequestView": {
+                "properties": {
+                    "created_at": { "type": "string", "format": "date-time" },
+                    "id": { "type": "string", "format": "uuid" },
+                    "volumes": { "type": "array", "items": {
+                        "properties": {
+                            "expires_at": { "type": ["string", "null"], "format": "date-time" },
+                            "bytes": { "type": "integer", "format": "int64" },
+                        },
+                    }},
+                    "history": { "oneOf": [{ "type": "string", "format": "date-time" }] },
+                },
+            }}},
+        });
+        drop_date_time_formats(&mut spec);
+        let view = &spec["components"]["schemas"]["RequestView"]["properties"];
+        assert_eq!(view["created_at"], json!({ "type": "string" }));
+        assert_eq!(view["id"]["format"], "uuid");
+        let volume = &view["volumes"]["items"]["properties"];
+        assert_eq!(volume["expires_at"], json!({ "type": ["string", "null"] }));
+        assert_eq!(volume["bytes"]["format"], "int64");
+        assert_eq!(view["history"]["oneOf"][0], json!({ "type": "string" }));
+    }
 }
 
 #[cfg(all(test, feature = "full"))]

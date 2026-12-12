@@ -55,6 +55,10 @@ fn view_of(summary: &RequestSummary) -> RequestView {
     }
 }
 
+/// Requests the card lists, newest first: the listing also carries erasures and cancelled
+/// exports, which tabula's default of 20 would let crowd out a downloadable archive.
+const HISTORY: i32 = 50;
+
 /// Prepares the reader's record as an archive and lists the ones already prepared.
 #[component]
 pub(super) fn ArchiveCard() -> Element {
@@ -76,6 +80,7 @@ pub(super) fn ArchiveCard() -> Element {
             }
             client
                 .list_requests()
+                .limit(HISTORY)
                 .send()
                 .await
                 .map(ResponseValue::into_inner)
@@ -224,8 +229,9 @@ fn JobRow(
 
     let job = current.read().clone();
     let active = is_active(&job.status);
-    // Only volumes that can still be downloaded are listed, so one left is one to delete.
-    let deletable = !job.volumes.is_empty();
+    // Not `volumes`: a volume with no downloads left is no longer listed but is still stored
+    // until it expires, and a delete purges it. Deleting a purged export again changes nothing.
+    let deletable = job.status == "succeeded";
     let started = iso_date(Some(&created_at)).to_owned();
     let done = job.tasks_done.to_string();
     let total = job.tasks_total.to_string();

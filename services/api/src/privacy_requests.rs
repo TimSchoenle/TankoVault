@@ -18,7 +18,7 @@ use tabula_axum::{
     Audit, Authenticate, Authorize, Caller, Denied, Operation, RequestApi, RequestEvent,
     Unauthenticated,
 };
-use tabula_core::SubjectRef;
+use tabula_core::{JobId, JobStatus, JobStore, SubjectRef};
 use tankovault_service::audit::{AuditEvent, AuditSink};
 use uuid::Uuid;
 
@@ -36,6 +36,7 @@ struct Admitted(Arc<AuthUser>);
 pub(crate) fn router(state: AppState, requests: RequestApi) -> Router {
     let audit = Arc::new(HostAudit {
         sink: Arc::clone(&state.audit),
+        jobs: Arc::clone(&state.export_jobs.store) as Arc<dyn JobStore>,
     });
     let api = requests
         .with_authorize(Arc::new(StepUp {
@@ -49,14 +50,19 @@ pub(crate) fn router(state: AppState, requests: RequestApi) -> Router {
 
 /// Reads the session the way [`AuthUser`] does on every other route, so a stale token, a
 /// suspended account or a missing second factor is refused with the same answer the client
-/// already handles. The download is exempt: its ticket is the credential.
+/// already handles. The download is exempt: its ticket is the credential, and it is refused
+/// before tabula spends it while the volumes cannot be opened.
 async fn admit(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
     let download = parts
         .extensions
         .get::<MatchedPath>()
         .is_some_and(|path| path.as_str().ends_with("/downloads/{ticket}"));
-    if !download {
+    if download {
+        if !state.export_jobs.volumes_reachable() {
+            return ApiError::Unavailable.into_response();
+        }
+    } else {
         match AuthUser::from_request_parts(&mut parts, &state).await {
             Ok(user) => {
                 parts.extensions.insert(Admitted(Arc::new(user)));
@@ -94,11 +100,43 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
                     crate::openapi::BEARER_AUTH,
                     Vec::<String>::new(),
                 )]);
+                declare_refusal(operation);
             }
         }
     }
     api
 }
+
+/// Declares the `403` [`admit`] and [`StepUp`] answer with, which tabula's document cannot know.
+fn declare_refusal(operation: &mut utoipa::openapi::path::Operation) {
+    use utoipa::openapi::{ContentBuilder, Ref, ResponseBuilder};
+
+    let stepped_up = operation
+        .operation_id
+        .as_deref()
+        .is_some_and(|id| SENSITIVE_OPERATIONS.contains(&id));
+    let description = if stepped_up {
+        "no second factor is enrolled, or a step-up is required"
+    } else {
+        "no second factor is enrolled"
+    };
+    let response = ResponseBuilder::new()
+        .description(description)
+        .content(
+            "application/problem+json",
+            ContentBuilder::new()
+                .schema(Some(Ref::from_schema_name("ProblemDetails")))
+                .build(),
+        )
+        .build();
+    operation
+        .responses
+        .responses
+        .insert("403".to_owned(), response.into());
+}
+
+/// The operations [`StepUp`] refuses without a step-up, by their tabula-axum operation id.
+const SENSITIVE_OPERATIONS: [&str; 3] = ["request_export", "cancel_request", "mint_ticket"];
 
 /// Gives the router's own document a body schema: tabula declares it as bare `application/json`,
 /// which progenitor cannot generate a client method for.
@@ -199,6 +237,21 @@ impl StepUp {
 /// Writes the router's changes to the audit log under the actions the old routes used.
 struct HostAudit {
     sink: Arc<dyn AuditSink>,
+    jobs: Arc<dyn JobStore>,
+}
+
+impl HostAudit {
+    /// tabula reports a cancel for every DELETE the store accepted, including one that left a
+    /// finished export as it was; only an export that ended up cancelled was cancelled.
+    async fn was_cancelled(&self, job: JobId) -> bool {
+        match self.jobs.job(job).await {
+            Ok(record) => record.is_some_and(|r| r.status == JobStatus::Cancelled),
+            Err(error) => {
+                tracing::warn!(%error, %job, "the cancelled export could not be read back");
+                true
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -212,12 +265,14 @@ impl Audit for HostAudit {
                 job.as_uuid(),
                 serde_json::json!({ "created": created }),
             ),
-            RequestEvent::ExportCancelled { job, .. } => signed_in(
-                admitted,
-                "account.export.cancelled",
-                job.as_uuid(),
-                serde_json::json!({}),
-            ),
+            RequestEvent::ExportCancelled { job, .. } if self.was_cancelled(job).await => {
+                signed_in(
+                    admitted,
+                    "account.export.cancelled",
+                    job.as_uuid(),
+                    serde_json::json!({}),
+                )
+            }
             RequestEvent::VolumesPurged { job, volumes, .. } => signed_in(
                 admitted,
                 "account.export.purged",

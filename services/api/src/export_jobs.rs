@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use tabula_archive::{Delivery, ReloadingKeyRing};
+use tabula_archive::{ArchiveConfig, Delivery, ReloadingKeyRing};
 use tabula_axum::{RequestApi, RequestPolicy, Stores};
 use tabula_blob::{Access, Backend, BlobStoreSettings};
 use tabula_core::{
@@ -42,6 +42,8 @@ pub struct ExportJobs {
     /// The subject's requests and downloads, without the host's hooks: see
     /// [`crate::privacy_requests`].
     pub(crate) requests: RequestApi,
+    /// The filesystem root downloads open, checked before a ticket is spent; `None` for a bucket.
+    root: Option<Arc<OpenedPerCall>>,
 }
 
 struct WallClock;
@@ -89,12 +91,13 @@ impl ExportJobs {
         let scheme = TicketScheme::hmac(ticket_key)
             .map_err(|e| anyhow::anyhow!("privacy.ticket_key: {e}"))?;
         let store = Arc::new(PgJobStore::new(pool, config.store.clone()));
-        let blobs = BlobStores::single(blob_store(&config.blob)?);
-        let archive = config
-            .archive
-            .clone()
-            .into_config(config.host.part_bytes)
-            .map_err(|e| anyhow::anyhow!("privacy.archive: {e}"))?;
+        let (volumes, root) = blob_store(&config.blob)?;
+        let blobs = BlobStores::single(volumes);
+        // Delivery reads the prefix (download file names) and the format, never the sizes:
+        // those are the privacy service's to check, so they cannot keep the API from starting.
+        let archive = ArchiveConfig::new(&config.archive.prefix, u64::MAX, 1)
+            .map_err(|e| anyhow::anyhow!("privacy.archive: {e}"))?
+            .with_format(config.archive.format);
         let delivery = Delivery::new(config.delivery.channel(), &archive, &blobs)
             .map_err(|e| anyhow::anyhow!("privacy.delivery: {e}"))?;
         let mut policy =
@@ -128,7 +131,14 @@ impl ExportJobs {
             max_attempts: config.host.max_attempts,
             lift_notice: config.host.restriction_lift_notice(),
             requests,
+            root,
         })
+    }
+
+    /// Whether a download could open its volume now. tabula spends the ticket before it opens
+    /// the volume and refunds only the allowance, so an unmounted root is refused before that.
+    pub(crate) fn volumes_reachable(&self) -> bool {
+        self.root.as_ref().is_none_or(|root| root.open().is_ok())
     }
 
     /// The same settings over `pool`, for a route tree that runs on its own pool.
@@ -374,16 +384,22 @@ fn admin_view(job: &JobSummary, artifacts: &[ArtifactSummary]) -> AdminExportJob
     }
 }
 
+/// The volume store, and the filesystem root again so downloads can check it first.
+type Volumes = (Arc<dyn BlobStore>, Option<Arc<OpenedPerCall>>);
+
 /// The volume store `blob` names, fanned out as the privacy service writes when `fanout` is on.
 /// A bucket's client is built once and makes no request until the first download.
-fn blob_store(blob: &BlobStoreSettings) -> anyhow::Result<Arc<dyn BlobStore>> {
+fn blob_store(blob: &BlobStoreSettings) -> anyhow::Result<Volumes> {
     blob.validate()
         .map_err(|e| anyhow::anyhow!("privacy.blob: {e}"))?;
     if blob.backend == Backend::Filesystem {
-        return Ok(Arc::new(OpenedPerCall(blob.clone())));
+        let root = Arc::new(OpenedPerCall(blob.clone()));
+        return Ok((Arc::clone(&root) as Arc<dyn BlobStore>, Some(root)));
     }
-    blob.open(Access::ReadOnly)
-        .map_err(|e| anyhow::anyhow!("privacy.blob: {e}"))
+    let store = blob
+        .open(Access::ReadOnly)
+        .map_err(|e| anyhow::anyhow!("privacy.blob: {e}"))?;
+    Ok((store, None))
 }
 
 /// The `privacy` service's directory, opened read-only on every call, so a deployment that never

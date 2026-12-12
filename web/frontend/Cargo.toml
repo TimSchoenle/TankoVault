@@ -52,11 +52,11 @@ inkstone-ui = { path = "crates/inkstone-ui" }
 # the protocol tabs share a refresh by. Renderer- and transport-free; `src/api/auth.rs` supplies
 # the refresh and the channel. Pinned to the host workspace's tessera tag, so client and server
 # speak one protocol version.
-tessera-client = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
+tessera-client = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 # The `DPoP` proof key behind `src/api/dpop.rs`: `web` holds a non-extractable WebCrypto key in
 # IndexedDB, `software` a P-256 key whose scalar lives in the OS credential store. The backend
 # is picked by this crate's `web`/`desktop` features below.
-tessera-keys = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
+tessera-keys = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 gloo-net = { version = "0.8", features = ["http", "json", "eventsource"], optional = true }

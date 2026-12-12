@@ -295,6 +295,13 @@ fn adoption(holds_token: bool, owed: Owed) -> Adoption {
     }
 }
 
+/// What `token` belongs to, for [`Refresher::session_key`]: its session id, or its account for a
+/// token that names no session. The signer keys a sent token the same way, and a retry is
+/// allowed only when the two agree.
+pub(crate) fn session_key(token: &str) -> Option<String> {
+    jwt::session_id(token).or_else(|| jwt::subject(token))
+}
+
 /// Refreshes through `POST /v1/auth/refresh`, letting another tab do it where one is already
 /// about to.
 #[derive(Clone)]
@@ -448,7 +455,7 @@ impl SessionRefresher {
     /// and wrote a new session's cookie, which this logout would otherwise revoke.
     fn retry_revocation(&self, record: String) {
         let base = self.base.read().clone();
-        let signer = super::dpop::signer(self.session, None);
+        let signer = super::dpop::signer(self.session, None, None);
         dioxus::dioxus_core::spawn_forever(async move {
             let client = Client::new_with_client(&base, super::build_refresh_client(), signer);
             // A failure leaves the record owed, and the next boot retries.
@@ -473,7 +480,7 @@ impl SessionRefresher {
         let client = Client::new_with_client(
             &base,
             super::build_refresh_client(),
-            super::dpop::signer(self.session, None),
+            super::dpop::signer(self.session, None, None),
         );
         match client.refresh().send().await {
             Ok(response) => {
@@ -638,8 +645,7 @@ fn apply_peer_sign_out(
 impl Refresher for SessionRefresher {
     /// The session id, or the account for a token that names no session.
     fn session_key(&self) -> Option<String> {
-        let token = self.session.token.peek().clone()?;
-        jwt::session_id(&token).or_else(|| jwt::subject(&token))
+        session_key(&self.session.token.peek().clone()?)
     }
 
     /// Measured on this tab's clock from when it first saw the token, not by comparing `exp`

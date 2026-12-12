@@ -3,8 +3,9 @@
 //!
 //! With a signer attached, every request is handed to it just before it is sent, so each attempt
 //! (a retry included) carries a proof of its own, and every response's headers are reported back
-//! for the `DPoP-Nonce` and `Date` a proof depends on (RFC 9449). Without one the client sends
-//! exactly what it sent before signing existed.
+//! for the `DPoP-Nonce` and `Date` a proof depends on (RFC 9449). A token the server refuses as
+//! stale is renewed through the signer and the request sent once more. Without a signer the client
+//! sends exactly what it sent before signing existed.
 
 use crate::Client;
 use progenitor_client::{ClientHooks, ClientInfo, Error, OperationInfo};
@@ -13,6 +14,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use tessera_client::{Refusal, classify_401};
 
 /// The header a proof travels in.
 pub const DPOP: HeaderName = HeaderName::from_static("dpop");
@@ -60,6 +62,9 @@ pub struct SignError(pub String);
 /// The future [`RequestSigner::sign`] returns. Not `Send`: the browser's `WebCrypto` is not.
 pub type SignFuture<'a> = Pin<Box<dyn Future<Output = Result<SignedHeaders, SignError>> + 'a>>;
 
+/// The future [`RequestSigner::renew`] returns.
+pub type RenewFuture<'a> = Pin<Box<dyn Future<Output = bool> + 'a>>;
+
 /// Signs requests and learns from responses.
 pub trait RequestSigner {
     /// The headers to add to `request`, built fresh for this attempt.
@@ -67,6 +72,10 @@ pub trait RequestSigner {
 
     /// Called with every response's headers, error responses included.
     fn observe(&self, headers: &HeaderMap);
+
+    /// Called once after the server refused the access token a request carried as stale:
+    /// whether a new token for the same session is now in place for the next [`Self::sign`].
+    fn renew(&self) -> RenewFuture<'_>;
 }
 
 /// The generated client's inner value: a request signer, or none.
@@ -114,9 +123,11 @@ impl ClientHooks<Signer> for Client {
         }
     }
 
-    /// Sends the request, and once more with a new proof when the server answered with a `DPoP`
-    /// challenge that a new proof can satisfy: a nonce it wants, or a proof it refused, which
-    /// after a clock resync from the answer's `Date` may succeed. Never more than once.
+    /// Sends the request, retrying a `DPoP` challenge with a new proof, and once more with a
+    /// renewed token when the server refused the one it carried as stale. Never more than once.
+    ///
+    /// Here rather than at each call site: every outstanding token goes stale when a claim it
+    /// carries changes (a setting, a permission, a second factor), so any call can meet one.
     async fn exec(
         &self,
         request: reqwest::Request,
@@ -125,19 +136,18 @@ impl ClientHooks<Signer> for Client {
         let Some(signer) = self.inner().get() else {
             return self.client().execute(request).await;
         };
-        let signed = request.headers().contains_key(DPOP);
-        let retry = request.try_clone();
-        let response = self.client().execute(request).await?;
+        let renewal = request.try_clone();
+        let response = send_signed(self, signer, request, info).await?;
         let Some(mut retry) =
-            retry.filter(|_| signed && wants_new_proof(response.status(), response.headers()))
+            renewal.filter(|_| refuses_the_token(response.status(), response.headers()))
         else {
             return Ok(response);
         };
         signer.observe(response.headers());
-        if apply(signer, &mut retry, info.operation_id).await.is_err() {
+        if !signer.renew().await || apply(signer, &mut retry, info.operation_id).await.is_err() {
             return Ok(response);
         }
-        self.client().execute(retry).await
+        send_signed(self, signer, retry, info).await
     }
 
     async fn post<E>(
@@ -150,6 +160,30 @@ impl ClientHooks<Signer> for Client {
         }
         Ok(())
     }
+}
+
+/// Sends a signed request, and once more with a new proof when the server answered with a `DPoP`
+/// challenge that a new proof can satisfy: a nonce it wants, or a proof it refused, which after a
+/// clock resync from the answer's `Date` may succeed. Never more than once.
+async fn send_signed(
+    client: &Client,
+    signer: &dyn RequestSigner,
+    request: reqwest::Request,
+    info: &OperationInfo,
+) -> reqwest::Result<reqwest::Response> {
+    let signed = request.headers().contains_key(DPOP);
+    let retry = request.try_clone();
+    let response = client.client().execute(request).await?;
+    let Some(mut retry) =
+        retry.filter(|_| signed && wants_new_proof(response.status(), response.headers()))
+    else {
+        return Ok(response);
+    };
+    signer.observe(response.headers());
+    if apply(signer, &mut retry, info.operation_id).await.is_err() {
+        return Ok(response);
+    }
+    client.client().execute(retry).await
 }
 
 /// Signs `request` through `signer` and sets what it returned.
@@ -183,30 +217,31 @@ fn set_signed(headers: &mut HeaderMap, signed: SignedHeaders) {
     }
 }
 
-/// Whether a response is a `401` whose `DPoP` challenge a freshly signed proof can answer.
-fn wants_new_proof(status: reqwest::StatusCode, headers: &HeaderMap) -> bool {
-    status == reqwest::StatusCode::UNAUTHORIZED
-        && headers
-            .get_all(WWW_AUTHENTICATE)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .filter_map(dpop_error)
-            .any(|error| matches!(error, "use_dpop_nonce" | "invalid_dpop_proof"))
+/// What a response's `401` challenges ask for, or `None` for any other status.
+fn refusal(status: reqwest::StatusCode, headers: &HeaderMap) -> Option<Refusal> {
+    (status == reqwest::StatusCode::UNAUTHORIZED).then(|| {
+        classify_401(
+            headers
+                .get_all(WWW_AUTHENTICATE)
+                .iter()
+                .filter_map(|value| value.to_str().ok()),
+        )
+    })
 }
 
-/// The `error` parameter of a `DPoP` challenge, or `None` for another scheme or no error.
-fn dpop_error(challenge: &str) -> Option<&str> {
-    let challenge = challenge.trim_start();
-    let (scheme, params) = challenge.split_once(char::is_whitespace)?;
-    if !scheme.eq_ignore_ascii_case("DPoP") {
-        return None;
-    }
-    params.split(',').find_map(|param| {
-        let (name, value) = param.split_once('=')?;
-        name.trim()
-            .eq_ignore_ascii_case("error")
-            .then(|| value.trim().trim_matches('"'))
-    })
+/// Whether a response is a `401` whose `DPoP` challenge a freshly signed proof can answer.
+fn wants_new_proof(status: reqwest::StatusCode, headers: &HeaderMap) -> bool {
+    matches!(
+        refusal(status, headers),
+        Some(Refusal::UseNonce | Refusal::InvalidProof)
+    )
+}
+
+/// Whether a response is a `401` refusing the access token as stale, which a refresh can answer.
+/// A bare challenge (no session, a wrong password) is not: resending that would repeat a sign-in
+/// attempt the server already counted.
+fn refuses_the_token(status: reqwest::StatusCode, headers: &HeaderMap) -> bool {
+    refusal(status, headers) == Some(Refusal::Stale)
 }
 
 #[cfg(test)]
@@ -246,6 +281,27 @@ mod tests {
 
     /// The signer's `Authorization` must replace the client's default `Bearer`, and neither it
     /// nor the proof may print in a logged request.
+    /// Pins the bug where a setting that changes the token's claims made every page but the home
+    /// page answer "sign in": only the stale-token challenge is renewed, nothing else.
+    #[test]
+    fn only_a_stale_token_challenge_on_a_401_is_renewed() {
+        let stale = challenged(r#"DPoP error="invalid_token", algs="ES256 EdDSA""#);
+        assert!(refuses_the_token(StatusCode::UNAUTHORIZED, &stale));
+        assert!(!refuses_the_token(StatusCode::FORBIDDEN, &stale));
+        assert!(!refuses_the_token(
+            StatusCode::UNAUTHORIZED,
+            &challenged(r#"DPoP algs="ES256 EdDSA""#)
+        ));
+        assert!(!refuses_the_token(
+            StatusCode::UNAUTHORIZED,
+            &challenged(r#"DPoP error="use_dpop_nonce""#)
+        ));
+        assert!(!refuses_the_token(
+            StatusCode::UNAUTHORIZED,
+            &HeaderMap::new()
+        ));
+    }
+
     #[test]
     fn signed_headers_are_set_and_redacted() {
         let mut headers = HeaderMap::new();
@@ -278,18 +334,20 @@ mod tests {
         assert!(!format!("{signed:?}").contains("secret-token"));
     }
 
+    /// The parameter is read as an `error` only from its own challenge, and only a nonce or proof
+    /// error asks for a new proof.
     #[test]
-    fn the_error_is_read_from_a_dpop_challenge_only() {
-        assert_eq!(
-            dpop_error(r#"DPoP error="use_dpop_nonce", error_description="fresh""#),
-            Some("use_dpop_nonce")
-        );
-        assert_eq!(
-            dpop_error(r#"dpop algs="ES256", error="invalid_dpop_proof""#),
-            Some("invalid_dpop_proof")
-        );
-        assert_eq!(dpop_error(r#"DPoP algs="ES256""#), None);
-        assert_eq!(dpop_error(r#"Bearer error="invalid_token""#), None);
-        assert_eq!(dpop_error("DPoP"), None);
+    fn the_error_is_read_from_its_own_challenge_only() {
+        let wants = |value| wants_new_proof(StatusCode::UNAUTHORIZED, &challenged(value));
+        assert!(wants(
+            r#"DPoP error="use_dpop_nonce", error_description="fresh""#
+        ));
+        assert!(wants(r#"dpop algs="ES256", error="invalid_dpop_proof""#));
+        assert!(!wants(r#"DPoP algs="ES256""#));
+        assert!(!wants(r#"Bearer error="invalid_token""#));
+        assert!(!wants("DPoP"));
+        assert!(!wants(
+            r#"DPoP algs="ES256", Basic realm="x", error="use_dpop_nonce""#
+        ));
     }
 }

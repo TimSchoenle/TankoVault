@@ -21,7 +21,7 @@ use dioxus::prelude::*;
 use std::future::Future;
 use std::rc::Rc;
 use tankovault_api_client::Client;
-use tessera_client::{Classified, Keeper};
+use tessera_client::{Keeper, Mode};
 
 /// A `Copy` handle that mints authenticated clients against the current session.
 ///
@@ -57,34 +57,24 @@ impl Api {
         self.client_for(token.as_deref())
     }
 
-    /// Runs `op` with a client carrying a fresh token, and once more after a refresh if the
-    /// server refused the token it carried.
+    /// Runs `op` with a client carrying a token refreshed first if it is about to expire.
     ///
-    /// `op` is handed a new client on each attempt, so the retry carries the new token. Prefer
-    /// this over [`Self::client`] for anything a reader waits on: a call made after a laptop
-    /// sleep would otherwise go out with a token that expired while nothing was running.
+    /// Prefer this over [`Self::client`] for anything a reader waits on: a call made after a
+    /// laptop sleep would otherwise go out with a token that expired while nothing was running,
+    /// and spend a round trip on the refusal. A token refused as stale anyway is renewed and the
+    /// call retried by the client itself (`tankovault_api_client::hooks`), for every call.
     ///
     /// # Errors
-    /// Whatever `op` returned on its last attempt.
-    pub(crate) async fn call<T, Err, F, Fut>(&self, mut op: F) -> Result<T, Err>
+    /// Whatever `op` returned.
+    pub(crate) async fn call<T, Err, F, Fut>(&self, op: F) -> Result<T, Err>
     where
-        F: FnMut(Client) -> Fut,
+        F: FnOnce(Client) -> Fut,
         Fut: Future<Output = Result<T, Err>>,
-        Err: ResponseStatus,
     {
-        let api = *self;
-        self.keeper()
-            .call_with_retry(
-                || op(api.client()),
-                |error| {
-                    if error.response_status() == Some(401) {
-                        Classified::Unauthorized
-                    } else {
-                        Classified::Other
-                    }
-                },
-            )
-            .await
+        // The outcome is the next call's to report: a failed refresh leaves the old token, which
+        // the server then refuses or accepts on its own terms.
+        let _freshness = self.keeper().ensure_fresh(Mode::IfNeeded).await;
+        op(self.client()).await
     }
 
     /// The live session, read on every [`Api::client`] call for the current token. Held by the
@@ -116,7 +106,7 @@ impl Api {
         Client::new_with_client(
             &self.base.read(),
             http,
-            dpop::signer(self.session(), token.as_deref()),
+            dpop::signer(self.session(), token.as_deref(), Some(self.keeper())),
         )
     }
 
@@ -132,7 +122,11 @@ impl Api {
             }
             cache.client.clone()
         };
-        Client::new_with_client(&self.base.read(), http, dpop::signer(self.session(), token))
+        Client::new_with_client(
+            &self.base.read(),
+            http,
+            dpop::signer(self.session(), token, Some(self.keeper())),
+        )
     }
 
     /// Points this handle at `origin`, once the reader has chosen a server.
@@ -143,21 +137,6 @@ impl Api {
     pub(crate) fn set_base(&self, origin: &str) {
         let mut base = self.base;
         base.set(origin.to_owned());
-    }
-}
-
-/// The HTTP status of a failed call, when the server answered: what [`Api::call`] reads to
-/// decide whether a refresh could help.
-pub(crate) trait ResponseStatus {
-    /// The status of the error response, or `None` for a transport or decoding fault.
-    fn response_status(&self) -> Option<u16>;
-}
-
-/// Any response with a status counts, not only documented ones: an operation that publishes no
-/// `401` still receives one as an unexpected response, and must still be retried.
-impl<E> ResponseStatus for progenitor_client::Error<E> {
-    fn response_status(&self) -> Option<u16> {
-        self.status().map(|status| status.as_u16())
     }
 }
 

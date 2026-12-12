@@ -6393,6 +6393,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tankovault-domain",
+ "tessera-client",
  "url",
  "uuid",
 ]
@@ -7040,8 +7041,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-axum"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "axum",
  "axum-extra",
@@ -7054,9 +7055,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-client"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+dependencies = [
+ "base64 0.23.1",
+ "futures-util",
+ "httpdate",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "tessera-core"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -7078,8 +7092,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-feed"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "secrecy",
  "serde",
@@ -7095,8 +7109,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-pg"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "serde_json",
  "sqlx",
@@ -7112,8 +7126,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-testkit"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "secrecy",
  "serde",
@@ -7128,8 +7142,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-tower"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "http",
  "serde",

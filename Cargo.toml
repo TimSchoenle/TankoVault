@@ -286,11 +286,13 @@ terrace-legal-axum = { git = "https://github.com/TimSchoenle/terrace-legal", tag
 # `describe` on core and feed puts `Describe` on `Policy`, `DpopSettings` and `FeedConfig`, which
 # `auth.session`, `auth.dpop` and `auth.feed` are. It needs the same `terrace-describe` tag as
 # `terrace-config` above.
-tessera-core = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
-tessera-feed = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
-tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
-tessera-pg = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
-tessera-testkit = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
+tessera-core = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
+tessera-feed = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
+tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
+tessera-pg = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
+tessera-testkit = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
+# The client half: only `api-client` uses it here, for reading refusal challenges.
+tessera-client = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 tabula-core = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
 tabula-store-pg = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
 tabula-blob = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }

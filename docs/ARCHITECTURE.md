@@ -129,15 +129,15 @@ default) and an optional headless-render fallback.
                   └──────────────────────────────┘
 ```
 
-**Privacy service.** Runs the data-subject-request engine (`crates/dsr`, see
-[PRIVACY.md](PRIVACY.md)). The API only queues jobs; the privacy service exports and erases.
-It claims jobs from the engine's own Postgres queue (schema `dsr`, woken by `LISTEN`), not
+**Privacy service.** Runs the data-subject-request engine (tabula 1.0, a pinned git dependency;
+see [PRIVACY.md](PRIVACY.md)). The API only queues jobs; the privacy service exports and erases.
+It claims jobs from the engine's own Postgres queue (schema `tabula`, woken by `LISTEN`), not
 from NATS, and connects as its own least-privilege role, `tankovault_privacy`. It writes sealed
 export volumes and the erasure ledger to a blob store: either a volume shared with the API, which
 serves downloads from it read-only, or an S3-compatible bucket.
 
 ```text
-   API ── enqueue job (dsr.jobs) ──► PostgreSQL ◄── claim / settle ── Privacy service
+   API ── enqueue job (tabula.jobs) ► PostgreSQL ◄── claim / settle ── Privacy service
     │                                                                   │   (tankovault_privacy role)
     │ download ticket ─► read sealed volume ◄── blob store ◄── parts, sealed volumes, ledger
     │                                         (volume or S3)

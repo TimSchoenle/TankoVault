@@ -41,7 +41,6 @@ Dockerfile*      text eol=lf
 openapi.json                   linguist-generated=true -diff eol=lf
 crates/api-client/src/lib.rs   linguist-generated=true -diff eol=lf
 .sqlx/*.json                   linguist-generated=true -diff eol=lf
-crates/dsr/store-pg/.sqlx/*.json linguist-generated=true -diff eol=lf
 THIRD-PARTY-NOTICES            linguist-generated=true -diff eol=lf
 web/frontend/assets/main.css   linguist-generated=true eol=lf
 web/frontend/package-lock.json linguist-generated=true eol=lf

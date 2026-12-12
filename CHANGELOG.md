@@ -12,6 +12,15 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [16.0.1](https://github.com/TimSchoenle/TankoVault/compare/v16.0.0...v16.0.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **control-plane:** give v2 review reasons their own queue sentence ([#877](https://github.com/TimSchoenle/TankoVault/issues/877)) ([b86a860](https://github.com/TimSchoenle/TankoVault/commit/b86a860ca170c2850d7b29865cde13f1ef7bf4bf))
+* **frontend:** open the step-up prompt for a declared 403 on the privacy routes ([#878](https://github.com/TimSchoenle/TankoVault/issues/878)) ([be998ad](https://github.com/TimSchoenle/TankoVault/commit/be998add31f626e63b901551e49b76fa25e30a50))
+* **matcher:** keep uncontested title matches in review and cap mixed ids ([#875](https://github.com/TimSchoenle/TankoVault/issues/875)) ([017db42](https://github.com/TimSchoenle/TankoVault/commit/017db4264c359811b2a6df6a7a02ec6d3d87c100))
+
 ## [16.0.0](https://github.com/TimSchoenle/TankoVault/compare/v15.2.2...v16.0.0) (2026-12-12)
 
 

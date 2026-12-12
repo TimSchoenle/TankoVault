@@ -14,6 +14,9 @@ uuid = { workspace = true }
 url = { workspace = true }
 tankovault-domain = { workspace = true }
 progenitor-client = { workspace = true }
+# Reads a refusal's `WWW-Authenticate` challenges as the server's tessera wrote them. No HTTP
+# client and no renderer: base64, serde_json and sha2, all already in this lockfile.
+tessera-client = { workspace = true }
 
 # Both are used, heavily, and `cargo machete` cannot see it: `prettyplease` formats the
 # generated absolute paths as `:: serde :: Deserialize` and `:: url :: Url`, which its

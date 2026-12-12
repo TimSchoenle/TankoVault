@@ -1920,7 +1920,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3729,7 +3729,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4643,7 +4643,7 @@ dependencies = [
  "once_cell",
  "socket2 0.5.10",
  "tracing",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5060,7 +5060,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5119,7 +5119,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5830,7 +5830,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6298,6 +6298,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tankovault-domain",
+ "tessera-client",
  "url",
  "uuid",
 ]
@@ -6838,7 +6839,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6927,8 +6928,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-axum"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "axum",
  "axum-extra",
@@ -6941,9 +6942,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-client"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+dependencies = [
+ "base64 0.23.1",
+ "futures-util",
+ "httpdate",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "tessera-core"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -6965,8 +6979,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-feed"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "secrecy",
  "serde",
@@ -6982,8 +6996,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-pg"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "serde_json",
  "sqlx",
@@ -6999,8 +7013,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-testkit"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "secrecy",
  "serde",
@@ -7015,8 +7029,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-tower"
-version = "0.1.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.1.0#2915b9a40bef6a5b6aa2348aa914d81f49522d8e"
+version = "0.2.0"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
 dependencies = [
  "http",
  "serde",
@@ -8193,7 +8207,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8841,7 +8855,7 @@ dependencies = [
  "memchr",
  "nix",
  "typed-path",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

@@ -6,7 +6,7 @@
 //! before. A bound token with no key to prove it is key loss, and signs the reader out: the
 //! session can no longer be used, whatever happened to the key.
 
-use super::auth::SessionRefresher;
+use super::auth::{session_key, SessionRefresher};
 use crate::platform::{self, DpopKey};
 use crate::state::{jwt, Session};
 use dioxus::prelude::ReadableExt as _;
@@ -21,7 +21,10 @@ use tankovault_api_client::hooks::{
     RenewFuture, RequestSigner, SignError, SignFuture, SignRequest, SignedHeaders, Signer,
     DPOP_NONCE,
 };
-use tessera_client::{Freshness, Keeper, KeyError, Mode, ProofSigner as _, ProofState};
+use tessera_client::{
+    classify_challenge, Generation, Keeper, KeyError, ProofSigner as _, ProofState, Refusal,
+    Renewed,
+};
 
 /// Operations that mint a session: the proof sent with them is what the server binds it to, so
 /// they create a key when there is none. They present no access token, so their proofs carry no
@@ -304,13 +307,6 @@ fn authorization(bound: bool, token: Option<&str>) -> Option<String> {
     token.map(|token| format!("{scheme} {token}"))
 }
 
-/// The token a renewal leaves to retry with: `renewed`, if it replaced `sent` within the same
-/// session. A token for another session or account must not replay a call it never made.
-fn renewed_token(sent: &str, renewed: Option<String>) -> Option<String> {
-    let key = |token: &str| jwt::session_id(token).or_else(|| jwt::subject(token));
-    renewed.filter(|renewed| renewed != sent && key(renewed).is_some() && key(renewed) == key(sent))
-}
-
 /// Ends this tab's key with the session it was bound to: called from [`Session::clear`].
 pub(crate) fn forget_key() {
     PROOFS.with(|proofs| proofs.forget(true));
@@ -329,10 +325,13 @@ pub(crate) fn signer(
     token: Option<&str>,
     keeper: Option<Rc<Keeper<SessionRefresher>>>,
 ) -> Signer {
+    let seen = keeper.as_ref().map(|keeper| keeper.generation());
     Signer::new(Rc::new(SessionSigner {
         session,
         token: RefCell::new(token.map(str::to_owned)),
-        keeper,
+        renewal: keeper
+            .zip(seen)
+            .map(|(keeper, seen)| (keeper, Cell::new(seen))),
         proofs: PROOFS.with(Rc::clone),
     }))
 }
@@ -341,7 +340,9 @@ struct SessionSigner {
     session: Session,
     /// The token presented; replaced by a renewal.
     token: RefCell<Option<String>>,
-    keeper: Option<Rc<Keeper<SessionRefresher>>>,
+    /// The keeper, and its generation when `token` was taken: a refresh since then has already
+    /// replaced the token a refusal names, so renewing joins it instead of refreshing again.
+    renewal: Option<(Rc<Keeper<SessionRefresher>>, Cell<Generation>)>,
     proofs: Rc<Proofs>,
 }
 
@@ -366,21 +367,27 @@ impl RequestSigner for SessionSigner {
 }
 
 impl SessionSigner {
-    /// Refreshes unless another caller already replaced the refused token, then takes the
-    /// session's token for the retry if it renews the one refused.
+    /// Renews the refused token through the keeper, which allows a retry only for the session
+    /// that sent it, then takes the session's token for the retry.
     async fn renew_token(&self) -> bool {
-        let (Some(keeper), Some(sent)) = (&self.keeper, self.token.borrow().clone()) else {
+        let (Some((keeper, seen)), Some(sent)) = (&self.renewal, self.token.borrow().clone())
+        else {
             return false;
         };
-        if self.session.token.peek().as_deref() == Some(sent.as_str()) {
-            match keeper.ensure_fresh(Mode::After(keeper.generation())).await {
-                Freshness::Current | Freshness::Refreshed => {}
-                Freshness::SignedOut | Freshness::Transient => return false,
-            }
+        let sent_as = session_key(&sent);
+        if keeper.renew_refused(seen.get(), sent_as.as_deref()).await != Renewed::Retry {
+            return false;
         }
-        let Some(renewed) = renewed_token(&sent, self.session.token.peek().clone()) else {
+        let Some(renewed) = self
+            .session
+            .token
+            .peek()
+            .clone()
+            .filter(|token| *token != sent)
+        else {
             return false;
         };
+        seen.set(keeper.generation());
         *self.token.borrow_mut() = Some(renewed);
         true
     }
@@ -468,22 +475,7 @@ fn fresh_from_the_server(headers: &HeaderMap) -> bool {
             .get_all(WWW_AUTHENTICATE)
             .iter()
             .filter_map(|value| value.to_str().ok())
-            .any(refuses_the_proof)
-}
-
-/// Whether a challenge is exactly `DPoP` with `error="invalid_dpop_proof"`: a substring match
-/// would take any challenge that merely mentions it.
-fn refuses_the_proof(challenge: &str) -> bool {
-    let Some((scheme, params)) = challenge.trim_start().split_once(char::is_whitespace) else {
-        return false;
-    };
-    scheme.eq_ignore_ascii_case("DPoP")
-        && params.split(',').any(|param| {
-            param.split_once('=').is_some_and(|(name, value)| {
-                name.trim().eq_ignore_ascii_case("error")
-                    && value.trim().trim_matches('"') == "invalid_dpop_proof"
-            })
-        })
+            .any(|challenge| classify_challenge(challenge) == Some(Refusal::InvalidProof))
 }
 
 fn header_text<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h str> {
@@ -659,20 +651,22 @@ mod tests {
         format!("header.{payload}.signature")
     }
 
-    /// A stale token renewed into another session's token must not replay the refused call, and
-    /// a refresh that left the same token has nothing to retry with.
+    /// The keeper compares the sent token's key with its own after a renewal, and allows a retry
+    /// only when they agree: a renewal into another session must not replay the refused call, so
+    /// the key is the session, and two sessions of one account are told apart.
     #[test]
-    fn only_a_new_token_of_the_same_session_is_retried_with() {
-        let sent = claims(r#"{"sub":"a","sid":"s1","exp":1}"#);
-        let renewed = claims(r#"{"sub":"a","sid":"s1","exp":2}"#);
-        let other = claims(r#"{"sub":"a","sid":"s2","exp":2}"#);
+    fn a_sent_token_is_keyed_by_its_session() {
+        let key = |json| super::session_key(&claims(json));
         assert_eq!(
-            super::renewed_token(&sent, Some(renewed.clone())),
-            Some(renewed)
+            key(r#"{"sub":"a","sid":"s1","exp":1}"#),
+            key(r#"{"sub":"a","sid":"s1","exp":2}"#)
         );
-        assert_eq!(super::renewed_token(&sent, Some(other)), None);
-        assert_eq!(super::renewed_token(&sent, Some(sent.clone())), None);
-        assert_eq!(super::renewed_token(&sent, None), None);
+        assert_ne!(
+            key(r#"{"sub":"a","sid":"s1","exp":1}"#),
+            key(r#"{"sub":"a","sid":"s2","exp":1}"#)
+        );
+        assert_eq!(key(r#"{"sub":"a","exp":1}"#).as_deref(), Some("a"));
+        assert_eq!(super::session_key("not-a-jwt"), None);
     }
 
     /// A store whose load hangs or answers on request, whose create always fails, and whose

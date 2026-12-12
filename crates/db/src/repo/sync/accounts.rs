@@ -5,7 +5,7 @@
 
 use crate::error::DbResult;
 use sqlx::{FromRow, PgExecutor};
-use tankovault_domain::UserId;
+use tankovault_domain::{ProcessingPurpose, UserId};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -224,55 +224,54 @@ pub struct AutoSyncAccount {
 
 /// Lists every auto-sync account whose owner is not being erased, with its restricted directions.
 ///
-/// The restrictions are read in the same statement. An account with both directions restricted
-/// is left out: there is nothing a reconciliation may do for it.
+/// The restrictions come from `restrictions`, never from a join. An account with both
+/// directions restricted is left out: there is nothing a reconciliation may do for it.
 ///
 /// # Errors
-/// [`crate::DbError::Sqlx`] only.
+/// [`crate::DbError::Sqlx`], or [`crate::DbError::Restrictions`] when the copy is stale: the
+/// whole tick is skipped rather than any account synced on a guess.
 pub async fn list_auto_sync_accounts<'e, E: PgExecutor<'e>>(
     exec: E,
+    restrictions: &crate::Restrictions,
 ) -> DbResult<Vec<AutoSyncAccount>> {
     #[derive(FromRow)]
     struct Row {
         user_id: Uuid,
         provider: String,
-        push_restricted: bool,
-        pull_restricted: bool,
     }
-    // Purposes are `sync.<provider>.push` / `.pull`, `tankovault_domain::ProcessingPurpose`'s
-    // naming; a provider with none registered simply matches no restriction.
     let rows = sqlx::query_as!(
         Row,
-        "SELECT user_id, provider, push_restricted AS \"push_restricted!\", \
-                pull_restricted AS \"pull_restricted!\" \
-         FROM ( \
-           SELECT a.user_id, a.provider, \
-                  EXISTS (SELECT 1 FROM dsr.processing_restrictions r \
-                          WHERE r.purpose = 'sync.' || a.provider || '.push' \
-                            AND r.subject_ref = a.user_id::text AND r.lifted_at IS NULL) \
-                    AS push_restricted, \
-                  EXISTS (SELECT 1 FROM dsr.processing_restrictions r \
-                          WHERE r.purpose = 'sync.' || a.provider || '.pull' \
-                            AND r.subject_ref = a.user_id::text AND r.lifted_at IS NULL) \
-                    AS pull_restricted \
-           FROM external_accounts a \
-           JOIN users u ON u.id = a.user_id \
-           WHERE a.auto_sync_enabled AND u.status <> 'erasing' \
-         ) due \
-         WHERE NOT (push_restricted AND pull_restricted) \
-         ORDER BY user_id, provider",
+        "SELECT a.user_id, a.provider \
+         FROM external_accounts a \
+         JOIN users u ON u.id = a.user_id \
+         WHERE a.auto_sync_enabled AND u.status <> 'erasing' \
+         ORDER BY a.user_id, a.provider",
     )
     .fetch_all(exec)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| AutoSyncAccount {
-            user_id: UserId::from_uuid(r.user_id),
+    let mut due = Vec::with_capacity(rows.len());
+    for r in rows {
+        let user_id = UserId::from_uuid(r.user_id);
+        // A provider with no registered purposes has nothing to restrict.
+        let (push_restricted, pull_restricted) = match ProcessingPurpose::sync_purposes(&r.provider)
+        {
+            Some((push, pull)) => (
+                restrictions.is_restricted(user_id, push)?,
+                restrictions.is_restricted(user_id, pull)?,
+            ),
+            None => (false, false),
+        };
+        if push_restricted && pull_restricted {
+            continue;
+        }
+        due.push(AutoSyncAccount {
+            user_id,
             provider: r.provider,
-            push_restricted: r.push_restricted,
-            pull_restricted: r.pull_restricted,
-        })
-        .collect())
+            push_restricted,
+            pull_restricted,
+        });
+    }
+    Ok(due)
 }
 
 /// Records a fresh sync timestamp and, if known, the provider's display name; clears `last_error`

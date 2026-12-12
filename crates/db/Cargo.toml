@@ -24,9 +24,9 @@ sqlx = { workspace = true }
 # instead of a `&str`. Nothing else in this crate handles a secret: sealed OAuth tokens
 # arrive here already ciphertext, and an argon2 PHC hash is not one.
 secrecy = { workspace = true }
-# For `try_join!` only, so the browse page and its match count overlap on the hottest public
-# route instead of costing two serial round trips. `sqlx`'s `runtime-tokio` feature already
-# puts tokio in the graph; this is a direct edge for the macro, not a new dependency.
+# `try_join!`, so the browse page and its match count overlap on the hottest public route, and
+# the timer `Restrictions::run` refreshes on. `sqlx`'s `runtime-tokio` feature already puts
+# tokio in the graph; this is a direct edge, not a new dependency.
 tokio = { workspace = true }
 uuid = { workspace = true }
 time = { workspace = true }
@@ -35,9 +35,9 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 # The export sections implement the DSR engine's `Section`; the engine never depends back.
-dsr-core = { path = "../dsr/core" }
+tabula-core = { workspace = true }
 # An erasure's job is created in the transaction that freezes its account.
-dsr-store-pg = { path = "../dsr/store-pg" }
+tabula-store-pg = { workspace = true }
 async-trait = { workspace = true }
 # The paged section queries stream their rows into the engine's sink.
 futures = { workspace = true }
@@ -60,8 +60,10 @@ uuid = { workspace = true }
 time = { workspace = true }
 serde_json = { workspace = true }
 # The section parity suite writes parts to the engine's filesystem blob store and reads them back.
-dsr-blob = { path = "../dsr/blob" }
+tabula-blob = { workspace = true }
 bytes = { workspace = true }
+# Builds the cancellation token every section context carries.
+tokio-util = { workspace = true }
 # The session suites drive the session system's own `Sessions` over this database, the one path
 # the API ends and lists sessions by.
 tessera-core = { workspace = true }

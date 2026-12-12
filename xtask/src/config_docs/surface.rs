@@ -50,9 +50,20 @@ struct TypeRef {
 #[derive(Default)]
 pub(super) struct Table {
     blocks: BTreeMap<String, Vec<Block>>,
+    /// Cargo features of the parsed crate this workspace leaves off: a field behind
+    /// `#[cfg(feature = "…")]` naming one does not exist in the build, so it is no key.
+    off: Vec<String>,
 }
 
 impl Table {
+    /// A table for a crate built without `off` features.
+    pub(super) fn without_features(off: &[&str]) -> Self {
+        Self {
+            blocks: BTreeMap::new(),
+            off: off.iter().map(|f| (*f).to_owned()).collect(),
+        }
+    }
+
     /// Parses every `.rs` file under `dir`, recursively.
     ///
     /// # Errors
@@ -75,7 +86,7 @@ impl Table {
         let file = syn::parse_file(&text)
             .with_context(|| format!("parsing {} as Rust", path.display()))?;
         let origin = path.display().to_string();
-        collect(&file.items, &origin, &mut self.blocks)
+        collect(&file.items, &origin, &self.off, &mut self.blocks)
             .with_context(|| format!("in {}", path.display()))
     }
 
@@ -233,7 +244,9 @@ impl<'a> Scope<'a> {
         if qualifier.is_some_and(|q| q.starts_with("tankovault_")) {
             return Ok(found(one(self.shared.get(name), name)?, None));
         }
-        // An external crate's type, named by its crate or reached from inside one of its blocks.
+        // An external crate's type, named by its crate or reached from inside one of its blocks;
+        // `crate::X` inside an external block names that same crate.
+        let qualifier = qualifier.filter(|q| !matches!(*q, "crate" | "self" | "super"));
         if let Some((ident, table)) = qualifier.or(within).and_then(|q| self.external.get(q)) {
             return Ok(found(one(table.get(name), name)?, Some(ident)));
         }
@@ -270,6 +283,7 @@ fn one<'a>(blocks: Option<&'a [Block]>, name: &str) -> Result<Option<&'a Block>>
 fn collect(
     items: &[syn::Item],
     origin: &str,
+    off: &[String],
     out: &mut BTreeMap<String, Vec<Block>>,
 ) -> Result<()> {
     for item in items {
@@ -277,12 +291,12 @@ fn collect(
             // Inline `mod x { … }`; a `mod x;` is reached as its own file by `parse_dir`.
             syn::Item::Mod(m) => {
                 if let Some((_, inner)) = &m.content {
-                    collect(inner, origin, out)?;
+                    collect(inner, origin, off, out)?;
                 }
             }
             syn::Item::Struct(s) => {
                 if let Some(block) =
-                    block_from(s, origin).with_context(|| format!("struct `{}`", s.ident))?
+                    block_from(s, origin, off).with_context(|| format!("struct `{}`", s.ident))?
                 {
                     out.entry(s.ident.to_string()).or_default().push(block);
                 }
@@ -298,7 +312,7 @@ fn collect(
 /// The derive requirement is what keeps the hundreds of unrelated structs in a service's tree
 /// out of the table, and it is not merely a filter: a struct that does not derive `Deserialize`
 /// cannot be a configuration block in the first place.
-fn block_from(item: &syn::ItemStruct, origin: &str) -> Result<Option<Block>> {
+fn block_from(item: &syn::ItemStruct, origin: &str, off: &[String]) -> Result<Option<Block>> {
     let syn::Fields::Named(named) = &item.fields else {
         return Ok(None);
     };
@@ -314,6 +328,9 @@ fn block_from(item: &syn::ItemStruct, origin: &str) -> Result<Option<Block>> {
             .ident
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("named fields have idents"))?;
+        if gated_off(&field.attrs, off) {
+            continue;
+        }
         let meta = expand_cfg_attr(&field.attrs)
             .and_then(|attrs| field_serde(&attrs))
             .with_context(|| format!("field `{ident}`"))?;
@@ -331,6 +348,19 @@ fn block_from(item: &syn::ItemStruct, origin: &str) -> Result<Option<Block>> {
         origin: origin.to_owned(),
         fields,
     }))
+}
+
+/// Whether a `#[cfg(feature = "x")]` among `attrs` names a feature in `off`.
+fn gated_off(attrs: &[syn::Attribute], off: &[String]) -> bool {
+    attrs.iter().any(|attr| {
+        let Ok(syn::Meta::NameValue(nv)) = attr.parse_args::<syn::Meta>() else {
+            return false;
+        };
+        attr.path().is_ident("cfg")
+            && nv.path.is_ident("feature")
+            && matches!(&nv.value, syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. })
+                if off.iter().any(|f| *f == s.value()))
+    })
 }
 
 /// `attrs` with every `#[cfg_attr(predicate, a, b)]` replaced by `#[a]` and `#[b]`.
@@ -597,7 +627,8 @@ mod tests {
     fn table(source: &str) -> Table {
         let mut table = Table::default();
         let file = syn::parse_file(source).expect("test source parses");
-        super::collect(&file.items, "<test>", &mut table.blocks).expect("test source is modelled");
+        super::collect(&file.items, "<test>", &table.off.clone(), &mut table.blocks)
+            .expect("test source is modelled");
         table
     }
 
@@ -744,7 +775,7 @@ mod tests {
             "#,
         )
         .expect("parses");
-        let err = super::collect(&file.items, "<test>", &mut t.blocks)
+        let err = super::collect(&file.items, "<test>", &[], &mut t.blocks)
             .expect_err("rename_all is not modelled");
         assert!(format!("{err:#}").contains("rename_all"), "{err:#}");
     }
@@ -889,6 +920,71 @@ mod tests {
                 .into_iter()
                 .collect::<Vec<_>>(),
             ["TANKOVAULT_DPOP__ORIGIN", "TANKOVAULT_DPOP__WINDOW"]
+        );
+    }
+
+    /// An external block that names another of its crate's blocks as `crate::X` is walked into
+    /// it.
+    ///
+    /// The bug it pins: tabula's `BlobStoreSettings.s3` is `Option<crate::S3Settings>`, and
+    /// `crate` was looked up as a crate of its own, so the walk refused the whole section.
+    #[test]
+    fn a_crate_path_inside_an_external_block_stays_in_that_crate() {
+        let local = table(
+            r"
+            #[derive(Deserialize)]
+            struct Config { #[config(nested)] blob: tabula_blob::BlobStoreSettings }
+        ",
+        );
+        let mut external = External::default();
+        external.insert(
+            "tabula_blob",
+            table(
+                r"
+                #[derive(Deserialize)]
+                struct BlobStoreSettings { #[config(nested)] s3: Option<crate::S3Settings> }
+                #[derive(Deserialize)]
+                struct S3Settings { bucket: String }
+            ",
+            ),
+        );
+        assert_eq!(
+            walk(&local, &Table::default(), &external, "Config")
+                .expect("resolves")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["TANKOVAULT_BLOB__S3__BUCKET"]
+        );
+    }
+
+    /// A dependency's field behind a feature this workspace leaves off is no key.
+    ///
+    /// The bug it pins: tabula's `BlobStoreSettings.gcs` exists only with the `gcs` feature, and
+    /// the walk derived `TANKOVAULT_PRIVACY__BLOB__GCS__*` keys that the build would refuse.
+    #[test]
+    fn a_field_behind_a_feature_left_off_is_skipped() {
+        let mut off = Table::without_features(&["gcs"]);
+        let file = syn::parse_file(
+            r#"
+            #[derive(Deserialize)]
+            struct Config {
+                root: String,
+                #[cfg(feature = "gcs")]
+                gcs: String,
+                #[cfg(feature = "s3")]
+                s3: String,
+            }
+        "#,
+        )
+        .expect("parses");
+        let gated = off.off.clone();
+        super::collect(&file.items, "<test>", &gated, &mut off.blocks).expect("modelled");
+        assert_eq!(
+            walk(&off, &Table::default(), &External::default(), "Config")
+                .expect("resolves")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["TANKOVAULT_ROOT", "TANKOVAULT_S3"]
         );
     }
 

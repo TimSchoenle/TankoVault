@@ -92,23 +92,6 @@ pub(crate) async fn audit_anonymous(
     state.audit.record(event).await;
 }
 
-/// Records a spent export download ticket. The route has no [`AuthUser`]; the ticket names the
-/// account.
-pub(crate) async fn audit_download(
-    state: &AppState,
-    client: &ClientContext,
-    subject: UserId,
-    job: uuid::Uuid,
-    volume: u32,
-) {
-    let event = AuditEvent::new("account.export.downloaded")
-        .actor(subject)
-        .target(job.to_string())
-        .detail(serde_json::json!({ "volume": volume }))
-        .client(client.ip.clone(), client.user_agent.clone());
-    state.audit.record(event).await;
-}
-
 async fn record(
     state: &AppState,
     user: &AuthUser,

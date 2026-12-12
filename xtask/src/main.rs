@@ -26,6 +26,8 @@ mod repair_series;
 #[cfg(feature = "full")]
 mod repair_split;
 mod repo_lint;
+#[cfg(feature = "full")]
+mod restrictions_cut;
 
 #[cfg(feature = "full")]
 use progenitor_impl::typify::typespace::TypespaceTrait;
@@ -215,20 +217,25 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
         }
         "privacy" => {
             let sub = std::env::args().nth(2);
-            if sub.as_deref() != Some("reapply-erasures") {
-                anyhow::bail!(
-                    "usage: xtask privacy reapply-erasures --blob-root <dir> \
-                     (with TANKOVAULT_PRIVACY__LEDGER_KEY set)"
-                );
-            }
             let args: Vec<String> = std::env::args().skip(3).collect();
-            reapply_erasures(&pool, &args).await?;
+            match sub.as_deref() {
+                Some("reapply-erasures") => reapply_erasures(&pool, &args).await?,
+                Some("import-restrictions") => {
+                    restrictions_cut::check_args(&args)?;
+                    restrictions_cut::import(&pool).await?;
+                }
+                _ => anyhow::bail!(
+                    "usage: xtask privacy <reapply-erasures [--blob-root <dir>] \
+                     (with privacy.ledger_key set)|import-restrictions>"
+                ),
+            }
         }
         other => {
             eprintln!(
                 "unknown command {other:?}; usage: xtask \
                  <migrate|reset|seed|prune-chapters [--apply]|\
-                 privacy reapply-erasures --blob-root <dir>|\
+                 privacy reapply-erasures [--blob-root <dir>]|\
+                 privacy import-restrictions|\
                  repair-series [--split <series-id>] [--apply]|\
                  repair-split [--apply] [--limit <n>] [--audit|--revert-run <run>]|\
                  matching-replay --input <jsonl> [--out <jsonl>]|\
@@ -247,36 +254,30 @@ async fn compiled_commands(cmd: &str) -> anyhow::Result<()> {
 }
 
 /// Applies recorded erasures again after a database restore: every account named by the
-/// blob-store erasure ledger under `--blob-root` is frozen and queued for erasure, which the
-/// privacy service then runs. Safe to run twice.
+/// blob-store erasure ledger is frozen and queued for erasure, which the privacy service then
+/// runs. Safe to run twice.
 #[cfg(feature = "full")]
 async fn reapply_erasures(pool: &tankovault_db::PgPool, args: &[String]) -> anyhow::Result<()> {
-    // The same `privacy.blob` settings the service reads, from the same environment variables;
-    // `--blob-root` names the filesystem backend's directory.
-    let blob = load_privacy_blob()?;
-    let root = args
-        .iter()
-        .position(|a| a == "--blob-root")
-        .and_then(|i| args.get(i + 1));
-    let root = match (blob.backend, root) {
-        (tankovault_config::BlobBackend::Filesystem, None) => anyhow::bail!(
-            "--blob-root <dir> is required with the filesystem backend: the privacy service's \
-             blob root"
-        ),
-        (_, root) => root.cloned().unwrap_or_default(),
-    };
-    // Wrapped straight out of the environment: it is the key the ledger digests ids under.
-    let key = SecretString::from(std::env::var("TANKOVAULT_PRIVACY__LEDGER_KEY").map_err(
-        |_| {
-            anyhow::anyhow!(
-                "TANKOVAULT_PRIVACY__LEDGER_KEY must be set to the privacy service's ledger key"
-            )
-        },
-    )?);
-    let key = tankovault_auth::ledger::decode_ledger_key(&key)?;
-    let blobs =
-        tankovault_privacy::blobs::open(&blob, &root, tankovault_privacy::blobs::Access::ReadOnly)?;
-    let ledger = tankovault_privacy::ledger::BlobLedger::new(blobs);
+    // The same `privacy.blob` and `privacy.ledger_key` the service reads; `--blob-root` overrides
+    // the filesystem backend's directory.
+    let privacy = load_privacy()?;
+    let mut blob = privacy.blob;
+    if let Some(at) = args.iter().position(|a| a == "--blob-root") {
+        // A flag without its directory must not fall back to the configured store.
+        let root = args
+            .get(at + 1)
+            .filter(|root| !root.starts_with("--"))
+            .ok_or_else(|| anyhow::anyhow!("--blob-root needs a directory"))?;
+        blob.root = Some(root.into());
+    }
+    let key = tankovault_auth::ledger::decode_ledger_key(&privacy.ledger_key).map_err(|e| {
+        anyhow::anyhow!("privacy.ledger_key must be the privacy service's ledger key: {e}")
+    })?;
+    let key = tabula_core::LedgerKey::new(key)?;
+    let blobs = blob
+        .open(tabula_blob::Access::ReadOnly)
+        .map_err(|e| anyhow::anyhow!("privacy.blob: {e}"))?;
+    let ledger = tabula_runtime::BlobLedger::new(blobs);
     let report = tankovault_privacy::reapply::reapply_erasures(pool, &ledger, &key, 5).await?;
     println!("ledger entries read: {}", report.ledger_entries);
     for job in &report.queued {
@@ -294,41 +295,18 @@ async fn reapply_erasures(pool: &tankovault_db::PgPool, args: &[String]) -> anyh
     Ok(())
 }
 
-/// `privacy.blob`, read the way the privacy service reads it; every other key is ignored.
+/// The `privacy` block, read the way the services read it; every other key is ignored.
 #[cfg(feature = "full")]
-fn load_privacy_blob() -> anyhow::Result<tankovault_config::PrivacyBlobConfig> {
+fn load_privacy() -> anyhow::Result<tankovault_config::PrivacyConfig> {
     #[derive(serde::Deserialize)]
     struct Root {
         #[serde(default)]
-        privacy: Privacy,
-    }
-    #[derive(Default, serde::Deserialize)]
-    struct Privacy {
-        #[serde(default)]
-        blob: tankovault_config::PrivacyBlobConfig,
+        privacy: tankovault_config::PrivacyConfig,
     }
     let root: Root = tankovault_config::load()
-        .map_err(|e| anyhow::anyhow!("reading privacy.blob from the environment: {e}"))?;
-    Ok(root.privacy.blob)
+        .map_err(|e| anyhow::anyhow!("reading privacy from the environment: {e}"))?;
+    Ok(root.privacy)
 }
-
-/// A workspace crate that owns its own offline query cache in `<dir>/.sqlx/` and its own schema,
-/// so it can leave this repository with its queries; the workspace pass excludes it.
-#[cfg(feature = "full")]
-struct SelfCached {
-    package: &'static str,
-    dir: &'static str,
-    /// Its own schema in the `DATABASE_URL` database, migrated there first.
-    schema: &'static str,
-}
-
-/// Every self-cached crate, in migration order: `dsr`, which a host migration grants on.
-#[cfg(feature = "full")]
-const SELF_CACHED: [SelfCached; 1] = [SelfCached {
-    package: "dsr-store-pg",
-    dir: "crates/dsr/store-pg",
-    schema: "dsr",
-}];
 
 /// A dependency that brings its own schema and offline query cache, as pinned in `Cargo.lock`.
 ///
@@ -340,13 +318,19 @@ struct Borrowed {
     schema: &'static str,
 }
 
-/// Every borrowed crate, migrated before the self-cached ones: host migrations call `tessera`'s
-/// functions.
+/// Every borrowed crate, migrated before the host: host migrations call `tessera`'s functions and
+/// grant on `tabula`'s tables.
 #[cfg(feature = "full")]
-const BORROWED: [Borrowed; 1] = [Borrowed {
-    package: "tessera-pg",
-    schema: "tessera",
-}];
+const BORROWED: [Borrowed; 2] = [
+    Borrowed {
+        package: "tessera-pg",
+        schema: "tessera",
+    },
+    Borrowed {
+        package: "tabula-store-pg",
+        schema: "tabula",
+    },
+];
 
 /// Prints a new access-token signing key and its public JWK.
 ///
@@ -375,13 +359,10 @@ fn keygen() -> anyhow::Result<()> {
 }
 
 /// Regenerates (or, with `check = true`, verify) the committed sqlx offline query caches via
-/// `cargo sqlx prepare`: the workspace's in `.sqlx/`, and each [`SELF_CACHED`] crate's in its own
-/// `.sqlx/`. Needs `DATABASE_URL` and `sqlx-cli`. Every schema is migrated here, even under
+/// `cargo sqlx prepare`: the workspace's in `.sqlx/`. Needs `DATABASE_URL` and `sqlx-cli`. Every schema is migrated here, even under
 /// `check`, in the order a deployment applies them: the crates' own first, then the host's, whose
 /// migrations call into `tessera` and copy rows into it. Point it at a disposable database.
 ///
-/// This binary links `dsr-store-pg` through the API, so on a database without that schema build it
-/// with `SQLX_OFFLINE=true`.
 #[cfg(feature = "full")]
 async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
     let Some(url) = std::env::var_os("DATABASE_URL") else {
@@ -403,35 +384,23 @@ async fn sqlx_prepare(check: bool) -> anyhow::Result<()> {
         migrate_own_schema(&url, &dir.join("migrations"), crate_.schema).await?;
         borrowed_caches.push(dir.join(".sqlx"));
     }
-    for crate_ in &SELF_CACHED {
-        let dir = workspace_root.join(crate_.dir);
-        migrate_own_schema(&url, &dir.join("migrations"), crate_.schema).await?;
-    }
     let pool = tankovault_db::connect(&url, tankovault_db::PoolSettings::new(1, 10)).await?;
     tankovault_db::migrate(&pool).await?;
     pool.close().await;
 
-    // First, because the workspace run reads these caches. Their integration tests use checked
-    // queries too.
-    for crate_ in &SELF_CACHED {
-        let dir = workspace_root.join(crate_.dir);
-        let args = ["--", "--all-targets", "--features", "integration"];
-        run_sqlx_prepare(&dir, check, &args, None)?;
-    }
     prepare_workspace_cache(workspace_root, &borrowed_caches, check)?;
     println!(
         "sqlx offline query caches {}",
         if check {
             "are up to date"
         } else {
-            "written to .sqlx/ and each self-cached crate's .sqlx/"
+            "written to .sqlx/"
         }
     );
     Ok(())
 }
 
-/// Prepares (or checks) the workspace cache, keeping the [`SELF_CACHED`] crates' queries and the
-/// `borrowed` caches' out of it.
+/// Prepares (or checks) the workspace cache, keeping the `borrowed` caches' queries out of it.
 ///
 /// `--exclude` does not stop cargo compiling those crates as dependencies, and `cargo sqlx prepare`
 /// records every query compiled. Those entries are dropped after a write; under `check` they are
@@ -446,11 +415,7 @@ fn prepare_workspace_cache(
     check: bool,
 ) -> anyhow::Result<()> {
     let cache = workspace_root.join(".sqlx");
-    let own_caches: Vec<_> = SELF_CACHED
-        .iter()
-        .map(|crate_| workspace_root.join(crate_.dir).join(".sqlx"))
-        .chain(borrowed.iter().cloned())
-        .collect();
+    let own_caches: Vec<_> = borrowed.to_vec();
     let mut lent = Vec::new();
     if check {
         for own in &own_caches {
@@ -468,10 +433,7 @@ fn prepare_workspace_cache(
         }
     }
 
-    let mut args = vec!["--workspace", "--", "--workspace"];
-    for crate_ in &SELF_CACHED {
-        args.extend(["--exclude", crate_.package]);
-    }
+    let args = ["--workspace", "--", "--workspace"];
     let prepared = run_sqlx_prepare(workspace_root, check, &args, None);
 
     let dropped = if check {
@@ -608,8 +570,7 @@ fn run_sqlx_prepare(
     if !status.success() {
         anyhow::bail!(
             "`cargo sqlx prepare{}` failed; the offline query cache is stale — \
-             run `cargo run -p xtask -- sqlx-prepare` against a migrated database (built with \
-             `SQLX_OFFLINE=true` if it has no `dsr` schema yet)",
+             run `cargo run -p xtask -- sqlx-prepare` against a migrated database",
             if check { " --check" } else { "" }
         );
     }
@@ -759,6 +720,7 @@ fn openapi(check: bool) -> anyhow::Result<()> {
     downgrade_to_3_0(&mut spec_json);
     inject_rust_types(&mut spec_json);
     drop_alternative_accepted(&mut spec_json);
+    drop_date_time_formats(&mut spec_json);
 
     let spec: openapiv3::OpenAPI = serde_json::from_value(spec_json)
         .map_err(|e| anyhow::anyhow!("Failed to parse OpenAPI for progenitor: {e}"))?;
@@ -970,6 +932,24 @@ fn wrap_annotated_reference(map: &mut serde_json::Map<String, serde_json::Value>
             "allOf".to_owned(),
             serde_json::json!([{ "$ref": reference }]),
         );
+    }
+}
+
+/// Drops `format: date-time` in the copy the client is generated from; `openapi.json` keeps it.
+///
+/// Only tabula-axum's schemas carry it, and progenitor turns it into `chrono` types the client
+/// does not depend on. Every other timestamp in this API is already a plain RFC 3339 string.
+#[cfg(feature = "full")]
+fn drop_date_time_formats(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("format").and_then(serde_json::Value::as_str) == Some("date-time") {
+                map.remove("format");
+            }
+            map.values_mut().for_each(drop_date_time_formats);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(drop_date_time_formats),
+        _ => {}
     }
 }
 
@@ -1448,13 +1428,43 @@ mod tests {
             prop_assert_eq!(downgraded(document.clone()), document);
         }
     }
+
+    /// Pins the fix for progenitor generating `chrono::DateTime` fields from tabula-axum's
+    /// `format: date-time`, which the client crate does not depend on, so it stopped compiling:
+    /// the format goes at every depth, other formats stay.
+    #[test]
+    fn date_time_formats_are_dropped_at_every_depth() {
+        let mut spec = json!({
+            "components": { "schemas": { "RequestView": {
+                "properties": {
+                    "created_at": { "type": "string", "format": "date-time" },
+                    "id": { "type": "string", "format": "uuid" },
+                    "volumes": { "type": "array", "items": {
+                        "properties": {
+                            "expires_at": { "type": ["string", "null"], "format": "date-time" },
+                            "bytes": { "type": "integer", "format": "int64" },
+                        },
+                    }},
+                    "history": { "oneOf": [{ "type": "string", "format": "date-time" }] },
+                },
+            }}},
+        });
+        drop_date_time_formats(&mut spec);
+        let view = &spec["components"]["schemas"]["RequestView"]["properties"];
+        assert_eq!(view["created_at"], json!({ "type": "string" }));
+        assert_eq!(view["id"]["format"], "uuid");
+        let volume = &view["volumes"]["items"]["properties"];
+        assert_eq!(volume["expires_at"], json!({ "type": ["string", "null"] }));
+        assert_eq!(volume["bytes"]["format"], "int64");
+        assert_eq!(view["history"]["oneOf"][0], json!({ "type": "string" }));
+    }
 }
 
 #[cfg(all(test, feature = "full"))]
 mod sqlx_cache_tests {
     use super::{cache_entries, lend_cache_entries, remove_files};
 
-    /// Lending used not to exist: the workspace check compiled `dsr-store-pg` as a dependency and
+    /// Lending used not to exist: the workspace check compiled the engine's store as a dependency and
     /// reported its queries missing from `.sqlx/`. Taking the loan back must leave the workspace's
     /// own entries alone, including one both caches hold.
     #[test]

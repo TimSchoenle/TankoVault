@@ -649,7 +649,7 @@ async fn the_notifier_sees_both_frontiers_and_they_decide_as_covers_does() {
 
     for state in MATRIX {
         set_frontiers(&db, user, series, state.progress).await;
-        let watchers = watchers_for_series(&db.pool, series)
+        let watchers = watchers_for_series(&db.pool, series, &db.restrictions().await)
             .await
             .expect("watchers");
         assert_eq!(
@@ -698,7 +698,7 @@ async fn a_watcher_carries_its_status_and_preferences() {
         .await
         .expect("watchlist");
 
-    let watchers = watchers_for_series(&db.pool, series)
+    let watchers = watchers_for_series(&db.pool, series, &db.restrictions().await)
         .await
         .expect("watchers");
     assert_eq!(watchers.len(), 1);
@@ -715,7 +715,7 @@ async fn a_watcher_carries_its_status_and_preferences() {
     set_notification_prefs(&db.pool, reader, &prefs)
         .await
         .expect("save prefs");
-    let watchers = watchers_for_series(&db.pool, series)
+    let watchers = watchers_for_series(&db.pool, series, &db.restrictions().await)
         .await
         .expect("watchers");
     assert!(
@@ -730,7 +730,7 @@ async fn a_watcher_carries_its_status_and_preferences() {
         .execute(&db.pool)
         .await
         .expect("store an unparseable document");
-    let watchers = watchers_for_series(&db.pool, series)
+    let watchers = watchers_for_series(&db.pool, series, &db.restrictions().await)
         .await
         .expect("watchers");
     assert_eq!(

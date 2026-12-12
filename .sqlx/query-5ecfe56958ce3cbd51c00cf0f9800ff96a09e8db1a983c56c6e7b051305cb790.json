@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM privacy_restriction_carryover WHERE id IN ( SELECT id FROM privacy_restriction_carryover WHERE subject_ref = $1 LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5ecfe56958ce3cbd51c00cf0f9800ff96a09e8db1a983c56c6e7b051305cb790"
+}

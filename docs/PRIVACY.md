@@ -2,19 +2,20 @@
 
 How TankoVault answers GDPR requests: an export of everything held about an account (Art. 15 and
 20), its erasure (Art. 17), and restriction of processing and objection (Art. 18 and 21). The
-work runs on the engine in `crates/dsr` (its integration guide is
-[`crates/dsr/README.md`](../crates/dsr/README.md)), hosted by the `privacy` service.
+work runs on [tabula](https://github.com/TimSchoenle/tabula) 1.0, pinned as a git dependency,
+hosted by the `privacy` service.
 
 ## Where each piece lives
 
 | Piece | Where |
 |---|---|
-| Job queue, tasks, artifacts, download tickets, restrictions | schema `dsr` (`crates/dsr/store-pg`) |
-| Engine: worker, sweeper, archive, blob stores | `crates/dsr/{core,runtime,archive,blob}` |
+| Job queue, tasks, artifacts, download tickets, restrictions, erasure ledger | schema `tabula` (`tabula-store-pg`) |
+| Engine: worker, sweeper, ledger keeper, archive, blob stores | `tabula-{core,runtime,archive,blob}` |
+| The process-local restriction copy | `crates/db/src/restrictions.rs` |
 | What is exported and how each table is erased | `crates/db/src/repo/privacy/sections/` |
-| Freeze, finalize, erasure ledger table | `crates/db/src/repo/privacy/erasure.rs` |
+| Freeze and finalize | `crates/db/src/repo/privacy/erasure.rs` |
 | Restrictions as TankoVault applies them | `crates/db/src/repo/privacy/restrictions.rs`, `crates/domain/src/processing.rs` |
-| The worker process, finisher, finalizer, ledger reconciler | `services/privacy` |
+| The worker process, finalizer, upkeep (due lifts, failed-erasure audit) | `services/privacy` |
 | Subject endpoints | `services/api/src/me/privacy.rs`, `services/api/src/privacy_download.rs` |
 | Operator endpoints | `services/api/src/admin/privacy.rs` |
 | Account and console pages | `web/frontend/src/views/{account,console}/privacy*.rs` |
@@ -27,9 +28,10 @@ removal waits for a release that has shipped the job paths.
 
 ## The job lifecycle
 
-The API creates a job in `dsr.jobs` with its first task. `privacy` workers claim tasks by class,
+The API creates a job in `tabula.jobs` with its first task. `privacy` workers claim tasks by class,
 under a lease that each heartbeat renews. A task whose lease runs out is reclaimed by another
-worker; a failed task retries with backoff up to `privacy.max_attempts`, and then fails the job.
+worker; a failed task retries with backoff up to `privacy.host.max_attempts`, and then fails the
+job. Finished jobs are pruned after `privacy.sweeper.job_retention` (90 days).
 
 | Kind | Phases |
 |---|---|
@@ -41,12 +43,12 @@ volumes. An erasure cannot be cancelled once the account is frozen.
 
 ## Worker profiles
 
-A `privacy` replica claims the classes in `privacy.classes`: `privacy.control` (plan, assemble,
-verify, deliver, finalize), `privacy.light` and `privacy.heavy` (extracts and erase batches,
-split at `privacy.heavy_cost` rows). The default replica claims all three. To keep one large
-account from starving everyone else, run one replica with `["privacy.control",
-"privacy.light"]` and a few with `["privacy.heavy"]` and a high `privacy.max_task_cost`, and set
-`privacy.max_in_flight_per_job`. Every class must be claimed by some replica.
+A `privacy` replica claims the classes in `privacy.profile.classes`: `privacy.control` (plan,
+assemble, verify, deliver, finalize), `privacy.light` and `privacy.heavy` (extracts and erase
+batches, split at `privacy.worker.heavy_cost`). The default replica claims all three. To keep one
+large account from starving everyone else, run one replica with `["privacy.control",
+"privacy.light"]` and a few with `["privacy.heavy"]` and a high `privacy.profile.max_task_cost`,
+and set `privacy.store.max_in_flight_per_job`. Every class must be claimed by some replica.
 
 ## The archive
 
@@ -73,16 +75,18 @@ named `tankovault-export-<job>-<nnn>.zip`. Every volume carries:
   exported.
 
 **At rest, each volume is sealed.** It is encrypted with AES-256-GCM in the STREAM construction,
-under a fresh data key per volume. The data key is wrapped by the key-encryption key
-`privacy.kek.current`, and the wrapped key is stored on the artifact row.
+under a fresh data key per volume. The data key is wrapped by the current key of the key ring
+(`privacy.keys`: a mounted Secret directory, re-read while running, or inline keys), and the
+wrapped key is stored on the artifact row.
 
 The sealed form is a 7-byte random nonce prefix followed by 64 KiB plaintext chunks, each followed
 by its 16-byte tag. Chunk `i`'s nonce is the prefix, then `i` as a 32-bit big-endian counter, then
 a last-chunk flag byte. The associated data is the artifact id and the volume number. Together
 these mean a reordered, repeated, truncated or transplanted chunk fails to open.
 
-Volumes expire after `privacy.artifact_ttl_secs`, or once `privacy.max_downloads` downloads have
-been used. The sweeper then deletes them.
+Volumes expire after `privacy.terms.ttl`, or once `privacy.terms.max_downloads` downloads have
+been used. The sweeper then deletes them. Blob keys are spread over hashed prefixes
+(`privacy.blob.fanout`, on by default).
 
 ## Download tickets
 
@@ -91,8 +95,8 @@ The subject, after a step-up, mints a ticket for one volume
 `GET /v1/privacy/downloads/{ticket}`. It needs no bearer token, so a browser can save the file
 directly.
 
-- **Lifetime:** a ticket is single-use and lives `privacy.ticket_ttl_secs`. Only its digest is
-  stored, and the shared HTTP stack redacts the path before anything logs it.
+- **Lifetime:** a ticket is single-use and lives `privacy.host.ticket_ttl_secs`. Only its
+  HMAC digest under `privacy.ticket_key` is stored, and the shared HTTP stack redacts the path before anything logs it.
 - **Counting:** redeeming a ticket counts one download. A response that sends nothing (the volume
   will not open, or the range is unsatisfiable) is refunded.
 - **Integrity:** the body is decrypted and authenticated as it streams, and an authentication
@@ -130,15 +134,16 @@ residual data.
 ## The erasure ledger
 
 A restored database backup would bring back every account erased after the backup was taken. So
-each finalised erasure is also recorded as a keyed digest of the account id (HMAC-SHA-256 under
-`privacy.ledger_key`, never the id itself):
+each finalised erasure is also recorded as a keyed digest of the tenant and account id
+(HMAC-SHA-256 under `privacy.ledger_key`, never the id itself):
 
-- in `privacy_erasure_ledger`, in the finalize's transaction;
-- as `ledger/<yyyy-mm>/<digest>.json` in the blob store, which is not part of the database
-  backup.
+- in `tabula.erasure_ledger`, written by the worker in the finalize's transaction;
+- as an object under `ledger/default/<yyyy-mm>/` in the blob store, which is not part of the
+  database backup.
 
-The reconciler copies rows missing from the blob store and sweeps entries older than
-`privacy.ledger_retention_days`, which must be at least `privacy.backup_retention_days`. After a
+tabula's ledger keeper copies entries missing from the blob store and drops entries older than
+`privacy.host.ledger_retention_days`, which must be at least
+`privacy.host.backup_retention_days`. After a
 restore, `xtask privacy reapply-erasures` erases the returned accounts again. The runbook is in
 OPERATIONS §5, "The erasure ledger, and restoring a backup".
 
@@ -148,25 +153,32 @@ Completing a restriction or objection request records which processing it stops,
 request's resolution in the same transaction. The purposes, and the site enforcing each, are in
 `tankovault_domain::ProcessingPurpose` and in OPERATIONS §5, "Restriction and objection".
 
-- **Enforcement:** every site joins `dsr.processing_restrictions` in the statement that selects
-  whom to process.
+- **Enforcement:** the notifier and the sync sweep read a per-process copy of
+  `tabula.processing_restrictions` (refreshed every 5 s from tabula's change feed) and refuse
+  to run when it is over 60 s old; the recommendation build reads the restricted set once per
+  pass; a subject's own request asks the table directly.
 - **Restriction:** keeps the data and stops using it.
 - **Objection to profiling:** also deletes the derived recommendation data.
 - **Lifting:** the subject is told the reason, and the lift takes effect only after
-  `privacy.restriction_lift_notice_days` (Art. 18(3)).
+  `privacy.host.restriction_lift_notice_days` (Art. 18(3)). The privacy service's upkeep lifts
+  due restrictions every `privacy.host.upkeep_interval_secs`.
 - **Visibility:** the subject sees their restrictions on the account privacy page
   (`GET /v1/me/privacy/restrictions`), and each one is part of their export.
 
 ## Configuration pointers
 
+The full list is [`CONFIGURATION.md`](CONFIGURATION.md), section `privacy`. Every key except
+`privacy.host.*`, `ledger_key` and `ticket_key` is one of tabula's settings types, read as is.
+
 | Setting | Read by | Covers |
 |---|---|---|
-| `privacy.classes`, `concurrency`, `max_task_cost`, `lease_secs`, `heavy_cost`, `max_in_flight_per_job` | privacy | worker profiles |
-| `privacy.part_rows`, `part_bytes`, `archive.volume_max_bytes` | privacy | part and volume sizes |
-| `privacy.kek.current`, `privacy.kek.keys.*` | privacy and API | sealing and opening volumes |
-| `privacy.blob_root`, `privacy.blob.*` | privacy and API | the blob store: shared volume or S3 |
-| `privacy.artifact_ttl_secs`, `max_downloads`, `ticket_ttl_secs` | privacy, API | expiry and downloads |
-| `privacy.ledger_key`, `ledger_retention_days`, `backup_retention_days`, `reconcile_interval_secs` | privacy | the erasure ledger |
-| `privacy.erase_batch_rows`, `erase_lock_timeout_ms` | privacy | erase batch size and lock timeout |
-| `privacy.restriction_lift_notice_days` | API | the Art. 18(3) notice period |
+| `privacy.profile.*`, `privacy.worker.*`, `privacy.store.*` | privacy | worker profiles, retries, leases |
+| `privacy.host.part_rows`, `part_bytes`, `privacy.archive.*` | privacy | part and volume sizes, encoding |
+| `privacy.keys.dir` (or `keys.current` and `keys.keys.*`) | privacy and API | sealing and opening volumes |
+| `privacy.blob.*` | privacy and API | the blob store: filesystem or S3, key fanout |
+| `privacy.terms.*`, `privacy.delivery.*`, `privacy.host.ticket_ttl_secs`, `privacy.ticket_key` | privacy, API | expiry and downloads |
+| `privacy.ledger_key`, `privacy.host.ledger_retention_days`, `backup_retention_days` | privacy | the erasure ledger |
+| `privacy.sweeper.*` | privacy | blob sweeps and the 90-day job retention |
+| `privacy.host.erase_batch_rows`, `erase_lock_timeout_ms` | privacy | erase batch size and lock timeout |
+| `privacy.host.restriction_lift_notice_days` | API | the Art. 18(3) notice period |
 | `TANKOVAULT_PRIVACY_DB_PASSWORD` | compose | the privacy service's own database role |

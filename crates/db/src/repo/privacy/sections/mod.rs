@@ -16,27 +16,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dsr_core::{
-    ErasePolicy, ExportPolicy, Partition, RegistryError, RowSink, Section, SectionEraser,
-    SectionError, SectionInfo, SectionRegistry, SubjectRef,
-};
 use futures::TryStreamExt;
 use serde_json::{Value as Json, json};
 use sqlx::{PgConnection, PgPool};
-use time::OffsetDateTime;
+use tabula_core::{
+    EraseContext, ErasePolicy, ExportPolicy, ExtractContext, Partition, PlanContext, RegistryError,
+    RowSink, Section, SectionEraser, SectionError, SectionInfo, SectionRegistry, SubjectRef,
+};
 use uuid::Uuid;
 
 use queries::{Paged, Whole};
-
-/// Error message of a job that ended before archives were built.
-///
-/// Every part was verified and nothing packaged them. The privacy service resumes such a job when
-/// it starts; until then the API reports one failed with exactly this message as "parts ready".
-pub const ARCHIVE_PENDING: &str = "archive pending: parts are ready, packaging is not built yet";
-
-/// Error message a job that waited for packaging ends with when its parts were deleted meanwhile.
-pub const PARTS_EXPIRED: &str =
-    "the extracted parts expired before the archive could be built; start a new export";
 
 /// Prefix of a downloaded archive's file name.
 pub const ARCHIVE_PREFIX: &str = "tankovault";
@@ -640,21 +629,6 @@ const SERVICE_GRANTS: &[(&str, Privilege, &str)] = &[
         "the finalize closes the subject's requests",
     ),
     (
-        "privacy_erasure_ledger",
-        Privilege::Select,
-        "the reconciler copies rows to the blobs",
-    ),
-    (
-        "privacy_erasure_ledger",
-        Privilege::Insert,
-        "the finalize records the erasure",
-    ),
-    (
-        "privacy_erasure_ledger",
-        Privilege::Delete,
-        "the reconciler sweeps expired entries",
-    ),
-    (
         "audit_log",
         Privilege::Insert,
         "finalised, failed and purged events",
@@ -694,7 +668,7 @@ const SERVICE_GRANTS: &[(&str, Privilege, &str)] = &[
 /// Every `public` table privilege the privacy service's role needs, derived from the sections.
 ///
 /// `SELECT` on what each reads or checks, `DELETE` on what each erases, plus what the service does
-/// around them. `tankovault_grant_privacy_role()` (migration 0074) must grant exactly this.
+/// around them. `tankovault_grant_privacy_role()` (migration 0085) must grant exactly this.
 #[must_use]
 pub fn role_grants() -> BTreeSet<(&'static str, Privilege)> {
     let mut grants = BTreeSet::new();
@@ -823,8 +797,7 @@ impl<K: Clone> Cutter<K> {
 }
 
 fn subject_id(subject: &SubjectRef) -> Result<Uuid, SectionError> {
-    Uuid::parse_str(subject.as_str())
-        .map_err(|_| SectionError::permanent("subject is not a user id"))
+    Uuid::parse_str(subject.id()).map_err(|_| SectionError::permanent("subject is not a user id"))
 }
 
 fn db_error(name: &str, err: &sqlx::Error) -> SectionError {
@@ -868,13 +841,9 @@ impl Section for SpecSection {
         }
     }
 
-    async fn plan(
-        &self,
-        subject: &SubjectRef,
-        as_of: OffsetDateTime,
-    ) -> Result<Vec<Partition>, SectionError> {
-        let user = subject_id(subject)?;
-        let as_of = as_of.unix_timestamp_nanos().to_string();
+    async fn plan(&self, cx: &PlanContext<'_>) -> Result<Vec<Partition>, SectionError> {
+        let user = subject_id(cx.subject)?;
+        let as_of = cx.as_of.unix_timestamp_nanos().to_string();
         match self.spec.source {
             Source::None => Ok(Vec::new()),
             Source::Whole(_) => Ok(vec![Partition {
@@ -910,11 +879,10 @@ impl Section for SpecSection {
 
     async fn extract(
         &self,
-        subject: &SubjectRef,
-        partition: &Partition,
+        cx: &ExtractContext<'_>,
         sink: &mut dyn RowSink,
     ) -> Result<(), SectionError> {
-        let user = subject_id(subject)?;
+        let user = subject_id(cx.subject)?;
         let mut conn = self
             .pool
             .acquire()
@@ -937,7 +905,7 @@ impl Section for SpecSection {
                 Ok(())
             }
             Source::Paged(area) => {
-                let bounds = &partition.bounds;
+                let bounds = &cx.partition.bounds;
                 let hi = bounds
                     .get("hi")
                     .filter(|v| v.is_array())
@@ -1030,15 +998,15 @@ impl SectionEraser for SpecEraser {
         erase_after(self.spec.name)
     }
 
-    async fn erase(&self, subject: &SubjectRef, _batch: &Partition) -> Result<u64, SectionError> {
-        let user = subject_id(subject)?;
+    async fn erase(&self, cx: &EraseContext<'_>, _batch: &Partition) -> Result<u64, SectionError> {
+        let user = subject_id(cx.subject)?;
         self.batch(user)
             .await
             .map_err(|e| db_error(self.spec.name, &e))
     }
 
-    async fn verify_erased(&self, subject: &SubjectRef) -> Result<bool, SectionError> {
-        let user = subject_id(subject)?;
+    async fn verify_erased(&self, cx: &EraseContext<'_>) -> Result<bool, SectionError> {
+        let user = subject_id(cx.subject)?;
         let mut conn = self
             .pool
             .acquire()

@@ -729,7 +729,7 @@ re-created, in the compliance log, the identifier the erasure destroyed.
 
 **Background exports at rest.** The `privacy` service writes parts in the clear while a job runs,
 seals them into AES-256-GCM encrypted ZIP volumes, and deletes the parts. Each volume has its own
-key, wrapped under `privacy.kek`; deleting a volume erases the wrapped key first, so the file is
+key, wrapped under the key ring's current key (`privacy.keys`); deleting a volume erases the wrapped key first, so the file is
 unreadable from that moment. The sweeper deletes volumes that have expired or used up their
 downloads, and any blob no row refers to. `api` decrypts as it streams, so **`api` and `privacy`
 must share one filesystem** (compose mounts the `privacy-blobs` volume read-only into `api`) until
@@ -817,27 +817,69 @@ or a legal obligation, and such a request is answered by an operator.
 "informed before the restriction is lifted" is met: the notice is durable and precedes the change
 by the notice period, not by the same transaction.
 
-The record is the engine's `dsr.processing_restrictions`; each processing site joins it in the
-statement that selects whom to process, never asks per subject.
+The record is the engine's `tabula.processing_restrictions`. The notifier and the sync service
+keep a copy refreshed every 5 s from its change feed and fail closed once it is 60 s old: the
+notifier holds the event until the copy is fresh again, without spending its four deliveries, and
+the sync sweep skips the tick and logs `restrictions:`. A long
+transaction anywhere on the cluster holds new changes back from the feed, so a restriction
+recorded during one can leave both services refusing until it ends. The recommendation build
+reads the restricted set once per pass. Until the [cut-over](#cutting-over-to-tabula-one-way)
+import has run, all of them also count the rows in `privacy_restriction_carryover` as in force.
+
+### Cutting over to tabula (one-way)
+
+The release that moves the privacy engine to tabula 1.0 keeps nothing of the old engine:
+migration `0085_tabula_cut` drops schema `dsr` and `privacy_erasure_ledger`, and the new engine
+starts with schema `tabula`, new keys and an empty blob layout. There is no way back short of
+restoring the database and the blob store from before step 1. Plan a maintenance window.
+
+1. **Let outstanding erasures finish**, then **stop everything that processes subjects:**
+   `privacy`, `notifier`, `sync`, `control-plane` and `api`. `0085` refuses to run while an
+   account is `erasing`: dropping its job would leave it frozen with nothing to finish it. Find
+   them with `SELECT count(*) FROM users WHERE status = 'erasing'`; a failed one needs
+   a retry first (`POST /v1/admin/privacy/jobs/{id}/retry`). Exports in flight are abandoned; their subjects request a new one.
+2. **Set the new configuration** ([`CONFIGURATION.md`](CONFIGURATION.md), section `privacy`, and
+   §8 "Removed keys"): a key ring (`TANKOVAULT_PRIVACY__KEYS__DIR` pointing at a mounted Secret
+   directory), a new `TANKOVAULT_PRIVACY__LEDGER_KEY`, `TANKOVAULT_PRIVACY__TICKET_KEY` on both
+   `api` and `privacy`, and `TANKOVAULT_PRIVACY__HOST__BACKUP_RETENTION_DAYS`.
+3. **Delete the old blobs:** the top-level `jobs/` and `ledger/` prefixes of the volume or bucket.
+   The new engine writes under two-hex-digit prefixes (`3f/jobs/…`, `aa/ledger/…`), so nothing
+   new is caught by this.
+4. **Deploy and migrate:** start `migrate` (bootstrap), which applies tabula's migrations and
+   `0085`. Before it drops `dsr`, `0085` copies every restriction still in force into
+   `privacy_restriction_carryover`.
+5. **Start the services.** Every processing site treats a row of `privacy_restriction_carryover`
+   as a restriction in force, exactly as if tabula held it, so no restricted subject is processed
+   while the rows wait for step 6.
+6. **Import the restrictions** into tabula:
+
+   ```bash
+   cargo run -p xtask -- privacy import-restrictions
+   ```
+
+   Each row moves in its own transaction: recorded in tabula, its lift scheduled if one was
+   announced, and deleted from the holding table. A run that fails part-way leaves the rest in
+   force where they are; run it again. It prints counts only. Until it has run, a restriction
+   carried over cannot be lifted in the console, and the table stays non-empty; check with
+   `SELECT count(*) FROM privacy_restriction_carryover`, which must be 0.
+7. **Quarantine the backups taken before step 4.** The old ledger is gone, so `reapply-erasures`
+   cannot erase again the accounts such a backup would bring back. Delete them, or keep them
+   where restoring one needs a deliberate decision.
 
 ### The erasure ledger, and restoring a backup
 
 A restored backup brings back every account erased after it was taken. To erase them again, every
-finalised erasure is recorded twice, under a keyed digest of the account id
+finalised erasure is recorded twice, under a keyed digest of the tenant and account id
 (`privacy.ledger_key`), never the id:
 
-- in `privacy_erasure_ledger`, in the transaction that deletes the account; and
-- as its own object, `ledger/<yyyy-mm>/<digest>.json`, in the `privacy` service's blob store,
-  **which is not in the database backup**. The reconciler copies any row missing from these objects
-  every `privacy.reconcile_interval_secs`, so a failed write heals by itself.
+- in `tabula.erasure_ledger`, in the transaction that finalizes the erasure; and
+- as its own object in the `privacy` service's blob store, `ledger/default/<yyyy-mm>/<digest>.json`
+  as the engine names it, stored as `aa/ledger/default/…` with `privacy.blob.fanout` on,
+  **which is not in the database backup**. tabula's ledger keeper copies any entry missing from
+  the blob store on every pass, so a failed write heals by itself.
 
-Releases before the S3 backend kept one `ledger/erasures-<yyyy-mm>.ndjson` object per month. The
-first reconcile pass after start splits each into entry objects and deletes it only once every
-entry reads back; until then both layouts are read, and a source with an unreadable line is left
-in place and logged on every pass.
-
-Entries are kept `privacy.ledger_retention_days`, which must be at least
-`privacy.backup_retention_days`. Back the blob store's `ledger/` prefix up on its own schedule,
+Entries are kept `privacy.host.ledger_retention_days`, which must be at least
+`privacy.host.backup_retention_days`. Back the blob store's `aa/ledger/` prefix up on its own schedule,
 never restored together with an older database. On S3, protect it in the bucket instead (below).
 
 **After restoring a database backup**, before switching traffic back on:
@@ -861,10 +903,9 @@ never restored together with an older database. On S3, protect it in the bucket 
 ### The privacy service's database role
 
 The `privacy` service connects as `tankovault_privacy`, not the owner role. It holds only what
-`tankovault_grant_privacy_role()` grants (migration `0074`): everything in schema `dsr`, `SELECT`
+`tankovault_grant_privacy_role()` grants (redefined in migration `0085`): everything in schema `tabula`, `SELECT`
 on the tables the export sections read, `DELETE` on those the erasure deletes, `UPDATE` where it
-pseudonymises or closes a record, and `INSERT` on `notifications`, `privacy_erasure_ledger` and
-`audit_log`. `services/privacy/tests/role.rs` derives the expected set from the section registry
+pseudonymises or closes a record, and `INSERT` on `notifications` and `audit_log`. `services/privacy/tests/role.rs` derives the expected set from the section registry
 and fails on a missing or a surplus grant, and runs an export and an erasure as the role.
 
 - **Fresh volume:** `deploy/postgres/initdb/10-privacy-role.sh` creates the role from
@@ -895,21 +936,21 @@ The bucket:
 - must exist before either service starts; neither creates it;
 - needs an `AbortIncompleteMultipartUpload` lifecycle rule (one day). Uploads are aborted when a
   write fails or is cancelled, but an abort that itself fails leaves parts holding subject data;
-- should protect `ledger/`: it is what erases accounts again after a restore, and a deletion
+- should protect `aa/ledger/`: it is what erases accounts again after a restore, and a deletion
   there is silent. **Prefer object lock in governance mode, or versioning, on a bucket holding
   only the ledger.** On a shared bucket, versioning keeps every deleted export volume and part
   as a noncurrent version, which outlives the erasure that deleted it; add a
-  `NoncurrentVersionExpiration` rule of a day or less on every prefix but `ledger/`, or keep the
+  `NoncurrentVersionExpiration` rule of a day or less on every prefix but `aa/ledger/`, or keep the
   ledger in a bucket of its own (a second deployment-wide prefix is not enough: a lifecycle rule
   is the only scope versioning has).
 
   Neither keeps an entry *visible*: `reapply-erasures` reads current objects only, and a delete
   on a versioned or locked bucket still adds a delete marker that hides the entry from it. So
-  either deny deletes on `ledger/` (a bucket policy allowing `DeleteObject` there only to the
+  either deny deletes on `aa/ledger/` (a bucket policy allowing `DeleteObject` there only to the
   privacy service's own key, which deletes only entries past retention, and no current-version
-  expiration rule on `ledger/`, since a lifecycle expiry adds the same marker and no bucket policy
+  expiration rule on `aa/ledger/`, since a lifecycle expiry adds the same marker and no bucket policy
   stops it), or, before running
-  `reapply-erasures` after a restore, check `ledger/` for delete markers newer than the backup and
+  `reapply-erasures` after a restore, check `aa/ledger/` for delete markers newer than the backup and
   remove them to bring those entries back. Which of the two is the operator's choice.
 
 Switching, on a running deployment:
@@ -917,12 +958,11 @@ Switching, on a running deployment:
 1. Stop `privacy`. Finished exports in the volume are not moved: subjects with one open lose the
    download and must export again; the volume's contents are deleted with it in step 5.
 2. Copy the ledger into the bucket, keeping the key layout, for example
-   `aws s3 cp --recursive /var/lib/tankovault/privacy/ledger s3://<bucket>/<prefix>/ledger`. Old
-   monthly objects are migrated by the service in the bucket as they would have been on disk.
+   `aws s3 cp --recursive /var/lib/tankovault/privacy/aa/ledger s3://<bucket>/<prefix>/aa/ledger`.
 3. Set `TANKOVAULT_PRIVACY__BLOB__*` on **both** `privacy` and `api`, and remove the volume
    mount from both.
-4. Start `privacy`, then `api`. Check the `privacy` log for `legacy erasure ledger objects
-   migrated` (when step 2 copied monthly objects) and no `erasure ledger reconcile failed`.
+4. Start `privacy`, then `api`. Check the `privacy` log for no `tabula erasure ledger pass
+   failed`.
 5. Once the ledger in the bucket is verified (`reapply-erasures` against a scratch database prints
    the entry count), delete the old volume: it still holds parts and volumes, which are personal
    data.

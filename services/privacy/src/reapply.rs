@@ -1,20 +1,19 @@
 //! Owns applying recorded erasures again after a database restore brought erased accounts back.
 //!
-//! The blob-store ledger is the record: a restored database carries an older ledger table, or
-//! none, but the objects were never part of the backup. Every account whose keyed digest is in
-//! the objects is frozen and queued for a normal erasure, which the privacy service then runs.
+//! tabula's blob-store ledger is the record: a restored database carries an older ledger table,
+//! but the objects were never part of the backup. Every account whose keyed digest is in the
+//! objects is frozen and queued for a normal erasure, which the privacy service then runs.
+//!
+//! Not `tabula_runtime::reapply_erasures`: that creates the job alone, and an erasure here must
+//! start with the host's freeze in the same transaction.
 
-use std::collections::BTreeSet;
-
-use dsr_core::TaskClass;
-use secrecy::SecretSlice;
+use tabula_core::{LedgerKey, SubjectRef, TaskClass};
+use tabula_runtime::BlobLedger;
 use tankovault_db::PgPool;
 use tankovault_db::repo::privacy::erasure::{self, Freeze, FreezeOutcome, Origin, Refusal};
 use tankovault_db::repo::privacy::sections::SINGLETON_CLASS;
 use tankovault_domain::UserId;
 use time::OffsetDateTime;
-
-use crate::ledger::BlobLedger;
 
 /// What one run did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,7 +21,7 @@ pub struct ReapplyReport {
     /// Entries read from the ledger objects.
     pub ledger_entries: usize,
     /// Accounts found again, and the erasure jobs queued for them.
-    pub queued: Vec<dsr_core::JobId>,
+    pub queued: Vec<tabula_core::JobId>,
     /// Accounts already being erased; nothing was done.
     pub already_erasing: usize,
     /// Accounts the guards refused, by reason; nothing was done.
@@ -38,13 +37,12 @@ pub struct ReapplyReport {
 pub async fn reapply_erasures(
     pool: &PgPool,
     ledger: &BlobLedger,
-    key: &SecretSlice<u8>,
+    key: &LedgerKey,
     max_attempts: u32,
 ) -> anyhow::Result<ReapplyReport> {
-    let entries = ledger.entries().await?;
-    let erased: BTreeSet<String> = entries.iter().map(|e| e.subject_hmac.clone()).collect();
+    let erased = ledger.recorded().await?;
     let mut report = ReapplyReport {
-        ledger_entries: entries.len(),
+        ledger_entries: erased.len(),
         ..ReapplyReport::default()
     };
     if erased.is_empty() {
@@ -52,7 +50,8 @@ pub async fn reapply_erasures(
     }
     let singleton_class = TaskClass::new(SINGLETON_CLASS)?;
     for id in erasure::account_ids(pool).await? {
-        if !erased.contains(&tankovault_auth::ledger::subject_digest(key, id)) {
+        let subject = SubjectRef::new(id.to_string())?;
+        if !erased.contains(&(subject.tenant().clone(), key.digest(&subject))) {
             continue;
         }
         let freeze = Freeze {

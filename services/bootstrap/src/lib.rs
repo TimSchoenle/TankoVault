@@ -11,7 +11,7 @@ use secrecy::{SecretSlice, SecretString};
 use tankovault_db::PgPool;
 use tankovault_domain::{AdapterKind, PresetLink, ProviderId};
 
-/// Applies every pending migration: `tessera`, the application's, then `dsr`.
+/// Applies every pending migration: `tessera`, the application's, then `tabula`.
 ///
 /// `tessera` (the session system) goes first because host triggers call its functions, and it
 /// references no host table.
@@ -22,7 +22,7 @@ use tankovault_domain::{AdapterKind, PresetLink, ProviderId};
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     migrate_tessera(pool).await?;
     tankovault_db::migrate(pool).await?;
-    migrate_dsr(pool).await?;
+    migrate_tabula(pool).await?;
     grant_privacy_role(pool).await?;
     Ok(())
 }
@@ -30,7 +30,7 @@ pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
 /// Re-applies the privacy service's grants after both migrators ran.
 ///
 /// The host migration that defines `tankovault_grant_privacy_role()` runs before the engine's, so
-/// on a fresh database the `dsr` tables do not exist yet when it first grants; and a role created
+/// on a fresh database the `tabula` tables do not exist yet when it first grants; and a role created
 /// after migrating would otherwise never be granted. A no-op without the role.
 async fn grant_privacy_role(pool: &PgPool) -> anyhow::Result<()> {
     // Unchecked on purpose: a function call has nothing for the sqlx cache to check, and the
@@ -47,22 +47,9 @@ async fn migrate_tessera(pool: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Schema the export engine's tables and migration history live in.
-const DSR_SCHEMA: &str = "dsr";
-/// The engine's own history table, apart from the application's `public._sqlx_migrations`.
-const DSR_HISTORY: &str = "dsr._sqlx_migrations";
-
-/// Applies `dsr-store-pg`'s migrations, embedded from its directory.
-///
-/// Not `dsr_store_pg::migrate`: `xtask` links this crate, and must not compile that crate's
-/// checked queries (see `migrate_dsr_schema` there). `tessera-pg` brings its own offline cache in
-/// the dependency, so that reason does not apply to it. The schema and history table must stay equal
-/// to `dsr_store_pg::migrate`'s, or the two would apply the same migrations twice.
-async fn migrate_dsr(pool: &PgPool) -> anyhow::Result<()> {
-    let mut migrator = sqlx::migrate!("../../crates/dsr/store-pg/migrations");
-    migrator.create_schema(DSR_SCHEMA);
-    migrator.dangerous_set_table_name(DSR_HISTORY);
-    migrator.run(pool).await?;
+/// Applies `tabula-store-pg`'s migrations into its own `tabula` schema and history table.
+async fn migrate_tabula(pool: &PgPool) -> anyhow::Result<()> {
+    tabula_store_pg::migrate(pool).await?;
     Ok(())
 }
 

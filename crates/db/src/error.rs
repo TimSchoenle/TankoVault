@@ -24,7 +24,11 @@ pub enum DbError {
     Serialization(#[from] serde_json::Error),
     /// The data-subject-request job store failed inside a repository transaction.
     #[error("job store: {0}")]
-    JobStore(#[from] dsr_core::StoreError),
+    JobStore(#[from] tabula_core::StoreError),
+    /// The process's copy of the restrictions in force could not answer: too old, never
+    /// filled, or of another tenant. Callers fail closed on it.
+    #[error("restrictions: {0}")]
+    Restrictions(#[from] tabula_core::RestrictionCacheError),
 }
 
 impl DbError {

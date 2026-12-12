@@ -8,9 +8,12 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-use dsr_core::{ExportPolicy, Partition, RowSink, SectionError, SubjectRef};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tabula_core::{
+    EraseContext, ExportPolicy, ExtractContext, JobId, Partition, PlanContext, RowSink,
+    SectionError, SubjectRef,
+};
 use tankovault_db::repo::privacy::erasure::{self, EraseOptions, Origin};
 use tankovault_db::repo::privacy::sections::{self, EraseSettings, SectionSettings};
 use tankovault_test_support::{TestDb, privacy_fixture};
@@ -82,27 +85,27 @@ async fn the_role_holds_exactly_the_grants_the_sections_need() {
     );
 
     // Everything in the engine's schema.
-    let dsr_tables: i64 = sqlx::query_scalar(
+    let tabula_tables: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM information_schema.tables \
-          WHERE table_schema = 'dsr' AND table_type = 'BASE TABLE'",
+          WHERE table_schema = 'tabula' AND table_type = 'BASE TABLE'",
     )
     .fetch_one(&db.pool)
     .await
-    .expect("count dsr tables");
-    // By oid, so no table name is resolved outside `dsr`.
-    let dsr_full: i64 = sqlx::query_scalar(
+    .expect("count tabula tables");
+    // By oid, so no table name is resolved outside `tabula`.
+    let tabula_full: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-          WHERE n.nspname = 'dsr' AND c.relkind = 'r' \
+          WHERE n.nspname = 'tabula' AND c.relkind = 'r' \
             AND has_table_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, DELETE')",
     )
     .bind(ROLE)
     .fetch_one(&db.pool)
     .await
-    .expect("count dsr grants");
-    assert!(dsr_tables > 0);
+    .expect("count tabula grants");
+    assert!(tabula_tables > 0);
     assert_eq!(
-        dsr_full, dsr_tables,
-        "a dsr table the role cannot fully use"
+        tabula_full, tabula_tables,
+        "a tabula table the role cannot fully use"
     );
 }
 
@@ -145,19 +148,24 @@ async fn an_export_an_erasure_and_a_finalize_run_as_the_role() {
         },
     )
     .expect("registry");
+    let (job, now) = (JobId::new(), OffsetDateTime::now_utc());
+    let cancel = tankovault_service::CancellationToken::new();
     let mut rows = 0;
     for section in registry.iter() {
         if section.export_policy() != ExportPolicy::Exported {
             continue;
         }
         for partition in section
-            .plan(&subject, OffsetDateTime::now_utc())
+            .plan(&PlanContext::new(&subject, now, job, cancel.clone()))
             .await
             .unwrap_or_else(|e| panic!("plan {}: {e}", section.name()))
         {
             let mut sink = Discard(0);
             section
-                .extract(&subject, &partition, &mut sink)
+                .extract(
+                    &ExtractContext::new(&subject, &partition, now, job, 1, cancel.clone()),
+                    &mut sink,
+                )
                 .await
                 .unwrap_or_else(|e| panic!("extract {}: {e}", section.name()));
             rows += sink.0;
@@ -178,16 +186,17 @@ async fn an_export_an_erasure_and_a_finalize_run_as_the_role() {
         bounds: serde_json::Value::Null,
         cost: 1,
     };
+    let cx = EraseContext::new(&subject, now, job, 1, cancel.clone());
     for eraser in &erasers {
         while eraser
-            .erase(&subject, &batch)
+            .erase(&cx, &batch)
             .await
             .unwrap_or_else(|e| panic!("erase {}: {e}", eraser.name()))
             > 0
         {}
         assert!(
             eraser
-                .verify_erased(&subject)
+                .verify_erased(&cx)
                 .await
                 .unwrap_or_else(|e| panic!("verify {}: {e}", eraser.name())),
             "{} left rows",
@@ -211,9 +220,6 @@ async fn an_export_an_erasure_and_a_finalize_run_as_the_role() {
     erasure::resolve_requests(&mut tx, fixture.subject, None, None)
         .await
         .expect("close requests");
-    erasure::insert_ledger(&mut *tx, &"a".repeat(64), OffsetDateTime::now_utc())
-        .await
-        .expect("ledger");
     tankovault_db::repo::audit::record(
         &mut *tx,
         &tankovault_db::repo::audit::AuditRecord {
@@ -243,9 +249,4 @@ async fn an_export_an_erasure_and_a_finalize_run_as_the_role() {
             .expect("delete the account")
     );
     tx.commit().await.expect("commit as the role");
-
-    erasure::ledger(&role).await.expect("read the ledger");
-    erasure::sweep_ledger(&role, OffsetDateTime::now_utc() - time::Duration::days(1))
-        .await
-        .expect("sweep the ledger");
 }

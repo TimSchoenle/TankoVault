@@ -81,8 +81,10 @@ The complete surface (every `TANKOVAULT_*` key, its default, and which service r
 - `TANKOVAULT_ANILIST__CLIENT_ID` / `__CLIENT_SECRET` / `__REDIRECT_URI`: AniList OAuth app.
 - `TANKOVAULT_ANILIST__TOKEN_ENCRYPTION_KEY`: base64 32-byte key for tokens at rest; generate
   with `openssl rand -base64 32`.
-- `TANKOVAULT_PRIVACY__KEK__KEYS__V1`: base64 32-byte key personal-data exports are sealed under,
+- `TANKOVAULT_PRIVACY__KEYS__KEYS__V1`: base64 32-byte key personal-data exports are sealed under,
   the same for `api` and `privacy`; generate with `openssl rand -base64 32`.
+- `TANKOVAULT_PRIVACY__TICKET_KEY`: base64 key (at least 32 bytes) download tickets are digested
+  under, for `api`; generate with `openssl rand -base64 32`.
 
 **Password pepper** (`TANKOVAULT_AUTH__PASSWORD_PEPPER`): a server-side secret mixed into every
 argon2id hash so a database leak alone cannot be brute-forced offline. Empty by default, which
@@ -272,7 +274,7 @@ destructive command:
 
 | Command | When | Needs |
 |---|---|---|
-| `bootstrap migrate` | Before every rollout, as a `Job` or `initContainer`. Idempotent. | `TANKOVAULT_DATABASE__URL` |
+| `bootstrap migrate` | Before every rollout, as a `Job` or `initContainer`. Idempotent. The release that moves the privacy engine to tabula is the exception: follow [OPERATIONS.md, "Cutting over to tabula"](../docs/OPERATIONS.md#cutting-over-to-tabula-one-way), which exports restrictions before this step and imports them before the services start. | `TANKOVAULT_DATABASE__URL` |
 | `bootstrap seed-admin` | Once, at install. Creates the first administrator: the only account privilege is ever minted for, since registration confers none. Create-only: re-running changes nothing. | `TANKOVAULT_SEED_ADMIN_PASSWORD`, and `TANKOVAULT_AUTH__PASSWORD_PEPPER` **exactly as the api has it** |
 | `bootstrap seed-providers` | **Before every rollout**, alongside `migrate`. Installs presets this build ships that the deployment lacks, and re-applies each one to the providers still following it: that is how a selector fix reaches an existing installation. It never touches a provider you registered yourself, one you have unlocked in the console, or *any* provider's crawl budget or pause state. New rows arrive enabled. | `TANKOVAULT_DATABASE__URL` |
 

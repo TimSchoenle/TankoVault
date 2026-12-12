@@ -105,7 +105,7 @@ const STALE_DB_AFTER: StdDuration = StdDuration::from_hours(1);
 ///
 /// The name deliberately does not match the `tv_test_%` pattern [`sweep_stale_dbs`] drops: it is
 /// meant to outlive a run.
-const CATALOGUE_TEMPLATE: &str = "tv_catalogue_template_v43";
+const CATALOGUE_TEMPLATE: &str = "tv_catalogue_template_v45";
 
 /// Advisory-lock key serialising catalogue-template creation and cloning across test binaries.
 ///
@@ -390,9 +390,9 @@ async fn build_catalogue_template(base_url: &str, admin: &mut PgConnection) {
         .expect("run migrations against the catalogue template");
     // Both migrators, as a deployment and `TestDb::spawn` run them: host queries join the
     // engine's tables, and `repo_query_plans` plans every cached query against this template.
-    dsr_store_pg::migrate(&pool)
+    tabula_store_pg::migrate(&pool)
         .await
-        .expect("run the dsr migrations against the catalogue template");
+        .expect("run the tabula migrations against the catalogue template");
     catalogue::seed(&pool).await;
     // Awaited, not dropped: the rename below needs every session gone, and `close` is what
     // waits for that.
@@ -451,9 +451,9 @@ impl TestDb {
         tankovault_db::migrate(&pool)
             .await
             .expect("run migrations against the test database");
-        dsr_store_pg::migrate(&pool)
+        tabula_store_pg::migrate(&pool)
             .await
-            .expect("run the dsr migrations against the test database");
+            .expect("run the tabula migrations against the test database");
 
         Self { pool }
     }
@@ -476,6 +476,22 @@ impl TestDb {
         Self {
             pool: connect_pool(&container.base_url, &db_name).await,
         }
+    }
+
+    /// A restriction copy of this database, refreshed until it answers.
+    ///
+    /// Retries for a few seconds: the feed holds a change back while any transaction older than
+    /// it is still open on the cluster, which a parallel test can be.
+    pub async fn restrictions(&self) -> tankovault_db::Restrictions {
+        let copy = tankovault_db::Restrictions::new(self.pool.clone());
+        for _ in 0..100 {
+            copy.refresh().await.expect("refresh restrictions");
+            if copy.synced() {
+                return copy;
+            }
+            tokio::time::sleep(StdDuration::from_millis(50)).await;
+        }
+        panic!("the restriction feed did not catch up within 5 s");
     }
 
     /// Seeds a user with the given username, capabilities and account status.

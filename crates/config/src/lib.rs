@@ -26,6 +26,7 @@ mod matching;
 mod messaging;
 mod metadata;
 mod metrics;
+#[cfg(feature = "privacy")]
 mod privacy;
 mod ratelimit;
 mod security;
@@ -55,10 +56,8 @@ pub use metadata::{
     TermBlocklistConfig,
 };
 pub use metrics::MetricsConfig;
-pub use privacy::{
-    BlobBackend, KekConfig, PrivacyArchiveConfig, PrivacyBlobConfig, PrivacyJobsConfig,
-    PrivacyWorkerConfig,
-};
+#[cfg(feature = "privacy")]
+pub use privacy::{PrivacyConfig, PrivacyHostConfig};
 pub use ratelimit::{RateLimitBackend, RateLimitConfig, RateLimitPolicy};
 pub use security::SecurityConfig;
 pub use sentry::{SentryConfig, SentryLevel};

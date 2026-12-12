@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dsr_archive::{ArchiveConfig, ArchiveJob, Terms};
-use dsr_core::{
-    BlobStore, ClaimedTask, Clock, JobPart, KeyProvider, NewArtifact, SectionError, SectionRegistry,
+use tabula_archive::{ArchiveConfig, ArchiveJob, Terms};
+use tabula_core::{
+    BlobStores, ClaimedTask, Clock, JobPart, KeyProvider, NewArtifact, SectionError,
+    SectionRegistry,
 };
-use dsr_runtime::Finisher;
+use tabula_runtime::Finisher;
+use tankovault_service::CancellationToken;
 
 use crate::delivery::Delivery;
 
@@ -33,29 +35,52 @@ impl Finisher for ArchiveFinisher {
         &self,
         task: &ClaimedTask,
         parts: &[JobPart],
-        blobs: &dyn BlobStore,
+        blobs: &BlobStores,
     ) -> Result<Vec<NewArtifact>, SectionError> {
         // Parts extracted before an erasure must not be sealed after it.
         if !self.delivery.subject_exists(task).await? {
             return Err(SectionError::permanent("the account no longer exists"));
         }
-        let job = ArchiveJob {
-            job: task.job_id,
-            lease: task.lease,
-            as_of: task.as_of,
-            registry: &self.registry,
-            parts,
-        };
-        let volumes = dsr_archive::assemble(
-            &self.archive,
-            job,
-            self.terms,
-            blobs,
-            self.keys.as_ref(),
-            self.clock.as_ref(),
-        )
-        .await?;
-        Ok(volumes)
+        // `assemble`'s future is not provably `Send` (a higher-ranked closure inside it), so it
+        // runs to completion on a blocking thread; dropping this future cancels it.
+        let (registry, archive, terms) = (self.registry.clone(), self.archive.clone(), self.terms);
+        let (keys, clock, blobs) = (
+            Arc::clone(&self.keys),
+            Arc::clone(&self.clock),
+            blobs.clone(),
+        );
+        let (parts, task) = (parts.to_vec(), task.clone());
+        let runtime = tokio::runtime::Handle::current();
+        let stop = CancellationToken::new();
+        let _stop_on_drop = stop.clone().drop_guard();
+        tokio::task::spawn_blocking(move || {
+            let job = ArchiveJob {
+                job: task.job_id,
+                lease: task.lease,
+                as_of: task.as_of,
+                registry: &registry,
+                parts: &parts,
+                part_key: task.part_key.as_ref(),
+                region: task.region.as_ref(),
+            };
+            runtime.block_on(async {
+                tokio::select! {
+                    assembled = tabula_archive::assemble(
+                        &archive,
+                        job,
+                        terms,
+                        &blobs,
+                        keys.as_ref(),
+                        clock.as_ref(),
+                    ) => Some(assembled),
+                    () = stop.cancelled() => None,
+                }
+            })
+        })
+        .await
+        .map_err(|_| SectionError::transient("the assembly stopped"))?
+        .ok_or_else(|| SectionError::transient("the assembly was cancelled"))?
+        .map_err(SectionError::from)
     }
 
     async fn deliver(&self, task: &ClaimedTask) -> Result<(), SectionError> {

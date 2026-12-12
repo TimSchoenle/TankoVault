@@ -1,107 +1,151 @@
-//! Owns creating, reading and ending background export jobs, and opening what they produced; the
-//! `privacy` service runs them.
+//! Owns creating, reading and ending background export jobs, and the tabula-axum API a subject
+//! follows and downloads its own through; the `privacy` service runs them.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dsr_archive::{AesKeyRing, SealedVolume, volume_file_name};
-use dsr_blob::{FsBlobStore, S3BlobStore, S3Settings};
-use dsr_core::{
-    BlobKey, BlobStore, ByteStream, JobId, JobKind, JobStatus, NewJob, SubjectRef, TaskClass,
+use async_trait::async_trait;
+use tabula_archive::{ArchiveConfig, Delivery, ReloadingKeyRing};
+use tabula_axum::{RequestApi, RequestPolicy, Stores};
+use tabula_blob::{Access, Backend, BlobStoreSettings};
+use tabula_core::{
+    BlobError, BlobKey, BlobMeta, BlobStore, BlobStores, ByteStream, Clock, CreateOutcome, JobId,
+    JobKind, JobRecord, JobStatus, JobStore, KeyProvider, KeyStream, NewJob, SubjectRef, TaskClass,
+    TenantId, TicketHasher, TicketScheme, TicketStore,
 };
-use dsr_store_pg::{
-    ArtifactSummary, CreateOutcome, JobSummary, MintOutcome, PgJobStore, PgStoreConfig,
-};
-use secrecy::SecretString;
-use tankovault_auth::{generate_refresh_token, hash_refresh_token};
-use tankovault_config::PrivacyJobsConfig;
+use tabula_store_pg::{ArtifactSummary, JobSummary, PgJobStore, PgStoreConfig};
+use tankovault_config::PrivacyConfig;
 use tankovault_contracts::admin::AdminExportJobView;
 use tankovault_contracts::me::{
     ExportJobProgress, ExportJobStatus, ExportJobView, ExportVolumeView,
 };
 use tankovault_db::PgPool;
-use tankovault_db::repo::privacy::sections::{ARCHIVE_PENDING, ARCHIVE_PREFIX, SINGLETON_CLASS};
+use tankovault_db::repo::privacy::sections::SINGLETON_CLASS;
 use tankovault_domain::UserId;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::ApiError;
 
-/// Most jobs one listing returns.
-const LIST_LIMIT: u32 = 50;
+/// How often a mounted key ring is checked for a rotation.
+const KEY_WATCH: Duration = Duration::from_secs(30);
 
-/// The export job store, and the settings jobs are created and downloaded with.
+/// The export job store, the settings jobs are created with, and the subject's API over them.
 #[derive(Clone)]
 pub struct ExportJobs {
     pub(crate) store: Arc<PgJobStore>,
+    store_config: PgStoreConfig,
     pub(crate) max_attempts: u32,
-    ticket_ttl: Duration,
     /// How long a subject is told in advance that a restriction will be lifted.
     pub(crate) lift_notice: Duration,
-    blobs: BlobSource,
-    keys: Arc<AesKeyRing>,
+    /// The subject's requests and downloads, without the host's hooks: see
+    /// [`crate::privacy_requests`].
+    pub(crate) requests: RequestApi,
+    /// The filesystem root downloads open, checked before a ticket is spent; `None` for a bucket.
+    root: Option<Arc<OpenedPerCall>>,
 }
 
-/// Where volumes are read from.
-#[derive(Clone)]
-enum BlobSource {
-    /// The `privacy` service's directory, opened per download, so a deployment that never turns
-    /// the feature on does not need it mounted.
-    Filesystem(Arc<Path>),
-    /// The `privacy` service's bucket, through one client.
-    S3(Arc<S3BlobStore>),
-}
+struct WallClock;
 
-/// One opened volume, about to be sent.
-pub(crate) struct Download {
-    /// The user it is about, and who the ticket was minted for.
-    pub subject: Uuid,
-    /// The job it belongs to.
-    pub job: Uuid,
-    /// Its volume number.
-    pub volume: u32,
-    /// The name to save it under.
-    pub file_name: String,
-    /// Size in bytes.
-    pub bytes: u64,
-    /// Lowercase hex sha256.
-    pub sha256: String,
-    sealed: SealedVolume,
+impl Clock for WallClock {
+    fn now(&self) -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
 }
 
 impl ExportJobs {
-    /// Wraps `pool`; the `dsr` schema must already be migrated. The blob root is opened per
-    /// download, so a deployment that never turns the feature on does not need it mounted.
+    /// Wraps `pool`; the `tabula` schema must already be migrated. A filesystem blob root is
+    /// opened per download, so a deployment that never turns the feature on does not need it
+    /// mounted. A key ring from a directory is watched for rotations on the current runtime until
+    /// `shutdown`, so a replaced API generation stops polling it.
     ///
     /// # Errors
-    /// A ticket lifetime out of range, or a key set without a usable current key.
-    pub fn new(pool: PgPool, config: &PrivacyJobsConfig) -> anyhow::Result<Self> {
-        config.validate()?;
-        let keys = config.kek.keys.iter().map(|(id, key)| (id.as_str(), key));
-        let keys = AesKeyRing::from_base64(&config.kek.current, keys).map_err(|error| {
-            anyhow::anyhow!(
-                "privacy.kek: {error}. Set TANKOVAULT_PRIVACY__KEK__CURRENT to a key id and \
-                 TANKOVAULT_PRIVACY__KEK__KEYS__<ID> to its key, the same as the privacy service; \
-                 generate one with `openssl rand -base64 32`"
-            )
-        })?;
+    /// An invalid `privacy` setting, a key ring that does not load, or a ticket key that is not
+    /// standard base64 of at least 32 bytes.
+    pub fn new(
+        pool: PgPool,
+        config: &PrivacyConfig,
+        shutdown: &tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<Self> {
+        config.validate_api()?;
+        config.store.validate()?;
+        let (keys, watched): (Arc<dyn KeyProvider>, _) = match config.keys.dir()? {
+            Some(dir) => {
+                let ring = Arc::new(ReloadingKeyRing::open(dir)?);
+                (Arc::clone(&ring) as Arc<dyn KeyProvider>, Some(ring))
+            }
+            None => (
+                Arc::new(config.keys.load().map_err(|error| {
+                    anyhow::anyhow!(
+                        "privacy.keys: {error}. Mount the key ring at privacy.keys.dir, the same \
+                         as the privacy service's"
+                    )
+                })?),
+                None,
+            ),
+        };
+        // The ledger key's rules: standard base64, at least 32 bytes, no placeholder.
+        let ticket_key = tankovault_auth::ledger::decode_ledger_key(&config.ticket_key)
+            .map_err(|e| anyhow::anyhow!("privacy.ticket_key: {e}"))?;
+        let scheme = TicketScheme::hmac(ticket_key)
+            .map_err(|e| anyhow::anyhow!("privacy.ticket_key: {e}"))?;
+        let store = Arc::new(PgJobStore::new(pool, config.store.clone()));
+        let (volumes, root) = blob_store(&config.blob)?;
+        let blobs = BlobStores::single(volumes);
+        // Delivery reads the prefix (download file names) and the format, never the sizes:
+        // those are the privacy service's to check, so they cannot keep the API from starting.
+        let archive = ArchiveConfig::new(&config.archive.prefix, u64::MAX, 1)
+            .map_err(|e| anyhow::anyhow!("privacy.archive: {e}"))?
+            .with_format(config.archive.format);
+        let delivery = Delivery::new(config.delivery.channel(), &archive, &blobs)
+            .map_err(|e| anyhow::anyhow!("privacy.delivery: {e}"))?;
+        let mut policy =
+            RequestPolicy::new(TaskClass::new(SINGLETON_CLASS).map_err(anyhow::Error::msg)?);
+        policy.max_attempts = config.host.max_attempts;
+        policy.ticket_ttl = config.host.ticket_ttl();
+        // A self-service export is not an access request: the deadline belongs to the operator's
+        // export for a filed request, which carries one of its own.
+        policy.statutory_deadline = false;
+        let requests = RequestApi::new(
+            Stores {
+                jobs: Arc::clone(&store) as Arc<dyn JobStore>,
+                tickets: Arc::clone(&store) as Arc<dyn TicketStore>,
+                blobs: Arc::new(blobs),
+                keys,
+            },
+            TicketHasher::new(scheme, None),
+            delivery,
+            crate::privacy_requests::authenticate(),
+            Arc::new(WallClock),
+            policy,
+        )
+        .map_err(|e| anyhow::anyhow!("privacy.host: {e}"))?;
+        // Started only once nothing above can fail, so a refused construction leaves no watcher.
+        if let Some(ring) = watched {
+            tokio::spawn(ring.watch(KEY_WATCH, shutdown.clone().cancelled_owned()));
+        }
         Ok(Self {
-            store: Arc::new(PgJobStore::new(pool, PgStoreConfig::default())),
-            max_attempts: config.max_attempts,
-            ticket_ttl: config.ticket_ttl(),
-            lift_notice: config.restriction_lift_notice(),
-            blobs: blob_source(config)?,
-            keys: Arc::new(keys),
+            store,
+            store_config: config.store.clone(),
+            max_attempts: config.host.max_attempts,
+            lift_notice: config.host.restriction_lift_notice(),
+            requests,
+            root,
         })
+    }
+
+    /// Whether a download could open its volume now. tabula spends the ticket before it opens
+    /// the volume and refunds only the allowance, so an unmounted root is refused before that.
+    pub(crate) fn volumes_reachable(&self) -> bool {
+        self.root.as_ref().is_none_or(|root| root.open().is_ok())
     }
 
     /// The same settings over `pool`, for a route tree that runs on its own pool.
     #[must_use]
     pub fn on_pool(&self, pool: PgPool) -> Self {
         Self {
-            store: Arc::new(PgJobStore::new(pool, PgStoreConfig::default())),
+            store: Arc::new(PgJobStore::new(pool, self.store_config.clone())),
             ..self.clone()
         }
     }
@@ -118,18 +162,15 @@ impl ExportJobs {
         deadline: Option<OffsetDateTime>,
     ) -> Result<ExportJobView, ApiError> {
         let now = OffsetDateTime::now_utc();
-        let job = NewJob {
-            id: JobId::new(),
-            kind: JobKind::Export,
-            subject: Some(subject_ref(subject)?),
+        let mut job = NewJob::new(
+            JobKind::Export,
+            Some(subject_ref(subject)?),
             external_ref,
-            priority: 0,
-            deadline,
-            as_of: now,
-            options: serde_json::json!({}),
-            max_attempts: self.max_attempts,
-            singleton_class: TaskClass::new(SINGLETON_CLASS).map_err(|e| internal(&e))?,
-        };
+            now,
+            TaskClass::new(SINGLETON_CLASS).map_err(|e| internal(&e))?,
+        );
+        job.deadline = deadline;
+        job.max_attempts = self.max_attempts;
         let id = job.id;
         match self
             .store
@@ -148,24 +189,6 @@ impl ExportJobs {
             .await?
             .map(|(_, view)| view)
             .ok_or(ApiError::Internal)
-    }
-
-    /// `subject`'s export jobs, newest first.
-    ///
-    /// # Errors
-    /// `ApiError::Internal` when the store fails.
-    pub async fn list(&self, subject: UserId) -> Result<Vec<ExportJobView>, ApiError> {
-        let jobs = self
-            .store
-            .jobs_for_subject(JobKind::Export, &subject_ref(subject)?, LIST_LIMIT)
-            .await
-            .map_err(|e| internal(&e))?;
-        let ids: Vec<JobId> = jobs.iter().map(|j| j.record.id).collect();
-        let mut artifacts = self.artifacts(&ids).await?;
-        Ok(jobs
-            .iter()
-            .map(|j| view(j, &artifacts.remove(&j.record.id).unwrap_or_default()))
-            .collect())
     }
 
     /// One export job and the user it is about, or `None` when no export job has that id.
@@ -198,7 +221,7 @@ impl ExportJobs {
         let refs: Vec<String> = requests.iter().map(Uuid::to_string).collect();
         let jobs = self
             .store
-            .latest_jobs_for_refs(JobKind::Export, &refs)
+            .latest_jobs_for_refs(&TenantId::default(), JobKind::Export, &refs)
             .await
             .map_err(|e| internal(&e))?;
         let ids: Vec<JobId> = jobs.iter().map(|j| j.record.id).collect();
@@ -213,165 +236,6 @@ impl ExportJobs {
             .collect())
     }
 
-    /// Mints a ticket for one download of one volume of one of `subject`'s exports. Only its
-    /// digest is stored. Returns it with the seconds it can be redeemed for.
-    ///
-    /// # Errors
-    /// `ApiError::NotFound` when the subject has no such export or volume; `ApiError::Conflict`
-    /// when the volume is deleted, expired or out of downloads; `ApiError::Internal`.
-    pub async fn mint_ticket(
-        &self,
-        subject: UserId,
-        job: Uuid,
-        volume: u32,
-    ) -> Result<(SecretString, u64), ApiError> {
-        let ticket = generate_refresh_token();
-        let outcome = self
-            .store
-            .mint_ticket(
-                JobId::from_uuid(job),
-                volume,
-                &subject_ref(subject)?,
-                &hash_refresh_token(&ticket),
-                self.ticket_ttl,
-                OffsetDateTime::now_utc(),
-            )
-            .await
-            .map_err(|e| internal(&e))?;
-        match outcome {
-            MintOutcome::Minted => Ok((ticket, self.ticket_ttl.as_secs())),
-            MintOutcome::NotFound => Err(ApiError::NotFound),
-            MintOutcome::Unavailable => Err(ApiError::Conflict(
-                "this volume has expired, was deleted, or has no downloads left".to_owned(),
-            )),
-        }
-    }
-
-    /// Spends `ticket` and counts a download. `None` when it is unknown, spent or expired, or its
-    /// volume is no longer available; the four are indistinguishable on purpose.
-    ///
-    /// # Errors
-    /// `ApiError::Internal` when the store fails.
-    pub(crate) async fn redeem(&self, ticket: &SecretString) -> Result<Option<Download>, ApiError> {
-        let grant = self
-            .store
-            .redeem_ticket(&hash_refresh_token(ticket), OffsetDateTime::now_utc())
-            .await
-            .map_err(|e| internal(&e))?;
-        Ok(grant.and_then(|grant| {
-            Some(Download {
-                subject: subject_id(&grant.subject)?,
-                job: grant.job.as_uuid(),
-                volume: grant.volume,
-                file_name: volume_file_name(ARCHIVE_PREFIX, grant.job, grant.volume),
-                bytes: grant.bytes,
-                sha256: grant.sha256,
-                sealed: SealedVolume {
-                    artifact: grant.artifact,
-                    volume: grant.volume,
-                    blob_key: grant.blob_key,
-                    wrapped_key: grant.wrapped_key,
-                    bytes: grant.bytes,
-                },
-            })
-        }))
-    }
-
-    /// The blob store volumes are read from. Opened before a ticket is spent, so a missing mount
-    /// does not cost the caller a download.
-    ///
-    /// # Errors
-    /// `ApiError::Internal` when the filesystem root is not there.
-    pub(crate) fn blobs(&self) -> Result<Arc<dyn BlobStore>, ApiError> {
-        match &self.blobs {
-            BlobSource::S3(store) => Ok(Arc::clone(store) as Arc<dyn BlobStore>),
-            BlobSource::Filesystem(root) => match FsBlobStore::open_read_only(&**root) {
-                Ok(store) => Ok(Arc::new(store)),
-                Err(e) => {
-                    tracing::error!(
-                        error = %e,
-                        root = %root.display(),
-                        "the export blob root cannot be opened; mount the privacy service's volume"
-                    );
-                    Err(ApiError::Internal)
-                }
-            },
-        }
-    }
-
-    /// The plaintext of `download`. Its first chunk is already authenticated.
-    ///
-    /// # Errors
-    /// `ApiError::Internal` when the volume is missing, altered, or sealed under an unknown key.
-    pub(crate) async fn open(
-        &self,
-        blobs: &dyn BlobStore,
-        download: &Download,
-    ) -> Result<ByteStream, ApiError> {
-        dsr_archive::open_volume(blobs, self.keys.as_ref(), &download.sealed)
-            .await
-            .map_err(|e| {
-                tracing::error!(
-                    error = %e,
-                    job = %download.job,
-                    volume = download.volume,
-                    "an export volume could not be opened"
-                );
-                ApiError::Internal
-            })
-    }
-
-    /// Plaintext bytes `start..end` of `download`, decrypting only the chunks that cover them.
-    /// Its first chunk is already authenticated.
-    ///
-    /// # Errors
-    /// `ApiError::Internal` when the volume is missing, altered, or sealed under an unknown key.
-    pub(crate) async fn open_range(
-        &self,
-        blobs: &dyn BlobStore,
-        download: &Download,
-        start: u64,
-        end: u64,
-    ) -> Result<ByteStream, ApiError> {
-        dsr_archive::open_volume_range(blobs, self.keys.as_ref(), &download.sealed, start, end)
-            .await
-            .map_err(|e| {
-                tracing::error!(
-                    error = %e,
-                    job = %download.job,
-                    volume = download.volume,
-                    "a range of an export volume could not be opened"
-                );
-                ApiError::Internal
-            })
-    }
-
-    /// Cancels one of `subject`'s exports while it runs, or deletes its volumes once it has ended.
-    /// Returns whether it was still running, with the number of volumes deleted.
-    ///
-    /// # Errors
-    /// `ApiError::NotFound` when the subject has no such export; `ApiError::Internal`.
-    pub async fn cancel_or_purge(
-        &self,
-        subject: UserId,
-        job: Uuid,
-    ) -> Result<(bool, u64), ApiError> {
-        match self.get(job).await? {
-            Some((Some(owner), _)) if owner == subject.as_uuid() => {}
-            _ => return Err(ApiError::NotFound),
-        }
-        let (before, purged) = self
-            .store
-            .cancel_or_purge(
-                JobId::from_uuid(job),
-                ARCHIVE_PENDING,
-                OffsetDateTime::now_utc(),
-            )
-            .await
-            .map_err(|e| internal(&e))?;
-        Ok((!before.is_terminal(), purged))
-    }
-
     /// Cancels `subject`'s running exports and makes the finished ones unreadable. Every path that
     /// erases an account on request calls this before, so a failure erases nothing, and
     /// [`Self::end_all_after_erasure`] after, for an export started in between. Registration, which
@@ -383,7 +247,7 @@ impl ExportJobs {
         self.store
             .cancel_or_purge_subject(
                 &subject_ref(subject)?,
-                ARCHIVE_PENDING,
+                NOT_RESUMABLE,
                 OffsetDateTime::now_utc(),
             )
             .await
@@ -408,7 +272,7 @@ impl ExportJobs {
     /// Best effort, because the sessions are already gone; a ticket it misses lives for its TTL.
     pub async fn void_tickets(&self, subject: UserId) {
         let voided = match subject_ref(subject) {
-            Ok(subject) => self.store.void_tickets(&subject).await,
+            Ok(subject) => TicketStore::void_tickets(self.store.as_ref(), &subject).await,
             Err(_) => return,
         };
         if let Err(error) = voided {
@@ -434,13 +298,6 @@ impl ExportJobs {
         Ok(PgJobStore::void_tickets_in(&mut **tx, &subject).await?)
     }
 
-    /// Gives back the download [`Self::redeem`] counted for a volume that could not be opened.
-    pub(crate) async fn refund(&self, download: &Download) {
-        if let Err(error) = self.store.refund_download(download.sealed.artifact).await {
-            tracing::error!(%error, job = %download.job, "a failed download could not be refunded");
-        }
-    }
-
     async fn artifacts(
         &self,
         jobs: &[JobId],
@@ -450,44 +307,42 @@ impl ExportJobs {
 }
 
 fn subject_id(subject: &SubjectRef) -> Option<Uuid> {
-    Uuid::parse_str(subject.as_str()).ok()
+    Uuid::parse_str(subject.id()).ok()
 }
 
 pub(crate) fn subject_ref(user: UserId) -> Result<SubjectRef, ApiError> {
     SubjectRef::new(user.as_uuid().to_string()).map_err(|e| internal(&e))
 }
 
+/// The failure message tabula's cancel treats as "waiting to be resumed". The host never resumes
+/// an assembly, and no job fails with an empty message, so nothing matches it.
+const NOT_RESUMABLE: &str = "";
+
 pub(crate) fn internal(err: &dyn std::fmt::Display) -> ApiError {
     tracing::error!(error = %err, "export job store failed");
     ApiError::Internal
 }
 
-/// A job that failed with [`ARCHIVE_PENDING`] waits for the privacy service to resume it, so it
-/// reads as `parts_ready`, not as a failure.
-fn status(job: &JobSummary) -> ExportJobStatus {
-    let record = &job.record;
-    let parts_ready =
-        record.status == JobStatus::Failed && record.error.as_deref() == Some(ARCHIVE_PENDING);
+fn status(record: &JobRecord) -> ExportJobStatus {
     match record.status {
         JobStatus::Queued => ExportJobStatus::Queued,
         JobStatus::Running => ExportJobStatus::Running,
         JobStatus::Succeeded => ExportJobStatus::Completed,
-        JobStatus::Failed if parts_ready => ExportJobStatus::PartsReady,
         JobStatus::Failed => ExportJobStatus::Failed,
         JobStatus::Cancelled => ExportJobStatus::Cancelled,
     }
 }
 
-fn progress(job: &JobSummary) -> ExportJobProgress {
+fn progress(record: &JobRecord) -> ExportJobProgress {
     ExportJobProgress {
-        done: job.record.tasks_done,
-        total: job.record.tasks_total,
+        done: record.tasks_done,
+        total: record.tasks_total,
     }
 }
 
-fn error(job: &JobSummary) -> Option<String> {
-    (status(job) == ExportJobStatus::Failed)
-        .then(|| job.record.error.clone())
+fn error(record: &JobRecord) -> Option<String> {
+    (status(record) == ExportJobStatus::Failed)
+        .then(|| record.error.clone())
         .flatten()
 }
 
@@ -495,12 +350,12 @@ fn error(job: &JobSummary) -> Option<String> {
 fn view(job: &JobSummary, artifacts: &[ArtifactSummary]) -> ExportJobView {
     ExportJobView {
         id: job.record.id.as_uuid(),
-        status: status(job),
-        progress: progress(job),
+        status: status(&job.record),
+        progress: progress(&job.record),
         as_of: job.as_of,
         created_at: job.created_at,
         finished_at: job.finished_at,
-        error: error(job),
+        error: error(&job.record),
         volumes: artifacts
             .iter()
             .map(|artifact| ExportVolumeView {
@@ -519,82 +374,116 @@ fn view(job: &JobSummary, artifacts: &[ArtifactSummary]) -> ExportJobView {
 fn admin_view(job: &JobSummary, artifacts: &[ArtifactSummary]) -> AdminExportJobView {
     AdminExportJobView {
         id: job.record.id.as_uuid(),
-        status: status(job),
-        progress: progress(job),
+        status: status(&job.record),
+        progress: progress(&job.record),
         created_at: job.created_at,
         finished_at: job.finished_at,
-        error: error(job),
+        error: error(&job.record),
         delivered_at: job.delivered_at,
         first_download_at: artifacts.iter().filter_map(|a| a.first_download_at).min(),
     }
 }
 
-/// The volume store `config.blob` selects. The S3 client is built once and makes no request
-/// until the first download.
-fn blob_source(config: &PrivacyJobsConfig) -> anyhow::Result<BlobSource> {
-    use tankovault_config::BlobBackend;
+/// The volume store, and the filesystem root again so downloads can check it first.
+type Volumes = (Arc<dyn BlobStore>, Option<Arc<OpenedPerCall>>);
 
-    let blob = &config.blob;
-    if blob.backend == BlobBackend::Filesystem {
-        return Ok(BlobSource::Filesystem(Path::new(&config.blob_root).into()));
+/// The volume store `blob` names, fanned out as the privacy service writes when `fanout` is on.
+/// A bucket's client is built once and makes no request until the first download.
+fn blob_store(blob: &BlobStoreSettings) -> anyhow::Result<Volumes> {
+    blob.validate()
+        .map_err(|e| anyhow::anyhow!("privacy.blob: {e}"))?;
+    if blob.backend == Backend::Filesystem {
+        let root = Arc::new(OpenedPerCall(blob.clone()));
+        return Ok((Arc::clone(&root) as Arc<dyn BlobStore>, Some(root)));
     }
-    let mut settings = S3Settings::new(
-        blob.region.clone(),
-        blob.bucket.clone(),
-        blob.access_key_id.clone(),
-        blob.secret_access_key.clone(),
-    )
-    .with_path_style(blob.path_style);
-    if let Some(endpoint) = blob.endpoint.as_deref().filter(|e| !e.trim().is_empty()) {
-        settings = settings.with_endpoint(endpoint.trim());
+    let store = blob
+        .open(Access::ReadOnly)
+        .map_err(|e| anyhow::anyhow!("privacy.blob: {e}"))?;
+    Ok((store, None))
+}
+
+/// The `privacy` service's directory, opened read-only on every call, so a deployment that never
+/// turns exports on does not need it mounted.
+struct OpenedPerCall(BlobStoreSettings);
+
+impl OpenedPerCall {
+    fn open(&self) -> Result<Arc<dyn BlobStore>, BlobError> {
+        self.0.open(Access::ReadOnly).map_err(|e| {
+            tracing::error!(
+                error = %e,
+                "the export blob root cannot be opened; mount the privacy service's volume"
+            );
+            BlobError::Backend(Box::new(e))
+        })
     }
-    if let Some(prefix) = blob.prefix.as_deref().filter(|p| !p.is_empty()) {
-        let prefix = BlobKey::new(prefix.trim_matches('/'))
-            .map_err(|e| anyhow::anyhow!("privacy.blob.prefix: {e}"))?;
-        settings = settings.with_prefix(prefix);
+}
+
+#[async_trait]
+impl BlobStore for OpenedPerCall {
+    async fn put_stream(&self, key: &BlobKey, body: ByteStream) -> Result<BlobMeta, BlobError> {
+        self.open()?.put_stream(key, body).await
     }
-    Ok(BlobSource::S3(Arc::new(S3BlobStore::new(&settings)?)))
+
+    async fn get_stream(&self, key: &BlobKey) -> Result<ByteStream, BlobError> {
+        self.open()?.get_stream(key).await
+    }
+
+    async fn get_range(
+        &self,
+        key: &BlobKey,
+        start: u64,
+        end: u64,
+    ) -> Result<ByteStream, BlobError> {
+        self.open()?.get_range(key, start, end).await
+    }
+
+    async fn head(&self, key: &BlobKey) -> Result<Option<BlobMeta>, BlobError> {
+        self.open()?.head(key).await
+    }
+
+    async fn delete(&self, key: &BlobKey) -> Result<(), BlobError> {
+        self.open()?.delete(key).await
+    }
+
+    async fn list_before(
+        &self,
+        prefix: &BlobKey,
+        cutoff: OffsetDateTime,
+    ) -> Result<KeyStream, BlobError> {
+        self.open()?.list_before(prefix, cutoff).await
+    }
+
+    async fn delete_prefix(&self, prefix: &BlobKey) -> Result<u64, BlobError> {
+        self.open()?.delete_prefix(prefix).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dsr_core::JobRecord;
 
-    fn summary(status: JobStatus, error: Option<&str>) -> JobSummary {
-        JobSummary {
-            record: JobRecord {
-                id: JobId::new(),
-                kind: JobKind::Export,
-                status,
-                error: error.map(str::to_owned),
-                tasks_total: 4,
-                tasks_done: 3,
-            },
+    fn record(status: JobStatus, error: Option<&str>) -> JobRecord {
+        JobRecord {
+            id: JobId::new(),
+            kind: JobKind::Export,
             subject: None,
-            external_ref: String::new(),
-            as_of: OffsetDateTime::UNIX_EPOCH,
-            created_at: OffsetDateTime::UNIX_EPOCH,
-            finished_at: None,
-            delivered_at: None,
+            status,
+            error: error.map(str::to_owned),
+            tasks_total: 4,
+            tasks_done: 3,
+            deadline: None,
+            extension: None,
         }
-    }
-
-    /// A job an earlier release left failed with [`ARCHIVE_PENDING`] is resumed, so a client must
-    /// see it as done-so-far, not as an error.
-    #[test]
-    fn archive_pending_reads_as_parts_ready_without_an_error() {
-        let v = view(&summary(JobStatus::Failed, Some(ARCHIVE_PENDING)), &[]);
-        assert_eq!(v.status, ExportJobStatus::PartsReady);
-        assert_eq!(v.error, None);
     }
 
     #[test]
     fn any_other_failure_stays_a_failure_with_its_error() {
-        let failed = summary(JobStatus::Failed, Some("section sessions: database error"));
-        let v = view(&failed, &[]);
-        assert_eq!(v.status, ExportJobStatus::Failed);
-        assert_eq!(v.error.as_deref(), Some("section sessions: database error"));
-        assert_eq!(v.progress, ExportJobProgress { done: 3, total: 4 });
+        let failed = record(JobStatus::Failed, Some("section sessions: database error"));
+        assert_eq!(status(&failed), ExportJobStatus::Failed);
+        assert_eq!(
+            error(&failed).as_deref(),
+            Some("section sessions: database error")
+        );
+        assert_eq!(progress(&failed), ExportJobProgress { done: 3, total: 4 });
     }
 }

@@ -85,14 +85,20 @@ const DIRECT_ENV_ROOTS: &[&str] = &["crates", "services", "xtask/src"];
 const DOC: &str = "docs/CONFIGURATION.md";
 
 /// Dependencies outside this workspace that declare a config block a service nests: the package
-/// name `cargo metadata` knows it by, and the name a type path uses for it.
+/// name `cargo metadata` knows it by, the name a type path uses for it, and the features of it this
+/// workspace leaves off (their gated fields are not part of the build).
 ///
 /// Their sources are read from wherever Cargo checked them out, so the surface follows the pinned
 /// tag. A crate missing here is not silent: its `#[config(nested)]` field fails the walk.
-const EXTERNAL: &[(&str, &str)] = &[
-    ("terrace-legal", "terrace_legal"),
-    ("tessera-core", "tessera_core"),
-    ("tessera-feed", "tessera_feed"),
+const EXTERNAL: &[(&str, &str, &[&str])] = &[
+    ("tabula-archive", "tabula_archive", &[]),
+    ("tabula-blob", "tabula_blob", &["gcs", "azure"]),
+    ("tabula-core", "tabula_core", &[]),
+    ("tabula-runtime", "tabula_runtime", &[]),
+    ("tabula-store-pg", "tabula_store_pg", &[]),
+    ("terrace-legal", "terrace_legal", &[]),
+    ("tessera-core", "tessera_core", &[]),
+    ("tessera-feed", "tessera_feed", &[]),
 ];
 
 /// Derives the configuration surface and, with `check`, compares it against the document.
@@ -169,8 +175,8 @@ fn derive(root: &Path) -> Result<BTreeSet<String>> {
     shared.parse_file(&root.join("crates/domain/src/metadata_priority.rs"))?;
 
     let mut external = surface::External::default();
-    for (package, ident) in EXTERNAL {
-        let mut table = surface::Table::default();
+    for (package, ident, off) in EXTERNAL {
+        let mut table = surface::Table::without_features(off);
         table.parse_dir(&package_src(root, package)?)?;
         external.insert(ident, table);
     }

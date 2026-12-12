@@ -4,10 +4,12 @@
 pub mod error;
 pub mod pool;
 pub mod repo;
+pub mod restrictions;
 
 pub use error::{DbError, DbResult};
 pub use pool::{
     MIGRATOR, PoolSettings, begin, begin_with_statement_timeout, commit, connect, connect_with,
     migrate, reset,
 };
+pub use restrictions::Restrictions;
 pub use sqlx::{PgExecutor, PgPool, PgTransaction};

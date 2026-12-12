@@ -44,3 +44,13 @@ a2cddee1c42eab36fb398c6f6ed5ec6a4fcf9b88:deploy/docker-compose.s3.yml:curl-auth-
 # The next commit builds the armour from its label, so no later commit carries the pattern.
 8790d8952b5f90a292f1aa9685a8a83faa355d09:crates/tessera/core/src/token_keys.rs:private-key:207
 8790d8952b5f90a292f1aa9685a8a83faa355d09:crates/tessera/core/src/token_keys.rs:private-key:528
+
+# Not credentials: the `generic-api-key` rule matched config-contract `secrets_file` entries,
+# which are the file names a Secret mount uses for a key (`privacy__blob__s3__region`), in the
+# contracts regenerated with the tabula privacy settings in c90db9e.
+c90db9ecc405cbdb3295b6bc120a3b3bb636b838:docs/contracts/privacy.json:generic-api-key:1758
+c90db9ecc405cbdb3295b6bc120a3b3bb636b838:docs/contracts/privacy.json:generic-api-key:1781
+c90db9ecc405cbdb3295b6bc120a3b3bb636b838:docs/contracts/privacy.json:generic-api-key:1877
+c90db9ecc405cbdb3295b6bc120a3b3bb636b838:docs/contracts/api.json:generic-api-key:4188
+c90db9ecc405cbdb3295b6bc120a3b3bb636b838:docs/contracts/api.json:generic-api-key:4211
+c90db9ecc405cbdb3295b6bc120a3b3bb636b838:docs/contracts/api.json:generic-api-key:4307

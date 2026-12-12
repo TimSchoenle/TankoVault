@@ -425,7 +425,7 @@ async fn main() -> anyhow::Result<()> {
     let _telemetry = tankovault_service::init_tracing(&boot.value.telemetry)?;
     let metrics =
         MetricsRegistry::install(&boot.value.metrics, &boot.value.telemetry.service_name)?;
-    dsr_archive::metrics::describe();
+    tabula_archive::metrics::describe();
     let shutdown = tankovault_service::install_shutdown();
     // Serve the metrics scrape on its own port when configured, keeping it off the
     // request-facing listener. Outside the reloadable runtime so a reload does not rebind it.
@@ -557,7 +557,7 @@ async fn serve_once(
     // otherwise surface as browsers refusing every ceremony with an opaque `SecurityError`.
     let webauthn = build_relying_party(&cfg.auth, &cfg.email.base_url, &cfg.branding.name)?;
     let mfa_sealer = build_mfa_sealer(&cfg.auth)?;
-    let export_jobs = tankovault_api::ExportJobs::new(pool.clone(), &cfg.privacy)?;
+    let export_jobs = tankovault_api::ExportJobs::new(pool.clone(), &cfg.privacy, &shutdown)?;
 
     // Fatal for the same reason the origin above is: a client that cannot read the ceiling
     // behaves as though there were none, so an unusable value would quietly undo the version

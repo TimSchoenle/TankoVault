@@ -105,7 +105,7 @@ const fn elevated(method: &'static str, template: &'static str, path: &'static s
     }
 }
 
-/// Every endpoint under `/v1/me`.
+/// Every endpoint under `/v1/me`, and the signed-in half of `/v1/privacy`.
 ///
 /// One long table by design, as in the admin matrix: split per module and a whole module could
 /// fall out of the matrix unnoticed.
@@ -354,21 +354,23 @@ fn me_gates() -> Vec<Gate> {
             "/v1/me/privacy/requests/{id}",
             "/v1/me/privacy/requests/00000000-0000-7000-8000-00000000000a",
         ),
-        get("/v1/me/privacy/exports", "/v1/me/privacy/exports"),
-        elevated("POST", "/v1/me/privacy/exports", "/v1/me/privacy/exports"),
+        // --- exports: tabula-axum's router ---
+        get("/v1/privacy/requests", "/v1/privacy/requests"),
+        get("/v1/privacy/openapi.json", "/v1/privacy/openapi.json"),
+        elevated("POST", "/v1/privacy/exports", "/v1/privacy/exports"),
         get(
-            "/v1/me/privacy/exports/{id}",
-            "/v1/me/privacy/exports/00000000-0000-7000-8000-00000000000b",
+            "/v1/privacy/requests/{job}",
+            "/v1/privacy/requests/00000000-0000-7000-8000-00000000000b",
         ),
         elevated(
             "DELETE",
-            "/v1/me/privacy/exports/{id}",
-            "/v1/me/privacy/exports/00000000-0000-7000-8000-00000000000b",
+            "/v1/privacy/requests/{job}",
+            "/v1/privacy/requests/00000000-0000-7000-8000-00000000000b",
         ),
         elevated(
             "POST",
-            "/v1/me/privacy/exports/{id}/volumes/{n}/ticket",
-            "/v1/me/privacy/exports/00000000-0000-7000-8000-00000000000b/volumes/1/ticket",
+            "/v1/privacy/requests/{job}/volumes/{volume}/tickets",
+            "/v1/privacy/requests/00000000-0000-7000-8000-00000000000b/volumes/1/tickets",
         ),
         // --- reading progress ---
         get(

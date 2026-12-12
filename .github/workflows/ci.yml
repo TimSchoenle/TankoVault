@@ -723,11 +723,11 @@ jobs:
       - name: install sqlx-cli
         run: cargo install sqlx-cli --no-default-features --features rustls,postgres --locked --version "$SQLX_CLI_VERSION"
 
-      # Migrates every schema, `tessera` (from the pinned dependency) and `dsr` before the host's (a
-      # host migration copies rows into `tessera`, so `sqlx migrate run --source migrations` alone
-      # fails on an empty database), then checks the workspace's cache and `dsr-store-pg`'s.
+      # Migrates every schema, `tessera` and `tabula` (from the pinned dependencies) before the
+      # host's (a host migration copies rows into `tessera`, so `sqlx migrate run --source
+      # migrations` alone fails on an empty database), then checks the workspace's cache.
       #
-      # `xtask` itself is built offline: it links `dsr-store-pg` through the API, and the schema
+      # `xtask` itself is built offline: it links `tabula-store-pg` through the API, and the schema
       # those queries need does not exist until the command runs.
       - name: offline query cache is up to date
         run: |
@@ -1502,7 +1502,8 @@ jobs:
           TANKOVAULT_NATS_PASSWORD_WORKER: ci-validation-only
           TANKOVAULT_NATS_PASSWORD_NOTIFIER: ci-validation-only
           TANKOVAULT_NATS_PASSWORD_PRIVACY: ci-validation-only
-          TANKOVAULT_PRIVACY__KEK__KEYS__V1: ci-validation-only
+          TANKOVAULT_PRIVACY__KEYS__KEYS__V1: ci-validation-only
+          TANKOVAULT_PRIVACY__TICKET_KEY: ci-validation-only
           TANKOVAULT_PRIVACY__LEDGER_KEY: ci-validation-only
           TANKOVAULT_PRIVACY_DB_PASSWORD: ci-validation-only
         run: docker compose -f deploy/docker-compose.yml config --quiet

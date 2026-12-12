@@ -9,7 +9,7 @@ use terrace_config::schema::Describe;
 /// Top-level privacy worker config.
 #[derive(Debug, Deserialize, Serialize, Describe)]
 pub struct Config {
-    /// Where the catalogue and the `dsr` job queue live, and how many connections this service
+    /// Where the catalogue and the `tabula` job queue live, and how many connections this service
     /// may hold open.
     #[config(nested)]
     pub database: tankovault_config::DatabaseConfig,
@@ -36,10 +36,11 @@ pub struct Config {
     #[serde(default)]
     #[config(nested)]
     pub audit: tankovault_config::AuditConfig,
-    /// Which export tasks this worker runs, how many at once, and where and under which keys
-    /// their output is written.
+    /// The privacy engine: which tasks this worker runs, how many at once, and where and under
+    /// which keys their output is written.
+    #[serde(default)]
     #[config(nested)]
-    pub privacy: tankovault_config::PrivacyWorkerConfig,
+    pub privacy: tankovault_config::PrivacyConfig,
     /// Ops listener binding: probes and the metrics scrape, no delivery contract.
     #[serde(default = "default_bind")]
     pub bind_addr: String,

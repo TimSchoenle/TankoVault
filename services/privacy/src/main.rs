@@ -27,8 +27,8 @@ async fn main() -> anyhow::Result<()> {
     let _telemetry = tankovault_service::init_tracing(&boot.value.telemetry)?;
     let metrics =
         MetricsRegistry::install(&boot.value.metrics, &boot.value.telemetry.service_name)?;
-    dsr_runtime::metrics::describe();
-    dsr_archive::metrics::describe();
+    tabula_runtime::metrics::describe();
+    tabula_archive::metrics::describe();
     let shutdown = tankovault_service::install_shutdown();
     tankovault_service::spawn_metrics_server(metrics.clone(), shutdown.clone());
 
@@ -74,9 +74,9 @@ async fn serve_once(
         Arc::new(NoopAuditSink)
     };
     let redis = connect_redis(cfg.redis.as_ref()).await?;
-    let engine = Engine::new(&cfg.privacy, &pool, bus, redis.as_ref(), audit)?;
-
     let stop = shutdown.child_token();
+    let engine = Engine::new(&cfg.privacy, &pool, bus, redis.as_ref(), audit, &stop)?;
+
     Box::pin(tankovault_privacy::supervise::run(
         tankovault_service::serve(&cfg.bind_addr, ops, stop.clone()),
         engine.run(stop.clone()),

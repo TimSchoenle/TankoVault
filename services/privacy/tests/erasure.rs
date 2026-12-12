@@ -1,5 +1,5 @@
-//! Account erasure end to end: freeze, batched erase, verify, the atomic finalise, the ledger and
-//! its re-application after a restore. Needs Docker (Postgres, and Redis for the key checks).
+//! Account erasure end to end: freeze, batched erase, verify, the atomic finalise, tabula's ledger
+//! and its re-application after a restore. Needs Docker (Postgres, and Redis for the key checks).
 #![cfg(feature = "integration")]
 
 use std::num::{NonZeroU32, NonZeroU64};
@@ -7,15 +7,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use dsr_blob::{FsBlobStore, S3BlobStore, S3Settings};
-use dsr_core::{
-    BlobKey, BlobStore, Clock, ErasePolicy, JobId, JobKind, JobStatus, JobStore, NewJob,
-    SectionEraser, SectionRegistry, SubjectRef, TaskClass, WorkerProfile,
-};
-use dsr_runtime::{RuntimeConfig, SystemClock, Worker};
-use dsr_store_pg::{PgJobStore, PgStoreConfig};
 use fred::interfaces::KeysInterface as _;
-use secrecy::SecretSlice;
+use secrecy::SecretBox;
+use tabula_blob::{FsBlobStore, ObjectBlobStore, S3Settings};
+use tabula_core::{
+    BlobKey, BlobStore, Clock, EraseContext, ErasePolicy, JobId, JobKind, JobStatus, JobStore,
+    LedgerKey, NewJob, SectionEraser, SectionRegistry, SubjectRef, TaskClass, WorkerProfile,
+};
+use tabula_runtime::{BlobLedger, LedgerKeeper, RuntimeConfig, SystemClock, Worker};
+use tabula_store_pg::{PgJobStore, PgStoreConfig};
 use tankovault_db::PgPool;
 use tankovault_db::repo::privacy::erasure::{self, Freeze, FreezeOutcome, Origin};
 use tankovault_db::repo::privacy::sections::{
@@ -25,17 +25,16 @@ use tankovault_domain::{AccountStatus, Permission, UserId};
 use tankovault_privacy::erasure::{
     EraseFinalizer, FinalizeStep, JobBlobsEraser, LinkedAccountsEraser, RedisEraser,
 };
-use tankovault_privacy::ledger::{
-    BlobLedger, MigrationReport, Reconciler, legacy_object_for, object_for,
-};
+use tankovault_privacy::upkeep::Upkeep;
 use tankovault_service::CancellationToken;
 use tankovault_service::audit::NoopAuditSink;
 use tankovault_test_support::{TestDb, privacy_fixture};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-fn ledger_key() -> Arc<SecretSlice<u8>> {
-    Arc::new((1..=32).collect::<Vec<u8>>().into())
+fn ledger_key() -> Arc<LedgerKey> {
+    let bytes: Box<[u8]> = (1..=32).collect();
+    Arc::new(LedgerKey::new(SecretBox::new(bytes)).expect("ledger key"))
 }
 
 struct Scratch(std::path::PathBuf);
@@ -186,7 +185,7 @@ async fn s3_blobs() -> Arc<dyn BlobStore> {
     )
     .with_endpoint(format!("http://{addr}"))
     .with_path_style(true);
-    Arc::new(S3BlobStore::new(&settings).expect("s3 client"))
+    Arc::new(ObjectBlobStore::s3(&settings).expect("s3 client"))
 }
 
 struct Harness {
@@ -266,10 +265,18 @@ impl Harness {
         BlobLedger::new(Arc::clone(&self.blobs))
     }
 
-    fn finalizer(&self, fail_after: Option<FinalizeStep>) -> EraseFinalizer {
+    fn keeper(&self) -> LedgerKeeper {
+        LedgerKeeper::new(
+            Arc::clone(&self.store) as Arc<dyn JobStore>,
+            self.ledger(),
+            Arc::new(SystemClock),
+            Duration::from_hours(400 * 24),
+            Duration::from_mins(1),
+        )
+    }
+
+    fn finalizer(fail_after: Option<FinalizeStep>) -> EraseFinalizer {
         EraseFinalizer {
-            ledger_key: ledger_key(),
-            ledger: self.ledger(),
             audit: Arc::new(NoopAuditSink),
             clock: Arc::new(SystemClock),
             fail_after,
@@ -300,24 +307,22 @@ impl Harness {
 
     /// Runs a worker until every job in `jobs` has ended.
     async fn run(&self, jobs: &[JobId], finalizer: EraseFinalizer) {
-        let profile = WorkerProfile {
-            classes: [SINGLETON_CLASS, LIGHT_CLASS, HEAVY_CLASS]
+        let profile = WorkerProfile::new(
+            [SINGLETON_CLASS, LIGHT_CLASS, HEAVY_CLASS]
                 .into_iter()
                 .map(|c| TaskClass::new(c).expect("class"))
                 .collect(),
-            concurrency: NonZeroU32::new(4).expect("nonzero"),
-            max_task_cost: u64::MAX >> 1,
-            lease: Duration::from_secs(10),
-        };
-        let config = RuntimeConfig {
-            poll_min: Duration::from_millis(10),
-            poll_max: Duration::from_millis(50),
-            ..RuntimeConfig::new(
-                TaskClass::new(LIGHT_CLASS).expect("class"),
-                TaskClass::new(HEAVY_CLASS).expect("class"),
-                50_000,
-            )
-        };
+            NonZeroU32::new(4).expect("nonzero"),
+            u64::MAX >> 1,
+            Duration::from_secs(10),
+        );
+        let mut config = RuntimeConfig::new(
+            TaskClass::new(LIGHT_CLASS).expect("class"),
+            TaskClass::new(HEAVY_CLASS).expect("class"),
+            50_000,
+        );
+        config.poll_min = Duration::from_millis(10);
+        config.poll_max = Duration::from_millis(50);
         let worker = Worker::new(
             Arc::clone(&self.store) as Arc<dyn JobStore>,
             Arc::clone(&self.blobs),
@@ -326,7 +331,8 @@ impl Harness {
             Arc::new(SystemClock),
             config,
         )
-        .with_finalizer(Arc::new(finalizer));
+        .with_finalizer(Arc::new(finalizer))
+        .with_erasure_ledger(ledger_key());
         let stop = CancellationToken::new();
         let run = tokio::spawn({
             let stop = stop.clone();
@@ -369,7 +375,7 @@ impl Harness {
     }
 
     async fn ledger_rows(&self) -> i64 {
-        sqlx::query_scalar("SELECT count(*) FROM privacy_erasure_ledger")
+        sqlx::query_scalar("SELECT count(*) FROM tabula.erasure_ledger")
             .fetch_one(self.pool())
             .await
             .expect("count")
@@ -404,7 +410,6 @@ async fn the_finalise_commits_all_of_its_writes_or_none() {
     for step in [
         FinalizeStep::Lock,
         FinalizeStep::Requests,
-        FinalizeStep::Ledger,
         FinalizeStep::Forget,
         FinalizeStep::Complete,
         FinalizeStep::Delete,
@@ -413,7 +418,7 @@ async fn the_finalise_commits_all_of_its_writes_or_none() {
         let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
         let request = h.erasure_request(user).await;
         let job = h.freeze(user, Some(request), 1).await;
-        h.run(&[job], h.finalizer(Some(step))).await;
+        h.run(&[job], Harness::finalizer(Some(step))).await;
 
         assert_eq!(h.status(job).await, JobStatus::Failed, "after {step:?}");
         assert_eq!(
@@ -428,7 +433,7 @@ async fn the_finalise_commits_all_of_its_writes_or_none() {
         );
         assert_eq!(h.ledger_rows().await, 0, "after {step:?}");
         let subject = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT subject_ref FROM dsr.jobs WHERE id = $1",
+            "SELECT subject_ref FROM tabula.jobs WHERE id = $1",
         )
         .bind(job.as_uuid())
         .fetch_one(h.pool())
@@ -451,7 +456,7 @@ async fn the_finalise_commits_all_of_its_writes_or_none() {
     .await
     .expect("request");
     let job = h.freeze(user, Some(request), 1).await;
-    h.run(&[job], h.finalizer(None)).await;
+    h.run(&[job], Harness::finalizer(None)).await;
     assert_eq!(h.status(job).await, JobStatus::Succeeded);
     assert_eq!(h.user_status(user).await, None);
     assert_eq!(
@@ -478,7 +483,8 @@ async fn a_failed_erasure_keeps_the_account_frozen_until_retried() {
     let h = Harness::new(None).await;
     let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
     let job = h.freeze(user, None, 1).await;
-    h.run(&[job], h.finalizer(Some(FinalizeStep::Delete))).await;
+    h.run(&[job], Harness::finalizer(Some(FinalizeStep::Delete)))
+        .await;
     assert_eq!(h.status(job).await, JobStatus::Failed);
     assert_eq!(h.user_status(user).await.as_deref(), Some("erasing"));
     let reinstated =
@@ -492,7 +498,7 @@ async fn a_failed_erasure_keeps_the_account_frozen_until_retried() {
             .await
             .expect("retry")
     );
-    h.run(&[job], h.finalizer(None)).await;
+    h.run(&[job], Harness::finalizer(None)).await;
     assert_eq!(h.status(job).await, JobStatus::Succeeded);
     assert_eq!(h.user_status(user).await, None);
 }
@@ -543,27 +549,28 @@ async fn the_last_two_administrators_cannot_both_be_erased() {
     let job_b = JobId::new();
     h.store
         .create_job(
-            NewJob {
-                id: job_b,
-                kind: JobKind::Erase,
-                subject: Some(SubjectRef::new(b.as_uuid().to_string()).expect("subject")),
-                external_ref: String::new(),
-                priority: 0,
-                deadline: None,
-                as_of: OffsetDateTime::now_utc(),
-                options: serde_json::json!({
+            {
+                let mut job = NewJob::new(
+                    JobKind::Erase,
+                    Some(SubjectRef::new(b.as_uuid().to_string()).expect("subject")),
+                    String::new(),
+                    OffsetDateTime::now_utc(),
+                    TaskClass::new(SINGLETON_CLASS).expect("class"),
+                );
+                job.id = job_b;
+                job.options = serde_json::json!({
                     "origin": "administrator", "actor": null, "request": null,
                     "administrator": true
-                }),
-                max_attempts: 1,
-                singleton_class: TaskClass::new(SINGLETON_CLASS).expect("class"),
+                });
+                job.max_attempts = 1;
+                job
             },
             OffsetDateTime::now_utc(),
         )
         .await
         .expect("job b");
 
-    h.run(&[job_a, job_b], h.finalizer(None)).await;
+    h.run(&[job_a, job_b], Harness::finalizer(None)).await;
     let succeeded = [h.status(job_a).await, h.status(job_b).await]
         .into_iter()
         .filter(|s| *s == JobStatus::Succeeded)
@@ -613,17 +620,17 @@ async fn the_freeze_revokes_sessions_and_the_job_cancels_exports() {
     let export = JobId::new();
     h.store
         .create_job(
-            NewJob {
-                id: export,
-                kind: JobKind::Export,
-                subject: Some(SubjectRef::new(u.to_string()).expect("subject")),
-                external_ref: String::new(),
-                priority: 10,
-                deadline: None,
-                as_of: OffsetDateTime::now_utc(),
-                options: serde_json::json!({}),
-                max_attempts: 3,
-                singleton_class: TaskClass::new("privacy.parked").expect("class"),
+            {
+                let mut job = NewJob::new(
+                    JobKind::Export,
+                    Some(SubjectRef::new(u.to_string()).expect("subject")),
+                    String::new(),
+                    OffsetDateTime::now_utc(),
+                    TaskClass::new("privacy.parked").expect("class"),
+                );
+                job.id = export;
+                job.priority = 10;
+                job
             },
             OffsetDateTime::now_utc(),
         )
@@ -644,7 +651,7 @@ async fn the_freeze_revokes_sessions_and_the_job_cancels_exports() {
     .expect("count");
     assert_eq!(live, 0, "a session or step-up survived the freeze");
 
-    h.run(&[job], h.finalizer(None)).await;
+    h.run(&[job], Harness::finalizer(None)).await;
     assert_eq!(h.status(job).await, JobStatus::Succeeded);
     assert_eq!(h.status(export).await, JobStatus::Cancelled);
     assert!(
@@ -673,8 +680,15 @@ async fn assert_nothing_left(h: &Harness, client: &fred::clients::Client, s: Uui
             ErasePolicy::Explicit | ErasePolicy::External { .. }
         ) {
             let eraser = registry.eraser(section.name()).expect("an eraser");
+            let cx = EraseContext::new(
+                &subject_ref,
+                OffsetDateTime::now_utc(),
+                JobId::new(),
+                1,
+                CancellationToken::new(),
+            );
             assert!(
-                eraser.verify_erased(&subject_ref).await.expect("verify"),
+                eraser.verify_erased(&cx).await.expect("verify"),
                 "section {} still holds the subject's data",
                 section.name()
             );
@@ -684,7 +698,7 @@ async fn assert_nothing_left(h: &Harness, client: &fred::clients::Client, s: Uui
         .await
         .expect("keys");
     assert!(keys.is_empty(), "redis still holds {keys:?}");
-    let refs: i64 = sqlx::query_scalar("SELECT count(*) FROM dsr.jobs WHERE subject_ref = $1")
+    let refs: i64 = sqlx::query_scalar("SELECT count(*) FROM tabula.jobs WHERE subject_ref = $1")
         .bind(s.to_string())
         .fetch_one(h.pool())
         .await
@@ -737,7 +751,7 @@ async fn an_erasure_leaves_nothing_of_the_subject() {
         .expect("bystander bucket");
 
     let job = h.freeze(subject, None, 3).await;
-    h.run(&[job], h.finalizer(None)).await;
+    h.run(&[job], Harness::finalizer(None)).await;
     assert_eq!(h.status(job).await, JobStatus::Succeeded);
 
     assert_nothing_left(&h, &client, s).await;
@@ -776,100 +790,50 @@ async fn an_erasure_leaves_nothing_of_the_subject() {
     assert_eq!(bystander.len(), 1, "the bystander's bucket was deleted");
 }
 
-/// The blob-store ledger receives each finalised erasure, and the reconciler restores an entry
-/// that is missing from it.
+/// tabula's keeper copies each finalised erasure into the blob-store ledger, and copies it again
+/// when the object goes missing.
 #[tokio::test]
-async fn the_reconciler_restores_a_missing_ledger_entry() {
+async fn the_keeper_restores_a_missing_ledger_object() {
     let h = Harness::new(None).await;
     let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
     let job = h.freeze(user, None, 3).await;
-    h.run(&[job], h.finalizer(None)).await;
-    let digest = tankovault_auth::ledger::subject_digest(&ledger_key(), user.as_uuid());
-    let present = |entries: Vec<tankovault_privacy::ledger::LedgerLine>| {
-        entries.iter().any(|e| e.subject_hmac == digest)
-    };
-    assert!(present(h.ledger().entries().await.expect("entries")));
+    h.run(&[job], Harness::finalizer(None)).await;
+    let subject = SubjectRef::new(user.as_uuid().to_string()).expect("subject");
+    let entry = (subject.tenant().clone(), ledger_key().digest(&subject));
 
-    h.blobs
-        .delete(&object_for(OffsetDateTime::now_utc(), &digest).expect("key"))
-        .await
-        .expect("delete");
-    assert!(!present(h.ledger().entries().await.expect("entries")));
-    let reconciler = Reconciler {
-        pool: h.pool().clone(),
-        store: Arc::clone(&h.store),
-        ledger: h.ledger(),
-        audit: Arc::new(NoopAuditSink),
-        retention: Duration::from_hours(400 * 24),
-        interval: Duration::from_mins(1),
-    };
-    let report = reconciler
-        .pass(OffsetDateTime::now_utc())
-        .await
-        .expect("pass");
-    assert_eq!(report.copied, 1);
-    assert!(present(h.ledger().entries().await.expect("entries")));
+    assert_eq!(h.keeper().pass().await.expect("pass").copied, 1);
+    assert!(h.ledger().recorded().await.expect("read").contains(&entry));
+    for object in h.ledger().objects().await.expect("objects") {
+        h.blobs.delete(&object).await.expect("delete");
+    }
+    assert!(!h.ledger().recorded().await.expect("read").contains(&entry));
+    assert_eq!(h.keeper().pass().await.expect("pass").copied, 1);
+    assert!(h.ledger().recorded().await.expect("read").contains(&entry));
 }
 
-/// Pins a reconcile pass that stopped at the legacy migration: one unreadable legacy object made
-/// every pass return before sweeping, copying missing entries and auditing failed erasures, and
-/// every retry stopped at the same line. The pass now carries on, and keeps the source.
+/// The upkeep pass audits an erasure that ran out of attempts.
 #[tokio::test]
-async fn an_unreadable_legacy_object_does_not_stop_the_reconcile_pass() {
+async fn the_upkeep_pass_audits_a_failed_erasure() {
     let h = Harness::new(None).await;
-    let erased = h.db.seed_user("erased", &[], AccountStatus::Active).await;
-    let job = h.freeze(erased, None, 3).await;
-    h.run(&[job], h.finalizer(None)).await;
-    let digest = tankovault_auth::ledger::subject_digest(&ledger_key(), erased.as_uuid());
-    let now = OffsetDateTime::now_utc();
-    h.blobs
-        .delete(&object_for(now, &digest).expect("key"))
-        .await
-        .expect("delete");
-
     let failing = h.db.seed_user("failing", &[], AccountStatus::Active).await;
     let failed = h.freeze(failing, None, 1).await;
-    h.run(&[failed], h.finalizer(Some(FinalizeStep::Delete)))
+    h.run(&[failed], Harness::finalizer(Some(FinalizeStep::Delete)))
         .await;
     assert_eq!(h.status(failed).await, JobStatus::Failed);
 
-    let expired = object_for(
-        time::macros::datetime!(2020-01-15 12:00 UTC),
-        &"d".repeat(64),
-    )
-    .expect("key");
-    h.blobs
-        .put_stream(&expired, legacy_body(&["{}".to_owned()]))
-        .await
-        .expect("expired entry");
-    let unreadable = legacy_object_for(now).expect("key");
-    h.blobs
-        .put_stream(&unreadable, legacy_body(&["{not json".to_owned()]))
-        .await
-        .expect("unreadable legacy");
-
-    let reconciler = Reconciler {
+    let upkeep = Upkeep {
         pool: h.pool().clone(),
         store: Arc::clone(&h.store),
-        ledger: h.ledger(),
         audit: Arc::new(NoopAuditSink),
-        retention: Duration::from_hours(400 * 24),
+        lookback: Duration::from_hours(1),
         interval: Duration::from_mins(1),
     };
-    let report = reconciler.pass(now).await.expect("pass");
-    assert_eq!(report.migrated, 0);
-    assert_eq!(report.copied, 1, "the missing entry was not copied");
-    assert_eq!(report.swept_objects, 1, "the expired entry was not swept");
+    let report = upkeep.pass(OffsetDateTime::now_utc()).await.expect("pass");
     assert_eq!(report.audited, 1, "the failed erasure was not audited");
-    assert!(
-        h.blobs.head(&unreadable).await.expect("head").is_some(),
-        "the unreadable source was deleted"
-    );
-    assert!(h.blobs.head(&expired).await.expect("head").is_none());
 }
 
 /// Pins the backup-restore resurrection: restoring a database backup taken before an erasure
-/// brought the erased account back, with its ledger row gone too. The blob-store ledger is not
+/// brought the erased account back, with its ledger row gone too. The blob-store copy is not
 /// in the backup, and `reapply-erasures` erases the account again from it; a second run does
 /// nothing more.
 #[tokio::test]
@@ -887,8 +851,12 @@ async fn reapplying_an_s3_ledger_erases_an_account_a_restore_brought_back() {
 async fn reapply_after_restore(h: Harness) {
     let user = h.db.seed_user("subject", &[], AccountStatus::Active).await;
     let job = h.freeze(user, None, 3).await;
-    h.run(&[job], h.finalizer(None)).await;
+    h.run(&[job], Harness::finalizer(None)).await;
     assert_eq!(h.user_status(user).await, None);
+    h.keeper()
+        .pass()
+        .await
+        .expect("copy the ledger into the blob store");
 
     // The restore: the account is back, and the ledger table is as old as the backup.
     sqlx::query("INSERT INTO users (id, email, username, password_hash) VALUES ($1, 'back@example.test', 'back', 'x')")
@@ -896,7 +864,7 @@ async fn reapply_after_restore(h: Harness) {
         .execute(h.pool())
         .await
         .expect("restore the account");
-    sqlx::query("DELETE FROM privacy_erasure_ledger")
+    sqlx::query("DELETE FROM tabula.erasure_ledger")
         .execute(h.pool())
         .await
         .expect("restore the ledger table");
@@ -920,7 +888,7 @@ async fn reapply_after_restore(h: Harness) {
     );
     assert_eq!(again.already_erasing, 1);
 
-    h.run(&report.queued, h.finalizer(None)).await;
+    h.run(&report.queued, Harness::finalizer(None)).await;
     assert_eq!(
         h.user_status(user).await,
         None,
@@ -928,131 +896,4 @@ async fn reapply_after_restore(h: Harness) {
     );
     assert_eq!(h.user_status(bystander).await.as_deref(), Some("active"));
     assert_eq!(h.ledger_rows().await, 1);
-}
-
-fn legacy_body(lines: &[String]) -> dsr_core::ByteStream {
-    let body = Bytes::from(lines.join("\n") + "\n");
-    Box::pin(futures::stream::once(async move { Ok(body) }))
-}
-
-/// Pins the one-time ledger migration: the monthly NDJSON objects earlier releases wrote are
-/// split into one object per entry, each source deleted only after its entries read back, and
-/// a second run changes nothing. Also pins an unreadable source that stopped the migration, so
-/// every later source stayed unmigrated until an operator repaired it.
-async fn legacy_ledger_migrates_once(blobs: Arc<dyn BlobStore>) {
-    let ledger = BlobLedger::new(Arc::clone(&blobs));
-    let march = time::macros::datetime!(2026-03-05 12:00 UTC);
-    let april = time::macros::datetime!(2026-04-30 23:59 UTC);
-    let entry = |digest: &str, at: OffsetDateTime| {
-        format!(
-            r#"{{"subject_hmac":"{digest}","erased_at":"{}"}}"#,
-            at.format(&time::format_description::well_known::Rfc3339)
-                .expect("format")
-        )
-    };
-    let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
-    blobs
-        .put_stream(
-            &legacy_object_for(march).expect("key"),
-            legacy_body(&[entry(&a, march), entry(&b, march)]),
-        )
-        .await
-        .expect("legacy march");
-    blobs
-        .put_stream(
-            &legacy_object_for(april).expect("key"),
-            legacy_body(&[entry(&c, april)]),
-        )
-        .await
-        .expect("legacy april");
-    let before = ledger.digests().await.expect("digests");
-    assert_eq!(before.len(), 3, "legacy entries are read before migrating");
-
-    let report = ledger.migrate_legacy().await.expect("migrate");
-    assert_eq!(
-        report,
-        MigrationReport {
-            objects: 2,
-            entries: 3
-        }
-    );
-    for (digest, at) in [(&a, march), (&b, march), (&c, april)] {
-        assert!(
-            blobs
-                .head(&object_for(at, digest).expect("key"))
-                .await
-                .expect("head")
-                .is_some(),
-            "entry {digest} missing"
-        );
-    }
-    for at in [march, april] {
-        assert_eq!(
-            blobs
-                .head(&legacy_object_for(at).expect("key"))
-                .await
-                .expect("head"),
-            None,
-            "the legacy object was not deleted"
-        );
-    }
-    assert_eq!(ledger.digests().await.expect("digests"), before);
-    assert_eq!(
-        ledger.migrate_legacy().await.expect("again"),
-        MigrationReport::default()
-    );
-    assert_eq!(ledger.digests().await.expect("digests"), before);
-
-    // A line that cannot be read keeps its whole source, so no entry is ever lost.
-    let may = time::macros::datetime!(2026-05-01 0:00 UTC);
-    let bad = legacy_object_for(may).expect("key");
-    blobs
-        .put_stream(&bad, legacy_body(&[entry(&a, may), "{not json".to_owned()]))
-        .await
-        .expect("bad legacy");
-    // A later source still migrates past the unreadable one.
-    let june = time::macros::datetime!(2026-06-10 8:00 UTC);
-    let later = legacy_object_for(june).expect("key");
-    blobs
-        .put_stream(&later, legacy_body(&[entry(&b, june)]))
-        .await
-        .expect("june legacy");
-    // Pins a legacy object holding an entry from another month: it panicked debug builds,
-    // skipping every later source; it is now an error that leaves the object in place.
-    let july = legacy_object_for(time::macros::datetime!(2026-07-01 0:00 UTC)).expect("key");
-    let august = time::macros::datetime!(2026-08-02 0:00 UTC);
-    blobs
-        .put_stream(&july, legacy_body(&[entry(&c, august)]))
-        .await
-        .expect("misfiled legacy");
-    assert!(ledger.migrate_legacy().await.is_err());
-    assert!(blobs.head(&bad).await.expect("head").is_some());
-    assert!(
-        blobs.head(&july).await.expect("head").is_some(),
-        "the misfiled source went"
-    );
-    assert_eq!(
-        blobs.head(&later).await.expect("head"),
-        None,
-        "june was held back"
-    );
-    assert!(
-        blobs
-            .head(&object_for(june, &b).expect("key"))
-            .await
-            .expect("head")
-            .is_some()
-    );
-}
-
-#[tokio::test]
-async fn the_legacy_ledger_migrates_once_on_a_filesystem_store() {
-    let root = Scratch(std::env::temp_dir().join(format!("tv-ledger-{}", Uuid::new_v4())));
-    let blobs: Arc<dyn BlobStore> = Arc::new(FsBlobStore::new(&root.0).expect("blob root"));
-    legacy_ledger_migrates_once(blobs).await;
-}
-
-#[tokio::test]
-async fn the_legacy_ledger_migrates_once_on_an_s3_store() {
-    legacy_ledger_migrates_once(s3_blobs().await).await;
 }

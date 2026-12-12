@@ -1624,23 +1624,21 @@
         ],
         "type": "string"
       },
-      "ExportDownloadTicket": {
-        "description": "A single-use credential for one download of one export volume.",
+      "ExportCreated": {
+        "description": "The answer to an export request.",
         "properties": {
-          "expires_in": {
-            "description": "Seconds it can be spent for.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
+          "created": {
+            "description": "Whether this call created it.",
+            "type": "boolean"
           },
-          "ticket": {
-            "description": "Spend it at `GET /v1/privacy/downloads/{ticket}`.",
-            "type": "string"
+          "request": {
+            "$ref": "#/components/schemas/RequestView",
+            "description": "The export: the new one, or the one already in progress."
           }
         },
         "required": [
-          "ticket",
-          "expires_in"
+          "request",
+          "created"
         ],
         "type": "object"
       },
@@ -4314,6 +4312,38 @@
         ],
         "type": "object"
       },
+      "Problem": {
+        "description": "An error response (`application/problem+json`, RFC 9457). It names no subject, job of\nanother subject or store detail.",
+        "properties": {
+          "detail": {
+            "description": "What went wrong with this request.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "The HTTP status.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "A short summary of the kind.",
+            "type": "string"
+          },
+          "type": {
+            "description": "A stable URI naming the kind of problem, such as `urn:tabula:problem:not-found`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status"
+        ],
+        "type": "object"
+      },
       "ProblemDetails": {
         "description": "RFC 9457 `application/problem+json` error body shape produced by [`ApiError`]. Declared\npurely for `OpenAPI` documentation: `tankovault_service::problem` builds the JSON, so runtime\ncallers never construct this type. It mirrors `problem::ProblemBody`; a test asserts the two\nagree field for field, since only this copy is published to clients.",
         "example": {
@@ -5171,6 +5201,22 @@
         ],
         "type": "string"
       },
+      "RequestList": {
+        "description": "The caller's requests, newest first.",
+        "properties": {
+          "requests": {
+            "description": "At most `limit` requests.",
+            "items": {
+              "$ref": "#/components/schemas/RequestSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests"
+        ],
+        "type": "object"
+      },
       "RequestRow": {
         "description": "A request as the subject sees it, and the shape the operator queue extends.",
         "properties": {
@@ -5236,6 +5282,102 @@
           "cancelled"
         ],
         "type": "string"
+      },
+      "RequestSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RequestView",
+            "description": "The request, as `GET /requests/{job}` answers it."
+          },
+          {
+            "properties": {
+              "created_at": {
+                "description": "When it was requested.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "finished_at": {
+                "description": "When it ended; `null` while it runs.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "created_at"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "One of the caller's requests in a listing: the request, and when it started and ended."
+      },
+      "RequestView": {
+        "description": "One of the caller's requests.",
+        "properties": {
+          "deadline": {
+            "description": "When the subject must have an answer, extensions included.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deadline_extended": {
+            "description": "Whether the deadline was extended (Art. 12(3)).",
+            "type": "boolean"
+          },
+          "error": {
+            "description": "Why a failed request failed, when the host shows it (`RequestPolicy::expose_failure_reason`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The request's id.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`export` or `erase`.",
+            "type": "string"
+          },
+          "status": {
+            "description": "`queued`, `running`, `succeeded`, `failed` or `cancelled`.",
+            "type": "string"
+          },
+          "tasks_done": {
+            "description": "Tasks finished so far.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tasks_total": {
+            "description": "Tasks enqueued so far; it grows while the request is planned.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "volumes": {
+            "description": "The volumes of a finished export that can still be downloaded.",
+            "items": {
+              "$ref": "#/components/schemas/VolumeView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "deadline_extended",
+          "tasks_done",
+          "tasks_total",
+          "volumes"
+        ],
+        "type": "object"
       },
       "ResendVerificationRequest": {
         "properties": {
@@ -7513,6 +7655,30 @@
         },
         "type": "object"
       },
+      "TicketView": {
+        "description": "A single-use download ticket.\n\n`Debug` leaves out the ticket and the path that carries it.",
+        "properties": {
+          "download": {
+            "description": "The download path relative to where the router is mounted: `downloads/{ticket}`.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the ticket stops being redeemable.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "The ticket: a bearer credential for one download. Shown once; not stored in clear.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "download",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "TokenResponse": {
         "properties": {
           "access_token": {
@@ -7970,6 +8136,59 @@
         },
         "required": [
           "token"
+        ],
+        "type": "object"
+      },
+      "VolumeView": {
+        "description": "A volume of an export that can still be downloaded.",
+        "properties": {
+          "bytes": {
+            "description": "Size of the archive, in bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "downloads_left": {
+            "description": "Downloads left before it is used up.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "When it stops being downloadable.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format": {
+            "description": "`sealed`, opened by this service only, or `aes_zip`, a password-protected ZIP.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Lowercase hex sha256 of the archive, as the download's `Repr-Digest` carries it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "volume": {
+            "description": "The volume's number, from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "volume",
+          "format"
         ],
         "type": "object"
       },
@@ -17937,330 +18156,6 @@
         ]
       }
     },
-    "/v1/me/privacy/exports": {
-      "get": {
-        "description": "The authenticated account's export jobs, newest first, with their progress.",
-        "operationId": "list_export_jobs",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ExportJob"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "The caller's export jobs"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "authentication required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "background export jobs are switched off"
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ],
-        "summary": "List my export jobs",
-        "tags": [
-          "me-account"
-        ]
-      },
-      "post": {
-        "description": "Starts a background export of everything the system holds about the authenticated user. One\nexport job per account runs at a time. Once it has completed, a notification says so and its\nvolumes can be downloaded until they expire.\n\nBehind a step-up for the reason [`export_data`] is: it ends in the caller's entire record.",
-        "operationId": "start_export_job",
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExportJob"
-                }
-              }
-            },
-            "description": "The started job"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "authentication required"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "a step-up is required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "background export jobs are switched off"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "an export job for this account is already queued or running"
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ],
-        "summary": "Start an export job",
-        "tags": [
-          "me-account"
-        ]
-      }
-    },
-    "/v1/me/privacy/exports/{id}": {
-      "delete": {
-        "description": "Cancels a job that has not finished. For one that has, deletes its volumes now: they can no\nlonger be downloaded, whatever tickets are outstanding. Repeating it changes nothing.",
-        "operationId": "delete_export_job",
-        "parameters": [
-          {
-            "description": "Export job id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Cancelled, or deleted"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "authentication required"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "a step-up is required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "no such export job for this caller"
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ],
-        "summary": "Cancel an export job, or delete what it produced",
-        "tags": [
-          "me-account"
-        ]
-      },
-      "get": {
-        "description": "Scoped to the caller: another account's job answers `404`, exactly like an unknown id, so the\nid alone discloses nothing.",
-        "operationId": "get_export_job",
-        "parameters": [
-          {
-            "description": "Export job id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExportJob"
-                }
-              }
-            },
-            "description": "The job"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "authentication required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "no such export job for this caller"
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ],
-        "summary": "Read one of my export jobs",
-        "tags": [
-          "me-account"
-        ]
-      }
-    },
-    "/v1/me/privacy/exports/{id}/volumes/{n}/ticket": {
-      "post": {
-        "description": "A single-use credential for one download of one volume, spent at `GET\n/v1/privacy/downloads/{ticket}`. A browser download cannot carry the access token, which the\nclient keeps in memory; this stands in for it.\n\nBehind a step-up for the reason [`export_data`] is.",
-        "operationId": "export_download_ticket",
-        "parameters": [
-          {
-            "description": "Export job id",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Volume number, from 1",
-            "in": "path",
-            "name": "n",
-            "required": true,
-            "schema": {
-              "format": "int32",
-              "minimum": 0,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExportDownloadTicket"
-                }
-              }
-            },
-            "description": "The ticket"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "authentication required"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "a step-up is required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "no such export job or volume for this caller"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "the volume has expired, was deleted, or has no downloads left"
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ],
-        "summary": "Mint a download ticket",
-        "tags": [
-          "me-account"
-        ]
-      }
-    },
     "/v1/me/privacy/requests": {
       "get": {
         "description": "The authenticated account's own requests, newest first, including resolved ones: the\nsubject is entitled to see how their requests were handled, not only which are outstanding.",
@@ -21292,11 +21187,11 @@
     },
     "/v1/privacy/downloads/{ticket}": {
       "get": {
-        "description": "Streams one volume of a personal-data export as a ZIP archive. The single-use ticket in the\npath is the credential, from `POST /v1/me/privacy/exports/{id}/volumes/{n}/ticket`: no bearer\ntoken is read. A ticket that is unknown, spent or expired, or whose volume is gone, answers\n`404`.\n\nThe body is authenticated as it is sent. A connection that closes before `Content-Length` bytes\ndid not deliver the archive.\n\nA single `Range: bytes=start-end`, `bytes=start-` or `bytes=-suffix` resumes an interrupted\ndownload with `206` and `Content-Range`; the ticket is spent either way, so each resume needs a\nnew ticket, and each counts as a download. A range past the end answers `416` and costs no\ndownload. Several ranges in one header are answered with the whole archive.",
-        "operationId": "download_export_volume",
+        "description": "One `Range: bytes=` range resumes a streamed download with `206`; a range past the end answers\n`416`, and several ranges get the whole volume. Each request spends a ticket and counts one\ndownload; a request that delivers nothing gives it back.",
+        "operationId": "download",
         "parameters": [
           {
-            "description": "Single-use download ticket",
+            "description": "A ticket from the tickets operation.",
             "in": "path",
             "name": "ticket",
             "required": true,
@@ -21319,7 +21214,7 @@
                 }
               }
             },
-            "description": "The archive"
+            "description": "The volume. `Content-Digest` and `Repr-Digest` carry its sha256 (RFC 9530)."
           },
           "206": {
             "content": {
@@ -21334,40 +21229,480 @@
                 }
               }
             },
-            "description": "The requested range of the archive"
+            "description": "The range asked for. `Repr-Digest` carries the whole volume's sha256."
+          },
+          "302": {
+            "description": "The volume, at the URL in `Location`, valid for minutes."
           },
           "404": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             },
-            "description": "no such ticket, or background export jobs are switched off"
+            "description": "No such ticket, or it was spent or expired."
           },
           "416": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             },
-            "description": "the range starts past the end of the archive"
+            "description": "The range starts past the end of the volume; the download is not counted."
           },
-          "500": {
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The volume could not be opened, or the host did not answer about the download in time; the download is not counted."
+          }
+        },
+        "summary": "Redeems a download ticket: streams the volume, or redirects to a short-lived URL for it.\nThe ticket is spent either way; no caller is needed, but the host is asked about the ticket's\nsubject. `HEAD` is refused, as it would spend the ticket without delivering anything.",
+        "tags": [
+          "me-account"
+        ]
+      }
+    },
+    "/v1/privacy/exports": {
+      "post": {
+        "operationId": "request_export",
+        "responses": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/ExportCreated"
+                }
+              }
+            },
+            "description": "An export is already in progress; nothing was created."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportCreated"
+                }
+              }
+            },
+            "description": "The export was requested."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
                   "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
-            "description": "the archive cannot be read"
+            "description": "no second factor is enrolled, or a step-up is required"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The store is unavailable."
           }
         },
-        "summary": "Download an export volume",
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Requests an export of the caller's data, or returns the one already in progress.",
+        "tags": [
+          "me-account"
+        ]
+      }
+    },
+    "/v1/privacy/openapi.json": {
+      "get": {
+        "operationId": "openapi_document",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The OpenAPI document."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "This API's OpenAPI 3.1 document.",
+        "tags": [
+          "me-account"
+        ]
+      }
+    },
+    "/v1/privacy/requests": {
+      "get": {
+        "operationId": "list_requests",
+        "parameters": [
+          {
+            "description": "How many requests to return: 1 to 100, 20 by default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestList"
+                }
+              }
+            },
+            "description": "The caller's requests."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`limit` is not 1 to 100."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The store is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "The caller's requests, exports and erasures, newest first, with the volumes of finished\nexports that can still be downloaded. An erasure that finished has forgotten its subject and\nis no longer listed.",
+        "tags": [
+          "me-account"
+        ]
+      }
+    },
+    "/v1/privacy/requests/{job}": {
+      "delete": {
+        "operationId": "cancel_request",
+        "parameters": [
+          {
+            "description": "The request's id.",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The export is cancelled. If it had succeeded, its volumes are purged, unless the store does not implement purging."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, or a step-up is required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller has no such request."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request is an erasure, which cannot be cancelled."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The store is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Cancels one of the caller's exports, and purges its volumes if it already ended, so the\nsubject can withdraw an archive before it expires.",
+        "tags": [
+          "me-account"
+        ]
+      },
+      "get": {
+        "operationId": "request_status",
+        "parameters": [
+          {
+            "description": "The request's id.",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            },
+            "description": "The request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller has no such request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The store is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "One of the caller's requests, export or erasure, with the volumes of a finished export that\ncan still be downloaded.",
+        "tags": [
+          "me-account"
+        ]
+      }
+    },
+    "/v1/privacy/requests/{job}/volumes/{volume}/tickets": {
+      "post": {
+        "operationId": "mint_ticket",
+        "parameters": [
+          {
+            "description": "The export's id.",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The volume's number, from 1.",
+            "in": "path",
+            "name": "volume",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketView"
+                }
+              }
+            },
+            "description": "The ticket. Redeem it at `download` before it expires."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "no second factor is enrolled, or a step-up is required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller has no such volume."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The volume expired, was purged or has no downloads left."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The store is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Mints a single-use ticket for one download of one volume of the caller's export.",
         "tags": [
           "me-account"
         ]

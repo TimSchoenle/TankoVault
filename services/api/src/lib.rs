@@ -28,7 +28,7 @@ mod mailer;
 mod me;
 mod mfa;
 pub mod passkey;
-mod privacy_download;
+mod privacy_requests;
 mod secret;
 mod series;
 pub mod session_host;
@@ -71,6 +71,7 @@ use utoipa_scalar::{Scalar, Servable};
 pub fn full_openapi() -> utoipa::openapi::OpenApi {
     let mut api = reader_routes().split_for_parts().1;
     api.merge(admin_routes().split_for_parts().1);
+    api.merge(privacy_requests::openapi());
     api
 }
 
@@ -98,9 +99,9 @@ pub fn route_classifier() -> RouteClassifier {
         .auth("/v1/me/mfa")
         // Cheap to ask for, expensive to serve, however they are called.
         .expensive("/v1/me/export")
-        // Starting an export job queues a read of the whole record; the reads that poll it are
+        // Starting an export queues a read of the whole record; the reads that poll it are
         // cheap and stay on the global budget.
-        .expensive_write("/v1/me/privacy/exports")
+        .expensive_write("/v1/privacy/exports")
         // Decrypts and streams up to a gigabyte for whoever holds the ticket.
         .expensive("/v1/privacy/downloads")
         // A backup is the whole watchlist in one response, and an import resolves and rewrites
@@ -188,8 +189,8 @@ pub fn route_features() -> RouteFeatures {
         .gate("/v1/me/privacy", Feature::PrivacyRequests)
         .gate("/v1/admin/privacy", Feature::PrivacyRequests)
         // Longer prefixes, so they win over the two rules above.
-        .gate("/v1/me/privacy/exports", Feature::PrivacyAsyncExport)
-        .gate("/v1/privacy/downloads", Feature::PrivacyAsyncExport)
+        // The whole of tabula's router: requesting, following and downloading exports.
+        .gate("/v1/privacy", Feature::PrivacyAsyncExport)
         .gate(
             "/v1/admin/privacy/requests/{id}/export-job",
             Feature::PrivacyAsyncExport,
@@ -280,6 +281,8 @@ pub fn build_router(
     let (readers, mut api) = reader_routes().split_for_parts();
     let (admin, admin_api) = admin_routes().split_for_parts();
     api.merge(admin_api);
+    api.merge(privacy_requests::openapi());
+    let requests = privacy_requests::router(state.clone(), state.export_jobs.requests.clone());
     let admin_state = AppState {
         export_jobs: state.export_jobs.on_pool(admin_pool.clone()),
         pool: admin_pool,
@@ -287,7 +290,8 @@ pub fn build_router(
     };
     let router = readers
         .with_state(state.clone())
-        .merge(admin.with_state(admin_state));
+        .merge(admin.with_state(admin_state))
+        .merge(requests);
 
     let limiter = RateLimiter::from_config(rate_limit, route_classifier(), redis);
     let features = FeatureLayer::new(state.features.clone(), route_features());
@@ -545,10 +549,6 @@ fn reader_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(me::cancel_privacy_request))
         .routes(routes!(me::list_processing_restrictions))
-        .routes(routes!(me::list_export_jobs, me::start_export_job))
-        .routes(routes!(me::get_export_job, me::delete_export_job))
-        .routes(routes!(me::export_download_ticket))
-        .routes(routes!(privacy_download::download_export_volume))
         // live SSE stream and the mint for its query credential (a single-use ticket, not the
         // access token). Both gated by the one `/v1/me/stream` prefix rule below.
         .routes(routes!(me::stream, me::stream_ticket))

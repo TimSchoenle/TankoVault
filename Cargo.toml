@@ -291,11 +291,12 @@ tessera-feed = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" 
 tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
 tessera-pg = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
 tessera-testkit = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.1.0" }
-tabula-core = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.0.0" }
-tabula-store-pg = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.0.0" }
-tabula-blob = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.0.0" }
-tabula-archive = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.0.0" }
-tabula-runtime = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.0.0" }
+tabula-core = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
+tabula-store-pg = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
+tabula-blob = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
+tabula-archive = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
+tabula-runtime = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
+tabula-axum = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
 
 # --- auth / security ---
 # Every secret value in this workspace is a `secrecy` type (`SecretString` for text,

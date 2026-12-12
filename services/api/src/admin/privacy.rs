@@ -339,12 +339,14 @@ pub async fn lift_restriction(
     crate::auth::validate_free_text("note", note)?;
     let notice =
         time::Duration::try_from(state.export_jobs.lift_notice).map_err(|_| ApiError::Internal)?;
-    let due = time::OffsetDateTime::now_utc() + notice;
+    let now = time::OffsetDateTime::now_utc();
+    let due = now + notice;
     let outcome = restrictions::schedule_lift(
         &state.export_jobs.store,
-        dsr_core::RestrictionId::from_uuid(id),
+        tabula_core::RestrictionId::from_uuid(id),
         note,
         due,
+        now,
     )
     .await?;
     let restrictions::LiftOutcome::Scheduled(restriction) = outcome else {

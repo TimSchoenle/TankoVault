@@ -1,14 +1,13 @@
-//! Account erasure as a job: the freeze that starts one, the finalising writes that end it, and
-//! the erasure ledger that lets it be applied again after a backup restore.
+//! Account erasure as a job: the freeze that starts one and the finalising writes that end it.
+//! tabula records the erasure in its own ledger, in the same transaction.
 //!
 //! The freeze and the finalise each take one advisory lock before checking who else administers
 //! the deployment, so two erasures of the last two administrators are decided one after the
 //! other, never on the same stale count.
 
-use dsr_core::{JobId, JobKind, NewJob, SubjectRef, TaskClass};
-use dsr_store_pg::CreateOutcome;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
+use tabula_core::{CreateOutcome, JobId, JobKind, NewJob, SubjectRef, TaskClass};
 use tankovault_domain::{AccountStatus, Permission, UserId};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -103,7 +102,7 @@ pub enum FreezeOutcome {
 async fn lock_administrators(tx: &mut PgConnection) -> DbResult<()> {
     sqlx::query_scalar!(
         // Not the store's spelling of the same call: the workspace sqlx cache drops an entry
-        // whose text matches one of `dsr-store-pg`'s.
+        // whose text matches one of `tabula-store-pg`'s.
         r#"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))::text AS "admin_lock""#,
         ADMIN_LOCK,
     )
@@ -169,20 +168,18 @@ pub async fn freeze(
         request: freeze.request,
         administrator,
     };
-    let job = NewJob {
-        id: JobId::new(),
-        kind: JobKind::Erase,
-        subject: Some(subject_ref),
-        external_ref: freeze.request.map_or_else(String::new, |r| r.to_string()),
-        priority: 0,
-        deadline: freeze.deadline,
-        as_of: now,
-        options: serde_json::to_value(&options)?,
-        max_attempts: freeze.max_attempts,
-        singleton_class: freeze.singleton_class.clone(),
-    };
+    let mut job = NewJob::new(
+        JobKind::Erase,
+        Some(subject_ref),
+        freeze.request.map_or_else(String::new, |r| r.to_string()),
+        now,
+        freeze.singleton_class.clone(),
+    );
+    job.deadline = freeze.deadline;
+    job.options = serde_json::to_value(&options)?;
+    job.max_attempts = freeze.max_attempts;
     let id = job.id;
-    match dsr_store_pg::create_job_unless_active_in(tx, job, now).await? {
+    match tabula_store_pg::create_job_unless_active_in(tx, job, now).await? {
         CreateOutcome::Created => Ok(FreezeOutcome::Frozen(id)),
         CreateOutcome::Active(active) => Ok(FreezeOutcome::AlreadyErasing(Some(active))),
     }
@@ -221,7 +218,7 @@ async fn active_erasure(
     tx: &mut Transaction<'_, Postgres>,
     subject: &SubjectRef,
 ) -> DbResult<Option<JobId>> {
-    Ok(dsr_store_pg::active_job_in(tx, JobKind::Erase, subject).await?)
+    Ok(tabula_store_pg::active_job_in(tx, JobKind::Erase, subject).await?)
 }
 
 fn subject_ref(user: UserId) -> DbResult<SubjectRef> {
@@ -318,63 +315,6 @@ pub async fn resolve_requests(
     .execute(&mut *tx)
     .await?;
     Ok(resolved)
-}
-
-/// Records the erasure in the ledger. A digest already recorded keeps its first date.
-///
-/// # Errors
-/// `Sqlx` only.
-pub async fn insert_ledger<'e, E: PgExecutor<'e>>(
-    exec: E,
-    subject_hmac: &str,
-    erased_at: OffsetDateTime,
-) -> DbResult<()> {
-    sqlx::query!(
-        "INSERT INTO privacy_erasure_ledger (subject_hmac, erased_at) VALUES ($1, $2)
-         ON CONFLICT (subject_hmac) DO NOTHING",
-        subject_hmac,
-        erased_at,
-    )
-    .execute(exec)
-    .await?;
-    Ok(())
-}
-
-/// One ledger row.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LedgerEntry {
-    /// Keyed digest of the erased user id.
-    pub subject_hmac: String,
-    /// When the erasure finalised.
-    pub erased_at: OffsetDateTime,
-}
-
-/// Every ledger row, oldest first.
-///
-/// # Errors
-/// `Sqlx` only.
-pub async fn ledger<'e, E: PgExecutor<'e>>(exec: E) -> DbResult<Vec<LedgerEntry>> {
-    Ok(sqlx::query_as!(
-        LedgerEntry,
-        "SELECT subject_hmac, erased_at FROM privacy_erasure_ledger
-         ORDER BY erased_at, subject_hmac"
-    )
-    .fetch_all(exec)
-    .await?)
-}
-
-/// Deletes ledger rows recorded before `cutoff`, returning how many.
-///
-/// # Errors
-/// `Sqlx` only.
-pub async fn sweep_ledger<'e, E: PgExecutor<'e>>(exec: E, cutoff: OffsetDateTime) -> DbResult<u64> {
-    Ok(sqlx::query!(
-        "DELETE FROM privacy_erasure_ledger WHERE erased_at < $1",
-        cutoff
-    )
-    .execute(exec)
-    .await?
-    .rows_affected())
 }
 
 /// Deletes the account row, cascading over everything the batches left.

@@ -4,14 +4,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dsr_core::{
-    BlobKey, BlobStore, ClaimedTask, Clock, JobKind, JobStore, Partition, SectionEraser,
-    SectionError, Settle, StoreTx, SubjectRef,
-};
-use dsr_runtime::Finalizer;
-use dsr_store_pg::PgJobStore;
-use secrecy::SecretSlice;
 use serde_json::json;
+use tabula_core::{
+    BlobKey, BlobStore, ClaimedTask, Clock, EraseContext, JobKind, JobStore, Partition,
+    SectionEraser, SectionError, Settle, StoreTx, SubjectRef,
+};
+use tabula_runtime::Finalizer;
+use tabula_store_pg::PgJobStore;
 use tankovault_db::PgPool;
 use tankovault_db::repo::privacy::erasure::{self, EraseOptions, FinalizeRefusal};
 use tankovault_db::repo::privacy::sections::{self, JOB_BLOBS, LINKED_ACCOUNTS, REDIS_STATE};
@@ -20,8 +19,6 @@ use tankovault_service::audit::{AuditEvent, AuditSink};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::ledger::BlobLedger;
-
 /// A step of the finalise, in order. A test names one to fail after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinalizeStep {
@@ -29,8 +26,6 @@ pub enum FinalizeStep {
     Lock,
     /// Resolved the linked request and closed the subject's other open ones.
     Requests,
-    /// Inserted the ledger row.
-    Ledger,
     /// Forgot the subject in the job store.
     Forget,
     /// Marked the task done and the job succeeded.
@@ -41,16 +36,13 @@ pub enum FinalizeStep {
 
 /// The finalise of an erasure, in one transaction.
 ///
-/// It re-checks the guards, resolves the subject's requests, records the ledger entry, forgets
-/// the subject, completes the job and deletes the account. All of it commits, or none of it does.
+/// It re-checks the guards, resolves the subject's requests, forgets the subject, completes the
+/// job and deletes the account, in the transaction tabula has already recorded its ledger entry
+/// in. All of it commits, or none of it does.
 pub struct EraseFinalizer {
-    /// What the ledger digests account ids under.
-    pub ledger_key: Arc<SecretSlice<u8>>,
-    /// The blob-store copy of the ledger, appended after commit.
-    pub ledger: BlobLedger,
     /// Where `privacy.erasure.finalized` is recorded.
     pub audit: Arc<dyn AuditSink>,
-    /// Dates the ledger entry.
+    /// Dates the completion.
     pub clock: Arc<dyn Clock>,
     /// Fails the finalise right after this step, rolling it back. For tests only; `None` in
     /// every production build.
@@ -108,12 +100,6 @@ impl Finalizer for EraseFinalizer {
             .map_err(|e| db_failure(&e))?;
         self.check(FinalizeStep::Requests)?;
 
-        let digest = tankovault_auth::ledger::subject_digest(&self.ledger_key, user.as_uuid());
-        erasure::insert_ledger(&mut **pg, &digest, now)
-            .await
-            .map_err(|e| db_failure(&e))?;
-        self.check(FinalizeStep::Ledger)?;
-
         store
             .forget_subject(tx, &subject_ref)
             .await
@@ -138,17 +124,6 @@ impl Finalizer for EraseFinalizer {
     }
 
     async fn finalized(&self, task: &ClaimedTask) {
-        // The subject reference is still on the claim, which is in memory only.
-        if let Some(user) = task
-            .subject
-            .as_ref()
-            .and_then(|s| Uuid::parse_str(s.as_str()).ok())
-        {
-            let digest = tankovault_auth::ledger::subject_digest(&self.ledger_key, user);
-            if let Err(error) = self.ledger.append(&digest, self.clock.now()).await {
-                tracing::warn!(%error, job = %task.job_id, "erasure ledger append failed; the reconciler will copy it");
-            }
-        }
         self.audit
             .record(AuditEvent::new("privacy.erasure.finalized").target(task.job_id.to_string()))
             .await;
@@ -187,12 +162,12 @@ impl SectionEraser for LinkedAccountsEraser {
         sections::erase_after(LINKED_ACCOUNTS)
     }
 
-    async fn erase(&self, subject: &SubjectRef, batch: &Partition) -> Result<u64, SectionError> {
-        self.inner.erase(subject, batch).await
+    async fn erase(&self, cx: &EraseContext<'_>, batch: &Partition) -> Result<u64, SectionError> {
+        self.inner.erase(cx, batch).await
     }
 
-    async fn verify_erased(&self, subject: &SubjectRef) -> Result<bool, SectionError> {
-        self.inner.verify_erased(subject).await
+    async fn verify_erased(&self, cx: &EraseContext<'_>) -> Result<bool, SectionError> {
+        self.inner.verify_erased(cx).await
     }
 }
 
@@ -218,20 +193,20 @@ impl SectionEraser for RedisEraser {
         REDIS_STATE
     }
 
-    async fn erase(&self, subject: &SubjectRef, _batch: &Partition) -> Result<u64, SectionError> {
+    async fn erase(&self, cx: &EraseContext<'_>, _batch: &Partition) -> Result<u64, SectionError> {
         let Some(client) = &self.client else {
             return Ok(0);
         };
-        tankovault_service::redis::delete_user_keys(client, subject.as_str())
+        tankovault_service::redis::delete_user_keys(client, cx.subject.id())
             .await
             .map_err(|e| redis_failure(&e))
     }
 
-    async fn verify_erased(&self, subject: &SubjectRef) -> Result<bool, SectionError> {
+    async fn verify_erased(&self, cx: &EraseContext<'_>) -> Result<bool, SectionError> {
         let Some(client) = &self.client else {
             return Ok(true);
         };
-        tankovault_service::redis::user_keys(client, subject.as_str())
+        tankovault_service::redis::user_keys(client, cx.subject.id())
             .await
             .map(|keys| keys.is_empty())
             .map_err(|e| redis_failure(&e))
@@ -280,7 +255,8 @@ impl SectionEraser for JobBlobsEraser {
         JOB_BLOBS
     }
 
-    async fn erase(&self, subject: &SubjectRef, _batch: &Partition) -> Result<u64, SectionError> {
+    async fn erase(&self, cx: &EraseContext<'_>, _batch: &Partition) -> Result<u64, SectionError> {
+        let subject = cx.subject;
         // Idempotent: cancels and purges whatever the plan's pass left, then deletes the files.
         self.store
             .end_subject_exports(subject, self.clock.now())
@@ -297,9 +273,10 @@ impl SectionEraser for JobBlobsEraser {
         Ok(deleted)
     }
 
-    async fn verify_erased(&self, subject: &SubjectRef) -> Result<bool, SectionError> {
+    async fn verify_erased(&self, cx: &EraseContext<'_>) -> Result<bool, SectionError> {
         use futures::StreamExt as _;
 
+        let subject = cx.subject;
         let far = OffsetDateTime::now_utc() + time::Duration::days(1);
         for prefix in self.prefixes(subject).await? {
             let mut keys = self
@@ -318,7 +295,7 @@ impl SectionEraser for JobBlobsEraser {
 fn pg_tx(
     tx: &mut dyn StoreTx,
 ) -> Result<&mut sqlx::Transaction<'static, sqlx::Postgres>, SectionError> {
-    dsr_store_pg::transaction(tx)
+    tabula_store_pg::transaction(tx)
         .ok_or_else(|| SectionError::permanent("the finalise transaction is not Postgres"))
 }
 
@@ -329,7 +306,7 @@ fn subject_ref_of(task: &ClaimedTask) -> Result<SubjectRef, SectionError> {
 }
 
 fn user_of(subject: &SubjectRef) -> Result<UserId, SectionError> {
-    Uuid::parse_str(subject.as_str())
+    Uuid::parse_str(subject.id())
         .map(UserId::from_uuid)
         .map_err(|_| SectionError::permanent("the erasure's subject is not a user id"))
 }
@@ -340,7 +317,7 @@ fn db_failure(err: &tankovault_db::DbError) -> SectionError {
     SectionError::transient("the database failed")
 }
 
-fn store_failure(err: &dsr_core::StoreError) -> SectionError {
+fn store_failure(err: &tabula_core::StoreError) -> SectionError {
     tracing::warn!(error = %err, "erasure job store call failed");
     SectionError::transient("the job store failed")
 }
@@ -350,7 +327,7 @@ fn redis_failure(err: &fred::error::Error) -> SectionError {
     SectionError::transient("redis failed")
 }
 
-fn blob_failure(err: &dsr_core::BlobError) -> SectionError {
+fn blob_failure(err: &tabula_core::BlobError) -> SectionError {
     tracing::warn!(error = %err, "erasure blob call failed");
     SectionError::transient("the blob store failed")
 }

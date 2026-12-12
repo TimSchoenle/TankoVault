@@ -715,7 +715,7 @@ impl IntoView for repo::providers::PublicProvider {
 /// The view of one restriction, or `None` for a purpose this build does not know, which a
 /// downgrade could leave behind.
 pub fn restriction_view(
-    restriction: &dsr_core::Restriction,
+    restriction: &tabula_core::Restriction,
 ) -> Option<tankovault_contracts::me::ProcessingRestrictionView> {
     use tankovault_contracts::me::{ProcessingRestrictionView, RestrictionBasis};
     let purpose = tankovault_domain::ProcessingPurpose::parse(restriction.purpose.as_str()).ok()?;
@@ -724,8 +724,8 @@ pub fn restriction_view(
         purpose,
         description: purpose.description().to_owned(),
         basis: match restriction.basis {
-            dsr_core::RestrictionBasis::Restriction => RestrictionBasis::Restriction,
-            dsr_core::RestrictionBasis::Objection => RestrictionBasis::Objection,
+            tabula_core::RestrictionBasis::Restriction => RestrictionBasis::Restriction,
+            tabula_core::RestrictionBasis::Objection => RestrictionBasis::Objection,
         },
         since: restriction.since,
         lift_due_at: restriction.lift_due_at,

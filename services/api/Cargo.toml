@@ -27,11 +27,11 @@ terrace-legal-axum = { workspace = true }
 tankovault-service = { workspace = true, features = ["db", "redis"] }
 tankovault-db = { workspace = true }
 # Export jobs: the API creates and reads them; the `privacy` service runs them.
-dsr-core = { path = "../../crates/dsr/core" }
-dsr-store-pg = { path = "../../crates/dsr/store-pg" }
+tabula-core = { workspace = true }
+tabula-store-pg = { workspace = true }
 # Opening a finished export for download: the sealed volumes, and the directory they are in.
-dsr-archive = { path = "../../crates/dsr/archive" }
-dsr-blob = { path = "../../crates/dsr/blob", features = ["s3"] }
+tabula-archive = { workspace = true }
+tabula-blob = { workspace = true, features = ["s3"] }
 tankovault-recsys = { workspace = true }
 # `dns` supplies `ssrf::validate_and_resolve`, which `admin/providers.rs` needs before it
 # stores an operator-supplied `base_url`. `tankovault-adapters`, `tankovault-fetch` and

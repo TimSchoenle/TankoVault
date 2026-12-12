@@ -4,9 +4,9 @@
 //! Gated behind the `integration` feature (requires Docker).
 #![cfg(feature = "integration")]
 
-use dsr_core::RestrictionStore as _;
-use dsr_store_pg::{PgJobStore, PgStoreConfig};
 use serde_json::json;
+use tabula_core::RestrictionStore as _;
+use tabula_store_pg::{PgJobStore, PgStoreConfig};
 use tankovault_db::repo::gdpr::{self, RequestKind, RequestStatus};
 use tankovault_db::repo::privacy::restrictions::{self, LiftOutcome, Resolution, ResolveOutcome};
 use tankovault_db::repo::privacy::sections::{self, EraseSettings};
@@ -163,7 +163,7 @@ async fn the_resolution_and_its_restrictions_commit_together_or_not_at_all() {
     )
     .await;
     db.execute(
-        "CREATE TRIGGER refuse_push BEFORE INSERT ON dsr.processing_restrictions \
+        "CREATE TRIGGER refuse_push BEFORE INSERT ON tabula.processing_restrictions \
          FOR EACH ROW EXECUTE FUNCTION refuse_push()",
     )
     .await;
@@ -187,7 +187,7 @@ async fn the_resolution_and_its_restrictions_commit_together_or_not_at_all() {
     .await;
     assert!(failed.is_err(), "the injected fault did not fire");
     assert_eq!(request_status(&db, user).await, RequestStatus::Pending);
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM dsr.processing_restrictions")
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM tabula.processing_restrictions")
         .fetch_one(&db.pool)
         .await
         .expect("count");
@@ -212,11 +212,15 @@ async fn the_lift_notification_is_written_before_the_lift_takes_effect() {
     };
     let due = OffsetDateTime::now_utc() + time::Duration::days(14);
     let store = store(&db);
-    let LiftOutcome::Scheduled(scheduled) =
-        restrictions::schedule_lift(&store, ids[0], "accuracy confirmed", due)
-            .await
-            .expect("schedule")
-    else {
+    let LiftOutcome::Scheduled(scheduled) = restrictions::schedule_lift(
+        &store,
+        ids[0],
+        "accuracy confirmed",
+        due,
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .expect("schedule") else {
         panic!("not scheduled");
     };
     assert_eq!(
@@ -242,7 +246,7 @@ async fn the_lift_notification_is_written_before_the_lift_takes_effect() {
     );
     // A second announcement neither tells the subject twice nor moves the date.
     assert_eq!(
-        restrictions::schedule_lift(&store, ids[0], "again", due)
+        restrictions::schedule_lift(&store, ids[0], "again", due, OffsetDateTime::now_utc())
             .await
             .expect("schedule"),
         LiftOutcome::NotFound
@@ -250,13 +254,13 @@ async fn the_lift_notification_is_written_before_the_lift_takes_effect() {
 
     assert_eq!(
         store
-            .lift_due(due - time::Duration::hours(1))
+            .lift_due(due - time::Duration::hours(1), 100)
             .await
             .expect("early")
             .len(),
         0
     );
-    assert_eq!(store.lift_due(due).await.expect("due").len(), 1);
+    assert_eq!(store.lift_due(due, 100).await.expect("due").len(), 1);
     assert!(
         !restrictions::is_restricted(&db.pool, user, ProcessingPurpose::NotifyPush)
             .await
@@ -440,16 +444,334 @@ async fn the_restrictions_section_exports_and_erases_them() {
     .into_iter()
     .find(|e| e.name() == sections::PROCESSING_RESTRICTIONS)
     .expect("the section has an eraser");
-    let subject = dsr_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
-    assert!(!eraser.verify_erased(&subject).await.expect("verify"));
-    let batch = dsr_core::Partition {
+    let subject = tabula_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
+    let cx = tabula_core::EraseContext::new(
+        &subject,
+        OffsetDateTime::now_utc(),
+        tabula_core::JobId::new(),
+        1,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    assert!(!eraser.verify_erased(&cx).await.expect("verify"));
+    let batch = tabula_core::Partition {
         bounds: serde_json::Value::Null,
         cost: 1,
     };
-    while eraser.erase(&subject, &batch).await.expect("erase") > 0 {}
-    assert!(eraser.verify_erased(&subject).await.expect("verify"));
+    while eraser.erase(&cx, &batch).await.expect("erase") > 0 {}
+    assert!(eraser.verify_erased(&cx).await.expect("verify"));
     let left = restrictions::history(&store(&db), user)
         .await
         .expect("history");
     assert_eq!(left.len(), 0);
+}
+
+/// Seeds a restriction that 0085 carried over and the import has not drained yet.
+async fn carry_over(db: &TestDb, user: UserId, purpose: ProcessingPurpose) {
+    sqlx::query(
+        "INSERT INTO privacy_restriction_carryover (subject_ref, purpose, basis, since) \
+         VALUES ($1, $2, 'restriction', now())",
+    )
+    .bind(user.as_uuid().to_string())
+    .bind(purpose.as_str())
+    .execute(&db.pool)
+    .await
+    .expect("carry over");
+}
+
+/// Pins the cut-over gap: between migration 0085 and the import, a restriction lives only in the
+/// holding table, and every batch site must honour it as if tabula held it, or processing the
+/// subject stopped resumes until someone runs the import.
+#[tokio::test]
+async fn a_carried_over_restriction_holds_at_every_batch_site() {
+    let db = TestDb::spawn().await;
+    let provider = seed::provider(&db, "carryover").create().await;
+    let series = a_series(&db, provider, "Carried").await;
+    let held = seed::user(&db, "held").create().await;
+    let free = seed::user(&db, "free").create().await;
+    for user in [held, free] {
+        watch(&db, user, series).await;
+        sqlx::query(
+            "INSERT INTO external_accounts (user_id, provider, access_token, auto_sync_enabled) \
+             VALUES ($1, 'anilist', '\\x00', true)",
+        )
+        .bind(user.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("link");
+    }
+    for purpose in [
+        ProcessingPurpose::NotifyPush,
+        ProcessingPurpose::SyncAnilistPush,
+        ProcessingPurpose::RecsysProfiling,
+    ] {
+        carry_over(&db, held, purpose).await;
+    }
+
+    assert!(
+        restrictions::is_restricted(&db.pool, held, ProcessingPurpose::NotifyPush)
+            .await
+            .expect("is restricted")
+    );
+    let watchers = tracking::watchers_for_series(&db.pool, series)
+        .await
+        .expect("watchers");
+    let flags = |user: UserId| {
+        let w = watchers
+            .iter()
+            .find(|w| w.user_id == user)
+            .expect("a watcher");
+        (w.in_app_restricted, w.push_restricted)
+    };
+    assert_eq!(flags(held), (false, true));
+    assert_eq!(flags(free), (false, false));
+
+    let due = sync::list_auto_sync_accounts(&db.pool).await.expect("due");
+    let of = |user: UserId| {
+        due.iter()
+            .find(|a| a.user_id == user)
+            .map(|a| (a.push_restricted, a.pull_restricted))
+    };
+    assert_eq!(of(held), Some((true, false)));
+    assert_eq!(of(free), Some((false, false)));
+
+    let inputs = recsys::prior_inputs_for(&db.pool, &[series])
+        .await
+        .expect("inputs");
+    assert_eq!(inputs[0].watchers, 1, "the held reader is not counted");
+}
+
+/// Pins erasure against the holding table: a carried-over restriction names the subject, so the
+/// restrictions section must delete it and must not verify while one is left.
+#[tokio::test]
+async fn erasure_removes_carried_over_restrictions() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "carried").create().await;
+    let other = seed::user(&db, "bystander").create().await;
+    carry_over(&db, user, ProcessingPurpose::NotifyPush).await;
+    carry_over(&db, user, ProcessingPurpose::NotifyEmail).await;
+    carry_over(&db, other, ProcessingPurpose::NotifyPush).await;
+
+    let eraser = sections::erasers(
+        &db.pool,
+        EraseSettings {
+            batch_rows: std::num::NonZeroU64::MIN,
+            lock_timeout: std::time::Duration::from_secs(2),
+        },
+    )
+    .into_iter()
+    .find(|e| e.name() == sections::PROCESSING_RESTRICTIONS)
+    .expect("the section has an eraser");
+    let subject = tabula_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
+    let cx = tabula_core::EraseContext::new(
+        &subject,
+        OffsetDateTime::now_utc(),
+        tabula_core::JobId::new(),
+        1,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    assert!(!eraser.verify_erased(&cx).await.expect("verify"));
+    let batch = tabula_core::Partition {
+        bounds: serde_json::Value::Null,
+        cost: 1,
+    };
+    while eraser.erase(&cx, &batch).await.expect("erase") > 0 {}
+    assert!(eraser.verify_erased(&cx).await.expect("verify"));
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM privacy_restriction_carryover WHERE subject_ref = $1",
+    )
+    .bind(user.as_uuid().to_string())
+    .fetch_one(&db.pool)
+    .await
+    .expect("count");
+    assert_eq!(left, 0);
+    assert!(
+        restrictions::is_restricted(&db.pool, other, ProcessingPurpose::NotifyPush)
+            .await
+            .expect("is restricted"),
+        "erasing one subject removed another subject's carried-over restriction"
+    );
+}
+
+/// Pins the batch limit across both tables: with a carried-over row and a tabula row for the
+/// subject, one batch of one row used to delete both and report two.
+#[tokio::test]
+async fn an_erasure_batch_never_exceeds_its_limit() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "both").create().await;
+    resolve(
+        &db,
+        user,
+        RequestKind::Objection,
+        &[ProcessingPurpose::RecsysProfiling],
+    )
+    .await;
+    carry_over(&db, user, ProcessingPurpose::NotifyPush).await;
+
+    let eraser = sections::erasers(
+        &db.pool,
+        EraseSettings {
+            batch_rows: std::num::NonZeroU64::MIN,
+            lock_timeout: std::time::Duration::from_secs(2),
+        },
+    )
+    .into_iter()
+    .find(|e| e.name() == sections::PROCESSING_RESTRICTIONS)
+    .expect("the section has an eraser");
+    let subject = tabula_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
+    let cx = tabula_core::EraseContext::new(
+        &subject,
+        OffsetDateTime::now_utc(),
+        tabula_core::JobId::new(),
+        1,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    let batch = tabula_core::Partition {
+        bounds: serde_json::Value::Null,
+        cost: 1,
+    };
+    assert_eq!(eraser.erase(&cx, &batch).await.expect("erase"), 1);
+    assert_eq!(eraser.erase(&cx, &batch).await.expect("erase"), 1);
+    assert_eq!(eraser.erase(&cx, &batch).await.expect("erase"), 0);
+    assert!(eraser.verify_erased(&cx).await.expect("verify"));
+}
+
+async fn carryover_rows(db: &TestDb) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM privacy_restriction_carryover")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count")
+}
+
+async fn tabula_rows(db: &TestDb) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM tabula.processing_restrictions")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count")
+}
+
+/// Pins the import's claim: two imports at once, or a rerun after upkeep lifted an imported
+/// restriction, used to record a carried-over row a second time from a stale list.
+#[tokio::test]
+async fn the_carryover_import_records_each_row_once() {
+    let db = TestDb::spawn().await;
+    let users = [
+        seed::user(&db, "first").create().await,
+        seed::user(&db, "second").create().await,
+        seed::user(&db, "third").create().await,
+    ];
+    for user in users {
+        carry_over(&db, user, ProcessingPurpose::NotifyPush).await;
+    }
+    let (one, two) = (store(&db), store(&db));
+    let (a, b) = tokio::join!(
+        restrictions::import_carryover(&db.pool, &one),
+        restrictions::import_carryover(&db.pool, &two),
+    );
+    let (a, b) = (a.expect("import"), b.expect("import"));
+    assert_eq!(a.recorded + b.recorded, 3);
+    assert_eq!(carryover_rows(&db).await, 0);
+    assert_eq!(tabula_rows(&db).await, 3);
+
+    let subject = tabula_core::SubjectRef::new(users[0].as_uuid().to_string()).expect("subject");
+    let active = one.active_for(&subject).await.expect("active");
+    let mut tx = one.begin().await.expect("begin");
+    one.lift(&mut *tx, active[0].id, "lifted", OffsetDateTime::now_utc())
+        .await
+        .expect("lift")
+        .expect("in force");
+    one.commit(tx).await.expect("commit");
+
+    let rerun = restrictions::import_carryover(&db.pool, &one)
+        .await
+        .expect("rerun");
+    assert_eq!(rerun.recorded, 0);
+    assert!(
+        !restrictions::is_restricted(&db.pool, users[0], ProcessingPurpose::NotifyPush)
+            .await
+            .expect("is restricted"),
+        "the rerun brought a lifted restriction back"
+    );
+}
+
+/// Pins the import's atomicity: a row whose tabula write fails stays in the holding table, in
+/// force, and leaves no tabula row behind.
+#[tokio::test]
+async fn a_failed_carryover_import_keeps_the_row() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "kept").create().await;
+    carry_over(&db, user, ProcessingPurpose::NotifyPush).await;
+    db.execute(
+        "CREATE FUNCTION refuse_push() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'injected fault'; END $$",
+    )
+    .await;
+    db.execute(
+        "CREATE TRIGGER refuse_push BEFORE INSERT ON tabula.processing_restrictions \
+         FOR EACH ROW EXECUTE FUNCTION refuse_push()",
+    )
+    .await;
+
+    let failed = restrictions::import_carryover(&db.pool, &store(&db)).await;
+    assert!(failed.is_err(), "the injected fault did not fire");
+    assert_eq!(
+        carryover_rows(&db).await,
+        1,
+        "the failed import consumed the row"
+    );
+    assert_eq!(tabula_rows(&db).await, 0);
+    assert!(
+        restrictions::is_restricted(&db.pool, user, ProcessingPurpose::NotifyPush)
+            .await
+            .expect("is restricted")
+    );
+}
+
+/// Pins the import over a newer objection: `restrict` returned the objection already in force,
+/// and the carried row's legacy lift was scheduled on it, so upkeep ended the objection when the
+/// old lift fell due.
+#[tokio::test]
+async fn a_legacy_lift_never_lands_on_a_newer_objection() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "objector").create().await;
+    let purpose = ProcessingPurpose::NotifyPush;
+    sqlx::query(
+        "INSERT INTO privacy_restriction_carryover \
+             (subject_ref, purpose, basis, since, lift_due_at, lift_note) \
+         VALUES ($1, $2, 'restriction', now() - interval '30 days', now() + interval '1 day', \
+                 'accuracy verified')",
+    )
+    .bind(user.as_uuid().to_string())
+    .bind(purpose.as_str())
+    .execute(&db.pool)
+    .await
+    .expect("carry over");
+    let store = store(&db);
+    let subject = tabula_core::SubjectRef::new(user.as_uuid().to_string()).expect("subject");
+    let objection = tabula_core::NewRestriction::new(
+        subject.clone(),
+        tabula_core::Purpose::new(purpose.as_str()).expect("purpose"),
+        tabula_core::RestrictionBasis::Objection,
+    );
+    let mut tx = store.begin().await.expect("begin");
+    let id = store
+        .restrict(&mut *tx, &objection, OffsetDateTime::now_utc())
+        .await
+        .expect("restrict");
+    store.commit(tx).await.expect("commit");
+
+    let done = restrictions::import_carryover(&db.pool, &store)
+        .await
+        .expect("import");
+    assert_eq!((done.recorded, done.scheduled), (1, 0));
+    let kept = store
+        .get(id)
+        .await
+        .expect("get")
+        .expect("the objection exists");
+    assert_eq!(kept.basis, tabula_core::RestrictionBasis::Objection);
+    assert_eq!(
+        kept.lift_due_at, None,
+        "the legacy lift landed on the objection"
+    );
+    assert_eq!(carryover_rows(&db).await, 0);
 }

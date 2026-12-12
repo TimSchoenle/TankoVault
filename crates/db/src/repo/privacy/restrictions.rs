@@ -3,14 +3,14 @@
 //! The operator's resolution of such a request, the lift the subject is told about first, and the
 //! derived data an objection deletes. The purposes and what each one stops are
 //! [`ProcessingPurpose`]; the record of what is in force is the engine's
-//! `dsr.processing_restrictions`, which every processing site joins.
+//! `tabula.processing_restrictions`, which every processing site joins.
 
-use dsr_core::{
+use sqlx::{PgConnection, PgExecutor};
+use tabula_core::{
     NewRestriction, Purpose, Restriction, RestrictionBasis, RestrictionId, RestrictionStore,
     StoreError, SubjectRef,
 };
-use dsr_store_pg::PgJobStore;
-use sqlx::{PgConnection, PgExecutor};
+use tabula_store_pg::PgJobStore;
 use tankovault_domain::{NotificationKind, ProcessingPurpose, UserId};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -20,7 +20,7 @@ use crate::error::{DbError, DbResult};
 use crate::repo::gdpr::{self, RequestKind, RequestStatus};
 
 /// Whether `user` has a restriction in force for `purpose`. For a single subject's own request;
-/// a site that processes many subjects joins `dsr.processing_restrictions` instead.
+/// a site that processes many subjects joins `tabula.processing_restrictions` instead.
 ///
 /// # Errors
 /// [`DbError::Sqlx`] only.
@@ -30,8 +30,10 @@ pub async fn is_restricted<'e, E: PgExecutor<'e>>(
     purpose: ProcessingPurpose,
 ) -> DbResult<bool> {
     let restricted = sqlx::query_scalar!(
-        "SELECT EXISTS (SELECT 1 FROM dsr.processing_restrictions \
-                        WHERE purpose = $1 AND subject_ref = $2 AND lifted_at IS NULL) \
+        "SELECT (EXISTS (SELECT 1 FROM tabula.processing_restrictions \
+                         WHERE tenant_id = 'default' AND purpose = $1 AND subject_ref = $2 AND lifted_at IS NULL) \
+                 OR EXISTS (SELECT 1 FROM privacy_restriction_carryover \
+                            WHERE purpose = $1 AND subject_ref = $2)) \
                 AS \"restricted!\"",
         purpose.as_str(),
         user.as_uuid().to_string(),
@@ -64,8 +66,11 @@ pub async fn forget_recsys_derived(conn: &mut PgConnection, user: UserId) -> DbR
     Ok(deleted)
 }
 
-/// Deletes up to `limit` of `user`'s restriction rows, in force or lifted, for the erasure of
-/// their account. Returns how many went.
+/// Deletes up to `limit` of `user`'s restriction rows, in force, lifted or not yet imported, for
+/// the erasure of their account. Returns how many went.
+///
+/// Carried-over rows go first; tabula's are touched only once none is left, so one batch never
+/// exceeds `limit`.
 ///
 /// # Errors
 /// The statement's.
@@ -74,9 +79,21 @@ pub(crate) async fn delete_batch(
     user: Uuid,
     limit: i64,
 ) -> Result<u64, sqlx::Error> {
+    let carried = sqlx::query!(
+        "DELETE FROM privacy_restriction_carryover WHERE id IN ( \
+           SELECT id FROM privacy_restriction_carryover WHERE subject_ref = $1 LIMIT $2)",
+        user.to_string(),
+        limit,
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if carried > 0 {
+        return Ok(carried);
+    }
     Ok(sqlx::query!(
-        "DELETE FROM dsr.processing_restrictions WHERE id IN ( \
-           SELECT id FROM dsr.processing_restrictions WHERE subject_ref = $1 LIMIT $2)",
+        "DELETE FROM tabula.processing_restrictions WHERE id IN ( \
+           SELECT id FROM tabula.processing_restrictions WHERE tenant_id = 'default' AND subject_ref = $1 LIMIT $2)",
         user.to_string(),
         limit,
     )
@@ -91,7 +108,8 @@ pub(crate) async fn delete_batch(
 /// The statement's.
 pub(crate) async fn none_left(conn: &mut PgConnection, user: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar!(
-        "SELECT NOT EXISTS (SELECT 1 FROM dsr.processing_restrictions WHERE subject_ref = $1) \
+        "SELECT NOT EXISTS (SELECT 1 FROM tabula.processing_restrictions WHERE tenant_id = 'default' AND subject_ref = $1) \
+                AND NOT EXISTS (SELECT 1 FROM privacy_restriction_carryover WHERE subject_ref = $1) \
                 AS \"none!\"",
         user.to_string(),
     )
@@ -156,7 +174,7 @@ pub async fn resolve_with_restrictions(
     let subject_ref = SubjectRef::new(subject.as_uuid().to_string()).map_err(invalid)?;
 
     let mut tx = RestrictionStore::begin(store).await?;
-    let conn = dsr_store_pg::transaction(&mut *tx)
+    let conn = tabula_store_pg::transaction(&mut *tx)
         .ok_or_else(|| invalid("not a Postgres store transaction"))?;
     if !gdpr::resolve(
         &mut **conn,
@@ -179,12 +197,12 @@ pub async fn resolve_with_restrictions(
     }
     let mut ids = Vec::with_capacity(resolution.purposes.len());
     for purpose in resolution.purposes {
-        let new = NewRestriction {
-            subject: subject_ref.clone(),
-            purpose: Purpose::new(purpose.as_str()).map_err(invalid)?,
+        let mut new = NewRestriction::new(
+            subject_ref.clone(),
+            Purpose::new(purpose.as_str()).map_err(invalid)?,
             basis,
-            external_ref: Some(resolution.request.to_string()),
-        };
+        );
+        new.external_ref = Some(resolution.request.to_string());
         ids.push(store.restrict(&mut *tx, &new, now).await?);
     }
     RestrictionStore::commit(store, tx).await?;
@@ -216,6 +234,7 @@ pub async fn schedule_lift(
     id: RestrictionId,
     note: &str,
     due: OffsetDateTime,
+    now: OffsetDateTime,
 ) -> DbResult<LiftOutcome> {
     let Some(current) = store.get(id).await? else {
         return Ok(LiftOutcome::NotFound);
@@ -223,11 +242,11 @@ pub async fn schedule_lift(
     if !current.is_active() || current.lift_due_at.is_some() {
         return Ok(LiftOutcome::NotFound);
     }
-    let Ok(subject) = Uuid::parse_str(current.subject.as_str()).map(UserId::from_uuid) else {
+    let Ok(subject) = Uuid::parse_str(current.subject.id()).map(UserId::from_uuid) else {
         return Ok(LiftOutcome::NotFound);
     };
     let mut tx = RestrictionStore::begin(store).await?;
-    let conn = dsr_store_pg::transaction(&mut *tx)
+    let conn = tabula_store_pg::transaction(&mut *tx)
         .ok_or_else(|| invalid("not a Postgres store transaction"))?;
     let payload = serde_json::json!({
         "restriction_id": id.as_uuid(),
@@ -245,7 +264,7 @@ pub async fn schedule_lift(
         &payload,
     )
     .await?;
-    let Some(scheduled) = store.schedule_lift(&mut *tx, id, note, due).await? else {
+    let Some(scheduled) = store.schedule_lift(&mut *tx, id, note, due, now).await? else {
         return Ok(LiftOutcome::NotFound);
     };
     RestrictionStore::commit(store, tx).await?;
@@ -259,4 +278,103 @@ pub async fn schedule_lift(
 pub async fn history(store: &PgJobStore, user: UserId) -> DbResult<Vec<Restriction>> {
     let subject = SubjectRef::new(user.as_uuid().to_string()).map_err(invalid)?;
     Ok(store.history_for(&subject).await?)
+}
+
+/// What [`import_carryover`] moved into tabula.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CarryoverImport {
+    /// Restrictions recorded.
+    pub recorded: usize,
+    /// Of those, the ones with a lift scheduled.
+    pub scheduled: usize,
+}
+
+/// One carried-over restriction.
+struct Carried {
+    id: i64,
+    subject_ref: String,
+    purpose: String,
+    basis: String,
+    since: OffsetDateTime,
+    lift_due_at: Option<OffsetDateTime>,
+    lift_note: Option<String>,
+    external_ref: Option<String>,
+}
+
+/// Records every row of `privacy_restriction_carryover` in tabula, keeping its start time and any
+/// scheduled lift, and deletes it in the same transaction.
+///
+/// A row whose subject already has a restriction in force for its purpose leaves that one
+/// standing, without the legacy lift.
+///
+/// Each row is claimed with `DELETE … RETURNING` inside that transaction before it is recorded: a
+/// second import running at the same time, or one working from an older list after upkeep lifted
+/// an imported restriction, finds the row gone and records nothing.
+///
+/// # Errors
+/// [`DbError::JobStore`] when a row does not parse or the store fails, [`DbError::Sqlx`] when a
+/// statement fails. Rows recorded before the failure are gone from the table; the failed row and
+/// the rest stay, and stay in force.
+pub async fn import_carryover(
+    pool: &sqlx::PgPool,
+    store: &PgJobStore,
+) -> DbResult<CarryoverImport> {
+    let ids: Vec<i64> =
+        sqlx::query_scalar!("SELECT id FROM privacy_restriction_carryover ORDER BY id")
+            .fetch_all(pool)
+            .await?;
+    let mut done = CarryoverImport::default();
+    for id in ids {
+        let mut tx = RestrictionStore::begin(store).await?;
+        let host = tabula_store_pg::transaction(&mut *tx)
+            .ok_or_else(|| invalid("the store opened a transaction of another kind"))?;
+        let Some(row) = sqlx::query_as!(
+            Carried,
+            "DELETE FROM privacy_restriction_carryover WHERE id = $1 \
+             RETURNING id, subject_ref, purpose, basis, since, lift_due_at, lift_note, external_ref",
+            id,
+        )
+        .fetch_optional(&mut **host)
+        .await?
+        else {
+            continue;
+        };
+        // Row ids only: an error must not echo a subject id into the operator's log.
+        let basis = RestrictionBasis::parse(&row.basis)
+            .ok_or_else(|| invalid(format!("carried-over row {}: unknown basis", row.id)))?;
+        let mut new = NewRestriction::new(
+            SubjectRef::new(row.subject_ref)
+                .map_err(|_| invalid(format!("carried-over row {}: not a subject", row.id)))?,
+            Purpose::new(row.purpose)
+                .map_err(|_| invalid(format!("carried-over row {}: not a purpose", row.id)))?,
+            basis,
+        );
+        new.external_ref = row.external_ref;
+        let restriction = store.restrict(&mut *tx, &new, row.since).await?;
+        // `restrict` returns a restriction already in force instead of recording this one. The
+        // legacy lift belongs to the carried row only: attached to a newer objection, upkeep
+        // would end that objection when the old lift fell due.
+        let host = tabula_store_pg::transaction(&mut *tx)
+            .ok_or_else(|| invalid("the store opened a transaction of another kind"))?;
+        let ours = sqlx::query_scalar!(
+            "SELECT since = $2 AND basis = $3 AS \"ours!\" \
+             FROM tabula.processing_restrictions WHERE id = $1",
+            restriction.as_uuid(),
+            row.since,
+            row.basis,
+        )
+        .fetch_one(&mut **host)
+        .await?;
+        if let (true, Some(due), Some(note)) = (ours, row.lift_due_at, row.lift_note.as_deref())
+            && store
+                .schedule_lift(&mut *tx, restriction, note, due, OffsetDateTime::now_utc())
+                .await?
+                .is_some()
+        {
+            done.scheduled += 1;
+        }
+        RestrictionStore::commit(store, tx).await?;
+        done.recorded += 1;
+    }
+    Ok(done)
 }

@@ -32,11 +32,11 @@ secrecy = { workspace = true }
 futures = { workspace = true }
 bytes = { workspace = true }
 tankovault-db = { workspace = true }
-dsr-core = { path = "../../crates/dsr/core" }
-dsr-runtime = { path = "../../crates/dsr/runtime" }
-dsr-store-pg = { path = "../../crates/dsr/store-pg" }
-dsr-blob = { path = "../../crates/dsr/blob", features = ["s3"] }
-dsr-archive = { path = "../../crates/dsr/archive" }
+tabula-core = { workspace = true }
+tabula-runtime = { workspace = true }
+tabula-store-pg = { workspace = true }
+tabula-blob = { workspace = true, features = ["s3"] }
+tabula-archive = { workspace = true }
 tankovault-bus = { workspace = true }
 tankovault-contracts = { workspace = true }
 tankovault-domain = { workspace = true }

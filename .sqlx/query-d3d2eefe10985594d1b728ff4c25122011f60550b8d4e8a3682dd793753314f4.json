@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM privacy_restriction_carryover WHERE id = $1 RETURNING id, subject_ref, purpose, basis, since, lift_due_at, lift_note, external_ref",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "subject_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "subject_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "purpose",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "basis",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "basis"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "since"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "lift_due_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "lift_due_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "lift_note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "lift_note"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "external_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_restriction_carryover",
+            "name": "external_ref"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "d3d2eefe10985594d1b728ff4c25122011f60550b8d4e8a3682dd793753314f4"
+}

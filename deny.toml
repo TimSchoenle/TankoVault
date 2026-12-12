@@ -250,17 +250,24 @@ skip = [
     { crate = "windows-link" },
     { crate = "windows-result" },
     { crate = "windows-strings" },
+    # Ed25519 at two majors: `tabula-archive` signs audit reports with `ed25519-dalek` 3, while
+    # `jsonwebtoken` 11 (through `tessera-core`) still verifies EdDSA tokens with 2. Collapses
+    # when `jsonwebtoken` moves to 3.
+    { crate = "curve25519-dalek" },
+    { crate = "ed25519" },
+    { crate = "ed25519-dalek" },
 ]
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# The four git dependencies, all pinned by tag in the root manifest: `terrace-config` (the
+# The five git dependencies, all pinned by tag in the root manifest: `terrace-config` (the
 # layered config loader and reload supervisor), `csp-shell` (the frontend tier's
 # Content-Security-Policy), `terrace-legal` (the legal documents, whose Dioxus crates
-# `web/frontend` also uses) and `tessera` (the session system, server and client halves). Listed
-# here because `unknown-git = "deny"` above is what stops a *fifth* one arriving unnoticed: a git source is a dependency with no registry, no version
+# `web/frontend` also uses), `tessera` (the session system, server and client halves) and `tabula`
+# (the data-subject-request engine). Listed here because `unknown-git = "deny"` above is what
+# stops a *sixth* one arriving unnoticed: a git source is a dependency with no registry, no version
 # resolution and no yank mechanism, so each one is a deliberate decision, not something a
 # transitive bump can introduce.
 allow-git = [
@@ -268,4 +275,5 @@ allow-git = [
     "https://github.com/TimSchoenle/csp-shell",
     "https://github.com/TimSchoenle/terrace-legal",
     "https://github.com/TimSchoenle/tessera",
+    "https://github.com/TimSchoenle/tabula",
 ]

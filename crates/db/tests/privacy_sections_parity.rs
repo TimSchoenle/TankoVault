@@ -12,15 +12,19 @@ use std::num::NonZeroU64;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use dsr_blob::FsBlobStore;
-use dsr_core::{BlobKey, BlobStore as _, ExportPolicy, RowSink, SectionError, SubjectRef};
 use futures::{StreamExt as _, TryStreamExt as _};
 use serde_json::Value;
 use sqlx::PgPool;
+use tabula_blob::FsBlobStore;
+use tabula_core::{
+    BlobKey, BlobStore as _, ExportPolicy, ExtractContext, JobId, PlanContext, RowSink,
+    SectionError, SubjectRef,
+};
 use tankovault_db::repo::privacy::sections::{self, SectionSettings};
 use tankovault_domain::UserId;
 use tankovault_test_support::TestDb;
 use tankovault_test_support::privacy_fixture::{FORMER_EXPORT, ROWS, normalise, seed};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Column names whose values are credential material, as they would appear as a JSON key.
@@ -74,11 +78,18 @@ async fn export_parts(
             continue;
         }
         let mut parts = Vec::new();
-        let partitions = section.plan(&subject_ref, as_of).await.expect("plan");
+        let (job, cancel) = (JobId::new(), CancellationToken::new());
+        let partitions = section
+            .plan(&PlanContext::new(&subject_ref, as_of, job, cancel.clone()))
+            .await
+            .expect("plan");
         for (seq, partition) in partitions.iter().enumerate() {
             let mut sink = Ndjson::default();
             section
-                .extract(&subject_ref, partition, &mut sink)
+                .extract(
+                    &ExtractContext::new(&subject_ref, partition, as_of, job, 1, cancel.clone()),
+                    &mut sink,
+                )
                 .await
                 .expect("extract");
             let key = BlobKey::new(format!(
@@ -225,8 +236,13 @@ async fn a_row_added_after_planning_is_read_only_inside_the_planned_range() {
         .find(|s| s.name() == "read_progress")
         .expect("the section exists");
     let subject = SubjectRef::new(fixture.subject.as_uuid().to_string()).expect("subject ref");
+    let (as_of, job, cancel) = (
+        time::OffsetDateTime::now_utc(),
+        JobId::new(),
+        CancellationToken::new(),
+    );
     let partitions = section
-        .plan(&subject, time::OffsetDateTime::now_utc())
+        .plan(&PlanContext::new(&subject, as_of, job, cancel.clone()))
         .await
         .expect("plan");
 
@@ -237,7 +253,10 @@ async fn a_row_added_after_planning_is_read_only_inside_the_planned_range() {
     let mut sink = Ndjson::default();
     for partition in &partitions {
         section
-            .extract(&subject, partition, &mut sink)
+            .extract(
+                &ExtractContext::new(&subject, partition, as_of, job, 1, cancel.clone()),
+                &mut sink,
+            )
             .await
             .expect("extract");
     }

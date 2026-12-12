@@ -503,8 +503,8 @@ pub(super) fn whole(
                       'lift_due_at', r.lift_due_at, \
                       'lifted_at', r.lifted_at, \
                       'lift_note', r.lift_note) AS \"row!\" \
-               FROM dsr.processing_restrictions r \
-              WHERE r.subject_ref = ($1::uuid)::text \
+               FROM tabula.processing_restrictions r \
+              WHERE r.tenant_id = 'default' AND r.subject_ref = ($1::uuid)::text \
               ORDER BY r.since, r.id"
         ),
     }

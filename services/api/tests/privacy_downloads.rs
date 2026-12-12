@@ -208,19 +208,22 @@ impl Setup {
     /// Where volume 1 of `job` is stored on disk.
     async fn volume_path(&self, job: &str) -> PathBuf {
         let key: String = sqlx::query_scalar(
-            "SELECT blob_key FROM dsr.artifacts WHERE job_id = $1 AND volume = 1",
+            "SELECT blob_key FROM tabula.artifacts WHERE job_id = $1 AND volume = 1",
         )
         .bind(Uuid::parse_str(job).expect("job id"))
         .fetch_one(&self.app.db.pool)
         .await
         .expect("read the blob key");
-        key.split('/')
-            .fold(self.root.clone(), |path, s| path.join(s))
+        // The store fans keys out under a hashed two-hex-digit prefix.
+        key.split('/').fold(
+            self.root.join(tabula_core::KeyFanout::bucket(&key)),
+            |path, s| path.join(s),
+        )
     }
 
     /// The stored status, which outlives the account that could read it.
     async fn job_status(&self, job: &str) -> String {
-        sqlx::query_scalar("SELECT status FROM dsr.jobs WHERE id = $1")
+        sqlx::query_scalar("SELECT status FROM tabula.jobs WHERE id = $1")
             .bind(Uuid::parse_str(job).expect("job id"))
             .fetch_one(&self.app.db.pool)
             .await
@@ -349,7 +352,7 @@ async fn an_expired_ticket_is_not_found() {
     let (owner, job) = setup.exported("expired").await;
     let ticket = setup.ticket(&owner, &job, 1).await;
     let aged = setup
-        .sql("UPDATE dsr.download_tickets SET expires_at = now() - interval '1 second'")
+        .sql("UPDATE tabula.download_tickets SET expires_at = now() - interval '1 second'")
         .await;
     assert_eq!(aged, 1);
     assert_eq!(setup.redeem(&ticket).await.0, StatusCode::NOT_FOUND);
@@ -415,19 +418,22 @@ async fn minting_refuses_a_purged_expired_or_exhausted_volume() {
     let setup = Setup::new().await;
     let (owner, job) = setup.exported("limits").await;
 
+    // The audit trigger stamps a downloads change with `last_download_at`, which must be set.
     setup
-        .sql("UPDATE dsr.artifacts SET downloads = max_downloads")
+        .sql("UPDATE tabula.artifacts SET downloads = max_downloads, last_download_at = now()")
         .await;
     assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::CONFLICT);
-    setup.sql("UPDATE dsr.artifacts SET downloads = 0").await;
+    setup
+        .sql("UPDATE tabula.artifacts SET downloads = 0, last_download_at = now()")
+        .await;
     assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::OK);
 
     setup
-        .sql("UPDATE dsr.artifacts SET expires_at = now() - interval '1 second'")
+        .sql("UPDATE tabula.artifacts SET expires_at = now() - interval '1 second'")
         .await;
     assert_eq!(setup.mint(&owner, &job, 1).await.0, StatusCode::CONFLICT);
     setup
-        .sql("UPDATE dsr.artifacts SET expires_at = now() + interval '1 hour'")
+        .sql("UPDATE tabula.artifacts SET expires_at = now() + interval '1 hour'")
         .await;
 
     let path = format!("/v1/me/privacy/exports/{job}");
@@ -452,7 +458,7 @@ async fn deleting_an_export_ends_its_outstanding_tickets() {
     let view = setup.view(&owner, &job).await;
     assert_eq!(view["volumes"][0]["purged"], true);
     let keys: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM dsr.artifacts WHERE job_id = $1 AND wrapped_key IS NOT NULL",
+        "SELECT count(*) FROM tabula.artifacts WHERE job_id = $1 AND wrapped_key IS NOT NULL",
     )
     .bind(Uuid::parse_str(&job).expect("id"))
     .fetch_one(&setup.app.db.pool)
@@ -481,7 +487,7 @@ async fn a_volume_that_cannot_be_opened_costs_no_download() {
     let setup = Setup::new().await;
     let (owner, job) = setup.exported("rotation").await;
     setup
-        .sql("UPDATE dsr.artifacts SET key_id = 'not-here-yet', wrapped_key = '\\x00'")
+        .sql("UPDATE tabula.artifacts SET key_id = 'not-here-yet', wrapped_key = '\\x00'")
         .await;
     let before = setup.view(&owner, &job).await["volumes"][0]["downloads_remaining"].clone();
     let ticket = setup.ticket(&owner, &job, 1).await;
@@ -493,7 +499,7 @@ async fn a_volume_that_cannot_be_opened_costs_no_download() {
     let after = setup.view(&owner, &job).await["volumes"][0]["downloads_remaining"].clone();
     assert_eq!(after, before);
     let never: bool = sqlx::query_scalar(
-        "SELECT first_download_at IS NULL FROM dsr.artifacts WHERE job_id = $1 AND volume = 1",
+        "SELECT first_download_at IS NULL FROM tabula.artifacts WHERE job_id = $1 AND volume = 1",
     )
     .bind(Uuid::parse_str(&job).expect("id"))
     .fetch_one(&setup.app.db.pool)
@@ -561,7 +567,7 @@ async fn erasing_an_account_ends_its_exports() {
         assert!(status.is_success(), "{route}: {status} {body}");
 
         let keys: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM dsr.artifacts a JOIN dsr.jobs j ON j.id = a.job_id \
+            "SELECT count(*) FROM tabula.artifacts a JOIN tabula.jobs j ON j.id = a.job_id \
              WHERE j.subject_ref = $1 AND a.wrapped_key IS NOT NULL",
         )
         .bind(id.to_string())
@@ -714,7 +720,7 @@ async fn releasing_an_unconfirmed_account_ends_its_exports() {
         .await;
     assert!(status.is_success(), "{status} {body}");
     let keys: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM dsr.artifacts a JOIN dsr.jobs j ON j.id = a.job_id \
+        "SELECT count(*) FROM tabula.artifacts a JOIN tabula.jobs j ON j.id = a.job_id \
          WHERE j.subject_ref = $1 AND a.wrapped_key IS NOT NULL",
     )
     .bind(owner.user.as_uuid().to_string())
@@ -937,7 +943,7 @@ async fn only_a_digest_of_the_ticket_is_stored() {
     let (owner, job) = setup.exported("digest").await;
     let ticket = setup.ticket(&owner, &job, 1).await;
     let rows: Vec<String> =
-        sqlx::query_scalar("SELECT to_jsonb(t)::text FROM dsr.download_tickets t")
+        sqlx::query_scalar("SELECT to_jsonb(t)::text FROM tabula.download_tickets t")
             .fetch_all(&setup.app.db.pool)
             .await
             .expect("read tickets");
@@ -1220,7 +1226,9 @@ async fn a_range_is_served_as_the_matching_slice_of_the_archive() {
         (format!("bytes=5-{}", size + 1_000), 5, size),
     ] {
         // Each ticket counts a download; this test is about the bytes, not the allowance.
-        setup.sql("UPDATE dsr.artifacts SET downloads = 0").await;
+        setup
+            .sql("UPDATE tabula.artifacts SET downloads = 0, last_download_at = now()")
+            .await;
         let ticket = setup.ticket(&owner, &job, 1).await;
         let (status, headers, body) = setup.redeem_range(&ticket, &range).await;
         assert_eq!(status, StatusCode::PARTIAL_CONTENT, "{range}");

@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use dsr_core::{JobId, JobKind, JobStatus, TaskClass, TaskPhase, TaskStatus};
-use dsr_store_pg::{JobSummary, TaskProgress};
+use tabula_core::{JobId, JobKind, JobStatus, TaskClass, TaskPhase, TaskStatus};
+use tabula_store_pg::{JobSummary, TaskProgress};
 use tankovault_contracts::admin::{
     AdminErasureJobView, AdminErasureStepStatus, AdminErasureStepView,
 };
@@ -265,7 +265,7 @@ pub(crate) async fn for_requests(
     let jobs = state
         .export_jobs
         .store
-        .latest_jobs_for_refs(JobKind::Erase, &refs)
+        .latest_jobs_for_refs(&tabula_core::TenantId::default(), JobKind::Erase, &refs)
         .await
         .map_err(|e| internal(&e))?;
     let now = OffsetDateTime::now_utc();
@@ -327,7 +327,7 @@ async fn admin_view(
         subject_id: job
             .subject
             .as_ref()
-            .and_then(|s| Uuid::parse_str(s.as_str()).ok()),
+            .and_then(|s| Uuid::parse_str(s.id()).ok()),
         request_id,
         due_at,
         overdue: due_at.is_some_and(|due| due < now) && status != ErasureJobStatus::Completed,

@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dsr_core::PurgeClaim;
-use dsr_runtime::PurgeAudit;
 use serde_json::json;
+use tabula_core::PurgeClaim;
+use tabula_runtime::PurgeAudit;
 use tankovault_service::audit::{AuditEvent, AuditSink};
 
 /// Writes one audit record per purged volume. It names the job, not the subject.

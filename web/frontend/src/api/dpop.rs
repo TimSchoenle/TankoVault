@@ -6,8 +6,10 @@
 //! before. A bound token with no key to prove it is key loss, and signs the reader out: the
 //! session can no longer be used, whatever happened to the key.
 
+use super::auth::SessionRefresher;
 use crate::platform::{self, DpopKey};
 use crate::state::{jwt, Session};
+use dioxus::prelude::ReadableExt as _;
 use futures_util::future::{select, Either};
 use futures_util::lock::Mutex;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, DATE, WWW_AUTHENTICATE};
@@ -16,9 +18,10 @@ use std::future::Future;
 use std::pin::pin;
 use std::rc::Rc;
 use tankovault_api_client::hooks::{
-    RequestSigner, SignError, SignFuture, SignRequest, SignedHeaders, Signer, DPOP_NONCE,
+    RenewFuture, RequestSigner, SignError, SignFuture, SignRequest, SignedHeaders, Signer,
+    DPOP_NONCE,
 };
-use tessera_client::{KeyError, ProofSigner as _, ProofState};
+use tessera_client::{Freshness, Keeper, KeyError, Mode, ProofSigner as _, ProofState};
 
 /// Operations that mint a session: the proof sent with them is what the server binds it to, so
 /// they create a key when there is none. They present no access token, so their proofs carry no
@@ -292,10 +295,20 @@ fn on_missing(error: Option<KeyError>, bound: bool, refresh: bool) -> Missing {
     }
 }
 
-/// The `Authorization` value for a token: `DPoP` for one bound to a key, else the client's
-/// default `Bearer` stands.
+/// The `Authorization` value for a token: `DPoP` for one bound to a key, else `Bearer`.
+///
+/// Always set, not left to the client's default header: that holds the token the client was
+/// built with, and a retry after [`RequestSigner::renew`] must carry the renewed one.
 fn authorization(bound: bool, token: Option<&str>) -> Option<String> {
-    token.filter(|_| bound).map(|token| format!("DPoP {token}"))
+    let scheme = if bound { "DPoP" } else { "Bearer" };
+    token.map(|token| format!("{scheme} {token}"))
+}
+
+/// The token a renewal leaves to retry with: `renewed`, if it replaced `sent` within the same
+/// session. A token for another session or account must not replay a call it never made.
+fn renewed_token(sent: &str, renewed: Option<String>) -> Option<String> {
+    let key = |token: &str| jwt::session_id(token).or_else(|| jwt::subject(token));
+    renewed.filter(|renewed| renewed != sent && key(renewed).is_some() && key(renewed) == key(sent))
 }
 
 /// Ends this tab's key with the session it was bound to: called from [`Session::clear`].
@@ -309,18 +322,26 @@ pub(crate) fn drop_key() {
     PROOFS.with(|proofs| proofs.forget(false));
 }
 
-/// The signer for a client that presents `token` (or none) on behalf of `session`.
-pub(crate) fn signer(session: Session, token: Option<&str>) -> Signer {
+/// The signer for a client that presents `token` (or none) on behalf of `session`, renewing a
+/// stale token through `keeper`. The refresh's own clients pass no keeper: they carry no token.
+pub(crate) fn signer(
+    session: Session,
+    token: Option<&str>,
+    keeper: Option<Rc<Keeper<SessionRefresher>>>,
+) -> Signer {
     Signer::new(Rc::new(SessionSigner {
         session,
-        token: token.map(str::to_owned),
+        token: RefCell::new(token.map(str::to_owned)),
+        keeper,
         proofs: PROOFS.with(Rc::clone),
     }))
 }
 
 struct SessionSigner {
     session: Session,
-    token: Option<String>,
+    /// The token presented; replaced by a renewal.
+    token: RefCell<Option<String>>,
+    keeper: Option<Rc<Keeper<SessionRefresher>>>,
     proofs: Rc<Proofs>,
 }
 
@@ -338,21 +359,45 @@ impl RequestSigner for SessionSigner {
             );
         }
     }
+
+    fn renew(&self) -> RenewFuture<'_> {
+        Box::pin(self.renew_token())
+    }
 }
 
 impl SessionSigner {
+    /// Refreshes unless another caller already replaced the refused token, then takes the
+    /// session's token for the retry if it renews the one refused.
+    async fn renew_token(&self) -> bool {
+        let (Some(keeper), Some(sent)) = (&self.keeper, self.token.borrow().clone()) else {
+            return false;
+        };
+        if self.session.token.peek().as_deref() == Some(sent.as_str()) {
+            match keeper.ensure_fresh(Mode::After(keeper.generation())).await {
+                Freshness::Current | Freshness::Refreshed => {}
+                Freshness::SignedOut | Freshness::Transient => return false,
+            }
+        }
+        let Some(renewed) = renewed_token(&sent, self.session.token.peek().clone()) else {
+            return false;
+        };
+        *self.token.borrow_mut() = Some(renewed);
+        true
+    }
+
     async fn sign_request(&self, request: SignRequest<'_>) -> Result<SignedHeaders, SignError> {
         let sign_in = SIGN_IN.contains(&request.operation_id);
+        let held = self.token.borrow().clone();
         let token = (!sign_in && request.operation_id != TOKENLESS)
-            .then_some(self.token.as_deref())
+            .then_some(held.as_deref())
             .flatten();
         let bound_to = token.and_then(jwt::bound_thumbprint);
         let bound = bound_to.is_some();
         let refresh = request.operation_id == TOKENLESS;
         let key = match self.proofs.key(sign_in, bound_to.as_deref()).await {
             Ok(Some(key)) => key,
-            Ok(None) => return self.without_key(None, bound, refresh),
-            Err(error) => return self.without_key(Some(error), bound, refresh),
+            Ok(None) => return self.without_key(None, bound, refresh, token),
+            Err(error) => return self.without_key(Some(error), bound, refresh, token),
         };
         let proof = match self
             .proofs
@@ -361,17 +406,14 @@ impl SessionSigner {
             .await
         {
             Ok(proof) => proof,
-            Err(error) => return self.without_key(Some(error), bound, refresh),
-        };
-        let header = |value: String| {
-            let mut value = HeaderValue::from_str(&value)
-                .map_err(|_| SignError("unencodable header".to_owned()))?;
-            value.set_sensitive(true);
-            Ok(value)
+            Err(error) => return self.without_key(Some(error), bound, refresh, token),
         };
         Ok(SignedHeaders {
-            authorization: authorization(bound, token).map(header).transpose()?,
-            proof: Some(header(proof)?),
+            authorization: authorization(bound, token)
+                .as_deref()
+                .map(header)
+                .transpose()?,
+            proof: Some(header(&proof)?),
         })
     }
 
@@ -380,12 +422,22 @@ impl SessionSigner {
         error: Option<KeyError>,
         bound: bool,
         refresh: bool,
+        token: Option<&str>,
     ) -> Result<SignedHeaders, SignError> {
+        let unsigned = || {
+            Ok(SignedHeaders {
+                authorization: authorization(bound, token)
+                    .as_deref()
+                    .map(header)
+                    .transpose()?,
+                proof: None,
+            })
+        };
         match on_missing(error, bound, refresh) {
-            Missing::Unsigned => Ok(SignedHeaders::default()),
+            Missing::Unsigned => unsigned(),
             Missing::Discard => {
                 forget_key();
-                Ok(SignedHeaders::default())
+                unsigned()
             }
             Missing::Fail => Err(SignError("the proof key store did not answer".to_owned())),
             Missing::Lost => Err(self.key_lost()),
@@ -397,6 +449,14 @@ impl SessionSigner {
         self.session.clear();
         SignError("the proof key is gone".to_owned())
     }
+}
+
+/// A credential header value, marked sensitive so `Debug` output redacts it.
+fn header(value: &str) -> Result<HeaderValue, SignError> {
+    let mut value =
+        HeaderValue::from_str(value).map_err(|_| SignError("unencodable header".to_owned()))?;
+    value.set_sensitive(true);
+    Ok(value)
 }
 
 /// Whether a response's `Date` is the server's clock now: one carrying a nonce, or a `DPoP`
@@ -586,11 +646,33 @@ mod tests {
     fn the_scheme_follows_the_binding() {
         assert_eq!(authorization(true, Some("t")).as_deref(), Some("DPoP t"));
         assert_eq!(
-            authorization(false, Some("t")),
-            None,
-            "the default Bearer stands"
+            authorization(false, Some("t")).as_deref(),
+            Some("Bearer t"),
+            "set explicitly, so a renewed token replaces the client's default header"
         );
         assert_eq!(authorization(true, None), None);
+    }
+
+    fn claims(json: &str) -> String {
+        use base64::Engine as _;
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json);
+        format!("header.{payload}.signature")
+    }
+
+    /// A stale token renewed into another session's token must not replay the refused call, and
+    /// a refresh that left the same token has nothing to retry with.
+    #[test]
+    fn only_a_new_token_of_the_same_session_is_retried_with() {
+        let sent = claims(r#"{"sub":"a","sid":"s1","exp":1}"#);
+        let renewed = claims(r#"{"sub":"a","sid":"s1","exp":2}"#);
+        let other = claims(r#"{"sub":"a","sid":"s2","exp":2}"#);
+        assert_eq!(
+            super::renewed_token(&sent, Some(renewed.clone())),
+            Some(renewed)
+        );
+        assert_eq!(super::renewed_token(&sent, Some(other)), None);
+        assert_eq!(super::renewed_token(&sent, Some(sent.clone())), None);
+        assert_eq!(super::renewed_token(&sent, None), None);
     }
 
     /// A store whose load hangs or answers on request, whose create always fails, and whose

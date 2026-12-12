@@ -448,7 +448,7 @@ impl SessionRefresher {
     /// and wrote a new session's cookie, which this logout would otherwise revoke.
     fn retry_revocation(&self, record: String) {
         let base = self.base.read().clone();
-        let signer = super::dpop::signer(self.session, None);
+        let signer = super::dpop::signer(self.session, None, None);
         dioxus::dioxus_core::spawn_forever(async move {
             let client = Client::new_with_client(&base, super::build_refresh_client(), signer);
             // A failure leaves the record owed, and the next boot retries.
@@ -473,7 +473,7 @@ impl SessionRefresher {
         let client = Client::new_with_client(
             &base,
             super::build_refresh_client(),
-            super::dpop::signer(self.session, None),
+            super::dpop::signer(self.session, None, None),
         );
         match client.refresh().send().await {
             Ok(response) => {

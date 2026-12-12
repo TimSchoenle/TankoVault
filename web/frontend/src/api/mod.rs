@@ -115,7 +115,7 @@ impl Api {
         Client::new_with_client(
             &self.base.read(),
             http,
-            dpop::signer(self.session(), token.as_deref()),
+            dpop::signer(self.session(), token.as_deref(), Some(self.keeper())),
         )
     }
 
@@ -131,7 +131,11 @@ impl Api {
             }
             cache.client.clone()
         };
-        Client::new_with_client(&self.base.read(), http, dpop::signer(self.session(), token))
+        Client::new_with_client(
+            &self.base.read(),
+            http,
+            dpop::signer(self.session(), token, Some(self.keeper())),
+        )
     }
 
     /// Points this handle at `origin`, once the reader has chosen a server.

@@ -182,9 +182,7 @@ fn JobRow(
 
     let job = current.read().clone();
     let active = job.status.is_active();
-    // A job waiting for its archive has no volumes yet, and must be deletable all the same.
-    let deletable = job.status == ExportJobStatus::PartsReady
-        || job.volumes.iter().any(|volume| !volume.purged);
+    let deletable = job.volumes.iter().any(|volume| !volume.purged);
     let started = iso_date(Some(&job.created_at)).to_owned();
     let done = job.progress.done.to_string();
     let total = job.progress.total.to_string();

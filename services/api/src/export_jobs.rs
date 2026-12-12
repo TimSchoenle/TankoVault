@@ -20,7 +20,7 @@ use tankovault_contracts::me::{
     ExportJobProgress, ExportJobStatus, ExportJobView, ExportVolumeView,
 };
 use tankovault_db::PgPool;
-use tankovault_db::repo::privacy::sections::{ARCHIVE_PENDING, ARCHIVE_PREFIX, SINGLETON_CLASS};
+use tankovault_db::repo::privacy::sections::{ARCHIVE_PREFIX, SINGLETON_CLASS};
 use tankovault_domain::UserId;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -399,7 +399,7 @@ impl ExportJobs {
             .store
             .cancel_or_purge(
                 JobId::from_uuid(job),
-                ARCHIVE_PENDING,
+                NOT_RESUMABLE,
                 OffsetDateTime::now_utc(),
             )
             .await
@@ -418,7 +418,7 @@ impl ExportJobs {
         self.store
             .cancel_or_purge_subject(
                 &subject_ref(subject)?,
-                ARCHIVE_PENDING,
+                NOT_RESUMABLE,
                 OffsetDateTime::now_utc(),
             )
             .await
@@ -494,21 +494,20 @@ pub(crate) fn subject_ref(user: UserId) -> Result<SubjectRef, ApiError> {
     SubjectRef::new(user.as_uuid().to_string()).map_err(|e| internal(&e))
 }
 
+/// The failure message tabula's cancel treats as "waiting to be resumed". The host never resumes
+/// an assembly, and no job fails with an empty message, so nothing matches it.
+const NOT_RESUMABLE: &str = "";
+
 pub(crate) fn internal(err: &dyn std::fmt::Display) -> ApiError {
     tracing::error!(error = %err, "export job store failed");
     ApiError::Internal
 }
 
-/// A job that failed with [`ARCHIVE_PENDING`] waits for the privacy service to resume it, so it
-/// reads as `parts_ready`, not as a failure.
 fn status(record: &JobRecord) -> ExportJobStatus {
-    let parts_ready =
-        record.status == JobStatus::Failed && record.error.as_deref() == Some(ARCHIVE_PENDING);
     match record.status {
         JobStatus::Queued => ExportJobStatus::Queued,
         JobStatus::Running => ExportJobStatus::Running,
         JobStatus::Succeeded => ExportJobStatus::Completed,
-        JobStatus::Failed if parts_ready => ExportJobStatus::PartsReady,
         JobStatus::Failed => ExportJobStatus::Failed,
         JobStatus::Cancelled => ExportJobStatus::Cancelled,
     }
@@ -595,15 +594,6 @@ mod tests {
             deadline: None,
             extension: None,
         }
-    }
-
-    /// A job an earlier release left failed with [`ARCHIVE_PENDING`] is resumed, so a client must
-    /// see it as done-so-far, not as an error.
-    #[test]
-    fn archive_pending_reads_as_parts_ready_without_an_error() {
-        let job = record(JobStatus::Failed, Some(ARCHIVE_PENDING));
-        assert_eq!(status(&job), ExportJobStatus::PartsReady);
-        assert_eq!(error(&job), None);
     }
 
     #[test]

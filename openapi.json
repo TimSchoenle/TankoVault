@@ -1726,7 +1726,6 @@
         "enum": [
           "queued",
           "running",
-          "parts_ready",
           "completed",
           "failed",
           "cancelled"

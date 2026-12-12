@@ -6794,7 +6794,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-api-client"
-version = "15.2.2"
+version = "16.0.0"
 dependencies = [
  "progenitor-client",
  "reqwest 0.13.5",
@@ -6808,7 +6808,7 @@ dependencies = [
 
 [[package]]
 name = "tankovault-domain"
-version = "15.2.2"
+version = "16.0.0"
 dependencies = [
  "serde",
  "serde_json",

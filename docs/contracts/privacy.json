@@ -7,7 +7,7 @@
   },
   "app": {
     "name": "tankovault-privacy",
-    "version": "v15.2.2",
+    "version": "v16.0.0",
     "source": "https://github.com/TimSchoenle/TankoVault"
   },
   "schema": {

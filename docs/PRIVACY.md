@@ -148,8 +148,10 @@ Completing a restriction or objection request records which processing it stops,
 request's resolution in the same transaction. The purposes, and the site enforcing each, are in
 `tankovault_domain::ProcessingPurpose` and in OPERATIONS §5, "Restriction and objection".
 
-- **Enforcement:** every site joins `dsr.processing_restrictions` in the statement that selects
-  whom to process.
+- **Enforcement:** the notifier and the sync sweep read a per-process copy of
+  `tabula.processing_restrictions` (refreshed every 5 s from tabula's change feed) and refuse
+  to run when it is over 60 s old; the recommendation build reads the restricted set once per
+  pass; a subject's own request asks the table directly.
 - **Restriction:** keeps the data and stops using it.
 - **Objection to profiling:** also deletes the derived recommendation data.
 - **Lifting:** the subject is told the reason, and the lift takes effect only after

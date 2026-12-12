@@ -189,10 +189,12 @@ pub(crate) struct Reconciler {
     resolver: Arc<SeriesResolver>,
     metadata: Arc<MetadataWriter>,
     linked: Arc<LinkedSeries>,
+    /// What the scheduled pass reads restrictions from; refreshed by the service's own task.
+    restrictions: tankovault_db::Restrictions,
 }
 
 impl Reconciler {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         pool: PgPool,
         registry: Arc<ProviderRegistry>,
         tokens: Arc<TokenVault>,
@@ -202,6 +204,7 @@ impl Reconciler {
         linked: Arc<LinkedSeries>,
     ) -> Self {
         Self {
+            restrictions: tankovault_db::Restrictions::new(pool.clone()),
             pool,
             registry,
             tokens,
@@ -210,6 +213,11 @@ impl Reconciler {
             metadata,
             linked,
         }
+    }
+
+    /// The restriction copy the scheduled pass reads, for the caller to keep refreshed.
+    pub(crate) fn restrictions(&self) -> tankovault_db::Restrictions {
+        self.restrictions.clone()
     }
 
     /// Manual "pull": runs the full three-way reconciliation and reports it in the
@@ -251,9 +259,10 @@ impl Reconciler {
     /// Scheduled reconciliation of every account with automatic sync enabled. Best-effort: a
     /// failure on one account is logged and does not abort the tick.
     pub(crate) async fn reconcile_all_accounts(&self) {
-        let accounts = match sync::list_auto_sync_accounts(&self.pool).await {
+        let accounts = match sync::list_auto_sync_accounts(&self.pool, &self.restrictions).await {
             Ok(a) => a,
             Err(e) => {
+                // A stale restriction copy lands here too: no account is synced on a guess.
                 tracing::warn!(error = %e, "scheduled reconciliation could not list accounts");
                 return;
             }
@@ -263,7 +272,7 @@ impl Reconciler {
             if self.registry.try_get(slug).is_none() {
                 continue;
             }
-            // Read with the account list, in one statement: never a lookup per account.
+            // Read with the account list from the local copy: never a query per account.
             let directions = Directions {
                 push: !account.push_restricted,
                 pull: !account.pull_restricted,

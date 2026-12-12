@@ -172,6 +172,12 @@ fn spawn_reconciliation_loop(
     if interval_secs == 0 {
         return;
     }
+    // The scheduled pass is the copy's only reader: no pass, no refresh.
+    tokio::spawn(
+        engine
+            .restrictions()
+            .run(shutdown.clone().cancelled_owned()),
+    );
     let engine = engine.clone();
     let features = features.clone();
     let interval = Duration::from_secs(interval_secs);

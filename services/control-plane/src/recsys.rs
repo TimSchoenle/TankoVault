@@ -769,6 +769,13 @@ async fn prior_pass(
     let wanted: Option<std::collections::HashSet<uuid::Uuid>> =
         subset.map(|ids| ids.iter().copied().map(SeriesId::as_uuid).collect());
 
+    // Read once for the whole pass: a restriction recorded mid-pass applies from the next one.
+    let unprofiled = tankovault_db::repo::privacy::restrictions::restricted_users(
+        pool,
+        tankovault_domain::ProcessingPurpose::RecsysProfiling,
+    )
+    .await?;
+
     let mut cursor: Option<SeriesId> = None;
     let mut walked = 0_i64;
     let mut since_report = 0_i64;
@@ -786,7 +793,7 @@ async fn prior_pass(
             stage(pool, claim, "full:priors", walked, total).await?;
         }
 
-        let page = recsys::prior_inputs_for(pool, &ids).await?;
+        let page = recsys::prior_inputs_for(pool, &ids, &unprofiled).await?;
         let rows: Vec<&recsys::PriorInputs> = page
             .iter()
             .filter(|row| {

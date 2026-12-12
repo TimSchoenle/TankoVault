@@ -302,6 +302,11 @@ impl SyncEngine {
         self.reconciler.push(slug, user_id, policy).await
     }
 
+    /// The restriction copy the scheduled reconciliation reads; the caller runs its refresh.
+    pub(crate) fn restrictions(&self) -> tankovault_db::Restrictions {
+        self.reconciler.restrictions()
+    }
+
     /// Scheduled reconciliation of every account with automatic sync enabled.
     pub(crate) async fn reconcile_all_accounts(&self) {
         self.reconciler.reconcile_all_accounts().await;

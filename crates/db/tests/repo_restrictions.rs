@@ -268,8 +268,8 @@ async fn the_lift_notification_is_written_before_the_lift_takes_effect() {
     );
 }
 
-/// Pins the notifier's two purposes as independent: the fan-out reads each from the same
-/// statement, and restricting one must not flag the other, nor another reader.
+/// Pins the notifier's two purposes as independent: the fan-out reads each from the restriction
+/// copy, and restricting one must not flag the other, nor another reader.
 #[tokio::test]
 async fn the_notifier_reads_each_purpose_independently() {
     let db = TestDb::spawn().await;
@@ -296,7 +296,7 @@ async fn the_notifier_reads_each_purpose_independently() {
     )
     .await;
 
-    let watchers = tracking::watchers_for_series(&db.pool, series)
+    let watchers = tracking::watchers_for_series(&db.pool, series, &db.restrictions().await)
         .await
         .expect("watchers");
     let flags = |user: UserId| {
@@ -311,8 +311,8 @@ async fn the_notifier_reads_each_purpose_independently() {
     assert_eq!(flags(free), (false, false));
 }
 
-/// Pins the sync service's two directions as independent: the scheduled sweep reads both with
-/// the account list, and an account with both restricted is not reconciled at all.
+/// Pins the sync service's two directions as independent: the scheduled sweep reads both from
+/// the restriction copy, and an account with both restricted is not reconciled at all.
 #[tokio::test]
 async fn the_sync_sweep_reads_each_direction_independently() {
     let db = TestDb::spawn().await;
@@ -357,7 +357,9 @@ async fn the_sync_sweep_reads_each_direction_independently() {
     )
     .await;
 
-    let due = sync::list_auto_sync_accounts(&db.pool).await.expect("due");
+    let due = sync::list_auto_sync_accounts(&db.pool, &db.restrictions().await)
+        .await
+        .expect("due");
     let of = |user: UserId| {
         due.iter()
             .find(|a| a.user_id == user)
@@ -382,9 +384,12 @@ async fn a_restricted_reader_is_absent_from_the_recommendation_build() {
         watch(&db, user, series).await;
     }
     let watchers = |inputs: Vec<recsys::PriorInputs>| inputs[0].watchers;
+    let unprofiled =
+        || restrictions::restricted_users(&db.pool, ProcessingPurpose::RecsysProfiling);
+    let before = unprofiled().await.expect("restricted users");
     assert_eq!(
         watchers(
-            recsys::prior_inputs_for(&db.pool, &[series])
+            recsys::prior_inputs_for(&db.pool, &[series], &before)
                 .await
                 .expect("inputs")
         ),
@@ -397,14 +402,45 @@ async fn a_restricted_reader_is_absent_from_the_recommendation_build() {
         &[ProcessingPurpose::RecsysProfiling],
     )
     .await;
+    let after = unprofiled().await.expect("restricted users");
+    assert_eq!(after, vec![restricted]);
     assert_eq!(
         watchers(
-            recsys::prior_inputs_for(&db.pool, &[series])
+            recsys::prior_inputs_for(&db.pool, &[series], &after)
                 .await
                 .expect("inputs")
         ),
         1
     );
+}
+
+/// Pins failing closed: a restriction copy that never caught up must refuse the batch sites,
+/// not answer "unrestricted" from an empty set and notify or sync a restricted reader.
+#[tokio::test]
+async fn a_stale_restriction_copy_stops_the_batch_sites() {
+    let db = TestDb::spawn().await;
+    let provider = seed::provider(&db, "restrict-stale").create().await;
+    let series = a_series(&db, provider, "Watched").await;
+    let reader = seed::user(&db, "stale-reader").create().await;
+    watch(&db, reader, series).await;
+    sqlx::query(
+        "INSERT INTO external_accounts (user_id, provider, access_token, auto_sync_enabled) \
+         VALUES ($1, 'anilist', '\\x00', true)",
+    )
+    .bind(reader.as_uuid())
+    .execute(&db.pool)
+    .await
+    .expect("link");
+
+    let never_refreshed = tankovault_db::Restrictions::new(db.pool.clone());
+    assert!(matches!(
+        tracking::watchers_for_series(&db.pool, series, &never_refreshed).await,
+        Err(tankovault_db::DbError::Restrictions(_))
+    ));
+    assert!(matches!(
+        sync::list_auto_sync_accounts(&db.pool, &never_refreshed).await,
+        Err(tankovault_db::DbError::Restrictions(_))
+    ));
 }
 
 /// The section exports the subject's restrictions and its eraser removes them.
@@ -512,7 +548,12 @@ async fn a_carried_over_restriction_holds_at_every_batch_site() {
             .await
             .expect("is restricted")
     );
-    let watchers = tracking::watchers_for_series(&db.pool, series)
+    let copy = db.restrictions().await;
+    assert!(
+        copy.is_restricted(held, ProcessingPurpose::NotifyPush)
+            .expect("a fresh copy")
+    );
+    let watchers = tracking::watchers_for_series(&db.pool, series, &copy)
         .await
         .expect("watchers");
     let flags = |user: UserId| {
@@ -525,7 +566,9 @@ async fn a_carried_over_restriction_holds_at_every_batch_site() {
     assert_eq!(flags(held), (false, true));
     assert_eq!(flags(free), (false, false));
 
-    let due = sync::list_auto_sync_accounts(&db.pool).await.expect("due");
+    let due = sync::list_auto_sync_accounts(&db.pool, &copy)
+        .await
+        .expect("due");
     let of = |user: UserId| {
         due.iter()
             .find(|a| a.user_id == user)
@@ -534,7 +577,11 @@ async fn a_carried_over_restriction_holds_at_every_batch_site() {
     assert_eq!(of(held), Some((true, false)));
     assert_eq!(of(free), Some((false, false)));
 
-    let inputs = recsys::prior_inputs_for(&db.pool, &[series])
+    let unprofiled = restrictions::restricted_users(&db.pool, ProcessingPurpose::RecsysProfiling)
+        .await
+        .expect("restricted users");
+    assert_eq!(unprofiled, vec![held]);
+    let inputs = recsys::prior_inputs_for(&db.pool, &[series], &unprofiled)
         .await
         .expect("inputs");
     assert_eq!(inputs[0].watchers, 1, "the held reader is not counted");
@@ -774,4 +821,80 @@ async fn a_legacy_lift_never_lands_on_a_newer_objection() {
         "the legacy lift landed on the objection"
     );
     assert_eq!(carryover_rows(&db).await, 0);
+}
+
+/// Pins the copy losing a restriction mid-import: a refresh dropped the moved row from the
+/// carry-over before the feed had it, and while an older transaction held the feed back, the
+/// copy found the restriction in neither place and processing resumed.
+#[tokio::test]
+async fn an_imported_restriction_stays_in_force_while_the_feed_holds_it_back() {
+    use sqlx::Connection as _;
+
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "moving").create().await;
+    let purpose = ProcessingPurpose::NotifyPush;
+    carry_over(&db, user, purpose).await;
+    let copy = db.restrictions().await;
+    assert!(copy.is_restricted(user, purpose).expect("fresh"));
+
+    // An open transaction with an id, older than the import, holds the import's change back.
+    let mut holder = sqlx::PgConnection::connect_with(&db.pool.connect_options())
+        .await
+        .expect("connect");
+    sqlx::query("BEGIN")
+        .execute(&mut holder)
+        .await
+        .expect("begin");
+    sqlx::query("SELECT txid_current()")
+        .execute(&mut holder)
+        .await
+        .expect("take an id");
+
+    let done = restrictions::import_carryover(&db.pool, &store(&db))
+        .await
+        .expect("import");
+    assert_eq!(done.recorded, 1);
+    assert_eq!(carryover_rows(&db).await, 0);
+    copy.refresh().await.expect("refresh");
+    assert!(
+        copy.is_restricted(user, purpose).expect("still fresh"),
+        "the restriction was in neither the feed nor the carry-over"
+    );
+
+    sqlx::query("COMMIT")
+        .execute(&mut holder)
+        .await
+        .expect("commit");
+    // A parallel test's transaction can hold the feed back too.
+    for _ in 0..100 {
+        copy.refresh().await.expect("refresh");
+        if copy.synced() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(copy.synced(), "the feed did not catch up");
+    assert!(copy.is_restricted(user, purpose).expect("fresh"));
+}
+
+/// Pins the notifier's wait on a stale copy: failing instead spent one of the event's four
+/// deliveries per attempt, and a copy stale through all of them dropped the event.
+#[tokio::test]
+async fn waiting_on_a_stale_copy_returns_once_it_is_fresh() {
+    let db = TestDb::spawn().await;
+    let user = seed::user(&db, "waiting").create().await;
+    let copy = tankovault_db::Restrictions::new(db.pool.clone());
+    assert!(
+        copy.is_restricted(user, ProcessingPurpose::NotifyPush)
+            .is_err()
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), copy.until_synced())
+        .await
+        .expect("the copy caught up");
+    assert!(copy.synced());
+    assert!(
+        !copy
+            .is_restricted(user, ProcessingPurpose::NotifyPush)
+            .expect("fresh")
+    );
 }

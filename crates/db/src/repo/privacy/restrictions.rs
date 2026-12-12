@@ -3,7 +3,7 @@
 //! The operator's resolution of such a request, the lift the subject is told about first, and the
 //! derived data an objection deletes. The purposes and what each one stops are
 //! [`ProcessingPurpose`]; the record of what is in force is the engine's
-//! `tabula.processing_restrictions`, which every processing site joins.
+//! `tabula.processing_restrictions`, which batch sites read through [`crate::Restrictions`].
 
 use sqlx::{PgConnection, PgExecutor};
 use tabula_core::{
@@ -20,7 +20,7 @@ use crate::error::{DbError, DbResult};
 use crate::repo::gdpr::{self, RequestKind, RequestStatus};
 
 /// Whether `user` has a restriction in force for `purpose`. For a single subject's own request;
-/// a site that processes many subjects joins `tabula.processing_restrictions` instead.
+/// a site that processes many subjects asks [`crate::Restrictions`] instead.
 ///
 /// # Errors
 /// [`DbError::Sqlx`] only.
@@ -41,6 +41,51 @@ pub async fn is_restricted<'e, E: PgExecutor<'e>>(
     .fetch_one(exec)
     .await?;
     Ok(restricted)
+}
+
+/// Every user with a restriction in force for `purpose`: the engine's, read in pages, and the
+/// carried-over rows the import has not moved yet.
+///
+/// For a batch pass that must leave those users out of a set-based statement. Read once per
+/// pass, not per page, and not from [`crate::Restrictions`], which answers per subject only.
+///
+/// # Errors
+/// [`DbError::Sqlx`] or [`DbError::JobStore`] when either source cannot be read.
+pub async fn restricted_users(
+    pool: &sqlx::PgPool,
+    purpose: ProcessingPurpose,
+) -> DbResult<Vec<UserId>> {
+    const PAGE: u32 = 10_000;
+    // Carry-over first, for the same reason as `Restrictions::refresh`.
+    let carried = sqlx::query_scalar!(
+        "SELECT DISTINCT subject_ref FROM privacy_restriction_carryover WHERE purpose = $1",
+        purpose.as_str(),
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut users: Vec<UserId> = carried
+        .iter()
+        .filter_map(|s| Uuid::parse_str(s).ok().map(UserId::from_uuid))
+        .collect();
+    let store = PgJobStore::new(pool.clone(), tabula_store_pg::PgStoreConfig::default());
+    let tenant = tabula_core::TenantId::default();
+    let purpose = Purpose::new(purpose.as_str()).map_err(invalid)?;
+    let mut after: Option<String> = None;
+    loop {
+        let page = store
+            .restricted_subjects(&tenant, &purpose, after.as_deref(), PAGE)
+            .await?;
+        let last_page = page.len() < PAGE as usize;
+        after = page.last().map(|s| s.id().to_owned());
+        // A subject id that is not a user id names no row the pass reads.
+        users.extend(
+            page.iter()
+                .filter_map(|s| Uuid::parse_str(s.id()).ok().map(UserId::from_uuid)),
+        );
+        if last_page {
+            return Ok(users);
+        }
+    }
 }
 
 /// Deletes the recommendation data derived from `user`'s reading: affinity, taste profile and

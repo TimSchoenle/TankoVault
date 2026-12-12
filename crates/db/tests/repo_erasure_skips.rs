@@ -48,12 +48,13 @@ async fn the_notifier_skips_watchers_being_erased() {
     watch(&db, staying, s).await;
     freeze(&db, leaving).await;
 
-    let watchers: Vec<UserId> = tracking::watchers_for_series(&db.pool, s)
-        .await
-        .expect("watchers")
-        .into_iter()
-        .map(|w| w.user_id)
-        .collect();
+    let watchers: Vec<UserId> =
+        tracking::watchers_for_series(&db.pool, s, &db.restrictions().await)
+            .await
+            .expect("watchers")
+            .into_iter()
+            .map(|w| w.user_id)
+            .collect();
     assert_eq!(watchers, vec![staying]);
 }
 
@@ -75,7 +76,9 @@ async fn the_sync_service_skips_accounts_being_erased() {
     }
     freeze(&db, leaving).await;
 
-    let due = sync::list_auto_sync_accounts(&db.pool).await.expect("due");
+    let due = sync::list_auto_sync_accounts(&db.pool, &db.restrictions().await)
+        .await
+        .expect("due");
     let due: Vec<_> = due.into_iter().map(|a| (a.user_id, a.provider)).collect();
     assert_eq!(due, vec![(staying, "anilist".to_owned())]);
     assert!(

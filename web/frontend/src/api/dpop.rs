@@ -21,10 +21,7 @@ use tankovault_api_client::hooks::{
     RenewFuture, RequestSigner, SignError, SignFuture, SignRequest, SignedHeaders, Signer,
     DPOP_NONCE,
 };
-use tessera_client::{
-    classify_challenge, Generation, Keeper, KeyError, ProofSigner as _, ProofState, Refusal,
-    Renewed,
-};
+use tessera_client::{Generation, Keeper, KeyError, ProofSigner as _, ProofState, Renewed};
 
 /// Operations that mint a session: the proof sent with them is what the server binds it to, so
 /// they create a key when there is none. They present no access token, so their proofs carry no
@@ -475,7 +472,22 @@ fn fresh_from_the_server(headers: &HeaderMap) -> bool {
             .get_all(WWW_AUTHENTICATE)
             .iter()
             .filter_map(|value| value.to_str().ok())
-            .any(|challenge| classify_challenge(challenge) == Some(Refusal::InvalidProof))
+            .any(refuses_the_proof)
+}
+
+// Only a `DPoP` challenge answers our proof; tessera's classifier also accepts `Bearer`, whose
+// `Date` may come from a proxy or another realm and must not move the clock offset.
+fn refuses_the_proof(challenge: &str) -> bool {
+    let Some((scheme, params)) = challenge.trim_start().split_once(char::is_whitespace) else {
+        return false;
+    };
+    scheme.eq_ignore_ascii_case("DPoP")
+        && params.split(',').any(|param| {
+            param.split_once('=').is_some_and(|(name, value)| {
+                name.trim().eq_ignore_ascii_case("error")
+                    && value.trim().trim_matches('"') == "invalid_dpop_proof"
+            })
+        })
 }
 
 fn header_text<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h str> {

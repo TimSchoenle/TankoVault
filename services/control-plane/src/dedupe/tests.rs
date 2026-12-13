@@ -570,6 +570,49 @@ fn shadow_mode_keeps_v1_s_verdict_when_v2_asks_for_timing() {
     assert!(!reading.assessment.signals.live_timing_conflict);
 }
 
+/// A v2 merge that rests on the score is re-judged with live timing.
+///
+/// v2 asked for timing only on a review, so an exact-title pair agreeing on author, year, medium
+/// and tags merged under v2 although its live releases were days apart, which drops it to review.
+#[test]
+fn a_v2_score_merge_is_rejudged_with_conflicting_timing() {
+    use super::pass::Prepared;
+    use tankovault_domain::matching::LiveTiming;
+    use tankovault_matcher::{LIVE_CONFLICT_HOURS, ScorerModel, Thresholds};
+
+    let dated = || SeriesMatchFacts {
+        authors: vec!["Kentaro Miura".to_owned()],
+        content_type: ContentType::Manga,
+        release_year: Some(1989),
+        tags: vec!["action".to_owned()],
+        ..facts("Berserk", &[], 1, 10)
+    };
+    let (left, right) = (dated(), dated());
+    let conflict = LiveTiming {
+        shared_live_chapters: 12,
+        median_gap_hours: Some(LIVE_CONFLICT_HOURS * 4.0),
+    };
+    let thresholds = Thresholds {
+        model: ScorerModel::V2,
+        ..MatchingConfig::default().thresholds()
+    };
+    let untimed =
+        Prepared::new(&left, &right, 1.0, thresholds).finish(&left, &right, thresholds, None);
+    let (untimed, _, _) = untimed.3.expect("v2 mode computes v2");
+    assert_eq!(
+        untimed.adjudication.verdict,
+        MergeVerdict::Auto,
+        "{untimed:?}"
+    );
+
+    let prepared = Prepared::new(&left, &right, 1.0, thresholds);
+    assert!(prepared.wants_timing());
+    let (_, _, _, v2) = prepared.finish(&left, &right, thresholds, Some(conflict));
+    let (v2, _, v2_timing) = v2.expect("v2 mode computes v2");
+    assert_eq!(v2_timing, Some(conflict));
+    assert_eq!(v2.adjudication.verdict, MergeVerdict::Review, "{v2:?}");
+}
+
 /// **A pair the full group refused stays refused on a later pass of the same run.**
 ///
 /// B~C merged, A was kept out of the B/C group by its mean link, and B~A was deferred because

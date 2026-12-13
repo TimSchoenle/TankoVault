@@ -230,15 +230,19 @@ const MIN_SHARED_WORDS: usize = 3;
 /// Also a title that is the other with its last letter doubled: the phantom slugs kunmanga
 /// mirrors publish (`Misiryeongg`), too short for the edit ratio to see.
 fn titles_similar(left: PairSide<'_>, right: PairSide<'_>) -> bool {
-    let theirs = word_sets(right);
-    let words_shared = word_sets(left).iter().any(|a| {
-        theirs.iter().any(|b| {
-            let shared: Vec<&String> = a.intersection(b).collect();
-            let substantive = shared.iter().filter(|w| w.len() >= 3).count();
-            substantive >= MIN_SHARED_WORDS && 2 * shared.len() >= a.union(b).count()
+    // Raw and stemmed words are tried apart: stemming merges `king`/`kings` into one shared word.
+    let words_shared = |stem: bool| {
+        let theirs = word_sets(right, stem);
+        word_sets(left, stem).iter().any(|a| {
+            theirs.iter().any(|b| {
+                let shared: Vec<&String> = a.intersection(b).collect();
+                let substantive = shared.iter().filter(|w| w.len() >= 3).count();
+                substantive >= MIN_SHARED_WORDS && 2 * shared.len() >= a.union(b).count()
+            })
         })
-    });
-    words_shared
+    };
+    words_shared(false)
+        || words_shared(true)
         || primary_titles(left).any(|a| {
             primary_titles(right).any(|b| last_letter_doubled(a, b) || last_letter_doubled(b, a))
         })
@@ -249,10 +253,14 @@ fn primary_titles(side: PairSide<'_>) -> impl Iterator<Item = &str> {
     std::iter::once(side.normalized_title).chain(side.source_titles.iter().map(String::as_str))
 }
 
-/// The stemmed word sets of a side's primary titles.
-fn word_sets(side: PairSide<'_>) -> Vec<BTreeSet<String>> {
+/// The word sets of a side's primary titles, each word through [`word_stem`] when `stem`.
+fn word_sets(side: PairSide<'_>, stem: bool) -> Vec<BTreeSet<String>> {
     primary_titles(side)
-        .map(|t| t.split_whitespace().map(word_stem).collect::<BTreeSet<_>>())
+        .map(|t| {
+            t.split_whitespace()
+                .map(|w| if stem { word_stem(w) } else { w.to_owned() })
+                .collect::<BTreeSet<_>>()
+        })
         .filter(|words| !words.is_empty())
         .collect()
 }
@@ -690,6 +698,22 @@ mod tests {
         assert_ne!(
             verdict.adjudication.verdict,
             MergeVerdict::Distinct,
+            "{verdict:?}"
+        );
+    }
+
+    /// Stemming alone folded `kings` into `king` and lost the third shared word.
+    #[test]
+    fn stemming_does_not_drop_a_raw_word_match() {
+        let verdict = judge(
+            side("the king of kings awakens", &[], &[]),
+            side("the king of kings reborn", &[], &[]),
+            0.4,
+        );
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Title, Level::Similar)),
             "{verdict:?}"
         );
     }

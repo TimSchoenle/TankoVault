@@ -188,6 +188,72 @@ pub async fn migrate(pool: &PgPool) -> DbResult<()> {
     Ok(())
 }
 
+/// The advisory lock [`lock_migrations`] takes, in the two-key form.
+///
+/// sqlx's migrator locks the single-`bigint` form, which Postgres keeps apart from this one, so
+/// holding this never blocks the migrator it gates.
+const MIGRATION_LOCK: (i32, i32) = (0x5456_4d47, 1);
+
+/// How long [`lock_migrations`] waits between attempts while another session holds the lock.
+const MIGRATION_LOCK_POLL: Duration = Duration::from_millis(250);
+
+/// The deployment-wide migration lock, held on a session of its own until [`Self::release`].
+///
+/// Dropping it without `release` closes that session, which releases the lock as well.
+pub struct MigrationLock {
+    conn: sqlx::PgConnection,
+}
+
+impl MigrationLock {
+    /// Releases the lock and closes its session.
+    ///
+    /// # Errors
+    /// [`crate::DbError::Sqlx`] only; the lock is released with the session either way.
+    pub async fn release(mut self) -> DbResult<()> {
+        // Unchecked on purpose: a function call has nothing for the sqlx cache to check.
+        sqlx::query("SELECT pg_advisory_unlock($1, $2)")
+            .bind(MIGRATION_LOCK.0)
+            .bind(MIGRATION_LOCK.1)
+            .execute(&mut self.conn)
+            .await?;
+        self.conn.close().await?;
+        Ok(())
+    }
+}
+
+/// Takes the migration lock every migrator of a deployment runs under, polling until it is free.
+///
+/// Call it before the first migrator and hold it until the last has finished. A chart running
+/// `bootstrap migrate` in every pod's initContainer starts a dozen migrators at once, and sqlx
+/// serialises them with a blocking `pg_advisory_lock`: a session waiting in that call holds a
+/// snapshot, and `CREATE INDEX CONCURRENTLY` waits for every older snapshot to end. The holder
+/// then waits on the waiter while the waiter waits on the lock, and Postgres aborts one of them
+/// as a deadlock. When it aborts the index build, the invalid index stays behind with its
+/// migration unapplied, and every later run fails on "already exists" until someone drops it by
+/// hand. `pg_try_advisory_lock` returns at once, so a session polling here never holds a
+/// snapshot for longer than one round trip, and only the holder ever reaches sqlx's own lock.
+///
+/// The lock lives on a connection opened for it, not one from `pool`, so a pool of one
+/// connection still has that connection for the migrators.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] when the session cannot be opened or a lock attempt fails.
+pub async fn lock_migrations(pool: &PgPool) -> DbResult<MigrationLock> {
+    let mut conn = sqlx::PgConnection::connect_with(&pool.connect_options()).await?;
+    loop {
+        // Unchecked on purpose: a function call has nothing for the sqlx cache to check.
+        let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1, $2)")
+            .bind(MIGRATION_LOCK.0)
+            .bind(MIGRATION_LOCK.1)
+            .fetch_one(&mut conn)
+            .await?;
+        if acquired {
+            return Ok(MigrationLock { conn });
+        }
+        tokio::time::sleep(MIGRATION_LOCK_POLL).await;
+    }
+}
+
 /// Drops and recreates the `public` schema, then reapplies every migration.
 ///
 /// Destructive, and for local development only (`xtask reset`); no service calls it.

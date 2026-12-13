@@ -14,12 +14,26 @@ use tankovault_domain::{AdapterKind, PresetLink, ProviderId};
 /// Applies every pending migration: `tessera`, the application's, then `tabula`.
 ///
 /// `tessera` (the session system) goes first because host triggers call its functions, and it
-/// references no host table.
+/// references no host table. All of it runs under [`tankovault_db::lock_migrations`]: every pod
+/// of an initContainer deployment calls this at once, and concurrent sqlx migrators deadlock on a
+/// `CREATE INDEX CONCURRENTLY` migration.
 ///
 /// # Errors
-/// Returns an error when either migration fails, including a checksum mismatch against an
-/// already-applied one.
+/// Returns an error when the lock cannot be taken or any migration fails, including a checksum
+/// mismatch against an already-applied one.
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
+    let lock = tankovault_db::lock_migrations(pool).await?;
+    let applied = apply_migrations(pool).await;
+    // A failed release still ends the session, and with it the lock, so the migration's own
+    // outcome is the one to report.
+    let released = lock.release().await;
+    applied?;
+    released?;
+    Ok(())
+}
+
+/// Runs the three migrators and the privacy grant, in that order.
+async fn apply_migrations(pool: &PgPool) -> anyhow::Result<()> {
     migrate_tessera(pool).await?;
     tankovault_db::migrate(pool).await?;
     migrate_tabula(pool).await?;

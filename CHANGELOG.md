@@ -12,6 +12,24 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [17.0.0](https://github.com/TimSchoenle/TankoVault/compare/v16.0.1...v17.0.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* **matcher:** TANKOVAULT_MATCHING__MODEL defaults to v2. Set it to v1 to keep the rule cascade.
+
+### Features
+
+* **matcher:** default to the v2 scorer and widen the similar title rule ([#884](https://github.com/TimSchoenle/TankoVault/issues/884)) ([483a3e5](https://github.com/TimSchoenle/TankoVault/commit/483a3e5847d102e95e7680bb4b0fdd611bfe931e))
+
+
+### Dependencies
+
+* **deps:** update lukemathwalker/cargo-chef:latest-rust-1.100.1-alpine docker digest to 8bca952 ([#879](https://github.com/TimSchoenle/TankoVault/issues/879)) ([831b09a](https://github.com/TimSchoenle/TankoVault/commit/831b09afec25a3568a91700a4f0359587b52d484))
+* **deps:** update rust crate rand to v0.10.5 ([#881](https://github.com/TimSchoenle/TankoVault/issues/881)) ([61e48da](https://github.com/TimSchoenle/TankoVault/commit/61e48daf086115e94b3b1688b5c9cd768950a62f))
+* **deps:** update webauthn to v0.6.3 ([#882](https://github.com/TimSchoenle/TankoVault/issues/882)) ([1173736](https://github.com/TimSchoenle/TankoVault/commit/117373609241ca4e6b3db8bf7c8b7b693a932d88))
+
 ## [16.0.1](https://github.com/TimSchoenle/TankoVault/compare/v16.0.0...v16.0.1) (2026-12-12)
 
 

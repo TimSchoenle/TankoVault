@@ -223,6 +223,17 @@ pub(super) struct Prepared {
     v2_wants: bool,
 }
 
+/// Whether live timing could change a v2 verdict: a review, or an automatic merge that rests on
+/// the score, which a timing conflict (-6) drops below `T_AUTO`. A shared trusted id merges
+/// whatever the timing says.
+fn v2_wants_timing(v: &VerdictV2) -> bool {
+    match v.adjudication.verdict {
+        MergeVerdict::Review => true,
+        MergeVerdict::Auto => v.adjudication.reason != "strong_id_agreement",
+        MergeVerdict::Distinct => false,
+    }
+}
+
 impl Prepared {
     pub(super) fn new(
         left: &SeriesMatchFacts,
@@ -235,9 +246,7 @@ impl Prepared {
         let v2 = (thresholds.model != ScorerModel::V1)
             .then(|| adjudicate_v2(side(left), side(right), &base));
         let v1_wants = wants_live_timing(&base, &verdict);
-        let v2_wants = v2
-            .as_ref()
-            .is_some_and(|v| v.adjudication.verdict == MergeVerdict::Review);
+        let v2_wants = v2.as_ref().is_some_and(v2_wants_timing);
         Self {
             base,
             verdict,
@@ -247,7 +256,8 @@ impl Prepared {
         }
     }
 
-    /// Whether live timing could change a verdict: v1's own rule, or a v2 review.
+    /// Whether live timing could change a verdict: v1's own rule, or a v2 review or score-based
+    /// merge.
     pub(super) fn wants_timing(&self) -> bool {
         self.v1_wants || self.v2_wants
     }

@@ -133,11 +133,11 @@ pub struct MatchingConfig {
 #[serde(rename_all = "lowercase")]
 pub enum MatchingModel {
     /// The rule cascade.
-    #[default]
     V1,
     /// `v1` decides; `v2` is recorded beside it.
     Shadow,
     /// The weighted scorer decides.
+    #[default]
     V2,
 }
 
@@ -174,7 +174,7 @@ impl Default for MatchingConfig {
             block_auto_merge_on_author_conflict: enabled(),
             block_auto_merge_on_year_conflict: enabled(),
             block_auto_merge_on_type_conflict: enabled(),
-            model: MatchingModel::V1,
+            model: MatchingModel::V2,
         }
     }
 }

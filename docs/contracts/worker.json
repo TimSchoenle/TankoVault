@@ -1672,8 +1672,8 @@
         "env_aliases": [],
         "env_file_aliases": [],
         "secrets_file_aliases": [],
-        "default": "v1",
-        "default_value": "v1",
+        "default": "v2",
+        "default_value": "v2",
         "note": null,
         "required": false,
         "secret": false,
@@ -2764,7 +2764,7 @@
             "type": "number"
           },
           "model": {
-            "default": "v1",
+            "default": "v2",
             "description": "Which scorer the duplicate sweep acts on. `shadow` keeps `v1` in charge and records what\n`v2` would have decided for every pair where the two differ, for the shadow diff report.",
             "enum": [
               "v1",

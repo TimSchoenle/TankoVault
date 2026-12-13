@@ -15,7 +15,7 @@ use crate::pair::{PairReading, PairSide};
 use crate::types::Adjudication;
 
 /// Recorded with every v2 verdict, so a shadow row names the weights that produced it.
-pub const MODEL_VERSION: &str = "v2.3-prior";
+pub const MODEL_VERSION: &str = "v2.4-prior";
 
 /// At or above this score v2 merges without review.
 ///
@@ -224,25 +224,68 @@ const MIN_SHARED_WORDS: usize = 3;
 
 /// Whether a primary title of each side shares at least half its words with one of the other's,
 /// [`MIN_SHARED_WORDS`] of them substantive: a reworded translation (`Will You Still Love Me,
-/// Even If I'm a Lying Villainess`, `Would You Still Love a Lying Villainess`).
+/// Even If I'm a Lying Villainess`, `Would You Still Love a Lying Villainess`). Words compare by
+/// [`word_stem`], so `desperately`/`desperate` and `avoided`/`avoid` count as shared.
+///
+/// Also a title that is the other with its last letter doubled: the phantom slugs kunmanga
+/// mirrors publish (`Misiryeongg`), too short for the edit ratio to see.
 fn titles_similar(left: PairSide<'_>, right: PairSide<'_>) -> bool {
-    let theirs = word_sets(right);
-    word_sets(left).iter().any(|a| {
-        theirs.iter().any(|b| {
-            let shared: Vec<&&str> = a.intersection(b).collect();
-            let substantive = shared.iter().filter(|w| w.len() >= 3).count();
-            substantive >= MIN_SHARED_WORDS && 2 * shared.len() >= a.union(b).count()
+    // Raw and stemmed words are tried apart: stemming merges `king`/`kings` into one shared word.
+    let words_shared = |stem: bool| {
+        let theirs = word_sets(right, stem);
+        word_sets(left, stem).iter().any(|a| {
+            theirs.iter().any(|b| {
+                let shared: Vec<&String> = a.intersection(b).collect();
+                let substantive = shared.iter().filter(|w| w.len() >= 3).count();
+                substantive >= MIN_SHARED_WORDS && 2 * shared.len() >= a.union(b).count()
+            })
         })
-    })
+    };
+    words_shared(false)
+        || words_shared(true)
+        || primary_titles(left).any(|a| {
+            primary_titles(right).any(|b| last_letter_doubled(a, b) || last_letter_doubled(b, a))
+        })
 }
 
-/// The word sets of a side's primary titles: its canonical and its listings.
-fn word_sets(side: PairSide<'_>) -> Vec<BTreeSet<&str>> {
-    std::iter::once(side.normalized_title)
-        .chain(side.source_titles.iter().map(String::as_str))
-        .map(|t| t.split_whitespace().collect::<BTreeSet<_>>())
+/// A side's primary titles: its canonical and its listings.
+fn primary_titles(side: PairSide<'_>) -> impl Iterator<Item = &str> {
+    std::iter::once(side.normalized_title).chain(side.source_titles.iter().map(String::as_str))
+}
+
+/// The word sets of a side's primary titles, each word through [`word_stem`] when `stem`.
+fn word_sets(side: PairSide<'_>, stem: bool) -> Vec<BTreeSet<String>> {
+    primary_titles(side)
+        .map(|t| {
+            t.split_whitespace()
+                .map(|w| if stem { word_stem(w) } else { w.to_owned() })
+                .collect::<BTreeSet<_>>()
+        })
         .filter(|words| !words.is_empty())
         .collect()
+}
+
+/// Shortest stem [`word_stem`] leaves, so short words (`red`, `bus`) keep their ending.
+const MIN_STEM_LEN: usize = 4;
+
+/// Strips one `ly`, `ed` or `s` ending.
+fn word_stem(word: &str) -> String {
+    ["ly", "ed", "s"]
+        .iter()
+        .find_map(|suffix| {
+            word.strip_suffix(suffix)
+                .filter(|stem| stem.chars().count() >= MIN_STEM_LEN)
+        })
+        .unwrap_or(word)
+        .to_owned()
+}
+
+/// Whether `long` is `short` with its last letter repeated once more.
+fn last_letter_doubled(short: &str, long: &str) -> bool {
+    let Some(last) = short.chars().last() else {
+        return false;
+    };
+    last.is_alphabetic() && long.strip_suffix(last) == Some(short)
 }
 
 /// Whether the canonical titles share a base and carry different sequel or edition markers.
@@ -627,6 +670,76 @@ mod tests {
                 .comparison
                 .contains(&(Feature::Title, Level::Similar))
         );
+    }
+
+    /// A reworded translation sharing only 6 of 16 words was withdrawn; `desperately` and
+    /// `avoided` against `desperate` and `avoid` were the missing half (sweep 4, Q10).
+    #[test]
+    fn inflected_words_count_as_shared_for_a_similar_title() {
+        let verdict = judge(
+            side(
+                "after i desperately avoided the annihilation ending my party became unwell",
+                &[],
+                &[],
+            ),
+            side(
+                "after a desperate struggle to avoid annihilation my party became unwell",
+                &[],
+                &[],
+            ),
+            0.4,
+        );
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Title, Level::Similar)),
+            "{verdict:?}"
+        );
+        assert_ne!(
+            verdict.adjudication.verdict,
+            MergeVerdict::Distinct,
+            "{verdict:?}"
+        );
+    }
+
+    /// Stemming alone folded `kings` into `king` and lost the third shared word.
+    #[test]
+    fn stemming_does_not_drop_a_raw_word_match() {
+        let verdict = judge(
+            side("the king of kings awakens", &[], &[]),
+            side("the king of kings reborn", &[], &[]),
+            0.4,
+        );
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Title, Level::Similar)),
+            "{verdict:?}"
+        );
+    }
+
+    /// A kunmanga phantom slug (`Misiryeongg`) is too short for the edit ratio and scored no
+    /// title match at all, so the pair was withdrawn (sweep 4, Q10).
+    #[test]
+    fn a_doubled_last_letter_is_similar_not_none() {
+        let verdict = judge(
+            side("misiryeong", &[], &[]),
+            side("misiryeongg", &[], &[]),
+            0.4,
+        );
+        assert!(
+            verdict
+                .comparison
+                .contains(&(Feature::Title, Level::Similar)),
+            "{verdict:?}"
+        );
+        assert_eq!(
+            verdict.adjudication.verdict,
+            MergeVerdict::Review,
+            "{verdict:?}"
+        );
+        assert!(!last_letter_doubled("misiryeong", "misiryeongs"));
+        assert!(!last_letter_doubled("2026", "20266"));
     }
 
     #[test]

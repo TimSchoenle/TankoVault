@@ -210,12 +210,13 @@ impl MigrationLock {
     /// # Errors
     /// [`crate::DbError::Sqlx`] only; the lock is released with the session either way.
     pub async fn release(mut self) -> DbResult<()> {
-        // Unchecked on purpose: a function call has nothing for the sqlx cache to check.
-        sqlx::query("SELECT pg_advisory_unlock($1, $2)")
-            .bind(MIGRATION_LOCK.0)
-            .bind(MIGRATION_LOCK.1)
-            .execute(&mut self.conn)
-            .await?;
+        sqlx::query_scalar!(
+            "SELECT pg_advisory_unlock($1, $2)",
+            MIGRATION_LOCK.0,
+            MIGRATION_LOCK.1,
+        )
+        .fetch_one(&mut self.conn)
+        .await?;
         self.conn.close().await?;
         Ok(())
     }
@@ -241,12 +242,13 @@ impl MigrationLock {
 pub async fn lock_migrations(pool: &PgPool) -> DbResult<MigrationLock> {
     let mut conn = sqlx::PgConnection::connect_with(&pool.connect_options()).await?;
     loop {
-        // Unchecked on purpose: a function call has nothing for the sqlx cache to check.
-        let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1, $2)")
-            .bind(MIGRATION_LOCK.0)
-            .bind(MIGRATION_LOCK.1)
-            .fetch_one(&mut conn)
-            .await?;
+        let acquired = sqlx::query_scalar!(
+            r#"SELECT pg_try_advisory_lock($1, $2) AS "acquired!""#,
+            MIGRATION_LOCK.0,
+            MIGRATION_LOCK.1,
+        )
+        .fetch_one(&mut conn)
+        .await?;
         if acquired {
             return Ok(MigrationLock { conn });
         }

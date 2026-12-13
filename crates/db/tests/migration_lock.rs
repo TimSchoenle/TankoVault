@@ -2,7 +2,7 @@
 
 #![cfg(feature = "integration")]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tankovault_test_support::TestDb;
 
 /// A session waiting for the migration lock does not stall a `CREATE INDEX CONCURRENTLY`.
@@ -26,8 +26,7 @@ async fn a_waiting_migrator_does_not_hold_up_a_concurrent_index_build() {
         let pool = db.pool.clone();
         async move { tankovault_db::lock_migrations(&pool).await }
     });
-    // Long enough for the waiter to have found the lock taken at least once.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_for_lock_attempts(&db, 2).await;
     assert!(
         !waiter.is_finished(),
         "the lock is held; the waiter must still be waiting"
@@ -58,4 +57,29 @@ async fn a_waiting_migrator_does_not_hold_up_a_concurrent_index_build() {
         .expect("the waiter task does not panic")
         .expect("take the migration lock");
     next.release().await.expect("release the migration lock");
+}
+
+/// Waits until `sessions` sessions have tried the migration lock, so the waiter is a real waiter.
+///
+/// Holder and waiter both leave the attempt as their last statement, the holder's having succeeded.
+async fn wait_for_lock_attempts(db: &TestDb, sessions: i64) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let seen: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND query LIKE '%advisory_lock(%' \
+               AND pid <> pg_backend_pid()",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .expect("read pg_stat_activity");
+        if seen >= sessions {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "only {seen} of {sessions} sessions tried the migration lock in time"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }

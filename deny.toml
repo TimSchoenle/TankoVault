@@ -178,11 +178,6 @@ skip = [
     # The passkey stack (added 2026-08-01 with `webauthn-rs` 0.6): every entry below is a
     # second copy arriving only through `webauthn-rs-core`.
 
-    # Password-hashing cluster: `crypto-glue` pins `argon2 0.5`; `crates/auth` uses 0.6.
-    # Collapses when `crypto-glue` bumps.
-    { crate = "argon2" },
-    { crate = "blake2" },
-    { crate = "password-hash" },
     # `thiserror` 1.x via `webauthn-rs-core`; we're on 2.
     { crate = "thiserror" },
     { crate = "thiserror-impl" },

@@ -1010,7 +1010,7 @@ jobs:
       # five attempts. It mints one OIDC token per leg for its own signatures; the token below is
       # for the SBOM attestations only.
       - name: release the configuration contract
-        uses: TimSchoenle/actions/actions/terrace/release-contract@009157dc63977ac05769936bfff202fc1eed8532 # tag=actions-terrace-release-contract-v1.1.1
+        uses: TimSchoenle/actions/actions/terrace/release-contract@96e7d418d3210ad152af9cb3af87884949ff3529 # tag=actions-terrace-release-contract-v1.1.2
         with:
           # renovate: datasource=github-releases depName=TimSchoenle/terrace-config extractVersion=^terrace-contract-v(?<version>.+)$
           version: '0.15.0'
@@ -1455,7 +1455,7 @@ jobs:
 
       - name: open the chart update pull request
         id: chart
-        uses: TimSchoenle/actions/actions/helm/update-chart-version@4b317a52f9db0db863efd057354526598a0b59a0 # tag=actions-helm-update-chart-version-v1.8.8
+        uses: TimSchoenle/actions/actions/helm/update-chart-version@96e7d418d3210ad152af9cb3af87884949ff3529 # tag=actions-helm-update-chart-version-v1.8.9
         with:
           app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}

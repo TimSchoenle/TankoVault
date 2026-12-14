@@ -821,7 +821,7 @@ jobs:
       # Pinned by digest: an action on a mutable ref is an unreviewed code change on every run.
       # Renovate moves the pin, and `renovate.json` keeps oasdiff explicitly enabled because its
       # 0.x versioning would otherwise park every minor on the dashboard.
-      - uses: oasdiff/oasdiff-action/breaking@4f50425ca28af94d3ece0bd23d5a59bc321eacd8 # v0.2.4
+      - uses: oasdiff/oasdiff-action/breaking@4fc02a4f34e165ff69cb89d6f3e3794f6afeeb7a # v0.2.5
         with:
           base: base-openapi.json
           revision: openapi.json
@@ -1549,13 +1549,13 @@ jobs:
 
       - name: collect the README payload
         id: variables
-        uses: TimSchoenle/actions/actions/common/readme-variables@007ae8a761c2009c3489bad6ea20baf7df2c3906 # tag=actions-common-readme-variables-v2.1.12
+        uses: TimSchoenle/actions/actions/common/readme-variables@96e7d418d3210ad152af9cb3af87884949ff3529 # tag=actions-common-readme-variables-v2.1.13
         with:
           branch: ${{ github.event.repository.default_branch }}
           extra: ${{ steps.stack.outputs.json }}
 
       - name: README.md matches its template
-        uses: TimSchoenle/actions/actions/common/render-template@007ae8a761c2009c3489bad6ea20baf7df2c3906 # tag=actions-common-render-template-v3.0.12
+        uses: TimSchoenle/actions/actions/common/render-template@96e7d418d3210ad152af9cb3af87884949ff3529 # tag=actions-common-render-template-v3.0.13
         with:
           template: .github/templates/README.md.hbs
           output: README.md

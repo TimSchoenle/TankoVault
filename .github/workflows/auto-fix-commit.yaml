@@ -249,7 +249,7 @@ jobs:
         id: deny
         if: steps.tree.outputs.current == 'true'
         continue-on-error: true
-        uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@007ae8a761c2009c3489bad6ea20baf7df2c3906 # tag=actions-rust-cargo-deny-prune-v1.3.3
+        uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@96e7d418d3210ad152af9cb3af87884949ff3529 # tag=actions-rust-cargo-deny-prune-v1.3.4
         with:
           mode: verify
           base_ref: HEAD
@@ -335,7 +335,7 @@ jobs:
       # exists.
       - name: Commit the fixes
         if: steps.still.outputs.current == 'true'
-        uses: TimSchoenle/actions/actions/common/commit-changes@007ae8a761c2009c3489bad6ea20baf7df2c3906 # tag=actions-common-commit-changes-v3.1.7
+        uses: TimSchoenle/actions/actions/common/commit-changes@96e7d418d3210ad152af9cb3af87884949ff3529 # tag=actions-common-commit-changes-v3.1.8
         with:
           commit_message: "style: apply the mechanical fixes (lockfiles, clippy --fix, fmt, regenerated artefacts)"
           token: ${{ steps.generate_token.outputs.token }}
@@ -442,7 +442,7 @@ jobs:
       # branch that moved since is skipped, and the push that moved it starts a new run.
       - name: commit README.md
         id: render
-        uses: TimSchoenle/actions/actions/common/commit-patch@29c5a7ffacf228e45dd0320c9d83ce776fc08123 # tag=actions-common-commit-patch-v3.2.4
+        uses: TimSchoenle/actions/actions/common/commit-patch@96e7d418d3210ad152af9cb3af87884949ff3529 # tag=actions-common-commit-patch-v3.2.5
         with:
           token: ${{ steps.generate_token.outputs.token }}
           run_id: ${{ github.event.workflow_run.id }}

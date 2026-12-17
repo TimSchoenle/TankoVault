@@ -1391,8 +1391,6 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     permissions:
       contents: read # to check out the code
-      checks: write # the action reports advisories as a check run
-      issues: write # and opens an issue instead, on the scheduled run
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -1404,19 +1402,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # `stable`, overriding `rust-toolchain.toml` for this step: `cargo-audit` is built from
-      # source and tracks current stable, so under the project's pin `cargo install` refuses and
-      # the job fails without ever reading an advisory. Auditing reads `Cargo.lock`, not the
-      # workspace, so the result is unaffected.
-      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master, 2026-07-16 # zizmor: ignore[superfluous-actions,stale-action-refs]
+      # A prebuilt binary, unpinned so it can always parse the current advisory database.
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          toolchain: stable
+          tool: cargo-audit
 
-      - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      # Invoked directly rather than as `cargo audit`: it reads only `Cargo.lock` and
+      # `.cargo/audit.toml`, so the `rust-toolchain.toml` toolchain is never needed.
+      - name: cargo audit
+        run: cargo-audit audit
 
   # `cargo-deny` and `cargo-audit` catch *vulnerable* dependencies; neither notices a dependency
   # set that quietly changed. A PR bumping a version range without regenerating the lockfile passes

@@ -3031,12 +3031,12 @@ SOFTWARE.
 
 Applies to:
 
-  - tracing 0.1.44
-  - tracing-attributes 0.1.31
+  - tracing 0.1.45
+  - tracing-attributes 0.1.32
   - tracing-core 0.1.36
   - tracing-log 0.2.0
   - tracing-serde 0.2.0
-  - tracing-subscriber 0.3.23
+  - tracing-subscriber 0.3.24
 
 Copyright (c) 2019 Tokio Contributors
 
@@ -9758,10 +9758,10 @@ THE SOFTWARE.
 
 Applies to:
 
-  - tracing 0.1.44
-  - tracing-attributes 0.1.31
+  - tracing 0.1.45
+  - tracing-attributes 0.1.32
   - tracing-core 0.1.36
-  - tracing-subscriber 0.3.23
+  - tracing-subscriber 0.3.24
 
 Copyright (c) 2019 Tokio Contributors
 

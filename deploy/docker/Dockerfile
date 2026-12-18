@@ -296,7 +296,7 @@ COPY --from=debug-bundler /debug/ /
 # prebuilt `wasm-bindgen` release matching web/frontend/Cargo.lock, so this base's glibc must be
 # at least what that release links against: 0.2.130's aarch64 build requires GLIBC_2.38, which
 # bookworm (2.36) lacks, and the failure only surfaces after the full wasm compile.
-FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS wasm-chef
+FROM rust:1.100.1-trixie@sha256:197e079cca950a0a98a9f397bc58ba4a2f5880904437a92cd43c02bf42245401 AS wasm-chef
 WORKDIR /app
 # Copied alone, before `rustup target add`: nothing guarantees the base image's toolchain is the
 # exact patch this file pins, so without this order wasm32-unknown-unknown can end up missing.

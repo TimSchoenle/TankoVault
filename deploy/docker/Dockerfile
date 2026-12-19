@@ -18,7 +18,7 @@
 # musl-tools lacks, so the build is native, not cross. Pinned by digest.
 # The Rust version is written into both `FROM` tags instead of an `ARG`: Renovate cannot rewrite
 # a tag through `${…}`, and its `rust toolchain` group moves both tags with `rust-toolchain.toml`.
-FROM lukemathwalker/cargo-chef:latest-rust-1.100.1-alpine@sha256:8bca95214d83d39f792bf1e384c792ffe69648e98ac239a8bd29953e16ef3a33 AS chef
+FROM lukemathwalker/cargo-chef:latest-rust-1.100.1-alpine@sha256:df0a8f55cab8b5255ede0bc14fd3564f1d1d798669e9564b6ad08c6038d413f5 AS chef
 WORKDIR /app
 # Copied alone, first, exactly as `wasm-chef` does below and for a sharper version of the same
 # reason: nothing guarantees the base image's toolchain is the exact patch this file pins. If it

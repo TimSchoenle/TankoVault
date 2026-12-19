@@ -35,7 +35,7 @@ serde_json = { workspace = true }
 async-trait = { workspace = true }
 time = { workspace = true }
 uuid = { workspace = true }
-testcontainers-modules = { version = "0.15.0", features = ["postgres"] }
+testcontainers-modules = { version = "0.16.0", features = ["postgres"] }
 # Declared directly, at the version `testcontainers-modules` already resolves to, for one
 # feature: `reusable-containers`. `testcontainers-modules` does not forward it (it forwards
 # `blocking`, `http_wait`, `properties-config` and `watchdog` and nothing else), and without it

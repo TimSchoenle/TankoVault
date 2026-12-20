@@ -12,6 +12,27 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [17.0.1](https://github.com/TimSchoenle/TankoVault/compare/v17.0.0...v17.0.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **bootstrap:** serialise migrators so concurrent runs cannot deadlock ([#885](https://github.com/TimSchoenle/TankoVault/issues/885)) ([d79f504](https://github.com/TimSchoenle/TankoVault/commit/d79f504d4e46329214f0d005b20d512932339b58))
+
+
+### Dependencies
+
+* **deps:** update dependency @fontsource-variable/bricolage-grotesque to v5.3.2 ([#889](https://github.com/TimSchoenle/TankoVault/issues/889)) ([0d794fe](https://github.com/TimSchoenle/TankoVault/commit/0d794febaee7dd3844b7ed76f615c13539ab9fdb))
+* **deps:** update lukemathwalker/cargo-chef:latest-rust-1.100.1-alpine docker digest to df0a8f5 ([#903](https://github.com/TimSchoenle/TankoVault/issues/903)) ([4061d82](https://github.com/TimSchoenle/TankoVault/commit/4061d82dc1f09d67bcf698b78bca3a2079cc4196))
+* **deps:** update nats:2-alpine docker digest to fa092d2 ([#905](https://github.com/TimSchoenle/TankoVault/issues/905)) ([d32b030](https://github.com/TimSchoenle/TankoVault/commit/d32b03004eaf69646c930d96840bc38f1c985a6b))
+* **deps:** update redis:8-alpine docker digest to 7c001f9 ([#893](https://github.com/TimSchoenle/TankoVault/issues/893)) ([706c28a](https://github.com/TimSchoenle/TankoVault/commit/706c28a010c3ace96e2d0c7620c14199da1db229))
+* **deps:** update rust crate cookie to v0.18.4 ([#890](https://github.com/TimSchoenle/TankoVault/issues/890)) ([d24b64c](https://github.com/TimSchoenle/TankoVault/commit/d24b64cf4472549c9214e93269904f9ad6e6eee4))
+* **deps:** update rust crate minisign-verify to v0.3.2 ([#895](https://github.com/TimSchoenle/TankoVault/issues/895)) ([f1e31d1](https://github.com/TimSchoenle/TankoVault/commit/f1e31d1746830037cba2b0b3051e93096c24b795))
+* **deps:** update rust crate tokio to v1.54.2 ([#891](https://github.com/TimSchoenle/TankoVault/issues/891)) ([0ed9eb2](https://github.com/TimSchoenle/TankoVault/commit/0ed9eb291e35240965669e60648d69ccd28c8289))
+* **deps:** update rust:1.100.1-trixie docker digest to 197e079 ([#900](https://github.com/TimSchoenle/TankoVault/issues/900)) ([8def9f2](https://github.com/TimSchoenle/TankoVault/commit/8def9f2039693d43167adfbd336e944c474cffc4))
+* **deps:** update terrace-config and terrace-legal to v0.5.1 ([#908](https://github.com/TimSchoenle/TankoVault/issues/908)) ([8429f55](https://github.com/TimSchoenle/TankoVault/commit/8429f55b7c30d1fff8b62ed5953bb20523405fe2))
+* **deps:** update tokio-tracing monorepo ([#902](https://github.com/TimSchoenle/TankoVault/issues/902)) ([836a739](https://github.com/TimSchoenle/TankoVault/commit/836a739af5e94dd64185ff217a9c9e5ba73bf0ca))
+
 ## [17.0.0](https://github.com/TimSchoenle/TankoVault/compare/v16.0.1...v17.0.0) (2026-12-13)
 
 

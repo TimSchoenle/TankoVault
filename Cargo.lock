@@ -6966,8 +6966,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-legal"
-version = "0.5.0"
-source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.0#fbe29197dfceb5ed1bd87fb208a7189570584c43"
+version = "0.5.1"
+source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.1#d3aca3bd97ab7239415bcaa71162da218acb3910"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -6980,8 +6980,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-legal-axum"
-version = "0.5.0"
-source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.0#fbe29197dfceb5ed1bd87fb208a7189570584c43"
+version = "0.5.1"
+source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.1#d3aca3bd97ab7239415bcaa71162da218acb3910"
 dependencies = [
  "axum",
  "http",
@@ -6993,8 +6993,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-legal-model"
-version = "0.5.0"
-source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.0#fbe29197dfceb5ed1bd87fb208a7189570584c43"
+version = "0.5.1"
+source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.1#d3aca3bd97ab7239415bcaa71162da218acb3910"
 dependencies = [
  "serde",
  "thiserror 2.0.21",

@@ -277,8 +277,8 @@ terrace-config = { git = "https://github.com/TimSchoenle/terrace-config", tag = 
 #
 # `utoipa` puts `ToSchema`/`IntoParams` on the wire types. `consent` stays off: it adds fields to
 # both published schemas.
-terrace-legal = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.5.0" }
-terrace-legal-axum = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.5.0", features = ["utoipa"] }
+terrace-legal = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.5.1" }
+terrace-legal-axum = { git = "https://github.com/TimSchoenle/terrace-legal", tag = "v0.5.1", features = ["utoipa"] }
 # The session system: DPoP-bound access tokens, refresh rotation, fleet-wide revocation, and the
 # Postgres store and change feed behind them. Pinned by tag like `terrace-config`; one tag for
 # every crate, since they are released together.

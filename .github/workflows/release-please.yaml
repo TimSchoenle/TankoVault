@@ -1950,8 +1950,10 @@ jobs:
   # file is the manual equivalent, since with nothing to tag it reaches this job directly.
   #
   # `desktop-release` failing leaves the release a draft and untagged, and this job is skipped
-  # instead of run against a base that does not exist; the release pull request then stays absent
-  # until the next push to `main`, which is the honest state. `summary` reports it.
+  # instead of run against a base that does not exist. The release pull request then stays absent
+  # until that draft is published: re-running the failed jobs publishes it and opens the pull
+  # request, and until then this job fails on every later push instead of proposing a release on
+  # top of an unpublished one. `summary` reports it.
   release-pr:
     name: open the release pull request
     needs: [release-please, desktop-release]
@@ -1988,6 +1990,25 @@ jobs:
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+
+      # Only once the version the manifest records has a published release. A release run whose
+      # uploads or publish failed leaves that version a draft, and a release pull request proposed
+      # meanwhile would release the next version while this one is never published. Re-running the
+      # failed jobs of that release run publishes it and then opens the next release pull request.
+      - name: Refuse while the last release is unpublished
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.generate_token.outputs.token }}
+        run: |
+          set -euo pipefail
+          version="$(gh api "repos/${GITHUB_REPOSITORY}/contents/.release-please-manifest.json?ref=${GITHUB_SHA}" \
+            -H 'Accept: application/vnd.github.raw' | jq -er '."."')"
+          tag="v${version}"
+          # `releases/tags/<tag>` returns published releases only; `.draft` is checked as well.
+          if ! draft="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq '.draft')" || [ "$draft" != "false" ]; then
+            echo "::error::${tag} is not confirmed published. If it is a draft, re-run the failed jobs of the release run that created it."
+            exit 1
+          fi
 
       # `skip-github-release: true` is what keeps this the *other* half. Without it this job would
       # re-run the tagging pass. That is harmless while a release pull request already tagged is
@@ -2109,11 +2130,11 @@ jobs:
               echo
             fi
             # The pull request for the *next* release is built from the tag this run published, so
-            # it is the one job that cannot run until the draft is out. Not opening it is safe (the
-            # next push to `main` opens it), but it is invisible from anywhere else.
+            # it is the one job that cannot run until the draft is out. Until it is, `release-pr`
+            # fails on every later push as well, so this is the place that says what to do.
             if [ "$NEXT_PR" != "success" ]; then
               echo "The next release pull request reported \`${NEXT_PR}\` and was **not opened**."
-              echo "Re-run this workflow by hand (\`workflow_dispatch\`) once \`${TAG}\` is tagged,"
-              echo "or wait for the next push to \`main\`."
+              echo "Re-run this run's failed jobs: that publishes \`${TAG}\` and then opens it."
+              echo "Until \`${TAG}\` is published, \`release-pr\` fails on every push to \`main\`."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

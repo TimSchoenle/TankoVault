@@ -71,10 +71,11 @@ schedule. `repo-lint`'s `release-please-tags-before-it-proposes` is what holds t
 apart now.
 
 If `desktop-release` fails, the release stays a draft, `vX.Y.Z` is never tagged and `release-pr`
-is skipped, not run against a base that does not exist, so no release pull request is
-opened until the next push to `main`. The run summary says so. A `workflow_dispatch` of
-`release-please.yaml` is the manual equivalent: with nothing left to tag it reaches `release-pr`
-directly.
+is skipped, not run against a base that does not exist. Re-run the failed jobs of that run: that
+publishes the draft and then opens the next release pull request. Until then, `release-pr` fails
+on every later push to `main` and on a `workflow_dispatch` of `release-please.yaml`: it refuses
+to run while the version in `.release-please-manifest.json` has no published release, rather
+than propose the next release on top of an unpublished one. The run summary says so.
 
 [#138]: https://github.com/TimSchoenle/TankoVault/pull/138
 

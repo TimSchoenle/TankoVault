@@ -15,6 +15,7 @@ use arc_swap::ArcSwap;
 use pkcs8::der::pem::PemLabel as _;
 use pkcs8::der::zeroize::Zeroizing;
 use pkcs8::der::{Decode as _, Encode as _};
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
@@ -225,7 +226,7 @@ impl ReloadingTls {
 fn build(paths: &ResolvedTls) -> Result<Arc<ServerConfig>, TlsError> {
     // Before the first rustls call in the function, not left to the caller: every `main`
     // installs the provider too, but this is the one rustls object the workspace builds itself,
-    // and reaching `ServerConfig::builder()` without one is a panic, not an error.
+    // and the lookup below fails without one.
     crate::crypto::install_default_provider();
 
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(&paths.cert)
@@ -270,13 +271,18 @@ fn build(paths: &ResolvedTls) -> Result<Arc<ServerConfig>, TlsError> {
         });
     }
 
-    // `builder`, not `builder_with_provider`: the provider installed process-wide above is the
-    // one the rest of the stack (reqwest, sqlx) already negotiated with.
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    // The process-wide provider, not a fresh one: it is what the rest of the stack (reqwest,
+    // sqlx) already negotiated with, whoever installed it.
+    let provider = CryptoProvider::get_default()
+        .ok_or_else(|| TlsError::Config("no rustls crypto provider is installed".to_owned()))?;
+
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .map_err(|e| TlsError::Config(e.to_string()))?;
 
-    ServerConfig::builder()
+    ServerConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| TlsError::Config(e.to_string()))?
         .with_client_cert_verifier(verifier)
         .with_single_cert(certs, key)
         .map(Arc::new)

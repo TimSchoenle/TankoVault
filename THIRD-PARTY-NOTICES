@@ -255,8 +255,8 @@ by the block naming that crate.
   - aes 0.9.4
   - aes-gcm 0.11.1
   - aes-kw 0.3.1
-  - ahash 0.8.12
-  - allocator-api2 0.2.21
+  - ahash 0.8.17
+  - allocator-api2 0.2.22
   - anyhow 1.0.105
   - arc-swap 1.9.5
   - argon2 0.6.0
@@ -264,12 +264,12 @@ by the block naming that crate.
   - asn1-rs-derive 0.6.0
   - asn1-rs-impl 0.2.0
   - astral-tokio-tar 0.6.4
-  - async-compression 0.4.52
+  - async-compression 0.4.54
   - async-nats 0.53.0
   - async-trait 0.1.92
   - atomic-waker 1.1.2
-  - autocfg 1.5.1
-  - aws-lc-sys 0.47.0
+  - autocfg 1.5.2
+  - aws-lc-sys 0.48.0
   - backtrace 0.3.77
   - base16ct 0.2.0
   - base16ct 1.0.0
@@ -282,14 +282,14 @@ by the block naming that crate.
   - bitflags 2.13.2
   - blake2 0.11.0
   - block-buffer 0.10.4
-  - block-buffer 0.12.1
+  - block-buffer 0.12.3
   - block-padding 0.4.2
   - bollard-buildkit-proto 0.7.0
   - bollard-stubs 1.52.1-rc.29.1.3
   - btls 0.5.6
   - bytes-utils 0.1.4
   - cbc 0.2.1
-  - cc 1.11.2
+  - cc 1.15.0
   - cexpr 0.6.0
   - cfg-if 1.0.5
   - chacha20 0.10.2
@@ -297,30 +297,30 @@ by the block naming that crate.
   - chromiumoxide_cdp 0.9.1
   - chromiumoxide_pdl 0.9.1
   - chromiumoxide_types 0.9.1
-  - chrono 0.4.45
+  - chrono 0.4.46
   - cipher 0.5.2
   - clang-sys 1.9.1
   - cmake 0.1.58
   - cmov 0.5.4
   - codespace 0.1.1
-  - compression-codecs 0.4.47
+  - compression-codecs 0.4.49
   - compression-core 0.4.34
   - const-oid 0.10.3
   - const-oid 0.9.6
   - cpubits 0.1.1
   - cpufeatures 0.2.17
-  - cpufeatures 0.3.1
+  - cpufeatures 0.3.2
   - crc-fast 1.10.0
   - crossbeam-queue 0.3.14
   - crossbeam-utils 0.8.23
   - crypto-bigint 0.5.5
-  - crypto-bigint 0.7.11
+  - crypto-bigint 0.7.12
   - crypto-common 0.1.6
   - crypto-common 0.2.2
   - crypto-primes 0.7.2
   - ctr 0.10.1
   - cts 0.7.0
-  - ctutils 0.4.8
+  - ctutils 0.4.9
   - curve25519-dalek-derive 0.1.1
   - debugid 0.8.0
   - der 0.7.10
@@ -350,24 +350,24 @@ by the block naming that crate.
   - ff 0.13.1
   - ff 0.14.0
   - figment 0.10.19
-  - find-msvc-tools 0.1.15
+  - find-msvc-tools 0.1.18
   - findshlibs 0.10.2
   - flagset 0.4.7
   - flate2 1.1.11
   - fnv 1.0.7
   - form_urlencoded 1.2.3
-  - fraction 0.17.0
+  - fraction 0.17.1
   - futures-timer 3.0.4
   - getopts 0.2.24
   - ghash 0.6.0
-  - gimli 0.34.0
+  - gimli 0.34.1
   - glob 0.3.4
   - group 0.13.0
   - group 0.14.0
   - half 2.7.1
   - hashbrown 0.14.5
   - hashbrown 0.16.1
-  - hashbrown 0.17.1
+  - hashbrown 0.17.2
   - hashlink 0.11.1
   - heck 0.5.0
   - hkdf 0.12.4
@@ -376,27 +376,27 @@ by the block naming that crate.
   - hmac 0.13.0
   - html5ever 0.40.1
   - httparse 1.10.1
-  - httpdate 1.0.3
-  - hybrid-array 0.4.15
-  - hyper-rustls 0.27.10
+  - httpdate 1.0.4
+  - hybrid-array 0.4.16
+  - hyper-rustls 0.27.11
   - hyper-timeout 0.5.2
   - ident_case 1.0.1
   - idna 1.1.0
   - idna_adapter 1.2.2
-  - indexmap 2.14.2
+  - indexmap 2.15.0
   - inlinable_string 0.1.15
   - inout 0.2.6
   - itertools 0.13.0
   - itertools 0.14.0
   - itertools 0.15.0
   - itoa 1.0.19
-  - jobserver 0.1.35
+  - jobserver 0.1.36
   - kbkdf 0.1.0-rc.1
   - lazy_static 1.5.1
   - left-right 0.11.8
   - libc 0.2.191
   - linux-raw-sys 0.12.1
-  - litrs 1.0.1
+  - litrs 1.1.0
   - lock_api 0.4.14
   - log 0.4.35
   - markup5ever 0.40.0
@@ -442,8 +442,8 @@ by the block naming that crate.
   - pem-rfc7468 1.0.0
   - percent-encoding 2.3.2
   - phc 0.6.1
-  - pin-project 1.1.13
-  - pin-project-internal 1.1.13
+  - pin-project 1.2.0
+  - pin-project-internal 1.2.0
   - pin-project-lite 0.2.19
   - pkcs1 0.7.5
   - pkcs1 0.8.0
@@ -479,7 +479,7 @@ by the block naming that crate.
   - rsa 0.10.0
   - rsa 0.9.10
   - rustc-demangle 0.1.28
-  - rustc-hash 2.1.3
+  - rustc-hash 2.1.5
   - rustc_version 0.4.1
   - rusticata-macros 4.1.0
   - rustix 1.1.6
@@ -506,8 +506,8 @@ by the block naming that crate.
   - serde_repr 0.1.21
   - serde_tokenstream 0.3.0
   - serde_urlencoded 0.7.1
-  - serde_with 3.24.0
-  - serde_with_macros 3.24.0
+  - serde_with 3.25.0
+  - serde_with_macros 3.25.0
   - servo_arc 0.5.0
   - sha1 0.10.7
   - sha1 0.11.0
@@ -515,15 +515,15 @@ by the block naming that crate.
   - sha2 0.11.3
   - shlex 1.3.0
   - shlex 2.0.1
-  - signal-hook-registry 1.4.8
+  - signal-hook-registry 1.4.9
   - signatory 0.27.1
   - signature 2.2.0
   - signature 3.0.0
   - simdutf8 0.1.5
-  - siphasher 1.0.4
+  - siphasher 1.0.5
   - smallvec 1.16.6
   - socket2 0.5.10
-  - socket2 0.6.5
+  - socket2 0.6.7
   - spinning_top 0.3.1
   - spki 0.7.3
   - spki 0.8.1
@@ -534,7 +534,7 @@ by the block naming that crate.
   - structmeta-derive 0.3.0
   - syn 2.0.119
   - syn 3.0.10
-  - sync_wrapper 1.0.2
+  - sync_wrapper 1.0.3
   - tendril 0.5.1
   - testcontainers 0.27.3
   - thiserror 1.0.69
@@ -562,8 +562,8 @@ by the block naming that crate.
   - unicode-properties 0.1.5
   - unicode-width 0.2.3
   - universal-hash 0.6.1
-  - ureq 3.5.2
-  - ureq-proto 0.7.1
+  - ureq 3.6.0
+  - ureq-proto 0.7.2
   - url 2.5.9
   - utf-8 0.7.6
   - utf8-zero 0.8.1
@@ -578,7 +578,7 @@ by the block naming that crate.
   - web_atoms 0.3.0
   - whoami 2.1.3
   - wnaf 0.14.1
-  - x509-cert 0.3.0
+  - x509-cert 0.3.2
   - x509-parser 0.18.1
   - xattr 1.7.0
   - zeroize 1.9.2
@@ -965,13 +965,13 @@ by the block naming that crate.
 
   - bytecount 0.6.9
   - cookie_store 0.22.1
-  - crc32fast 1.5.5
+  - crc32fast 1.5.6
   - foreign-types 0.5.0
   - foreign-types-macros 0.2.4
   - foreign-types-shared 0.3.1
   - hex 0.4.3
   - humantime 2.4.0
-  - openssl-macros 0.1.1
+  - openssl-macros 0.1.2
   - serde_spanned 0.6.9
   - stringprep 0.1.5
   - toml 0.8.23
@@ -1005,8 +1005,8 @@ by the block naming that crate.
 … continued, for:
 
   - toml_datetime 1.1.3+spec-1.1.0
-  - toml_edit 0.25.19+spec-1.1.0
-  - toml_parser 1.1.5+spec-1.1.0
+  - toml_edit 0.25.22+spec-1.1.0
+  - toml_parser 1.1.7+spec-1.1.0
 
       boilerplate notice, with the fields enclosed by brackets "{}"
       replaced with your own identifying information. (Don't include
@@ -1059,8 +1059,8 @@ by the block naming that crate.
 
 … continued, for:
 
-  - zerocopy 0.8.63
-  - zerocopy-derive 0.8.63
+  - zerocopy 0.8.66
+  - zerocopy-derive 0.8.66
 
       boilerplate notice, with the fields enclosed by brackets "[]"
       replaced with your own identifying information. (Don't include
@@ -1164,7 +1164,7 @@ by the block naming that crate.
 
 … continued, for:
 
-  - ipnet 2.12.2
+  - ipnet 2.12.3
 
       boilerplate notice, with the fields enclosed by brackets "{}"
       replaced with your own identifying information. (Don't include
@@ -1571,7 +1571,7 @@ limitations under the License.
 
 … continued, for:
 
-  - cookie 0.18.3
+  - cookie 0.18.4
 
 Copyright 2017 Sergio Benitez
 Copyright 2014 Alex Chricton
@@ -2001,7 +2001,7 @@ APPENDIX: How to apply the Apache License to your work.
 
   - getrandom 0.2.17
   - getrandom 0.3.4
-  - getrandom 0.4.3
+  - getrandom 0.4.4
   - rand_chacha 0.3.1
 
 
@@ -2661,7 +2661,7 @@ Applies to:
   - async-stream 0.3.6
   - async-stream-impl 0.3.6
   - brotli-decompressor 5.0.3
-  - brotli-decompressor 6.3.2
+  - brotli-decompressor 6.4.2
   - csp-policy 0.2.1
   - csp-shell 0.2.1
   - governor 0.10.4
@@ -2723,7 +2723,7 @@ by the block naming that crate.
 
 … continued, for:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 //! Codegen exports used by `tonic-build`.
 
@@ -2749,7 +2749,7 @@ pub type BoxStream<T> =
 
 … continued, for:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 //! Utilities for using Tower services with Tonic.
 
@@ -2772,7 +2772,7 @@ pub use self::recover_error::{RecoverError, RecoverErrorLayer};
 
 … continued, for:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 //! Various utilities used throughout tonic.
 
@@ -2805,7 +2805,7 @@ pub(crate) mod base64 {
 
 … continued, for:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 /// A gRPC Method info extension.
 #[derive(Debug, Clone)]
@@ -2833,7 +2833,7 @@ impl<'a> GrpcMethod<'a> {
 
 … continued, for:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 mod add_origin;
 use self::add_origin::AddOrigin;
@@ -2867,7 +2867,7 @@ pub(super) use self::tls::TlsConnector;
 
 … continued, for:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 mod io;
 pub(crate) use self::io::{ConnectInfoLayer, ServerIo};
@@ -2879,7 +2879,7 @@ pub(crate) use self::tls::TlsAcceptor;
 
 … continued, for:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 pub(crate) mod grpc_timeout;
 #[cfg(feature = "_tls-any")]
@@ -2889,7 +2889,7 @@ pub(crate) use self::grpc_timeout::GrpcTimeout;
 
 … continued, for:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 use crate::transport::channel::BoxFuture;
 use hyper_util::rt::TokioExecutor;
@@ -2928,7 +2928,7 @@ where
 
 … continued, for:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 use super::Connected;
 use std::sync::Arc;
@@ -2962,7 +2962,7 @@ impl Connected for tokio::net::UnixStream {
 
 … continued, for:
 
-  - tonic-prost 0.14.9
+  - tonic-prost 0.14.11
 
 //! Prost codec implementation for tonic.
 //!
@@ -3033,9 +3033,9 @@ Applies to:
 
   - tracing 0.1.45
   - tracing-attributes 0.1.32
-  - tracing-core 0.1.36
+  - tracing-core 0.1.37
   - tracing-log 0.2.0
-  - tracing-serde 0.2.0
+  - tracing-serde 0.2.1
   - tracing-subscriber 0.3.24
 
 Copyright (c) 2019 Tokio Contributors
@@ -3096,9 +3096,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 Applies to:
 
   - aho-corasick 1.1.5
-  - byteorder 1.5.0
-  - memchr 2.8.3
-  - walkdir 2.5.0
+  - byteorder 1.5.1
+  - memchr 2.8.4
+  - walkdir 2.5.1
 
 The MIT License (MIT)
 
@@ -3225,7 +3225,7 @@ Applies to:
 
   - spin 0.10.1
   - spin 0.9.9
-  - tracing-core 0.1.36
+  - tracing-core 0.1.37
 
 The MIT License (MIT)
 
@@ -3325,7 +3325,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 Applies to:
 
   - brotli 8.0.4
-  - brotli 9.1.3
+  - brotli 9.1.6
 
 Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
 
@@ -3376,7 +3376,7 @@ SOFTWARE.
 
 Applies to:
 
-  - h2 0.4.20
+  - h2 0.4.21
   - http2 0.5.20
 
 Copyright (c) 2017 h2 authors
@@ -3666,7 +3666,7 @@ SOFTWARE.
 
 Applies to:
 
-  - aws-lc-sys 0.47.0
+  - aws-lc-sys 0.48.0
 
 The MIT License (MIT)
 
@@ -4251,7 +4251,7 @@ SOFTWARE.
 
 Applies to:
 
-  - hyper 1.12.0
+  - hyper 1.13.1
 
 Copyright (c) 2014-2026 Sean McArthur
 
@@ -4275,7 +4275,7 @@ THE SOFTWARE.
 
 Applies to:
 
-  - hyper-util 0.1.21
+  - hyper-util 0.1.22
 
 Copyright (c) 2023-2025 Sean McArthur
 
@@ -4484,7 +4484,7 @@ SOFTWARE.
 
 Applies to:
 
-  - mio 1.2.5
+  - mio 1.2.6
 
 Copyright (c) 2014 Carl Lerche and other MIO contributors
 
@@ -4916,7 +4916,7 @@ SOFTWARE.
 
 Applies to:
 
-  - tokio-websockets 0.13.3
+  - tokio-websockets 0.13.4
 
 Copyright (c) 2021 Jens Reidel
 
@@ -4940,7 +4940,7 @@ THE SOFTWARE.
 
 Applies to:
 
-  - tonic 0.14.9
+  - tonic 0.14.11
 
 Copyright 2019 gRPC authors.
 
@@ -5038,7 +5038,7 @@ THE SOFTWARE.
 
 Applies to:
 
-  - which 8.0.6
+  - which 8.0.7
 
 Copyright (c) 2015 fangyuanziti
 
@@ -5229,7 +5229,7 @@ Applies to:
 
   - alloc-stdlib 0.2.4
   - alloc-stdlib 0.3.0
-  - aws-lc-sys 0.47.0
+  - aws-lc-sys 0.48.0
   - curve25519-dalek 4.1.3
   - sha1_smol 1.0.1
 
@@ -5247,11 +5247,11 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 Applies to:
 
-  - zstd 0.13.5
-  - zstd 0.14.4
-  - zstd-safe 7.4.1
-  - zstd-safe 8.3.0
-  - zstd-sys 2.1.3+zstd.1.5.7
+  - zstd 0.13.6
+  - zstd 0.14.5
+  - zstd-safe 7.4.2
+  - zstd-safe 8.4.0
+  - zstd-sys 2.2.0+zstd.1.6.0
 
 BSD 3-Clause License
 
@@ -5287,7 +5287,7 @@ Applies to:
   - alloc-no-stdlib 2.0.4
   - alloc-no-stdlib 3.0.0
   - brotli 8.0.4
-  - brotli 9.1.3
+  - brotli 9.1.6
 
 Copyright (c) 2016 Dropbox, Inc.
 All rights reserved.
@@ -5475,7 +5475,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Applies to:
 
-  - zstd-sys 2.1.3+zstd.1.5.7
+  - zstd-sys 2.2.0+zstd.1.6.0
 
 BSD License
 
@@ -5510,7 +5510,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Applies to:
 
-  - zstd-sys 2.1.3+zstd.1.5.7
+  - zstd-sys 2.2.0+zstd.1.6.0
 
 The auto-generated bindings are under the 3-clause BSD license:
 
@@ -6289,8 +6289,8 @@ ISC License (ISC)
 
 Applies to:
 
-  - aws-lc-rs 1.19.0
-  - aws-lc-sys 0.47.0
+  - aws-lc-rs 1.20.0
+  - aws-lc-sys 0.48.0
 
 ISC License
 
@@ -7156,7 +7156,7 @@ the following restrictions:
 
 Applies to:
 
-  - zlib-rs 0.6.8
+  - zlib-rs 0.6.10
 
 (C) 2024 Trifecta Tech Foundation 
 
@@ -7205,7 +7205,7 @@ BSD 2-Clause "Simplified" License (BSD-2-Clause)
 
 Applies to:
 
-  - zstd-sys 2.1.3+zstd.1.5.7
+  - zstd-sys 2.2.0+zstd.1.6.0
 
 The decoders for legacy formats, in zstd/lib/legacy/, include code under the
 2-clause BSD license:
@@ -7322,8 +7322,8 @@ Ships as: the WebAssembly bundle the frontend image serves, which executes in th
 
 Licences in this section, by number of crates:
 
-  Apache License 2.0 (Apache-2.0) — 453 crates, 31 distinct notices
-  MIT License (MIT) — 143 crates, 70 distinct notices
+  Apache License 2.0 (Apache-2.0) — 452 crates, 31 distinct notices
+  MIT License (MIT) — 142 crates, 69 distinct notices
   Unicode License v3 (Unicode-3.0) — 20 crates, 2 distinct notices
   BSD 3-Clause "New" or "Revised" License (BSD-3-Clause) — 9 crates, 6 distinct notices
   ISC License (ISC) — 6 crates, 4 distinct notices
@@ -7538,23 +7538,23 @@ by the block naming that crate.
   - aes-gcm 0.11.1
   - aes-kw 0.3.1
   - aligned 0.4.3
-  - anyhow 1.0.104
+  - anyhow 1.0.105
   - argon2 0.6.0
-  - arrayvec 0.7.8
+  - arrayvec 0.7.9
   - as-slice 0.2.1
   - async-channel 2.5.0
-  - async-compression 0.4.52
+  - async-compression 0.4.54
   - async-executor 1.14.1
-  - async-io 2.6.0
+  - async-io 2.7.0
   - async-lock 3.5.0
-  - async-process 2.5.0
+  - async-process 2.6.0
   - async-recursion 1.2.0
-  - async-signal 0.2.14
-  - async-task 4.7.1
+  - async-signal 0.2.15
+  - async-task 4.8.0
   - async-trait 0.1.92
   - atomic-waker 1.1.2
-  - autocfg 1.5.1
-  - aws-lc-sys 0.47.0
+  - autocfg 1.5.2
+  - aws-lc-sys 0.48.0
   - base16ct 1.0.0
   - base64 0.21.7
   - base64 0.22.1
@@ -7565,13 +7565,13 @@ by the block naming that crate.
   - bitstream-io 4.10.0
   - blake2 0.11.0
   - block-buffer 0.10.4
-  - block-buffer 0.12.1
+  - block-buffer 0.12.3
   - block-padding 0.4.2
   - blocking 1.7.0
   - bumpalo 3.20.4
   - bytemuck 1.25.2
   - cbc 0.2.1
-  - cc 1.11.2
+  - cc 1.15.0
   - cfg-expr 0.15.8
   - cfg-if 1.0.5
   - chacha20 0.10.2
@@ -7579,34 +7579,34 @@ by the block naming that crate.
   - cipher 0.5.2
   - cmake 0.1.58
   - cmov 0.5.4
-  - compression-codecs 0.4.47
+  - compression-codecs 0.4.49
   - compression-core 0.4.34
   - concurrent-queue 2.5.0
   - const-oid 0.10.3
   - const-serialize 0.7.2
   - const-serialize 0.8.0-alpha.0
   - const-serialize-macro 0.7.2
-  - const-serialize-macro 0.8.0-alpha.3
+  - const-serialize-macro 0.8.0-alpha.4
   - cpubits 0.1.1
   - cpufeatures 0.2.17
-  - cpufeatures 0.3.1
+  - cpufeatures 0.3.2
   - crossbeam-channel 0.5.17
   - crossbeam-deque 0.8.8
   - crossbeam-epoch 0.9.21
   - crossbeam-utils 0.8.23
-  - crypto-bigint 0.7.11
+  - crypto-bigint 0.7.12
   - crypto-common 0.1.7
   - crypto-common 0.2.2
   - crypto-primes 0.7.2
   - ctr 0.10.1
   - cts 0.7.0
-  - ctutils 0.4.8
+  - ctutils 0.4.9
   - der 0.8.3
   - der_derive 0.8.0
   - digest 0.10.7
   - digest 0.11.3
   - dioxus 0.7.10
-  - dioxus-asset-resolver 0.7.10
+  - dioxus-asset-resolver 0.7.12
   - dioxus-cli-config 0.7.10
   - dioxus-config-macro 0.7.10
   - dioxus-config-macros 0.7.10
@@ -7649,13 +7649,13 @@ by the block naming that crate.
   - fastrand 2.5.0
   - fdeflate 0.3.7
   - ff 0.14.0
-  - field-offset 0.3.6
-  - find-msvc-tools 0.1.15
+  - field-offset 0.3.7
+  - find-msvc-tools 0.1.18
   - flagset 0.4.7
   - flate2 1.1.11
   - fnv 1.0.7
-  - form_urlencoded 1.2.2
-  - futures-lite 2.6.1
+  - form_urlencoded 1.2.3
+  - futures-lite 2.7.0
   - generational-box 0.7.10
   - gethostname 1.1.0
   - ghash 0.6.0
@@ -7667,26 +7667,26 @@ by the block naming that crate.
   - gloo-utils 0.3.1
   - group 0.14.0
   - half 2.7.1
-  - hashbrown 0.17.1
+  - hashbrown 0.17.2
   - heck 0.4.1
   - heck 0.5.0
   - hkdf 0.13.0
   - hmac 0.13.0
   - httparse 1.10.1
-  - httpdate 1.0.3
-  - hybrid-array 0.4.15
-  - hyper-rustls 0.27.10
+  - httpdate 1.0.4
+  - hybrid-array 0.4.16
+  - hyper-rustls 0.27.11
   - ident_case 1.0.1
   - idna 1.1.0
   - idna_adapter 1.2.2
   - image 0.25.10
-  - image-webp 0.2.4
+  - image-webp 0.2.5
   - imgref 1.12.3
-  - indexmap 2.14.2
+  - indexmap 2.15.0
   - inout 0.2.6
   - itertools 0.14.0
   - itoa 1.0.19
-  - jobserver 0.1.35
+  - jobserver 0.1.36
   - js-sys 0.3.107
   - kbkdf 0.1.0-rc.1
   - keyboard-types 0.7.0
@@ -7696,7 +7696,7 @@ by the block naming that crate.
   - libappindicator-sys 0.9.0
   - libc 0.2.191
   - linux-raw-sys 0.12.1
-  - litrs 1.0.1
+  - litrs 1.1.0
   - lock_api 0.4.14
   - log 0.4.35
   - longest-increasing-subsequence 0.1.0
@@ -7736,8 +7736,8 @@ by the block naming that crate.
   - pem-rfc7468 1.0.0
   - percent-encoding 2.3.2
   - phc 0.6.1
-  - pin-project 1.1.13
-  - pin-project-internal 1.1.13
+  - pin-project 1.2.0
+  - pin-project-internal 1.2.0
   - pin-project-lite 0.2.19
   - piper 0.2.5
   - pkcs1 0.8.0
@@ -7746,9 +7746,9 @@ by the block naming that crate.
   - pkg-config 0.3.34
   - png 0.17.16
   - png 0.18.1
-  - polling 3.11.0
+  - polling 3.12.0
   - pollster 0.4.0
-  - pollster 1.0.2
+  - pollster 1.0.3
   - polyval 0.7.3
   - primefield 0.14.0
   - primeorder 0.14.0
@@ -7761,7 +7761,7 @@ by the block naming that crate.
   - qoi 0.4.1
   - qrcode 0.15.0
   - quote 1.0.47
-  - rand 0.10.4
+  - rand 0.10.5
   - rand 0.9.5
   - rand_chacha 0.9.0
   - raw-window-handle 0.5.2
@@ -7773,10 +7773,9 @@ by the block naming that crate.
   - regex-syntax 0.8.12
   - rsa 0.10.0
   - rustc-hash 1.1.0
-  - rustc-hash 2.1.3
-  - rustc_version 0.4.1
+  - rustc-hash 2.1.5
   - rustix 1.1.6
-  - rustls 0.23.46
+  - rustls 0.23.49
   - rustls-native-certs 0.8.5
   - rustls-platform-verifier 0.7.1
   - rustversion 1.0.23
@@ -7797,18 +7796,18 @@ by the block naming that crate.
   - serde_json 1.0.157
   - serde_repr 0.1.21
   - serde_urlencoded 0.7.1
-  - serde_with 3.24.0
-  - serde_with_macros 3.24.0
+  - serde_with 3.25.0
+  - serde_with_macros 3.25.0
   - sha1 0.10.7
   - sha1 0.11.0
   - sha2 0.10.9
   - sha2 0.11.3
   - shlex 2.0.1
   - signal-hook 0.3.18
-  - signal-hook-registry 1.4.8
+  - signal-hook-registry 1.4.9
   - signature 3.0.0
   - smallvec 1.16.6
-  - socket2 0.6.5
+  - socket2 0.6.7
   - spki 0.8.1
   - stable_deref_trait 1.2.1
   - subsecond 0.7.10
@@ -7816,7 +7815,7 @@ by the block naming that crate.
   - syn 1.0.109
   - syn 2.0.119
   - syn 3.0.10
-  - sync_wrapper 1.0.2
+  - sync_wrapper 1.0.3
   - sys-locale 0.3.2
   - system-deps 6.2.2
   - target-features 0.1.6
@@ -7838,10 +7837,10 @@ by the block naming that crate.
   - unicase 2.10.0
   - unicode-ident 1.0.27
   - unicode-normalization 0.1.26
-  - unicode-segmentation 1.13.3
+  - unicode-segmentation 1.14.0
   - unicode-xid 0.2.6
   - universal-hash 0.6.1
-  - url 2.5.8
+  - url 2.5.9
   - utf-8 0.7.6
   - utf8_iter 1.1.0
   - utf_types 1.0.0
@@ -7866,11 +7865,11 @@ by the block naming that crate.
   - wry 0.53.5
   - x11rb 0.13.2
   - x11rb-protocol 0.13.2
-  - x509-cert 0.3.0
+  - x509-cert 0.3.2
   - zeroize 1.9.2
-  - zune-core 0.5.3
-  - zune-inflate 0.2.54
-  - zune-jpeg 0.5.15
+  - zune-core 0.5.5
+  - zune-inflate 0.2.55
+  - zune-jpeg 0.5.17
 
    Copyright [yyyy] [name of copyright owner]
 
@@ -8192,7 +8191,7 @@ by the block naming that crate.
   - windows-strings 0.101.0
   - windows-strings 0.4.2
   - windows-strings 0.5.1
-  - windows-sys 0.52.0
+  - windows-sys 0.101.0
   - windows-sys 0.59.0
   - windows-sys 0.60.2
   - windows-sys 0.61.2
@@ -8237,7 +8236,7 @@ by the block naming that crate.
 
   - bit_field 0.10.4
   - cookie_store 0.22.1
-  - crc32fast 1.5.5
+  - crc32fast 1.5.6
   - dpi 0.1.2
   - foreign-types 0.3.2
   - foreign-types-shared 0.1.1
@@ -8245,8 +8244,8 @@ by the block naming that crate.
   - native-tls 0.2.18
   - no_std_io2 0.9.4
   - notify-rust 4.19.0
-  - openssl 0.10.82
-  - openssl-macros 0.1.1
+  - openssl 0.10.83
+  - openssl-macros 0.1.2
   - quick-error 2.0.1
   - serde_spanned 0.6.9
   - tao 0.34.8
@@ -8283,8 +8282,8 @@ by the block naming that crate.
 … continued, for:
 
   - toml_datetime 1.1.3+spec-1.1.0
-  - toml_edit 0.25.19+spec-1.1.0
-  - toml_parser 1.1.5+spec-1.1.0
+  - toml_edit 0.25.22+spec-1.1.0
+  - toml_parser 1.1.7+spec-1.1.0
 
    APPENDIX: How to apply the Apache License to your work.
 
@@ -8313,8 +8312,8 @@ by the block naming that crate.
 
 … continued, for:
 
-  - moxcms 0.8.1
-  - pxfm 0.1.30
+  - moxcms 0.8.2
+  - pxfm 0.2.2
 
    APPENDIX: How to apply the Apache License to your work.
 
@@ -8343,8 +8342,8 @@ by the block naming that crate.
 
 … continued, for:
 
-  - zerocopy 0.8.63
-  - zerocopy-derive 0.8.63
+  - zerocopy 0.8.66
+  - zerocopy-derive 0.8.66
 
    APPENDIX: How to apply the Apache License to your work.
 
@@ -8391,7 +8390,7 @@ by the block naming that crate.
 
 … continued, for:
 
-  - ipnet 2.12.2
+  - ipnet 2.12.3
 
    APPENDIX: How to apply the Apache License to your work.
 
@@ -8641,7 +8640,7 @@ limitations under the License.
 … continued, for:
 
   - keyring 4.2.0
-  - keyring-core 1.0.1
+  - keyring-core 1.1.0
   - windows-native-keyring-store 1.1.0
   - zbus-secret-service-keyring-store 1.0.1
 
@@ -8762,7 +8761,7 @@ limitations under the License.
 
 … continued, for:
 
-  - http 1.5.0
+  - http 1.6.0
 
 APPENDIX: How to apply the Apache License to your work.
 
@@ -8994,7 +8993,7 @@ limitations under the License.
 
 … continued, for:
 
-  - webbrowser 1.2.7
+  - webbrowser 1.2.8
 
 Copyright (c) 2015-2022 Amod Malviya
 
@@ -9414,7 +9413,7 @@ APPENDIX: How to apply the Apache License to your work.
 … continued, for:
 
   - getrandom 0.3.4
-  - getrandom 0.4.3
+  - getrandom 0.4.4
 
 
 Copyright [yyyy] [name of copyright owner]
@@ -9598,13 +9597,13 @@ Applies to:
 
   - async-stream 0.3.6
   - async-stream-impl 0.3.6
-  - brotli-decompressor 6.3.2
+  - brotli-decompressor 6.4.2
   - dioxus-logger 0.7.10
   - dlopen2 0.8.2
   - dlopen2_derive 0.4.3
   - dpi 0.1.2
   - minisign-verify 0.3.2
-  - simd_helpers 0.1.0
+  - simd_helpers 0.1.1
   - sledgehammer_bindgen 0.6.0
   - sledgehammer_bindgen_macro 0.6.5
   - sledgehammer_utils 0.3.1
@@ -9638,7 +9637,7 @@ Applies to:
   - zbus_macros 5.19.0
   - zbus_macros 6.3.0
   - zbus_names 4.3.5
-  - zbus_utils 6.1.0
+  - zbus_utils 6.2.0
   - zvariant 5.15.1
   - zvariant_derive 5.15.1
 
@@ -9730,9 +9729,9 @@ THE SOFTWARE.
 Applies to:
 
   - aho-corasick 1.1.5
-  - byteorder 1.5.0
+  - byteorder 1.5.1
   - byteorder-lite 0.1.0
-  - memchr 2.8.3
+  - memchr 2.8.4
 
 The MIT License (MIT)
 
@@ -9760,7 +9759,7 @@ Applies to:
 
   - tracing 0.1.45
   - tracing-attributes 0.1.32
-  - tracing-core 0.1.36
+  - tracing-core 0.1.37
   - tracing-subscriber 0.3.24
 
 Copyright (c) 2019 Tokio Contributors
@@ -10173,7 +10172,7 @@ SOFTWARE.
 
 Applies to:
 
-  - aws-lc-sys 0.47.0
+  - aws-lc-sys 0.48.0
 
 The MIT License (MIT)
 
@@ -10200,7 +10199,7 @@ SOFTWARE.
 
 Applies to:
 
-  - brotli 9.1.3
+  - brotli 9.1.6
 
 Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
 
@@ -10421,32 +10420,6 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
 
 Applies to:
 
-  - fs_extra 1.3.0
-
-MIT License
-
-Copyright (c) 2017 Denis Kurilenko
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Applies to:
-
   - generic-array 0.14.7
 
 The MIT License (MIT)
@@ -10473,7 +10446,7 @@ SOFTWARE.
 
 Applies to:
 
-  - hyper 1.12.0
+  - hyper 1.13.1
 
 Copyright (c) 2014-2026 Sean McArthur
 
@@ -10497,7 +10470,7 @@ THE SOFTWARE.
 
 Applies to:
 
-  - hyper-util 0.1.21
+  - hyper-util 0.1.22
 
 Copyright (c) 2023-2025 Sean McArthur
 
@@ -10662,7 +10635,7 @@ SOFTWARE.
 
 Applies to:
 
-  - mio 1.2.5
+  - mio 1.2.6
 
 Copyright (c) 2014 Carl Lerche and other MIO contributors
 
@@ -10772,7 +10745,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 Applies to:
 
-  - openssl-sys 0.9.118
+  - openssl-sys 0.9.119
 
 Copyright (c) 2014 Alex Crichton
 
@@ -10882,9 +10855,10 @@ SOFTWARE.
 
 Applies to:
 
-  - schannel 0.1.30
+  - schannel 0.1.31
 
 Copyright (c) 2015 steffengy
+Portions of `src/link.rs` copyright (c) Microsoft Corporation.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -11099,7 +11073,7 @@ DEALINGS IN THE SOFTWARE.
 
 Applies to:
 
-  - tracing-core 0.1.36
+  - tracing-core 0.1.37
 
 The MIT License (MIT)
 
@@ -11176,7 +11150,7 @@ Applies to:
 
 Applies to:
 
-  - version-compare 0.2.1
+  - version-compare 0.2.2
 
 Copyright (c) 2017 Tim Visée
 
@@ -11361,7 +11335,7 @@ SOFTWARE.
 
 Applies to:
 
-  - zcheapstr 1.2.0
+  - zcheapstr 1.4.0
 
 Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
 
@@ -11391,7 +11365,7 @@ DEALINGS IN THE SOFTWARE.
 
 Applies to:
 
-  - zruntime 0.2.3
+  - zruntime 0.2.5
 
 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
 
@@ -11549,7 +11523,7 @@ BSD 3-Clause "New" or "Revised" License (BSD-3-Clause)
 Applies to:
 
   - alloc-stdlib 0.3.0
-  - aws-lc-sys 0.47.0
+  - aws-lc-sys 0.48.0
   - exr 1.74.3
 
 Copyright (c) <year> <owner>. 
@@ -11567,7 +11541,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 Applies to:
 
   - alloc-no-stdlib 3.0.0
-  - brotli 9.1.3
+  - brotli 9.1.6
 
 Copyright (c) 2016 Dropbox, Inc.
 All rights reserved.
@@ -11721,8 +11695,8 @@ ISC License (ISC)
 
 Applies to:
 
-  - aws-lc-rs 1.19.0
-  - aws-lc-sys 0.47.0
+  - aws-lc-rs 1.20.0
+  - aws-lc-sys 0.48.0
 
 ISC License
 

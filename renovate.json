@@ -29,7 +29,7 @@
       "versioning": "regex:^latest-rust-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<compatibility>alpine)$"
     },
     {
-      "description": "`testcontainers` and `testcontainers-modules` must move together: modules 0.15.0 requires testcontainers `^0.27.0`, and the two cannot even co-resolve — 0.27 pins bollard `^0.20` and 0.28 pins `^0.21`, whose exact `bollard-stubs` 1.x requirements collide. Grouped so the pair lands in one pull request once the ceiling below is lifted.",
+      "description": "`testcontainers` and `testcontainers-modules` must move together: modules 0.16.0 requires testcontainers `^0.29.2`, and the two cannot even co-resolve — 0.27 pins bollard `^0.20` and 0.29 pins `^0.22`, whose exact `bollard-stubs` 1.x requirements collide. Grouped so the pair lands in one pull request once the ceiling below is lifted.",
       "matchManagers": ["cargo"],
       "matchPackageNames": ["testcontainers", "testcontainers-modules"],
       "groupName": "testcontainers"
@@ -38,7 +38,7 @@
       "description": "The ceiling itself, because the group cannot hold the pair back on its own: a group carries only the updates that exist, so with no `testcontainers-modules` release available Renovate still raises `testcontainers` alone and pushes a Cargo.lock it could not regenerate (#253). Raise this bound in the same commit as the `testcontainers-modules` bump, never before it.",
       "matchManagers": ["cargo"],
       "matchPackageNames": ["testcontainers"],
-      "allowedVersions": "<0.28.0"
+      "allowedVersions": "<0.30.0"
     },
     {
       "description": "The webauthn crates are released together from one upstream repository and exact-pinned to the same version: the API (`webauthn-rs`) and the frontend (`webauthn-rs-proto`, `webauthn-authenticator-rs`) exchange `webauthn-rs-proto` types over the wire, so a split bump lets server and client disagree on the ceremony payloads. Grouped so both workspaces move in one pull request.",

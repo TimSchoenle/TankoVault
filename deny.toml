@@ -243,6 +243,10 @@ skip = [
     { crate = "curve25519-dalek" },
     { crate = "ed25519" },
     { crate = "ed25519-dalek" },
+    # `testcontainers` 0.29 (dev-only) reaches `cap-primitives` 4 through `bollard` 0.22, which
+    # takes `io-lifetimes` 3 beside the 2 its own `fs-set-times` 0.20 still requires, both at their
+    # latest release. Collapses when `fs-set-times` moves to 3.
+    { crate = "io-lifetimes" },
 ]
 
 [sources]

@@ -21,6 +21,11 @@ static INSTALL: Once = Once::new();
 /// Idempotent, and deliberately not an error: a provider installed first by something else is
 /// still a provider, and refusing to boot over which one won would be worse than the ambiguity
 /// this removes.
+#[expect(
+    deprecated,
+    reason = "rustls 0.23.48 deprecates its ring provider for having no post-quantum key exchange; \
+              moving to aws-lc-rs changes the handshake of every client and is its own decision"
+)]
 pub fn install_default_provider() {
     INSTALL.call_once(|| {
         if rustls::crypto::ring::default_provider()
@@ -60,9 +65,15 @@ mod tests {
     fn a_server_config_builder_no_longer_panics() {
         install_default_provider();
         let roots = rustls::RootCertStore::empty();
-        let verifier = rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(roots))
-            .build()
-            .expect_err("an empty root store is refused, but only after the provider is read");
+        let provider = rustls::crypto::CryptoProvider::get_default()
+            .expect("the provider was just installed")
+            .clone();
+        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            std::sync::Arc::new(roots),
+            provider,
+        )
+        .build()
+        .expect_err("an empty root store is refused, but only after the provider is read");
         assert_ne!(verifier.to_string(), "");
     }
 }

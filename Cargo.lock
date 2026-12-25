@@ -6474,7 +6474,7 @@ dependencies = [
  "terrace-legal",
  "terrace-legal-axum",
  "tessera-axum",
- "tessera-core",
+ "tessera-core 0.2.0",
  "tessera-feed",
  "tessera-pg",
  "thiserror 2.0.21",
@@ -6528,7 +6528,7 @@ dependencies = [
  "tankovault-test-support",
  "terrace-legal",
  "tessera-axum",
- "tessera-core",
+ "tessera-core 0.2.0",
  "tessera-feed",
  "time",
  "tokio-util",
@@ -6554,7 +6554,7 @@ dependencies = [
  "sha1 0.11.0",
  "sha2 0.11.3",
  "subtle",
- "tessera-core",
+ "tessera-core 0.2.0",
  "thiserror 2.0.21",
  "time",
  "uuid",
@@ -6713,7 +6713,7 @@ dependencies = [
  "tankovault-domain",
  "tankovault-recsys",
  "tankovault-test-support",
- "tessera-core",
+ "tessera-core 0.2.0",
  "tessera-pg",
  "tessera-testkit",
  "thiserror 2.0.21",
@@ -7160,14 +7160,14 @@ dependencies = [
 
 [[package]]
 name = "tessera-axum"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "axum",
  "axum-extra",
  "secrecy",
  "serde",
- "tessera-core",
+ "tessera-core 0.2.1",
  "tessera-tower",
  "thiserror 2.0.21",
  "time",
@@ -7210,6 +7210,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-core"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
+dependencies = [
+ "arc-swap",
+ "base64 0.23.1",
+ "ed25519-dalek 2.2.0",
+ "hmac 0.13.0",
+ "jsonwebtoken",
+ "rand 0.10.5",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror 2.0.21",
+ "time",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "tessera-feed"
 version = "0.2.0"
 source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
@@ -7218,7 +7240,7 @@ dependencies = [
  "serde",
  "serde_json",
  "terrace-describe",
- "tessera-core",
+ "tessera-core 0.2.0",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -7233,7 +7255,7 @@ source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d24
 dependencies = [
  "serde_json",
  "sqlx",
- "tessera-core",
+ "tessera-core 0.2.0",
  "tessera-feed",
  "thiserror 2.0.21",
  "time",
@@ -7251,7 +7273,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "tessera-core",
+ "tessera-core 0.2.0",
  "tessera-feed",
  "time",
  "tokio",
@@ -7261,12 +7283,12 @@ dependencies = [
 
 [[package]]
 name = "tessera-tower"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "http",
  "serde",
- "tessera-core",
+ "tessera-core 0.2.1",
  "time",
  "tower",
 ]
@@ -8906,7 +8928,7 @@ dependencies = [
  "tankovault-domain",
  "tankovault-matcher",
  "tankovault-privacy",
- "tessera-core",
+ "tessera-core 0.2.0",
  "time",
  "tokio",
  "uuid",

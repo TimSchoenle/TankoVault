@@ -288,7 +288,7 @@ terrace-legal-axum = { git = "https://github.com/TimSchoenle/terrace-legal", tag
 # `terrace-config` above.
 tessera-core = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 tessera-feed = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
-tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
+tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.1" }
 tessera-pg = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 tessera-testkit = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 # The client half: only `api-client` uses it here, for reading refusal challenges.

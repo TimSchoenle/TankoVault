@@ -6295,7 +6295,7 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",
- "tabula-core",
+ "tabula-core 1.2.0",
  "terrace-describe",
  "terrace-scalars",
  "thiserror 2.0.21",
@@ -6318,7 +6318,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tabula-archive",
- "tabula-core",
+ "tabula-core 1.2.0",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -6329,8 +6329,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-blob"
-version = "1.2.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
+version = "1.2.1"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.1#bb4dcff8ffe3b409c0b38408d2c23157d63a40c7"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6338,7 +6338,7 @@ dependencies = [
  "object_store",
  "secrecy",
  "serde",
- "tabula-core",
+ "tabula-core 1.2.1",
  "terrace-describe",
  "terrace-scalars",
  "thiserror 2.0.21",
@@ -6371,6 +6371,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "tabula-core"
+version = "1.2.1"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.1#bb4dcff8ffe3b409c0b38408d2c23157d63a40c7"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "futures",
+ "hmac 0.13.0",
+ "rand 0.10.5",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "terrace-describe",
+ "terrace-scalars",
+ "thiserror 2.0.21",
+ "time",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "tabula-runtime"
 version = "1.2.0"
 source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
@@ -6383,7 +6406,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tabula-archive",
- "tabula-core",
+ "tabula-core 1.2.0",
  "terrace-describe",
  "terrace-scalars",
  "thiserror 2.0.21",
@@ -6404,7 +6427,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
- "tabula-core",
+ "tabula-core 1.2.0",
  "terrace-describe",
  "terrace-scalars",
  "thiserror 2.0.21",
@@ -6454,7 +6477,7 @@ dependencies = [
  "tabula-archive",
  "tabula-axum",
  "tabula-blob",
- "tabula-core",
+ "tabula-core 1.2.0",
  "tabula-store-pg",
  "tankovault-api-test-support",
  "tankovault-auth",
@@ -6625,7 +6648,7 @@ dependencies = [
  "serde_json",
  "tabula-archive",
  "tabula-blob",
- "tabula-core",
+ "tabula-core 1.2.0",
  "tabula-runtime",
  "tabula-store-pg",
  "tankovault-domain",
@@ -6707,7 +6730,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tabula-blob",
- "tabula-core",
+ "tabula-core 1.2.0",
  "tabula-store-pg",
  "tankovault-config",
  "tankovault-domain",
@@ -6853,7 +6876,7 @@ dependencies = [
  "sqlx",
  "tabula-archive",
  "tabula-blob",
- "tabula-core",
+ "tabula-core 1.2.0",
  "tabula-runtime",
  "tabula-store-pg",
  "tankovault-auth",
@@ -8895,7 +8918,7 @@ dependencies = [
  "sqlx",
  "syn 3.0.10",
  "tabula-blob",
- "tabula-core",
+ "tabula-core 1.2.0",
  "tabula-runtime",
  "tabula-store-pg",
  "tankovault-api",

@@ -287,7 +287,7 @@ terrace-legal-axum = { git = "https://github.com/TimSchoenle/terrace-legal", tag
 # `auth.session`, `auth.dpop` and `auth.feed` are. It needs the same `terrace-describe` tag as
 # `terrace-config` above.
 tessera-core = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
-tessera-feed = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
+tessera-feed = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.1" }
 tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 tessera-pg = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 tessera-testkit = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }

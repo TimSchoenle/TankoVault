@@ -297,7 +297,7 @@ tabula-core = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
 tabula-store-pg = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
 tabula-blob = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
 tabula-archive = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
-tabula-runtime = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
+tabula-runtime = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.1" }
 tabula-axum = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }
 
 # --- auth / security ---

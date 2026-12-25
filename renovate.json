@@ -47,11 +47,10 @@
       "groupName": "webauthn"
     },
     {
-      "description": "The tessera crates share one release tag, and the API and the frontend speak its session protocol to each other, so every crate in both workspaces (and `fuzz`) moves in one pull request. Never automerged: a tessera release can change a stored digest or a configuration key.",
+      "description": "The tessera crates share one release tag, and the API and the frontend speak its session protocol to each other, so every crate in both workspaces (and `fuzz`) moves in one pull request: the shared default preset puts all our own libraries in its `internal dependencies` group. No `groupName` here, because it would split tessera out of that group again. Never automerged: a tessera release can change a stored digest or a configuration key. A combined pull request that contains tessera therefore needs a manual merge. Matched by packageName, which for a Cargo git dependency on GitHub is `TimSchoenle/<repo>`, never the crate name.",
       "automerge": false,
       "matchManagers": ["cargo"],
-      "matchPackageNames": ["tessera-core", "tessera-feed", "tessera-axum", "tessera-pg", "tessera-testkit", "tessera-client", "tessera-keys"],
-      "groupName": "tessera"
+      "matchPackageNames": ["TimSchoenle/tessera"]
     },
     {
       "description": "`metrics-exporter-prometheus` 0.19 requires `metrics` ^0.25, so either bump alone leaves two `metrics` copies in the graph, a new duplicate `cargo deny check bans` rejects. Grouped so the pair lands in one pull request.",

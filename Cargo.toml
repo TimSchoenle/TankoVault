@@ -290,7 +290,7 @@ tessera-core = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" 
 tessera-feed = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 tessera-axum = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 tessera-pg = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
-tessera-testkit = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
+tessera-testkit = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.1" }
 # The client half: only `api-client` uses it here, for reading refusal challenges.
 tessera-client = { git = "https://github.com/TimSchoenle/tessera", tag = "v0.2.0" }
 tabula-core = { git = "https://github.com/TimSchoenle/tabula", tag = "v1.2.0" }

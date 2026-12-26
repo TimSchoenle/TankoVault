@@ -548,9 +548,9 @@ by the block naming that crate.
   - tendril 0.5.1
   - testcontainers 0.29.2
   - thiserror 1.0.69
-  - thiserror 2.0.21
+  - thiserror 2.0.22
   - thiserror-impl 1.0.69
-  - thiserror-impl 2.0.21
+  - thiserror-impl 2.0.22
   - thread_local 1.1.10
   - time 0.3.55
   - time-core 0.1.9

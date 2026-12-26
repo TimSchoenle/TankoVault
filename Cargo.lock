@@ -186,7 +186,7 @@ dependencies = [
  "nom 7.1.3",
  "num-traits",
  "rusticata-macros",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
 ]
 
@@ -259,7 +259,7 @@ dependencies = [
  "serde_json",
  "serde_nanos",
  "serde_repr",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-rustls",
@@ -654,7 +654,7 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "serde_urlencoded",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-stream",
@@ -690,7 +690,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shlex 2.0.1",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
 ]
 
 [[package]]
@@ -972,7 +972,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "tracing",
  "url",
@@ -1412,7 +1412,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3208,7 +3208,7 @@ dependencies = [
  "jni-sys",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "windows-link 0.100.0",
 ]
 
@@ -3626,7 +3626,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "quanta",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
 ]
 
 [[package]]
@@ -3992,7 +3992,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_urlencoded",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "tracing",
  "url",
@@ -4554,7 +4554,7 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 3.0.10",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "typify",
  "unicode-ident",
 ]
@@ -4655,7 +4655,7 @@ dependencies = [
  "rustc-hash",
  "rustls",
  "socket2 0.6.7",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "tracing",
  "web-time",
@@ -4678,7 +4678,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tinyvec",
  "tracing",
  "web-time",
@@ -5513,7 +5513,7 @@ dependencies = [
  "rand 0.10.5",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "url",
  "uuid",
@@ -5981,7 +5981,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-stream",
@@ -6025,7 +6025,7 @@ dependencies = [
  "sqlx-postgres",
  "sqlx-sqlite",
  "syn 2.0.119",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "url",
 ]
@@ -6052,7 +6052,7 @@ dependencies = [
  "sha1 0.11.0",
  "sha2 0.11.3",
  "sqlx-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tracing",
  "uuid",
@@ -6088,7 +6088,7 @@ dependencies = [
  "smallvec",
  "sqlx-core",
  "stringprep",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tracing",
  "uuid",
@@ -6114,7 +6114,7 @@ dependencies = [
  "percent-encoding",
  "serde",
  "sqlx-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tracing",
  "url",
@@ -6297,7 +6297,7 @@ dependencies = [
  "tabula-core",
  "terrace-describe",
  "terrace-scalars",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tracing",
@@ -6318,7 +6318,7 @@ dependencies = [
  "serde_json",
  "tabula-archive",
  "tabula-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tracing",
@@ -6340,7 +6340,7 @@ dependencies = [
  "tabula-core",
  "terrace-describe",
  "terrace-scalars",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "uuid",
@@ -6363,7 +6363,7 @@ dependencies = [
  "sha2 0.11.3",
  "terrace-describe",
  "terrace-scalars",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio-util",
  "uuid",
@@ -6385,7 +6385,7 @@ dependencies = [
  "tabula-core",
  "terrace-describe",
  "terrace-scalars",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-util",
@@ -6406,7 +6406,7 @@ dependencies = [
  "tabula-core",
  "terrace-describe",
  "terrace-scalars",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "uuid",
@@ -6424,7 +6424,7 @@ dependencies = [
  "tankovault-domain",
  "tankovault-fetch",
  "tankovault-solver",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tracing",
@@ -6476,7 +6476,7 @@ dependencies = [
  "tessera-core",
  "tessera-feed",
  "tessera-pg",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-stream",
@@ -6554,7 +6554,7 @@ dependencies = [
  "sha2 0.11.3",
  "subtle",
  "tessera-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "uuid",
 ]
@@ -6594,7 +6594,7 @@ dependencies = [
  "tankovault-config",
  "tankovault-contracts",
  "tankovault-service",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "tokio-util",
  "tracing",
@@ -6715,7 +6715,7 @@ dependencies = [
  "tessera-core",
  "tessera-pg",
  "tessera-testkit",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-util",
@@ -6732,7 +6732,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "terrace-config",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "url",
@@ -6748,7 +6748,7 @@ dependencies = [
  "lettre",
  "secrecy",
  "tankovault-config",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "tracing",
 ]
@@ -6768,7 +6768,7 @@ dependencies = [
  "tankovault-domain",
  "tankovault-service",
  "tankovault-solver",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tracing",
@@ -6927,7 +6927,7 @@ dependencies = [
  "tankovault-db",
  "tankovault-domain",
  "terrace-config",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "tokio-rustls",
  "tokio-util",
@@ -6951,7 +6951,7 @@ dependencies = [
  "serde_json",
  "tankovault-domain",
  "tankovault-service",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "tracing",
  "wiremock",
@@ -6980,7 +6980,7 @@ dependencies = [
  "tankovault-service",
  "tankovault-test-support",
  "terrace-config",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-util",
@@ -7033,7 +7033,7 @@ dependencies = [
  "tankovault-service",
  "tankovault-solver",
  "terrace-config",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-util",
@@ -7085,7 +7085,7 @@ dependencies = [
  "serde",
  "serde_json",
  "terrace-describe",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "tokio-util",
  "tracing",
@@ -7121,7 +7121,7 @@ dependencies = [
  "sha2 0.11.3",
  "terrace-describe",
  "terrace-legal-model",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "url",
 ]
 
@@ -7144,7 +7144,7 @@ version = "0.5.1"
 source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.1#d3aca3bd97ab7239415bcaa71162da218acb3910"
 dependencies = [
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "utoipa",
 ]
 
@@ -7168,7 +7168,7 @@ dependencies = [
  "serde",
  "tessera-core",
  "tessera-tower",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
 ]
 
@@ -7202,7 +7202,7 @@ dependencies = [
  "sha2 0.11.3",
  "subtle",
  "terrace-describe",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "url",
  "uuid",
@@ -7218,7 +7218,7 @@ dependencies = [
  "serde_json",
  "terrace-describe",
  "tessera-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-util",
@@ -7234,7 +7234,7 @@ dependencies = [
  "sqlx",
  "tessera-core",
  "tessera-feed",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
  "tokio",
  "tokio-util",
@@ -7295,7 +7295,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "tar",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "tokio",
  "tokio-stream",
  "tokio-util",
@@ -7322,11 +7322,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "7b7327c14fbbaded77b23f1429185cf047428534ba6ca9f748e5cc2dcafc32ba"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.22",
 ]
 
 [[package]]
@@ -7342,9 +7342,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "b986a5e7f7af45e778b1dfb9aa98546d812c3bb6b7250d58fefc5014e90b8e7b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7816,7 +7816,7 @@ dependencies = [
  "log",
  "rand 0.9.5",
  "sha1 0.10.7",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "utf-8",
 ]
 
@@ -7870,7 +7870,7 @@ dependencies = [
  "serde_json",
  "strum",
  "syn 3.0.10",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
 ]
 
 [[package]]
@@ -7899,7 +7899,7 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 3.0.10",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "typespace",
  "unicode-ident",
 ]
@@ -8864,7 +8864,7 @@ dependencies = [
  "nom 7.1.3",
  "oid-registry",
  "rusticata-macros",
- "thiserror 2.0.21",
+ "thiserror 2.0.22",
  "time",
 ]
 

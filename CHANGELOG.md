@@ -12,6 +12,25 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [17.0.2](https://github.com/TimSchoenle/TankoVault/compare/v17.0.1...v17.0.2) (2026-12-26)
+
+
+### Dependencies
+
+* **deps:** lock file maintenance ([#746](https://github.com/TimSchoenle/TankoVault/issues/746)) ([b748699](https://github.com/TimSchoenle/TankoVault/commit/b7486995230aced8a30607498f0190c08c81993c))
+* **deps:** update debian:13-slim docker digest to faa19aa ([#922](https://github.com/TimSchoenle/TankoVault/issues/922)) ([b8f77ca](https://github.com/TimSchoenle/TankoVault/commit/b8f77caf38dda3cf19de4068fb85c215b06c2a6e))
+* **deps:** update lukemathwalker/cargo-chef:latest-rust-1.100.1-alpine docker digest to efb07d6 ([#914](https://github.com/TimSchoenle/TankoVault/issues/914)) ([5e91b13](https://github.com/TimSchoenle/TankoVault/commit/5e91b13c6b3f1b8a949ca9ea817dc38e30bb149e))
+* **deps:** update rust crate axum-extra to v0.12.7 ([#936](https://github.com/TimSchoenle/TankoVault/issues/936)) ([b117442](https://github.com/TimSchoenle/TankoVault/commit/b117442a62fd16a40d1d24c3cb4c759e76b52db2))
+* **deps:** update rust crate notify-rust to v4.19.1 ([#926](https://github.com/TimSchoenle/TankoVault/issues/926)) ([0eefea7](https://github.com/TimSchoenle/TankoVault/commit/0eefea70eee9ebcb9c6dc5342a014e713e2933b0))
+* **deps:** update rust crate rustls to v0.23.48 ([#823](https://github.com/TimSchoenle/TankoVault/issues/823)) ([104e1aa](https://github.com/TimSchoenle/TankoVault/commit/104e1aa47e00a31e46323041dd2fae95ff06f959))
+* **deps:** update rust crate testcontainers-modules to 0.16.0 ([#892](https://github.com/TimSchoenle/TankoVault/issues/892)) ([8573da9](https://github.com/TimSchoenle/TankoVault/commit/8573da9b0e07ffa27c7b32a904fd791a4fa48ba5))
+* **deps:** update rust crate thiserror to v2.0.22 ([#940](https://github.com/TimSchoenle/TankoVault/issues/940)) ([d7b145c](https://github.com/TimSchoenle/TankoVault/commit/d7b145ccd53b2f1e802844f2ddfa4c7264c14a9f))
+* **deps:** update rust crate tokio to v1.55.0 ([#931](https://github.com/TimSchoenle/TankoVault/issues/931)) ([e910b5d](https://github.com/TimSchoenle/TankoVault/commit/e910b5df0512fedcee1055d0cc0bdf9df538f7de))
+* **deps:** update rust crate uuid to v1.30.0 ([#939](https://github.com/TimSchoenle/TankoVault/issues/939)) ([2f19f9b](https://github.com/TimSchoenle/TankoVault/commit/2f19f9b044d4cf4bf57c763ba699f99e56bf9a6a))
+* **deps:** update rust crate zip to v9.10.0 ([#909](https://github.com/TimSchoenle/TankoVault/issues/909)) ([4ade736](https://github.com/TimSchoenle/TankoVault/commit/4ade736dd0c24ea3f98521ae03339a0f273ede79))
+* **deps:** update rust crate zip to v9.10.1 ([#937](https://github.com/TimSchoenle/TankoVault/issues/937)) ([b444afa](https://github.com/TimSchoenle/TankoVault/commit/b444afa371b38776b57f2dc5d2383bc82e39f590))
+* **deps:** update rustfs/rustfs docker tag to v1.1.0 ([#913](https://github.com/TimSchoenle/TankoVault/issues/913)) ([fffa01f](https://github.com/TimSchoenle/TankoVault/commit/fffa01f54b86f8007d8ffdbf70107c63a0130bcf))
+
 ## [17.0.1](https://github.com/TimSchoenle/TankoVault/compare/v17.0.0...v17.0.1) (2026-12-20)
 
 

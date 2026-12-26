@@ -7049,8 +7049,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-client"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -7062,8 +7062,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-keys"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",

@@ -3345,7 +3345,7 @@ DEALINGS IN THE SOFTWARE.
 
 Applies to:
 
-  - axum-extra 0.12.6
+  - axum-extra 0.12.7
   - axum-macros 0.5.1
 
 Copyright 2021 axum Contributors

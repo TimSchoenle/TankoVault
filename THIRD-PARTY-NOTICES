@@ -266,7 +266,7 @@ by the block naming that crate.
   - asn1-rs-impl 0.2.0
   - async-compression 0.4.54
   - async-nats 0.53.0
-  - async-trait 0.1.92
+  - async-trait 0.1.95
   - atomic-waker 1.1.2
   - autocfg 1.5.2
   - aws-lc-sys 0.48.0

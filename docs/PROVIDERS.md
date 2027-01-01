@@ -641,7 +641,7 @@ do not answer:
   chapters. A longer or interrupted walk keeps what it read, and the next scan resumes from its
   oldest chapter. Chapters that arrive that late are stored without a new-chapter announcement.
 - **Later scans:** nothing beyond the series page, unless more than 30 chapters came out since the
-  last one. That gap is filled down to the stored chapters, and failing to fill it fails the scan,
+  last one. That gap is filled down to the stored chapters, up to 500, and failing to fill it fails the scan,
   because a hole stored once would look like history from then on.
 - **Paid chapters that left the window** are re-read until they open, up to 10 a scan, picked
   at random in blocks of ten when there are more.

@@ -35,8 +35,8 @@ const ALT_TITLE_BULLET: char = '•';
 /// costs.
 const MAX_LOCKED_REREADS: usize = 10;
 
-/// Older chapters read per scan of a series. A longer history is finished by the scans after, so a
-/// worker stopped mid-walk loses at most this many pages.
+/// Chapters one walk reads. The links are the site's, and each could name a page not seen before, so
+/// nothing else bounds a walk. A longer history is finished by the scans after; a longer gap fails.
 const MAX_HISTORY_PAGES: usize = 500;
 
 /// Stored chapters tried as the place to resume a history from, oldest first.
@@ -441,7 +441,7 @@ async fn fill_gap(
     known: &BTreeMap<i32, ChapterMeta>,
     first: Option<i32>,
 ) -> Result<BTreeMap<i32, ChapterMeta>, AdapterError> {
-    let walk = walk_back(ctx, series_path, oldest_listed, usize::MAX, |n| {
+    let walk = walk_back(ctx, series_path, oldest_listed, MAX_HISTORY_PAGES, |n| {
         known.contains_key(&n)
     })
     .await?;
@@ -451,7 +451,7 @@ async fn fill_gap(
         Ending::Start if first.is_some() && reached == first => Ok(walk.chapters),
         Ending::Failed(error) => Err(error),
         Ending::Start | Ending::Budget => Err(AdapterError::Parse(format!(
-            "qimanga chapter links of {series_path} end before any stored chapter"
+            "qimanga chapter links of {series_path} lead to no stored chapter"
         ))),
     }
 }

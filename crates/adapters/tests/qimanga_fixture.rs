@@ -448,6 +448,15 @@ async fn a_gap_whose_links_end_early_is_an_error() {
     }
 }
 
+/// A gap walk is bounded too. The bug: it had no page limit, so a site whose links never reach a
+/// stored chapter could hold a worker forever.
+#[tokio::test]
+async fn a_gap_that_never_reaches_a_stored_chapter_is_abandoned() {
+    let (result, read) = scan(LongSeries::of(2_000), stored(1..=5)).await;
+    assert!(matches!(result, Err(AdapterError::Parse(_))));
+    assert_eq!(read.len(), 501, "the anchor and one walk's budget");
+}
+
 /// A chapter added before the first one is stored like any other.
 ///
 /// The bug: it was taken for a gap with nothing stored below it, which failed every scan of the

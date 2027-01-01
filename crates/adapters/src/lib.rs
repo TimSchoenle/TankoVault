@@ -22,6 +22,7 @@ mod mangathemesia;
 mod medium;
 mod mgread;
 pub mod presets;
+mod qimanga;
 mod types;
 mod webtoons;
 
@@ -42,6 +43,7 @@ pub use manganato::{ManganatoAdapter, manganato_default_config};
 pub use mangathemesia::mangathemesia_default_config;
 pub use mgread::{MgreadAdapter, mgread_default_config};
 pub use presets::{BuiltinPreset, builtin as builtin_presets};
+pub use qimanga::QiMangaAdapter;
 pub use types::{
     CatalogItem, CatalogPage, ChapterAccess, ChapterMeta, Ctx, LatestUpdate, SeriesMeta,
     SourceAdapter,

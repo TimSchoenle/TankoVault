@@ -216,6 +216,45 @@ pub async fn count_full_chapters<'e, E: PgExecutor<'e>>(
     Ok(i32::try_from(count).unwrap_or(i32::MAX))
 }
 
+/// Returns every chapter stored for the `(provider, path)` source, newest first, in the shape a
+/// scan would upsert it. Paid chapters are included.
+///
+/// For a scan that resumes from what is stored; nothing here is scoped to a reader, so it must not
+/// back an API response.
+///
+/// # Errors
+/// [`crate::DbError::Sqlx`] only; an unregistered source is the same empty `Vec` as an unscanned
+/// one.
+pub async fn stored_chapters<'e, E: PgExecutor<'e>>(
+    exec: E,
+    provider_id: ProviderId,
+    source_path: &str,
+) -> DbResult<Vec<ChapterUpsert>> {
+    let rows = sqlx::query!(
+        "SELECT c.number_milli, c.title, \
+                chapter_url_path(ss.source_path, c.path) AS \"path!\", \
+                c.published_at, c.access AS \"access: ChapterAccess\", c.unlocks_at \
+         FROM chapters c JOIN series_sources ss ON ss.id = c.series_source_id \
+         WHERE ss.provider_id = $1 AND ss.source_path = $2 \
+         ORDER BY c.number_milli DESC",
+        provider_id.as_uuid(),
+        source_path,
+    )
+    .fetch_all(exec)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| ChapterUpsert {
+            number: from_milli(r.number_milli),
+            title: r.title,
+            path: r.path,
+            published_at: r.published_at,
+            access: r.access,
+            unlocks_at: r.unlocks_at,
+        })
+        .collect())
+}
+
 /// Lists chapters of a source, newest first (resolved to absolute links by the caller).
 ///
 /// # Errors

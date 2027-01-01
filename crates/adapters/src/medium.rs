@@ -132,6 +132,21 @@ impl SourceAdapter for ProseFiltered {
     ) -> Result<Vec<ChapterMeta>, AdapterError> {
         self.0.fetch_chapters(ctx, path).await
     }
+
+    // Both forwarded explicitly: the trait's defaults would answer for the wrapper, and silently
+    // reduce every wrapped adapter to its newest chapters.
+    fn lists_newest_chapters_only(&self) -> bool {
+        self.0.lists_newest_chapters_only()
+    }
+
+    async fn fetch_chapter_history(
+        &self,
+        ctx: &Ctx,
+        path: &str,
+        known: Vec<ChapterMeta>,
+    ) -> Result<Vec<ChapterMeta>, AdapterError> {
+        self.0.fetch_chapter_history(ctx, path, known).await
+    }
 }
 
 #[cfg(test)]

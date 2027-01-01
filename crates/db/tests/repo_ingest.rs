@@ -348,6 +348,57 @@ async fn freeing_a_locked_chapter_clears_the_unlock_time_it_carried() {
     );
 }
 
+/// What a scan resumes from is every stored chapter, whole path and paywall included.
+///
+/// A paid chapter missing here, as the reader-facing lists leave it out, would be read from the
+/// provider again on every scan; a compressed path would be requested as it stands.
+#[tokio::test]
+async fn stored_chapters_come_back_as_they_were_scanned() {
+    use tankovault_db::repo::catalog::stored_chapters;
+
+    let db = TestDb::spawn().await;
+    let provider = seed::provider(&db, "resumed").create().await;
+    let mut paid = chapter(2.5, Some("Side story"), "/elsewhere/2");
+    paid.access = tankovault_domain::ChapterAccess::EarlyAccess;
+    let scan = scanned(provider, vec![chapter(1.0, None, "/c/1"), paid]);
+    ingest_series(
+        &db.pool,
+        &scan,
+        &MatchingConfig::default(),
+        &MetadataPriority::default(),
+        &tankovault_domain::TermBlocklist::default(),
+        &tankovault_domain::AdultTagSet::defaults(),
+    )
+    .await
+    .expect("ingest");
+
+    let stored = stored_chapters(&db.pool, provider, &scan.source_path)
+        .await
+        .expect("read back");
+    let rows: Vec<_> = stored
+        .iter()
+        .map(|c| (c.number, c.title.as_deref(), c.path.as_str(), c.access))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                2.5,
+                Some("Side story"),
+                "/elsewhere/2",
+                tankovault_domain::ChapterAccess::EarlyAccess
+            ),
+            (1.0, None, "/c/1", tankovault_domain::ChapterAccess::Free),
+        ]
+    );
+    assert!(
+        stored_chapters(&db.pool, provider, "/unregistered")
+            .await
+            .expect("read back")
+            .is_empty()
+    );
+}
+
 /// The series screen's chapter list is scoped to the reader asking for it.
 ///
 /// Everything that screen shows derives from this list (the totals, the read and unread split,

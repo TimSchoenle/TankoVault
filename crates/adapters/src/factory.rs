@@ -16,6 +16,7 @@ use crate::manganato::{ManganatoAdapter, manganato_default_config};
 use crate::mangathemesia::mangathemesia_default_config;
 use crate::medium::ProseFiltered;
 use crate::mgread::{MgreadAdapter, mgread_default_config};
+use crate::qimanga::QiMangaAdapter;
 use crate::types::SourceAdapter;
 use crate::webtoons::WebtoonsAdapter;
 use serde_json::Value;
@@ -109,6 +110,7 @@ fn build_source(
                 config,
             )?))),
             "flamecomics" => Ok(Box::new(FlameComicsAdapter::new())),
+            "qimanga" => Ok(Box::new(QiMangaAdapter)),
             "webtoons" => Ok(Box::new(WebtoonsAdapter::new())),
             other => Err(AdapterError::UnknownCustom(other.to_owned())),
         },

@@ -113,6 +113,7 @@ them; those findings stand, the presets do not.
 | Asura Scans | `asurascans.com` | Astro islands | **Custom code** | `AstroIslandAdapter` |
 | Hive Toons | `hivetoons.org` | Astro islands | **Custom code** | `AstroIslandAdapter` |
 | Flame Comics | `flamecomics.xyz` | Next.js | **Custom code** | `FlameComicsAdapter` |
+| Qi Manga | `qimanga.com` | Angular | **Custom code** | `QiMangaAdapter` |
 | WEBTOON | `www.webtoons.com` | Licensed, bespoke | **Custom code** | `WebtoonsAdapter` |
 | Mgread | `mgread.io` | Init Manga (WordPress) | **Config + code** | `MgreadAdapter` |
 | Vortex Scans | `vortexscans.org` | Iken JSON | **Custom code** | `IkenAdapter` |
@@ -268,6 +269,7 @@ Where each provider publishes the fact:
 | Madara Scans | a lock glyph (`i.fa-lock`) inside the chapter row's number cell, rendered on paid rows only | none: same as the coin plugin above |
 | Eva Scans | a *different* coin-plugin skin (`div.locked-badge`: coin glyph, price, padlock). `span.text-gold` does not match it, so the two skins need separate selectors | none: the badge states a price |
 | Iken sites | `isLocked` in the chapter JSON | `unlockAt`, null on a permanently paid chapter |
+| Qi Manga | `isFree: false` in the chapter list the series page embeds | none: the site states a price, never a date, so such a chapter stays locked until a scan reads it as free, which needs it to still be among the newest 30 |
 | WEBTOON | none: Fast Pass episodes are not rendered to an anonymous visitor at all | n/a |
 
 There is a fourth way a provider can gate a chapter, and it needs naming because it looks like
@@ -321,6 +323,7 @@ dropped from the listing, before the catalogue walk registers anything:
 |---|---|
 | Iken sites | `isNovel`, or `seriesType == "NOVEL"` on rows that predate the flag |
 | Hive Toons | `seriesType == "NOVEL"` in the catalogue island |
+| Qi Manga | `type == "NOVEL"` in the embedded listing |
 | Demonic Scans | the link prefix: the feed lists novels at `/novel/`, which the catalogue never yields and the site answers with a 404 |
 | every other site | a bracketed medium in the listed title: `The Former Supreme Master [Novel]` |
 
@@ -610,6 +613,37 @@ Two things about the config are worth knowing before editing it:
 above, or from a chapter row's RFC 3339 `datetime` on the fallback path) is what keeps releases
 where the site puts them: reading them as UTC would move every one of them seven hours on this
 site, and hard-coding `+07:00` would be wrong the day the operator moves it.
+
+## Qi Manga: custom adapter over embedded state
+
+`qimanga.com` is an Angular site over a JSON API on `api.qimanga.com`. The API's `robots.txt`
+disallows `/` for every agent and the host answered a plain request with a 403, so
+[`QiMangaAdapter`](../crates/adapters/src/qimanga.rs) never calls it. It reads the reader host's
+pages, which `robots.txt` allows, and takes the data from the `script#ng-state` block Angular
+embeds for hydration: a map of the API responses the page was rendered from, keyed by an opaque
+hash, so entries are found by the endpoint each one names in `u`.
+
+- **Catalogue:** `/browse?sort=alphabetical&page={page}`, 20 rows a page, ending where the
+  embedded `next` is null. `sort` takes only the site's own values: any other renders a page with
+  no embedded listing, which the adapter reports as an error, not as an empty catalogue. The
+  sitemap would be one request, but it states no medium and lists series that answer 404.
+- **Latest feed:** the home page, which embeds the 40 most recently updated series.
+- **Series and chapters:** the series page. Alternative titles are `•`-separated on some series
+  and comma-separated on others; a bulleted list is never split on its commas.
+
+**Only the newest 30 chapters of a series are visible.** The rest load through an API cursor, and
+no page on the allowed host lists them. Ingest never deletes, so chapters accumulate from the
+first scan on, with four limits:
+
+- the back catalogue from before that scan is missing for any series longer than 30 chapters;
+- more than 30 releases between two scans leave a gap;
+- a chapter still paid when it leaves the window is never read again, so it stays locked;
+- `series_sources.chapter_count` records the latest scan, so it never passes 30, and neither does
+  this provider's share of the browse filter built on it.
+
+This is the shortfall `likemanga` was rejected for above. It is accepted here because the site was
+requested explicitly and the window covers new releases, which is what a tracker reads first. If
+the API is ever opened to crawlers, its `chapters` cursor removes all four.
 
 ## Demonic Scans: custom adapter
 

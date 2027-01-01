@@ -3,7 +3,7 @@
 use serde_json::json;
 use tankovault_domain::{AdapterKind, Politeness};
 
-use super::{BuiltinPreset, bulk_budget};
+use super::{BuiltinPreset, bulk_budget, plain};
 
 /// Returns the providers driven by a bespoke adapter, each for a reason selectors cannot express.
 pub(super) fn custom_code() -> Vec<BuiltinPreset> {
@@ -120,6 +120,7 @@ pub(super) fn custom_code() -> Vec<BuiltinPreset> {
             config: json!({}),
             politeness: Politeness::default(),
         },
+        qimanga(),
         // The Init Manga WordPress theme. Selectors would cover catalogue, feed and metadata,
         // but its series page server-renders only the newest 24 chapter rows; the rest are a
         // REST call keyed by the numeric post id, which only that page states.
@@ -146,6 +147,19 @@ pub(super) fn custom_code() -> Vec<BuiltinPreset> {
             politeness: Politeness::default(),
         },
     ]
+}
+
+/// Returns the preset for Qi Manga, an Angular site.
+///
+/// Its API host's `robots.txt` disallows everything, so the adapter reads the state the reader
+/// host's pages embed, which caps a series at its newest 30 chapters.
+fn qimanga() -> BuiltinPreset {
+    plain(
+        "qimanga",
+        "Qi Manga",
+        "https://qimanga.com",
+        AdapterKind::Custom,
+    )
 }
 
 /// Returns the preset for a site on the platform `kunmanga` runs on: Madara-shaped series markup, a

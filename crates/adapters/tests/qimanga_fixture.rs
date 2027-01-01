@@ -241,6 +241,8 @@ struct LongSeries {
     removed: Vec<u32>,
     /// Chapters whose `navigation` is replaced with this.
     links: Vec<(u32, serde_json::Value)>,
+    /// Chapters whose reader page holds another chapter's record instead.
+    swapped: Vec<(u32, u32)>,
     requested: Mutex<Vec<String>>,
 }
 
@@ -253,6 +255,7 @@ impl LongSeries {
             broken: Vec::new(),
             removed: Vec::new(),
             links: Vec::new(),
+            swapped: Vec::new(),
             requested: Mutex::new(Vec::new()),
         }
     }
@@ -272,6 +275,11 @@ impl LongSeries {
         };
         if let Some(n) = path.strip_prefix(&format!("{LONG_PATH}/chapter-")) {
             let n: u32 = n.parse().expect("a chapter path");
+            let n = self
+                .swapped
+                .iter()
+                .find_map(|(at, holds)| (*at == n).then_some(*holds))
+                .unwrap_or(n);
             let mut body = self.row(n);
             body["navigation"] = serde_json::json!({
                 "prev": (n > 1).then(|| serde_json::json!({
@@ -446,6 +454,20 @@ async fn a_gap_whose_links_end_early_is_an_error() {
         let (result, _) = scan(site, stored(1..=5)).await;
         assert!(matches!(result, Err(AdapterError::Parse(_))), "{links}");
     }
+}
+
+/// A page that holds another chapter than its link named fails the scan.
+///
+/// The bug: the walk went on from the chapter it got, so the one it asked for was skipped and the
+/// gap around it passed for filled.
+#[tokio::test]
+async fn a_gap_page_holding_another_chapter_is_an_error() {
+    let site = LongSeries {
+        swapped: vec![(7, 6)],
+        ..LongSeries::of(10)
+    };
+    let (result, _) = scan(site, stored(1..=5)).await;
+    assert!(matches!(result, Err(AdapterError::Parse(_))));
 }
 
 /// A gap walk is bounded too. The bug: it had no page limit, so a site whose links never reach a

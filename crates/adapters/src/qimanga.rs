@@ -617,6 +617,13 @@ async fn walk_back(
             )));
         }
         match chapter_page(ctx, series_path, &next.path).await {
+            // Following the links of some other chapter would skip this one and report no gap.
+            Ok((chapter, _)) if to_milli(chapter.number) != to_milli(next.number) => {
+                break Ending::Failed(AdapterError::Parse(format!(
+                    "qimanga chapter page {} holds chapter {} instead of {}",
+                    next.path, chapter.number, next.number
+                )));
+            }
             Ok((chapter, before)) => {
                 chapters.extend(by_number([chapter]));
                 previous = before;

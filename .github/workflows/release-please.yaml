@@ -1013,7 +1013,7 @@ jobs:
         uses: TimSchoenle/actions/actions/terrace/release-contract@a912c7f4ca575ec774c791fb5f9dbb695f82c9e5 # tag=actions-terrace-release-contract-v1.1.6
         with:
           # renovate: datasource=github-releases depName=TimSchoenle/terrace-config extractVersion=^terrace-contract-v(?<version>.+)$
-          version: '0.15.1'
+          version: '0.15.2'
           contract: ${{ runner.temp }}/contract/${{ matrix.bin }}.json
           images: |
             ${{ steps.names.outputs.dockerhub }}@${{ steps.digests.outputs.dockerhub }}

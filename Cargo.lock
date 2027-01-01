@@ -6290,8 +6290,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-archive"
-version = "1.2.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
+version = "1.2.1"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.1#bb4dcff8ffe3b409c0b38408d2c23157d63a40c7"
 dependencies = [
  "aead-stream",
  "aes",
@@ -6322,8 +6322,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-axum"
-version = "1.2.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
+version = "1.2.1"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.1#bb4dcff8ffe3b409c0b38408d2c23157d63a40c7"
 dependencies = [
  "async-trait",
  "axum",
@@ -6345,8 +6345,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-blob"
-version = "1.2.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
+version = "1.2.1"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.1#bb4dcff8ffe3b409c0b38408d2c23157d63a40c7"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6365,8 +6365,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-core"
-version = "1.2.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
+version = "1.2.1"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.1#bb4dcff8ffe3b409c0b38408d2c23157d63a40c7"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6388,8 +6388,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-runtime"
-version = "1.2.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
+version = "1.2.1"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.1#bb4dcff8ffe3b409c0b38408d2c23157d63a40c7"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6412,8 +6412,8 @@ dependencies = [
 
 [[package]]
 name = "tabula-store-pg"
-version = "1.2.0"
-source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.0#9a4f9d5a7d009e76ba906f5016e47ab4fb841822"
+version = "1.2.1"
+source = "git+https://github.com/TimSchoenle/tabula?tag=v1.2.1#bb4dcff8ffe3b409c0b38408d2c23157d63a40c7"
 dependencies = [
  "async-trait",
  "serde",
@@ -7092,8 +7092,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-config"
-version = "0.20.1"
-source = "git+https://github.com/TimSchoenle/terrace-config?tag=v0.20.1#4ac7e1f6856cc68047d078d8f310c8b460489101"
+version = "0.20.2"
+source = "git+https://github.com/TimSchoenle/terrace-config?tag=v0.20.2#df5780246ca40eede85ceda56a5f7424b92c5a4a"
 dependencies = [
  "figment",
  "notify",
@@ -7130,8 +7130,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-legal"
-version = "0.5.1"
-source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.1#d3aca3bd97ab7239415bcaa71162da218acb3910"
+version = "0.5.2"
+source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.2#6c2d69b5b36888ddc80c388b0e197068d60780b8"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -7144,8 +7144,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-legal-axum"
-version = "0.5.1"
-source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.1#d3aca3bd97ab7239415bcaa71162da218acb3910"
+version = "0.5.2"
+source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.2#6c2d69b5b36888ddc80c388b0e197068d60780b8"
 dependencies = [
  "axum",
  "http",
@@ -7157,8 +7157,8 @@ dependencies = [
 
 [[package]]
 name = "terrace-legal-model"
-version = "0.5.1"
-source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.1#d3aca3bd97ab7239415bcaa71162da218acb3910"
+version = "0.5.2"
+source = "git+https://github.com/TimSchoenle/terrace-legal?tag=v0.5.2#6c2d69b5b36888ddc80c388b0e197068d60780b8"
 dependencies = [
  "serde",
  "thiserror 2.0.27",
@@ -7176,8 +7176,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-axum"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "axum",
  "axum-extra",
@@ -7191,8 +7191,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-client"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -7204,8 +7204,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-core"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -7227,8 +7227,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-feed"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "secrecy",
  "serde",
@@ -7244,8 +7244,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-pg"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "serde_json",
  "sqlx",
@@ -7261,8 +7261,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-testkit"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "secrecy",
  "serde",
@@ -7277,8 +7277,8 @@ dependencies = [
 
 [[package]]
 name = "tessera-tower"
-version = "0.2.0"
-source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.0#89eb4c9cdd3f4d246de9ba7dd76e1ff95d71fe4f"
+version = "0.2.1"
+source = "git+https://github.com/TimSchoenle/tessera?tag=v0.2.1#484e8bd416a05ce36b07b9aab6d41f6626dae0a3"
 dependencies = [
  "http",
  "serde",

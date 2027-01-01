@@ -5,8 +5,9 @@
 //! agent, while the reader host allows its catalogue and series pages. So this adapter reads only
 //! those pages. **Do not "simplify" it into an API client.**
 //!
-//! That choice has a cost: a series page embeds only its newest 30 chapters, and the rest sit
-//! behind an API cursor. See [`QiMangaAdapter::fetch_chapters`](SourceAdapter::fetch_chapters).
+//! That choice has a cost: a series page embeds only its newest 30 chapters, and the rest have to
+//! be read one reader page at a time. See
+//! [`fetch_chapter_history`](SourceAdapter::fetch_chapter_history).
 
 use crate::error::AdapterError;
 use crate::html::{map_status, parse_blocking, split_list, split_titles, text_from_fragment};
@@ -20,6 +21,8 @@ use scraper::ElementRef;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
+use tankovault_domain::chapter_number::to_milli;
 use tankovault_domain::{ContentType, SeriesStatus};
 use tankovault_fetch::FetchResponse;
 use time::OffsetDateTime;
@@ -27,6 +30,17 @@ use time::format_description::well_known::Rfc3339;
 
 /// Separates alternative titles on most series; the rest use commas.
 const ALT_TITLE_BULLET: char = '•';
+
+/// Stored paid chapters re-read per scan, which bounds what a series that never frees its chapters
+/// costs.
+const MAX_LOCKED_REREADS: usize = 10;
+
+/// Older chapters read per scan of a series. A longer history is finished by the scans after, so a
+/// worker stopped mid-walk loses at most this many pages.
+const MAX_HISTORY_PAGES: usize = 500;
+
+/// Stored chapters tried as the place to resume a history from, oldest first.
+const MAX_RESUME_ANCHORS: usize = 3;
 
 /// One page of a listing, as both the catalogue and the home feed embed it.
 #[derive(Debug, Deserialize)]
@@ -67,6 +81,18 @@ struct SeriesDetail {
     status: Option<String>,
     #[serde(default)]
     genres: Vec<Genre>,
+    navigation: Option<SeriesNavigation>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SeriesNavigation {
+    first: Option<ChapterLink>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChapterLink {
+    slug: String,
+    number: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,8 +104,26 @@ struct Genre {
 #[serde(rename_all = "camelCase")]
 struct ChapterList {
     data: Vec<ChapterRow>,
-    /// Chapters the series has in all, of which the page embeds the newest.
+    /// Whether the series has chapters older than these.
+    has_more: bool,
+    /// How many the series has in all.
     total_items: Option<u32>,
+}
+
+/// A chapter as its own reader page embeds it.
+#[derive(Debug, Deserialize)]
+struct ReaderChapter {
+    #[serde(flatten)]
+    chapter: ChapterRow,
+    navigation: ChapterNavigation,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChapterNavigation {
+    /// Null on the series' first chapter. Required all the same: an absent key read as null would
+    /// end every walk after one page and pass for a complete history.
+    #[serde(deserialize_with = "Option::deserialize")]
+    prev: Option<ChapterLink>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,6 +158,19 @@ fn is_series_detail(endpoint: &str) -> bool {
 /// Returns whether `endpoint` is a series' chapter list.
 fn is_chapter_list(endpoint: &str) -> bool {
     endpoint.starts_with("series/") && endpoint.ends_with("/chapters")
+}
+
+/// Returns whether `endpoint` is one chapter's own record.
+fn is_chapter_detail(endpoint: &str) -> bool {
+    endpoint
+        .strip_prefix("series/")
+        .and_then(|rest| rest.split_once("/chapters/"))
+        .is_some_and(|(_, slug)| !slug.is_empty() && !slug.contains('/'))
+}
+
+/// Returns the reader path of the chapter `slug` names.
+fn chapter_path_under(series_path: &str, slug: &str) -> String {
+    format!("{}/{slug}", series_path.trim_end_matches('/'))
 }
 
 /// Decodes the API response embedded in the page whose endpoint satisfies `wanted`.
@@ -213,7 +270,7 @@ impl ChapterRow {
         ChapterMeta {
             number: self.number,
             title: non_blank(self.title),
-            path: format!("{}/{}", series_path.trim_end_matches('/'), self.slug),
+            path: chapter_path_under(series_path, &self.slug),
             published_at: self
                 .created_at
                 .and_then(|s| OffsetDateTime::parse(&s, &Rfc3339).ok()),
@@ -308,40 +365,374 @@ impl SourceAdapter for QiMangaAdapter {
     }
 
     /// Returns the newest 30 chapters, which is all a series page embeds.
-    ///
-    /// Ingest only upserts, so a stored chapter is kept as it leaves this window, but no longer
-    /// updated: one still paid at that point stays locked. Older chapters are never seen.
     async fn fetch_chapters(
         &self,
         ctx: &Ctx,
         path: &str,
     ) -> Result<Vec<ChapterMeta>, AdapterError> {
-        let resp = ctx.fetch(path).await?;
-        let series_path = path.to_owned();
-        let provider = ctx.provider_slug.clone();
-        parse_blocking(resp, move |root, resp| {
-            let list: ChapterList = embedded(root, resp, "qimanga chapters", is_chapter_list)?;
-            tracing::debug!(
-                %provider,
-                series = %series_path,
-                embedded = list.data.len(),
-                total = ?list.total_items,
-                "qimanga series page read"
-            );
-            Ok(list
+        Ok(series_page(ctx, path).await?.chapters)
+    }
+
+    fn lists_newest_chapters_only(&self) -> bool {
+        true
+    }
+
+    /// Completes the newest 30 chapters with the stored ones, and reads the rest one reader page
+    /// at a time by following each chapter's link to the one before it.
+    ///
+    /// The first scan of a series costs a request per older chapter; once its first chapter is
+    /// stored, a scan costs none beyond the series page and the re-reads of paid chapters.
+    async fn fetch_chapter_history(
+        &self,
+        ctx: &Ctx,
+        path: &str,
+        known: Vec<ChapterMeta>,
+    ) -> Result<Vec<ChapterMeta>, AdapterError> {
+        let page = series_page(ctx, path).await?;
+        let listed = by_number(page.chapters);
+        let known = by_number(known);
+        let mut gap = BTreeMap::new();
+
+        if let Some((number, oldest_listed)) = listed.first_key_value()
+            && !known.is_empty()
+            && !known.contains_key(number)
+            // Otherwise the page lists the series from its start, and nothing can be missing.
+            && page.has_more
+            && page.first != Some(*number)
+        {
+            gap = fill_gap(ctx, path, &oldest_listed.path, &known, page.first).await?;
+        }
+
+        let mut chapters = known;
+        refresh_locked(ctx, path, &mut chapters, &listed).await;
+        chapters.extend(gap);
+        // Last, so the series page's current verdict replaces the stored one.
+        chapters.extend(listed);
+
+        let reaches_first = page
+            .first
+            .is_some_and(|first| chapters.contains_key(&first));
+        if page.has_more && !reaches_first {
+            let older = resume_history(ctx, path, &chapters).await;
+            chapters.extend(older);
+        }
+        tracing::debug!(
+            provider = %ctx.provider_slug,
+            series = %path,
+            held = chapters.len(),
+            total = ?page.total,
+            "qimanga chapter history assembled"
+        );
+
+        Ok(chapters.into_values().rev().collect())
+    }
+}
+
+/// Reads the chapters between the oldest listed one and the stored ones, when more came out since
+/// the last scan than a series page lists.
+///
+/// # Errors
+/// Any ending short of a stored chapter is an error, and must fail the scan: storing the listed
+/// chapters without the gap would leave a hole that every later scan takes for stored history.
+async fn fill_gap(
+    ctx: &Ctx,
+    series_path: &str,
+    oldest_listed: &str,
+    known: &BTreeMap<i32, ChapterMeta>,
+    first: Option<i32>,
+) -> Result<BTreeMap<i32, ChapterMeta>, AdapterError> {
+    let walk = walk_back(ctx, series_path, oldest_listed, usize::MAX, |n| {
+        known.contains_key(&n)
+    })
+    .await?;
+    let reached = walk.chapters.first_key_value().map(|(number, _)| *number);
+    match walk.ending {
+        Ending::Stopped => Ok(walk.chapters),
+        Ending::Start if first.is_some() && reached == first => Ok(walk.chapters),
+        Ending::Failed(error) => Err(error),
+        Ending::Start | Ending::Budget => Err(AdapterError::Parse(format!(
+            "qimanga chapter links of {series_path} end before any stored chapter"
+        ))),
+    }
+}
+
+/// Reads the chapters older than every one in `held`.
+///
+/// Never an error: what was read hangs off the held chapters without a hole, so the next scan
+/// resumes from its end.
+async fn resume_history(
+    ctx: &Ctx,
+    series_path: &str,
+    held: &BTreeMap<i32, ChapterMeta>,
+) -> BTreeMap<i32, ChapterMeta> {
+    for anchor in held.values().take(MAX_RESUME_ANCHORS) {
+        let error =
+            match walk_back(ctx, series_path, &anchor.path, MAX_HISTORY_PAGES, |_| false).await {
+                Ok(walk) => {
+                    match walk.ending {
+                        Ending::Start | Ending::Stopped => {}
+                        Ending::Budget => tracing::info!(
+                            provider = %ctx.provider_slug,
+                            series = %series_path,
+                            read = walk.chapters.len(),
+                            next = "the next scan of this series reads on from here",
+                            "qimanga chapter history partly read"
+                        ),
+                        Ending::Failed(error) => tracing::warn!(
+                            provider = %ctx.provider_slug,
+                            series = %series_path,
+                            read = walk.chapters.len(),
+                            %error,
+                            next = "the next scan of this series resumes where this one stopped",
+                            "qimanga chapter history interrupted"
+                        ),
+                    }
+                    return walk.chapters;
+                }
+                Err(error) => error,
+            };
+        let host_wide = is_host_wide(&error);
+        tracing::warn!(
+            provider = %ctx.provider_slug,
+            chapter = %anchor.path,
+            %error,
+            "qimanga chapter history cannot resume from this chapter"
+        );
+        // A chapter removed or renamed since it was stored fails every time; the one after it
+        // links whatever precedes it now.
+        if host_wide {
+            break;
+        }
+    }
+    BTreeMap::new()
+}
+
+/// What a series page says about its chapters.
+struct SeriesPage {
+    /// The newest chapters.
+    chapters: Vec<ChapterMeta>,
+    /// Whether older ones exist beyond them.
+    has_more: bool,
+    /// The number of the series' first chapter, as it is stored.
+    first: Option<i32>,
+    /// How many chapters the site counts.
+    total: Option<u32>,
+}
+
+async fn series_page(ctx: &Ctx, path: &str) -> Result<SeriesPage, AdapterError> {
+    let resp = ctx.fetch(path).await?;
+    let series_path = path.to_owned();
+    parse_blocking(resp, move |root, resp| {
+        let list: ChapterList = embedded(root, resp, "qimanga chapters", is_chapter_list)?;
+        let detail: SeriesDetail = embedded(root, resp, "qimanga series", is_series_detail)?;
+        Ok(SeriesPage {
+            has_more: list.has_more,
+            total: list.total_items,
+            first: detail
+                .navigation
+                .and_then(|n| n.first)
+                .and_then(|c| to_milli(c.number)),
+            chapters: list
                 .data
                 .into_iter()
                 .map(|row| row.into_meta(&series_path))
-                .collect())
+                .collect(),
         })
-        .await
+    })
+    .await
+}
+
+/// Reads one chapter's reader page: the chapter, and the path of the one before it.
+async fn chapter_page(
+    ctx: &Ctx,
+    series_path: &str,
+    chapter_path: &str,
+) -> Result<(ChapterMeta, Option<PreviousChapter>), AdapterError> {
+    let resp = ctx.fetch(chapter_path).await?;
+    let series_path = series_path.to_owned();
+    parse_blocking(resp, move |root, resp| {
+        let row: ReaderChapter = embedded(root, resp, "qimanga chapter", is_chapter_detail)?;
+        let previous = row.navigation.prev.map(|prev| PreviousChapter {
+            number: prev.number,
+            path: chapter_path_under(&series_path, &prev.slug),
+        });
+        Ok((row.chapter.into_meta(&series_path), previous))
+    })
+    .await
+}
+
+struct PreviousChapter {
+    number: f64,
+    path: String,
+}
+
+/// The chapters a backwards walk read, and why it read no further.
+struct Walk {
+    chapters: BTreeMap<i32, ChapterMeta>,
+    ending: Ending,
+}
+
+enum Ending {
+    /// The next chapter was the one the caller asked to stop at.
+    Stopped,
+    /// A chapter with none before it.
+    Start,
+    /// The caller's page budget ran out.
+    Budget,
+    /// A page could not be read, or the links loop.
+    Failed(AdapterError),
+}
+
+/// Reads up to `budget` chapters before the one at `from`, newest first, until `stop` accepts a
+/// number. `from` itself is not returned.
+///
+/// # Errors
+/// Only when `from` itself cannot be read; a later failure is [`Ending::Failed`].
+async fn walk_back(
+    ctx: &Ctx,
+    series_path: &str,
+    from: &str,
+    budget: usize,
+    stop: impl Fn(i32) -> bool + Send,
+) -> Result<Walk, AdapterError> {
+    let (_, mut previous) = chapter_page(ctx, series_path, from).await?;
+    let mut seen = HashSet::from([from.to_owned()]);
+    let mut chapters = BTreeMap::new();
+    let ending = loop {
+        let Some(next) = previous else {
+            break Ending::Start;
+        };
+        if to_milli(next.number).is_some_and(&stop) {
+            break Ending::Stopped;
+        }
+        if seen.len() > budget {
+            break Ending::Budget;
+        }
+        // The links are the site's, so a loop in them must end the walk instead of crawling it
+        // forever.
+        if !seen.insert(next.path.clone()) {
+            break Ending::Failed(AdapterError::Parse(format!(
+                "qimanga chapter links loop at {}",
+                next.path
+            )));
+        }
+        match chapter_page(ctx, series_path, &next.path).await {
+            Ok((chapter, before)) => {
+                chapters.extend(by_number([chapter]));
+                previous = before;
+            }
+            Err(error) => break Ending::Failed(error),
+        }
+    };
+    Ok(Walk { chapters, ending })
+}
+
+/// Re-reads stored paid chapters the series page no longer lists.
+///
+/// Without it a chapter that leaves the window while paid is stored as locked for good. A failure
+/// keeps the stored verdict: these are corrections, not worth losing the scan's new chapters for.
+async fn refresh_locked(
+    ctx: &Ctx,
+    series_path: &str,
+    chapters: &mut BTreeMap<i32, ChapterMeta>,
+    listed: &BTreeMap<i32, ChapterMeta>,
+) {
+    let locked: Vec<i32> = chapters
+        .iter()
+        .filter(|(number, chapter)| {
+            chapter.access != ChapterAccess::Free && !listed.contains_key(number)
+        })
+        .map(|(number, _)| *number)
+        .collect();
+    // An arbitrary turn, not one counted in hours: scans run on a fixed interval, which could land
+    // on the same turn every time. Not nanoseconds, whose low digits are always zero on Windows.
+    let turn = OffsetDateTime::now_utc().microsecond();
+    for number in due_for_reread(&locked, turn) {
+        let Some(stored) = chapters.get_mut(&number) else {
+            continue;
+        };
+        match chapter_page(ctx, series_path, &stored.path).await {
+            Ok((current, _)) => {
+                if to_milli(current.number) == Some(number) {
+                    *stored = current;
+                }
+            }
+            Err(error) => {
+                let host_wide = is_host_wide(&error);
+                tracing::warn!(
+                    provider = %ctx.provider_slug,
+                    chapter = %stored.path,
+                    %error,
+                    next = "it stays locked until a later scan can read it",
+                    "qimanga paid chapter not refreshed"
+                );
+                // A broken chapter fails every time, and must not keep the rest locked with it.
+                if host_wide {
+                    break;
+                }
+            }
+        }
     }
+}
+
+/// Returns whether `error` is about the site and not one page of it, so that the next page would
+/// fail the same way. A server error is counted as the page's: some chapters answer one for good.
+fn is_host_wide(error: &AdapterError) -> bool {
+    error.is_transient()
+        && !matches!(
+            error,
+            AdapterError::Http {
+                status: 500..=599,
+                ..
+            }
+        )
+}
+
+/// Returns the chapters of `locked` whose turn it is, [`MAX_LOCKED_REREADS`] at a time, so that
+/// chapters which never open cannot keep the others from being looked at.
+fn due_for_reread(locked: &[i32], turn: u32) -> Vec<i32> {
+    let turns = locked.len().div_ceil(MAX_LOCKED_REREADS);
+    let Some(turn) = usize::try_from(turn)
+        .ok()
+        .and_then(|turn| turn.checked_rem(turns))
+    else {
+        return Vec::new();
+    };
+    locked
+        .iter()
+        .skip(turn * MAX_LOCKED_REREADS)
+        .take(MAX_LOCKED_REREADS)
+        .copied()
+        .collect()
+}
+
+/// Keys chapters by the number they are stored under. One outside the storable range is dropped,
+/// as ingest would drop it.
+fn by_number(chapters: impl IntoIterator<Item = ChapterMeta>) -> BTreeMap<i32, ChapterMeta> {
+    chapters
+        .into_iter()
+        .filter_map(|chapter| {
+            let number = to_milli(chapter.number);
+            if number.is_none() {
+                tracing::warn!(
+                    chapter = %chapter.path,
+                    number = chapter.number,
+                    "skipping a qimanga chapter number outside the storable range"
+                );
+            }
+            Some((number?, chapter))
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{alt_titles, credits, endpoint_of, is_chapter_list, is_series_detail};
+    use super::{
+        MAX_LOCKED_REREADS, alt_titles, content_type_of, credits, due_for_reread, endpoint_of,
+        is_chapter_detail, is_chapter_list, is_series_detail,
+    };
     use serde_json::json;
+    use tankovault_domain::ContentType;
 
     #[test]
     fn an_endpoint_is_read_without_host_version_or_query() {
@@ -358,6 +749,8 @@ mod tests {
         assert!(!is_series_detail("series/genres"), "the genre list");
         assert!(is_chapter_list("series/the-fist-king's-rebirth/chapters"));
         assert!(!is_chapter_list("series/x/chapters/chapter-1"));
+        assert!(is_chapter_detail("series/x/chapters/chapter-1"));
+        assert!(!is_chapter_detail("series/x/chapters"));
     }
 
     /// A bulleted list keeps the commas inside its titles.
@@ -379,6 +772,26 @@ mod tests {
             ["Extra in the Novel", "TNE"]
         );
         assert_eq!(alt_titles(""), Vec::<String>::new());
+    }
+
+    /// Every paid chapter gets a turn: always taking the oldest would leave the others locked for as
+    /// long as those stay paid.
+    #[test]
+    fn paid_chapters_are_reread_in_turns() {
+        let locked: Vec<i32> = (0..25).collect();
+        let mut read: Vec<i32> = (7..10).flat_map(|t| due_for_reread(&locked, t)).collect();
+        read.sort_unstable();
+        assert_eq!(read, locked);
+        assert_eq!(due_for_reread(&locked, 0).len(), MAX_LOCKED_REREADS);
+        assert_eq!(due_for_reread(&[], 3), Vec::<i32>::new());
+    }
+
+    #[test]
+    fn the_sites_medium_labels_map_to_the_domain_ones() {
+        assert_eq!(content_type_of(Some("MANGA")), ContentType::Manga);
+        assert_eq!(content_type_of(Some("MANHWA")), ContentType::Manhwa);
+        assert_eq!(content_type_of(Some("MANHUA")), ContentType::Manhua);
+        assert_eq!(content_type_of(None), ContentType::Unknown);
     }
 
     #[test]

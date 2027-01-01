@@ -1,0 +1,94 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.number_milli, c.title, chapter_url_path(ss.source_path, c.path) AS \"path!\", c.published_at, c.access AS \"access: ChapterAccess\", c.unlocks_at FROM chapters c JOIN series_sources ss ON ss.id = c.series_source_id WHERE ss.provider_id = $1 AND ss.source_path = $2 ORDER BY c.number_milli DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "number_milli",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "chapters",
+            "name": "number_milli"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chapters",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "path!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "published_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "chapters",
+            "name": "published_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "access: ChapterAccess",
+        "type_info": {
+          "Custom": {
+            "name": "chapter_access",
+            "kind": {
+              "Enum": [
+                "free",
+                "early_access"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "chapters",
+            "name": "access"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "unlocks_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "chapters",
+            "name": "unlocks_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "fe65d7c9b01034c34e354c96daf923319f376cb8a9957478ccd8bcea2afa705a"
+}

@@ -175,6 +175,15 @@ impl ChapterAccess {
         }
     }
 
+    /// Rebuilds the verdict from the two columns [`to_columns`](Self::to_columns) split it into.
+    #[must_use]
+    pub fn from_columns(access: DomainChapterAccess, unlocks_at: Option<OffsetDateTime>) -> Self {
+        match access {
+            DomainChapterAccess::Free => Self::Free,
+            DomainChapterAccess::EarlyAccess => Self::EarlyAccess { unlocks_at },
+        }
+    }
+
     /// Returns whether the chapter is locked from `now`'s point of view: early access whose stated
     /// unlock time has not passed (or which carries no unlock time at all).
     #[must_use]
@@ -214,4 +223,46 @@ pub trait SourceAdapter: Send + Sync {
     /// Returns the same variants as [`list_catalog`](Self::list_catalog).
     async fn fetch_chapters(&self, ctx: &Ctx, path: &str)
     -> Result<Vec<ChapterMeta>, AdapterError>;
+
+    /// Returns whether [`fetch_chapters`](Self::fetch_chapters) sees only the newest chapters, so
+    /// that a scan must call [`fetch_chapter_history`](Self::fetch_chapter_history) instead.
+    fn lists_newest_chapters_only(&self) -> bool {
+        false
+    }
+
+    /// Returns the whole chapter list of one series, reading only what `known` (the chapters
+    /// already stored for it) does not answer.
+    ///
+    /// The result includes `known`. It may still lack the oldest chapters, when reading them was
+    /// interrupted or is spread over several scans, but never one in between.
+    ///
+    /// # Errors
+    /// Returns the same variants as [`list_catalog`](Self::list_catalog).
+    async fn fetch_chapter_history(
+        &self,
+        ctx: &Ctx,
+        path: &str,
+        _known: Vec<ChapterMeta>,
+    ) -> Result<Vec<ChapterMeta>, AdapterError> {
+        self.fetch_chapters(ctx, path).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChapterAccess, OffsetDateTime};
+
+    #[test]
+    fn an_access_verdict_survives_its_stored_columns() {
+        for access in [
+            ChapterAccess::Free,
+            ChapterAccess::EarlyAccess { unlocks_at: None },
+            ChapterAccess::EarlyAccess {
+                unlocks_at: Some(OffsetDateTime::UNIX_EPOCH),
+            },
+        ] {
+            let (stored, unlocks_at) = access.to_columns();
+            assert_eq!(ChapterAccess::from_columns(stored, unlocks_at), access);
+        }
+    }
 }

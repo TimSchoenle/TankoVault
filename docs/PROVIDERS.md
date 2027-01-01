@@ -269,7 +269,7 @@ Where each provider publishes the fact:
 | Madara Scans | a lock glyph (`i.fa-lock`) inside the chapter row's number cell, rendered on paid rows only | none: same as the coin plugin above |
 | Eva Scans | a *different* coin-plugin skin (`div.locked-badge`: coin glyph, price, padlock). `span.text-gold` does not match it, so the two skins need separate selectors | none: the badge states a price |
 | Iken sites | `isLocked` in the chapter JSON | `unlockAt`, null on a permanently paid chapter |
-| Qi Manga | `isFree: false` in the chapter list the series page embeds | none: the site states a price, never a date, so such a chapter stays locked until a scan reads it as free, which needs it to still be among the newest 30 |
+| Qi Manga | `isFree: false` in the chapter list the series page embeds | none: the site states a price, never a date, so such a chapter stays locked until a scan reads it as free |
 | WEBTOON | none: Fast Pass episodes are not rendered to an anonymous visitor at all | n/a |
 
 There is a fourth way a provider can gate a chapter, and it needs naming because it looks like
@@ -631,19 +631,25 @@ hash, so entries are found by the endpoint each one names in `u`.
 - **Series and chapters:** the series page. Alternative titles are `•`-separated on some series
   and comma-separated on others; a bulleted list is never split on its commas.
 
-**Only the newest 30 chapters of a series are visible.** The rest load through an API cursor, and
-no page on the allowed host lists them. Ingest never deletes, so chapters accumulate from the
-first scan on, with four limits:
+**A series page embeds only its newest 30 chapters.** The site loads the rest through the API, so
+the adapter reads them off the reader pages instead: each embeds its own chapter's record and a
+link to the one before it. That is a request per chapter, so
+`SourceAdapter::fetch_chapter_history` takes the chapters already stored and reads only what they
+do not answer:
 
-- the back catalogue from before that scan is missing for any series longer than 30 chapters;
-- more than 30 releases between two scans leave a gap;
-- a chapter still paid when it leaves the window is never read again, so it stays locked;
-- `series_sources.chapter_count` records the latest scan, so it never passes 30, and neither does
-  this provider's share of the browse filter built on it.
+- **First scan:** everything older than the window, back to the series' first chapter, up to 500
+  chapters. A longer or interrupted walk keeps what it read, and the next scan resumes from its
+  oldest chapter. Chapters that arrive that late are stored without a new-chapter announcement.
+- **Later scans:** nothing beyond the series page, unless more than 30 chapters came out since the
+  last one. That gap is filled down to the stored chapters, and failing to fill it fails the scan,
+  because a hole stored once would look like history from then on.
+- **Paid chapters that left the window** are re-read until they open, up to 10 a scan, picked
+  at random in blocks of ten when there are more.
 
-This is the shortfall `likemanga` was rejected for above. It is accepted here because the site was
-requested explicitly and the window covers new releases, which is what a tracker reads first. If
-the API is ever opened to crawlers, its `chapters` cursor removes all four.
+The first full scan is therefore the expensive one: about 45 000 reader pages, estimated from a
+sample of 32 series in January 2027, which takes hours at the default budget. Later ones read the 63
+catalogue pages and two per series. The adapter test in the console and `fetch_chapters` still show
+the newest 30 alone.
 
 ## Demonic Scans: custom adapter
 

@@ -152,7 +152,7 @@ pub(super) fn custom_code() -> Vec<BuiltinPreset> {
 /// Returns the preset for Qi Manga, an Angular site.
 ///
 /// Its API host's `robots.txt` disallows everything, so the adapter reads the state the reader
-/// host's pages embed, which caps a series at its newest 30 chapters.
+/// host's pages embed.
 fn qimanga() -> BuiltinPreset {
     plain(
         "qimanga",

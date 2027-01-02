@@ -295,7 +295,11 @@ jobs:
     # carry source: whatever `clippy --fix` or `cargo fmt` would rewrite after a dependency or
     # toolchain bump is left out of the patch, and `fmt + clippy` stays red for a human to look
     # at. A human's branch keeps the full list.
+    #
+    # `RELEASE_PR` is `true` on the release App's release-please pull requests. They change no
+    # source, dependency or stylesheet, so the steps that would only confirm that are skipped.
     env:
+      RELEASE_PR: ${{ startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 248313786 }}
       FIX_PATHS: "${{ startsWith(github.head_ref, 'renovate/') && 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json openapi.json crates/api-client/src/lib.rs THIRD-PARTY-NOTICES docs/contracts web/frontend/assets/main.css deny.toml' || 'Cargo.lock web/frontend/Cargo.lock web/frontend/package-lock.json crates services xtask fuzz openapi.json THIRD-PARTY-NOTICES docs/contracts web/frontend/src web/frontend/assets/main.css deny.toml' }}"
     steps:
       # `audit`, not `block`. This job's egress is rustup, the crates.io index and its CDN, the
@@ -358,8 +362,7 @@ jobs:
       # That is the release pull request's case exactly. release-please changes
       # `$.workspace.package.version`, a CHANGELOG and a manifest; a version bump cannot introduce
       # or silence a lint, so minutes in `clippy --fix` would find nothing. Both lockfiles and the
-      # four generated artefacts *do* record that version, so every other step still runs: this
-      # skips the compile, not the fix.
+      # four generated artefacts *do* record that version, so the steps that refresh them still run.
       #
       # Manifests are deliberately absent from the list. A feature added in a `Cargo.toml` can in
       # principle expose `cfg`-gated code carrying a lint, and this job will then not fix it: a
@@ -376,7 +379,11 @@ jobs:
         run: |
           set -euo pipefail
           changed=$(git diff --name-only "${BASE_SHA}...HEAD")
-          if printf '%s\n' "$changed" | grep -qE '\.rs$' \
+          # The one `.rs` file a release pull request gains is the regenerated API client.
+          if [ "$RELEASE_PR" = "true" ]; then
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::release pull request; skipping clippy --fix"
+          elif printf '%s\n' "$changed" | grep -qE '\.rs$' \
             || printf '%s\n' "$changed" | grep -qE '(^|/)(clippy|rust-toolchain)\.toml$'; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Rust sources changed on this branch; clippy --fix will run"
@@ -463,9 +470,10 @@ jobs:
           cargo fetch --locked
           cargo fetch --locked --manifest-path web/frontend/Cargo.toml
 
-      # The version `ci.yml`'s `deny` job runs (cargo-deny-action's image): a different release can
-      # disagree about which skip entries are unnecessary.
+      # The version `ci.yml`'s `deny-duplicates` job runs (cargo-deny-action's image): a different
+      # release can disagree about which skip entries are unnecessary.
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        if: env.RELEASE_PR != 'true'
         with:
           tool: cargo-deny@0.22.3
 
@@ -474,6 +482,7 @@ jobs:
       # the graph from disk. The action runs the `cargo-deny` binary, not `cargo deny`, so the
       # branch's `.cargo/config.toml` aliases cannot redirect it.
       - name: prune resolved cargo-deny skip entries
+        if: env.RELEASE_PR != 'true'
         uses: TimSchoenle/actions/actions/rust/cargo-deny-prune@6d3a21ef7d78ff5186a0e6adff94d5f73b5802b6 # tag=actions-rust-cargo-deny-prune-v1.3.6
 
       # Only clippy's *machine-applicable* suggestions are applied; that is rustfix's contract,
@@ -548,6 +557,7 @@ jobs:
 
       # Same Node major as `ci.yml`'s `css` job, which is what judges the result.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: env.RELEASE_PR != 'true'
         with:
           node-version: "26"
 
@@ -563,6 +573,7 @@ jobs:
       # widens what may be resolved, so every `resolved` URL is then held to the npm registry: a
       # tarball URL anywhere in the result fails here instead of reaching the patch.
       - name: sync package-lock.json with package.json
+        if: env.RELEASE_PR != 'true'
         working-directory: web/frontend
         run: |
           set -euo pipefail
@@ -588,6 +599,7 @@ jobs:
       # one-shot build. The prebuilt platform package is an ordinary optional dependency and
       # installs regardless, and `main.css` is byte-identical with and without the hook.
       - name: rebuild the Tailwind output
+        if: env.RELEASE_PR != 'true'
         working-directory: web/frontend
         run: |
           set -euo pipefail

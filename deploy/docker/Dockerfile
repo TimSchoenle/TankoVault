@@ -18,7 +18,7 @@
 # musl-tools lacks, so the build is native, not cross. Pinned by digest.
 # The Rust version is written into both `FROM` tags instead of an `ARG`: Renovate cannot rewrite
 # a tag through `${…}`, and its `rust toolchain` group moves both tags with `rust-toolchain.toml`.
-FROM lukemathwalker/cargo-chef:latest-rust-1.100.1-alpine@sha256:efb07d69acd25ca09e810564f4c402d4383683337e95685c49ae118626995d8e AS chef
+FROM lukemathwalker/cargo-chef:latest-rust-1.101.0-alpine@sha256:87d3dc6d487cc380fd0ea652fada0a1d9debd5805f300143a2e1baf855b6caa8 AS chef
 WORKDIR /app
 # Copied alone, first, exactly as `wasm-chef` does below and for a sharper version of the same
 # reason: nothing guarantees the base image's toolchain is the exact patch this file pins. If it
@@ -296,7 +296,7 @@ COPY --from=debug-bundler /debug/ /
 # prebuilt `wasm-bindgen` release matching web/frontend/Cargo.lock, so this base's glibc must be
 # at least what that release links against: 0.2.130's aarch64 build requires GLIBC_2.38, which
 # bookworm (2.36) lacks, and the failure only surfaces after the full wasm compile.
-FROM rust:1.100.1-trixie@sha256:197e079cca950a0a98a9f397bc58ba4a2f5880904437a92cd43c02bf42245401 AS wasm-chef
+FROM rust:1.101.0-trixie@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af954b2fb31be AS wasm-chef
 WORKDIR /app
 # Copied alone, before `rustup target add`: nothing guarantees the base image's toolchain is the
 # exact patch this file pins, so without this order wasm32-unknown-unknown can end up missing.

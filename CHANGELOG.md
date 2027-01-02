@@ -12,6 +12,28 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [17.1.0](https://github.com/TimSchoenle/TankoVault/compare/v17.0.2...v17.1.0) (2027-01-02)
+
+
+### Features
+
+* **adapters:** add qi manga as a provider ([#959](https://github.com/TimSchoenle/TankoVault/issues/959)) ([c0f9bad](https://github.com/TimSchoenle/TankoVault/commit/c0f9badc3896720d23a352cc1ca97aa287d60c7c))
+
+
+### Dependencies
+
+* **deps:** update fontsource monorepo to v6 ([#946](https://github.com/TimSchoenle/TankoVault/issues/946)) ([ae2dea1](https://github.com/TimSchoenle/TankoVault/commit/ae2dea1972740992244a0a39dd9c99a091e34f86))
+* **deps:** update internal dependencies ([#935](https://github.com/TimSchoenle/TankoVault/issues/935)) ([4f68469](https://github.com/TimSchoenle/TankoVault/commit/4f68469648492b373babacd1bf872c03d87a3923))
+* **deps:** update rust crate async-trait to v0.1.95 ([#948](https://github.com/TimSchoenle/TankoVault/issues/948)) ([b206010](https://github.com/TimSchoenle/TankoVault/commit/b2060104c143a923412dd44bcf55744b5f9f9836))
+* **deps:** update rust crate data-encoding to v2.12.0 ([#958](https://github.com/TimSchoenle/TankoVault/issues/958)) ([08bf7de](https://github.com/TimSchoenle/TankoVault/commit/08bf7de4f1787dbe53423b47725a091e12c7b2be))
+* **deps:** update rust crate figment to 0.11 ([#954](https://github.com/TimSchoenle/TankoVault/issues/954)) ([b5a4deb](https://github.com/TimSchoenle/TankoVault/commit/b5a4deba4be7abc28f33f44bacd76f0fd7322a14))
+* **deps:** update rust crate flate2 to v1.2.0 ([#955](https://github.com/TimSchoenle/TankoVault/issues/955)) ([ecf62c6](https://github.com/TimSchoenle/TankoVault/commit/ecf62c62fce721620642088933931315eae7810b))
+* **deps:** update rust crate jsonwebtoken to v12 ([#800](https://github.com/TimSchoenle/TankoVault/issues/800)) ([859a58e](https://github.com/TimSchoenle/TankoVault/commit/859a58e97818b599b853fb91b02df18705283615))
+* **deps:** update rust crate reqwest to v0.13.6 ([#962](https://github.com/TimSchoenle/TankoVault/issues/962)) ([dc8c1dc](https://github.com/TimSchoenle/TankoVault/commit/dc8c1dc81de093d53558b7b1f5dd0bfaf3855e37))
+* **deps:** update rust crate syn to v3.0.11 ([#952](https://github.com/TimSchoenle/TankoVault/issues/952)) ([43e02d7](https://github.com/TimSchoenle/TankoVault/commit/43e02d73067ff0d68d54028c3aa8cced133420f4))
+* **deps:** update rust crate thiserror to v2.0.25 ([#956](https://github.com/TimSchoenle/TankoVault/issues/956)) ([2e417d8](https://github.com/TimSchoenle/TankoVault/commit/2e417d8bd09226ca94e67945527c1c9c78ec1f45))
+* **deps:** update rust crate tokio to v1.55.1 ([#953](https://github.com/TimSchoenle/TankoVault/issues/953)) ([cc6b90b](https://github.com/TimSchoenle/TankoVault/commit/cc6b90b5f83058ccc46b248dca888d07920a3af1))
+
 ## [17.0.2](https://github.com/TimSchoenle/TankoVault/compare/v17.0.1...v17.0.2) (2026-12-28)
 
 

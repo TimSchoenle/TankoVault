@@ -1732,7 +1732,7 @@ limitations under the License.
 
 … continued, for:
 
-  - reqwest 0.13.5
+  - reqwest 0.13.6
 
 Copyright 2016 Sean McArthur
 
@@ -4309,7 +4309,7 @@ THE SOFTWARE.
 
 Applies to:
 
-  - hyper-util 0.1.22
+  - hyper-util 0.1.23
 
 Copyright (c) 2023-2025 Sean McArthur
 
@@ -7356,7 +7356,7 @@ Ships as: the WebAssembly bundle the frontend image serves, which executes in th
 
 Licences in this section, by number of crates:
 
-  Apache License 2.0 (Apache-2.0) — 454 crates, 31 distinct notices
+  Apache License 2.0 (Apache-2.0) — 453 crates, 31 distinct notices
   MIT License (MIT) — 142 crates, 69 distinct notices
   Unicode License v3 (Unicode-3.0) — 20 crates, 2 distinct notices
   BSD 3-Clause "New" or "Revised" License (BSD-3-Clause) — 9 crates, 6 distinct notices
@@ -8227,7 +8227,6 @@ by the block naming that crate.
   - windows-strings 0.4.2
   - windows-strings 0.5.1
   - windows-sys 0.101.0
-  - windows-sys 0.52.0
   - windows-sys 0.59.0
   - windows-sys 0.60.2
   - windows-sys 0.61.2
@@ -8913,7 +8912,7 @@ limitations under the License.
 
 … continued, for:
 
-  - reqwest 0.13.5
+  - reqwest 0.13.6
 
 APPENDIX: How to apply the Apache License to your work.
 
@@ -10506,7 +10505,7 @@ THE SOFTWARE.
 
 Applies to:
 
-  - hyper-util 0.1.22
+  - hyper-util 0.1.23
 
 Copyright (c) 2023-2025 Sean McArthur
 
@@ -11079,7 +11078,7 @@ SOFTWARE.
 
 Applies to:
 
-  - tower-http 0.6.11
+  - tower-http 0.7.1
 
 Copyright (c) 2019-2021 Tower Contributors
 

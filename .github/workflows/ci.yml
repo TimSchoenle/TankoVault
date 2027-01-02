@@ -9,7 +9,7 @@ name: CI
 #      check need it, because a new advisory lands against code that did not change.
 #   3. Filters name directories, never `**/*.rs`: `web/frontend` is a separate workspace the host
 #      jobs do not build, and a glob would silently couple the two.
-#   4. `ci` at the bottom is the single required check. It fails if any job failed and passes when
+#   4. `ci` at the bottom is the single required check. It fails if any job but `deny` failed and passes when
 #      jobs were skipped, so branch protection needs one entry that cannot silently stop existing.
 #
 # The toolchain and MSRV are read from `rust-toolchain.toml` and `Cargo.toml` by the `changes`
@@ -107,7 +107,7 @@ jobs:
       release: ${{ steps.release.outputs.release == 'true' }}
       notices: ${{ steps.release.outputs.release != 'true' && (steps.decide.outputs.full == 'true' || steps.filter.outputs.notices == 'true') }}
       compose: ${{ steps.release.outputs.release != 'true' && (steps.decide.outputs.full == 'true' || steps.filter.outputs.compose == 'true') }}
-      readme: ${{ steps.decide.outputs.full == 'true' || steps.filter.outputs.readme == 'true' }}
+      readme: ${{ steps.release.outputs.release != 'true' && (steps.decide.outputs.full == 'true' || steps.filter.outputs.readme == 'true') }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -163,9 +163,10 @@ jobs:
       # A release-please pull request bumps the version (manifests, `Cargo.lock`, the client's
       # version constant, the contracts) and writes the changelog, and every suite already ran on
       # the commits being released. On one, the `rust`, `frontend`, `docker`, `notices`,
-      # `compose` and `heavy` outputs read `false`, so those suites skip. Still run: `lint`
-      # (compiles the workspace at the new version), `supply-chain` (the lockfile agrees),
-      # `readme` and `secrets`. Skipped jobs pass `CI`, so the pull request stays mergeable.
+      # `compose`, `readme` and `heavy` outputs read `false`, so those suites skip, and so does
+      # `lint`. Still run: `supply-chain` (the lockfile agrees) and `secrets`; `auto-fix.yaml`
+      # compiles the API at the new version and renders the README. Skipped jobs pass `CI`, so the
+      # pull request stays mergeable.
       #
       # Decided once, here: a `release-please--` branch of this repository (a fork cannot claim
       # the name), opened by the release App.
@@ -453,6 +454,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [changes]
+    if: needs.changes.outputs.release != 'true'
     permissions:
       contents: read # to check out the code
     steps:
@@ -511,10 +513,8 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all --check
 
-      # Also on a release-please pull request, where `rust` is false: it compiles the workspace at
-      # the version release-please wrote.
       - name: clippy
-        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.release == 'true'
+        if: needs.changes.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       # The invariants no compiler sees: a CSP and the HTML it governs, a secret published in the
@@ -1296,6 +1296,9 @@ jobs:
     # `rust` covers `deny.toml` and both lockfiles. The advisory half is time-dependent, which is
     # what the weekly `schedule` run is for; `rust` is `true` there by construction.
     if: needs.changes.outputs.rust == 'true'
+    # Red on a pull request without failing the run, which Renovate Auto Approve reads. Pushes and the
+    # weekly run still fail.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read # to check out the code
     steps:
@@ -2056,6 +2059,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
+    # `deny` is left out on purpose: it still runs and reports, but does not block a merge. Advisories
+    # still do, through `audit`.
     needs:
       - changes
       - lint
@@ -2071,7 +2076,6 @@ jobs:
       - coverage
       - coverage-integration
       - mutants
-      - deny
       - notices
       - audit
       - supply-chain

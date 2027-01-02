@@ -137,8 +137,6 @@ skip = [
     { crate = "block-buffer" },
     { crate = "crypto-common" },
     { crate = "digest" },
-    { crate = "hkdf" },
-    { crate = "hmac" },
     { crate = "sha2" },
     # `sha1` joins them with the TOTP work: RFC 6238 is HMAC-SHA1, so `crates/auth` takes 0.11
     # alongside its `hmac` 0.13. The 0.10 copy is the same older cohort as the entries above,
@@ -188,19 +186,7 @@ skip = [
     # is on the *newer* curve generation (`elliptic-curve` 0.14, `rsa` 0.10, `signature` 3), and
     # `jsonwebtoken` 11 (`p256`/`p384` 0.13, `rsa` 0.9, `ed25519-dalek` 2) and `nkeys` under
     # `async-nats` hold the older one. Collapses when both move to `elliptic-curve` 0.14.
-    { crate = "base16ct" },
-    { crate = "crypto-bigint" },
-    { crate = "ecdsa" },
-    { crate = "elliptic-curve" },
-    { crate = "ff" },
     { crate = "fiat-crypto" },
-    { crate = "group" },
-    { crate = "p256" },
-    { crate = "p384" },
-    { crate = "pkcs1" },
-    { crate = "primeorder" },
-    { crate = "rfc6979" },
-    { crate = "rsa" },
     { crate = "signature" },
     # `const-oid`: 0.10 via `digest` 0.11, 0.9 via `der` 0.7 under the PKCS#8 cluster below.
     { crate = "const-oid" },
@@ -211,12 +197,8 @@ skip = [
     { crate = "der" },
     { crate = "pem-rfc7468" },
     { crate = "pkcs8" },
-    { crate = "sec1" },
     { crate = "spki" },
 
-    # The S3 backend (`tabula-blob`'s `s3`, `object_store` 0.14): `crc-fast` takes `spin` 0.10 beside
-    # `lazy_static`'s 0.9. Collapses when `lazy_static` moves.
-    { crate = "spin" },
     # Platform shims, present on any graph touching Windows or macOS bindings.
     { crate = "windows-sys" },
     # The import-library family behind `windows-sys`. Not a new decision: `windows-sys` above is

@@ -430,8 +430,8 @@ jobs:
       #
       # `cargo update --workspace`, not `cargo fetch`: it rewrites only the workspace members'
       # entries and leaves every third-party pin alone. A release must not silently move
-      # dependency versions; that is what `supply-chain` gates, and this runs before
-      # it. No BoringSSL toolchain is needed yet either; `cargo update` resolves and rewrites
+      # dependency versions; that is what `supply-chain` and `deny` gate, and this runs before
+      # them. No BoringSSL toolchain is needed yet either; `cargo update` resolves and rewrites
       # without compiling anything.
       - name: sync both lockfiles with the manifests
         run: |
@@ -470,8 +470,8 @@ jobs:
           cargo fetch --locked
           cargo fetch --locked --manifest-path web/frontend/Cargo.toml
 
-      # The version `ci.yml`'s `deny` job runs (cargo-deny-action's image): a different release can
-      # disagree about which skip entries are unnecessary.
+      # The version `ci.yml`'s `deny-duplicates` job runs (cargo-deny-action's image): a different
+      # release can disagree about which skip entries are unnecessary.
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         if: env.RELEASE_PR != 'true'
         with:

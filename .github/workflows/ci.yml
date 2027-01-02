@@ -9,8 +9,9 @@ name: CI
 #      check need it, because a new advisory lands against code that did not change.
 #   3. Filters name directories, never `**/*.rs`: `web/frontend` is a separate workspace the host
 #      jobs do not build, and a glob would silently couple the two.
-#   4. `ci` at the bottom is the single required check. It fails if any job but `deny` failed and passes when
-#      jobs were skipped, so branch protection needs one entry that cannot silently stop existing.
+#   4. `ci` at the bottom is the single required check. It fails if any job but
+#      `deny-duplicates` failed and passes when jobs were skipped, so branch protection needs one
+#      entry that cannot silently stop existing.
 #
 # The toolchain and MSRV are read from `rust-toolchain.toml` and `Cargo.toml` by the `changes`
 # job and never repeated inline, so no copy can drift from the manifest.
@@ -1288,6 +1289,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # What blocks a merge: advisories, licenses, sources and the bans other than duplicate versions,
+  # which `deny-duplicates` reports.
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
@@ -1295,6 +1298,31 @@ jobs:
     needs: [changes]
     # `rust` covers `deny.toml` and both lockfiles. The advisory half is time-dependent, which is
     # what the weekly `schedule` run is for; `rust` is `true` there by construction.
+    if: needs.changes.outputs.rust == 'true'
+    permissions:
+      contents: read # to check out the code
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories licenses sources bans
+          command-arguments: -A duplicate
+
+  # Duplicate versions and skip entries that no longer match one. Reported, not required.
+  deny-duplicates:
+    name: cargo-deny (duplicates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [changes]
     if: needs.changes.outputs.rust == 'true'
     # Red on a pull request without failing the run, which Renovate Auto Approve reads. Pushes and the
     # weekly run still fail.
@@ -1317,7 +1345,7 @@ jobs:
           # `-D unnecessary-skip` makes the duplicate-version budget shrink visibly: without it a
           # skip outlives the duplicate it records, so the list only ever grows. `auto-fix.yaml`
           # deletes such an entry on the pull request that resolved it; a new duplicate still fails.
-          command: check advisories licenses sources bans
+          command: check bans
           # `command-arguments`, not `arguments`: the action composes
           # `[arguments] [command] [command-arguments]`, and cargo-deny only accepts `-D` after
           # the subcommand.
@@ -2059,8 +2087,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    # `deny` is left out on purpose: it still runs and reports, but does not block a merge. Advisories
-    # still do, through `audit`.
+    # `deny-duplicates` is left out on purpose: it still runs and reports, but does not block a merge.
     needs:
       - changes
       - lint
@@ -2076,6 +2103,7 @@ jobs:
       - coverage
       - coverage-integration
       - mutants
+      - deny
       - notices
       - audit
       - supply-chain

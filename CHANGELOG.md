@@ -12,6 +12,14 @@ GPL-3.0 and distributing the images is *conveying* — and after that by the abs
 `LICENSE` (`OPS-10.4`). Both are resolved: the project is licensed under
 [PolyForm Noncommercial 1.0.0](LICENSE), and merging a release pull request now pushes.
 
+## [17.1.1](https://github.com/TimSchoenle/TankoVault/compare/v17.1.0...v17.1.1) (2027-01-02)
+
+
+### Dependencies
+
+* **deps:** lock file maintenance ([#944](https://github.com/TimSchoenle/TankoVault/issues/944)) ([fb64ed6](https://github.com/TimSchoenle/TankoVault/commit/fb64ed6a8bb484f4bbc6fff43e4e92be8ee5c21b))
+* **deps:** update rust crate lettre to v0.11.27 ([#951](https://github.com/TimSchoenle/TankoVault/issues/951)) ([e51c972](https://github.com/TimSchoenle/TankoVault/commit/e51c9723f99223e9f834a7866e6466e5a4f18ab3))
+
 ## [17.1.0](https://github.com/TimSchoenle/TankoVault/compare/v17.0.2...v17.1.0) (2027-01-02)
 
 
